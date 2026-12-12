@@ -33,6 +33,8 @@
 !/evaluation/harness/ledger.test.mjs
 !/evaluation/harness/run-pibrowser.mjs
 !/evaluation/harness/mitm-capture.py
+# Tabbit 侧边面板（webview target）采样探针：零依赖自包含，无本地工具引用（2026-12-13 边界复查通过）
+!/evaluation/harness/panel-probe.mjs
 
 # ---- 依赖与构建产物 ----
 node_modules/
