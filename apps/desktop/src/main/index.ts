@@ -46,6 +46,7 @@ import { StatusBubble } from "./status-bubble";
 import { TaskStore } from "./task-store";
 import { buildAppMenu } from "./menu";
 import { NetworkLog } from "./network-log";
+import { ConsoleLog } from "./console-log";
 import { fetchSuggestions } from "./search";
 import { ZoomStore } from "./zoom-store";
 import { PluginHost } from "./plugin-host";
@@ -214,6 +215,7 @@ export class ShellApp {
     app.once("will-quit", () => nativeTheme.off("updated", updateWindowBackgrounds));
     // Network logs die with their tabs; whatever is on disk is from a crashed or killed previous run.
     await NetworkLog.purge(this.userData);
+    await ConsoleLog.purge(this.userData);
     await this.plugins.load();
     app.once("will-quit", () => this.plugins.dispose());
     this.registerQuitGuard();
@@ -579,6 +581,7 @@ export class ShellApp {
     win.setTitle(windowTitle());
     const shellRecord: Shell = { win, tabs: null as unknown as TabManager, agent: null as unknown as AgentProcess, railCollapsed: false, panelVisible: true, fullScreen: false, temporary, partition: options.partition };
     const networkLog = new NetworkLog(join(this.userData, "network", `w-${++this.windowSeq}`));
+    const consoleLog = new ConsoleLog(join(this.userData, "console", `w-${this.windowSeq}`));
     let closing = false;
     shellRecord.statusBubble = new StatusBubble({
       win,
@@ -612,6 +615,7 @@ export class ShellApp {
       onFindResult: (result) => win.webContents.send(IPC.TABS_FIND_RESULT, result),
       onReloadInternalPage: (page, tabId) => sendToShell(page === "settings" ? IPC.SETTINGS_RELOAD : IPC.DOWNLOADS_RELOAD, tabId),
       networkLog,
+      consoleLog,
       onPageInteract: () => this.dismissOmniboxPopup(shellRecord),
       onEmpty: () => {
         if (!closing) win.close();
@@ -688,6 +692,7 @@ export class ShellApp {
       debuggingPort: this.debuggingPort,
       agentDir: this.agentDir,
       networkDir: networkLog.root,
+      consoleDir: consoleLog.root,
       settings: () => this.agentSettings(),
       tabs,
       tasks: this.tasks,

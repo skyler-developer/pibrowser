@@ -37,6 +37,7 @@ apps/desktop/            Electron shell
     redact.ts            redaction helpers the network log stores through: secret-looking keys and URL userinfo never reach a log file
     project-store.ts     canonical local projects, recent order and default selection (projects.json, newest 24)
     network-log.ts       per-tab API log (ADR 0008): CDP Network session per page view -> index.jsonl + <seq>.json / .jsonl
+    console-log.ts       per-tab console log (ADR 0025): webContents console-message -> index.jsonl + <seq>.json, same lifecycle
   src/preload/           Sandboxed preload exposing window.piBrowser.{tabs,omnibox,agent,history,browserHistory,
                          bookmarks,downloads,permissions,auth,settings,projects,shell,plugins,chromeExtensions};
                          three standalone globals (window.piBrowserSiteInfo, window.piBrowserOmniboxPopup,
@@ -413,7 +414,21 @@ Every page view gets a CDP `Network` session through `webContents.debugger` (`ne
 - Writes go through one async queue per tab; a finished line waits up to 2 s for earlier requests still in flight, so the index stays in seq order.
 - Caps: the index is cut to the newest 1500 requests at 2000 lines (their detail files go too); frame files stop at 20 MB.
 - The agent reads the log with pi's `read` (both modes) or `bash` (local mode); the directory is passed in `init.networkDir` and spelled out in the system prompt (`networkLogSection`). There is no dedicated tool.
-- Verified by `node packages/agent-core/verify/network-log-session.mjs` (chat session exposes `browser` and `read`, prompts carry the directory). The original standalone Electron check (masking, truncation, binary, redirect, WS/SSE, ordering, compaction, close cleanup) is not checked in, so those behaviours have no automated regression; a real-model run of a diagnosis prompt is still open.
+- Verified by `node packages/agent-core/verify/network-log-session.mjs` (chat session exposes `read`, prompts carry the directory). The original standalone Electron check (masking, truncation, binary, redirect, WS/SSE, ordering, compaction, close cleanup) is not checked in, so those behaviours have no automated regression; a real-model run of a diagnosis prompt is still open.
+
+## Console log (ADR 0025)
+
+Every tab records its console messages (`debug`, `info`, `warning`, `error`) through `webContents.on("console-message")` (`console-log.ts`) — never a second CDP debugger, which would collide with the network log's. Per tab, under `console/<window>/<tabId>/`:
+
+| File | Content |
+|---|---|
+| `index.jsonl` | one line per message in `seq` order: `t`, `level`, `preview` (the message's first line, cut at 240 chars), `sourceId`, `lineNumber`, `frameUrl`, `messageBytes`, and `detail` when the full text has a file; a `kind: "dropped"` line counts messages a flooding page lost |
+| `<seq>.json` | the full text of a long or multiline message: `level`, `size`, `truncated` (64 KB cap), `lines` (physical lines under 4 KB each) |
+
+- Same lifecycle and caps as the network log: navigation keeps the log, closing the tab deletes the directory, startup purges the previous run, the index compacts at 2000 lines to the newest 1500 (detail files of the dropped seqs go too); one async write queue per tab with a 1000-entry bound past which messages are dropped and counted.
+- Secret-looking key values are masked and URL query parameters redacted (`redact.ts`); console text may still carry raw secrets, so the log stays local and the model reads it on demand.
+- The agent reads it exactly like the network log (`read` in both modes, `bash` in local); `init.consoleDir` and the system prompt's `consoleLogSection` spell out the location. `LOCAL_PROMPT` gained the shared `__NETWORK_LOG__` placeholder with this change.
+- Verified by `tools/console-log.test.mjs` (index/detail files, redaction, dropped markers, close cleanup) and `node packages/agent-core/verify/network-log-session.mjs` (prompts carry the console directory). Index compaction and the full `webContents` wiring have no standalone check; `verify:task-browser` and `verify:ui` exercise tabs with the recorder attached.
 
 ## Build outputs and resolution
 

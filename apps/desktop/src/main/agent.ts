@@ -31,6 +31,8 @@ export interface AgentProcessOptions {
   agentDir: string;
   /** This window's network log directory (ADR 0008); the agent reads it with ordinary file tools. */
   networkDir: string;
+  /** This window's console log directory (ADR 0025); the agent reads it with ordinary file tools. */
+  consoleDir: string;
   /** Current agent-facing settings; re-read on every start and on `updateSettings`. */
   settings(): Promise<AgentSettings>;
   tabs: TabManager;
@@ -110,7 +112,7 @@ export class AgentProcess {
       child.on("exit", () => this.handleExit());
       port1.on("message", (event: Electron.MessageEvent) => this.handleMessage(event.data));
       port1.start();
-      child.postMessage({ type: "init", debuggingPort: this.options.debuggingPort, settings, agentDir: this.options.agentDir, networkDir: this.options.networkDir, orphanReceiptDirs: [...this.orphanReceiptDirs] }, [port2]);
+      child.postMessage({ type: "init", debuggingPort: this.options.debuggingPort, settings, agentDir: this.options.agentDir, networkDir: this.options.networkDir, consoleDir: this.options.consoleDir, orphanReceiptDirs: [...this.orphanReceiptDirs] }, [port2]);
       this.orphanReceiptDirs.clear();
       this.child = child;
       this.port = port1;

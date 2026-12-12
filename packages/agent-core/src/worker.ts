@@ -23,7 +23,7 @@ import {
   discoverModels,
   listModelCatalog,
   salvageInterruptedReply,
-  withNetworkLog,
+  withLogSections,
 } from "./index.js";
 import { assertConversationProject, conversationCwd } from "./working-directory.js";
 import { BROWSER_JS_TOOL, createBrowserJsTool } from "./browser-js-tool.js";
@@ -57,11 +57,11 @@ export function startAgentWorker(parentPort: ParentPortLike): void {
     // Receipt journals the previous process left open are settled before anything can read them;
     // the host cannot do this itself (the journal format lives here) and the old process is gone.
     for (const dir of init.orphanReceiptDirs ?? []) settleOrphanedJournal(dir);
-    void run(port, init.debuggingPort, init.settings, init.agentDir, init.networkDir);
+    void run(port, init.debuggingPort, init.settings, init.agentDir, init.networkDir, init.consoleDir);
   });
 }
 
-async function run(port: PortLike, debuggingPort: number, initialSettings: AgentSettings, agentDir: string, networkDir: string): Promise<void> {
+async function run(port: PortLike, debuggingPort: number, initialSettings: AgentSettings, agentDir: string, networkDir: string, consoleDir: string): Promise<void> {
   const send = (message: AgentToHost) => port.postMessage(message);
   const adapter = await BrowserAdapter.connect({ debuggingPort });
   mkdirSync(agentDir, { recursive: true });
@@ -256,7 +256,7 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
         agentDir,
         provider: conversation.providerOverride?.provider ?? settings.provider,
         apiKey: conversation.providerOverride?.apiKey ?? settings.apiKey,
-        systemPrompt: withNetworkLog(mode === "local" ? LOCAL_PROMPT : CHAT_PROMPT, networkDir),
+        systemPrompt: withLogSections(mode === "local" ? LOCAL_PROMPT : CHAT_PROMPT, networkDir, consoleDir),
         extensions: extensions(mode, cwd, emit, () => conversation.promptId),
         tools: toolNames(mode),
         sessionManager,

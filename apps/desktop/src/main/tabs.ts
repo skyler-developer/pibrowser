@@ -7,6 +7,7 @@ import { internalPageForUrl, INTERNAL_PAGES, type InternalPage, type FindResult,
 import { externalProtocolOf, resolveInput } from "./address";
 import { describeNavigationError } from "./error-page";
 import type { NetworkLog, TabNetworkLog } from "./network-log";
+import type { ConsoleLog, TabConsoleLog } from "./console-log";
 import { isTaskPageUrl } from "./task-browser";
 
 interface Tab {
@@ -14,6 +15,8 @@ interface Tab {
   view: WebContentsView;
   /** API traffic of this page, written under the window's network log directory (ADR 0008). */
   log: TabNetworkLog;
+  /** Console messages of this page, written under the window's console log directory (ADR 0025). */
+  consoleLog: TabConsoleLog;
   /** CDP target id; empty until Chromium has answered, which is when the agent may list the tab. */
   targetId: string;
   /** True from navigation commit until the page finishes loading. */
@@ -88,6 +91,8 @@ export interface TabManagerOptions {
   onReloadInternalPage: (page: InternalPage, tabId: string) => void;
   /** Where each tab's API traffic is logged (ADR 0008). */
   networkLog: NetworkLog;
+  /** Where each tab's console messages are logged (ADR 0025). */
+  consoleLog: ConsoleLog;
   /** Called when a tab's page is pressed or takes keyboard focus, so the shell can close what it shows over it. */
   onPageInteract: () => void;
   /** Closes the owning window after its final tab is gone, matching Chrome. */
@@ -364,7 +369,9 @@ export class TabManager {
     // Recording starts before the first load so that a page's startup requests are captured too.
     const log = this.options.networkLog.attach(view.webContents, id);
     log.start();
-    const tab: Tab = { id, view, targetId: "", log, loading: true, pendingUrl: page ? INTERNAL_PAGES[page].url : undefined, favicon: null, audible: false, pinned: false, fromPage, navigationVersion: 0 };
+    const consoleLog = this.options.consoleLog.attach(view.webContents, id);
+    consoleLog.start();
+    const tab: Tab = { id, view, targetId: "", log, consoleLog, loading: true, pendingUrl: page ? INTERNAL_PAGES[page].url : undefined, favicon: null, audible: false, pinned: false, fromPage, navigationVersion: 0 };
     // Mute Site applies to tabs opened later on the same site, not just the ones open now.
     if (this.mutedSites.has(hostOf(initialUrl))) view.webContents.setAudioMuted(true);
     this.tabs.set(id, tab);
@@ -452,6 +459,7 @@ export class TabManager {
     });
     view.webContents.on("destroyed", () => {
       tab.log.close();
+      tab.consoleLog.close();
       const index = this.order.indexOf(id);
       this.tabs.delete(id);
       this.order = this.order.filter((tabId) => tabId !== id);

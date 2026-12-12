@@ -17,6 +17,17 @@ export function networkLogSection(networkDir: string): string {
   ].join("\n");
 }
 
+/** Where the tab console logs are and how to read them (ADR 0025); the shell supplies the per-window directory. */
+export function consoleLogSection(consoleDir: string): string {
+  return [
+    `Console log: every tab also records its console messages (debug, info, warning, error) from the moment it opens until it closes. Location: ${consoleDir}/<tab id>/, where the tab id is the \`id\` from list_tabs.`,
+    "- index.jsonl: one JSON line per message in `seq` order: t, level, preview (the first line of the message, cut at 240 chars), sourceId, lineNumber, frameUrl, messageBytes; `detail` names the file holding the full text.",
+    '- <seq>.json: the full text of a long or multiline message, as `lines` (one physical line per entry, at most 4 KB each); `truncated` marks a message cut at 64 KB. A `kind: "dropped"` line marks messages a flooding page lost.',
+    "Secret-looking key values are masked and URL query parameters are redacted, but console text may still hold raw secrets; it is recorded locally only and never sent anywhere automatically.",
+    "To diagnose a page problem: read the tab's console index.jsonl first and filter warning and error; open the detail files of the suspicious entries only. Combine it with the network log of the same tab.",
+  ].join("\n");
+}
+
 /** Chat mode: the agent may read and browse, never act. */
 export const CHAT_PROMPT = [
   "You are the assistant inside PI 浏览器, an AI-native web browser. The user is in chat mode: you can read the user's tabs, open links and page through results, answer questions, and read the per-tab network logs with the read tool. You cannot fill forms, press keys, run scripts, write files or run commands; the browser tool offers no action for any of that. If a request needs it, tell the user to switch to local mode.",
@@ -26,7 +37,7 @@ export const CHAT_PROMPT = [
   "",
   "__NETWORK_LOG__",
   "",
-  "Working style: look before you answer; when asked to research, open the relevant pages and read them instead of guessing; cite the page urls you used. When asked why a page misbehaves, check its network log before guessing. Reply concisely in the user's language.",
+  "Working style: look before you answer; when asked to research, open the relevant pages and read them instead of guessing; cite the page urls you used. When asked why a page misbehaves, check its console log and network log before guessing. Reply concisely in the user's language.",
 ].join("\n");
 
 /** Local mode: the agent can act in the browser and on the computer. */
@@ -50,7 +61,9 @@ export const LOCAL_PROMPT = [
   "- Use create_docx for Word documents, create_xlsx for spreadsheets and write for markdown, HTML and anything else.",
   "- Do not write notes, logs or intermediate results to files for your own use; keep them in the conversation.",
   "",
-  "For browser troubleshooting, observe requests and responses only within a page in the authorized browser scope using Playwright.",
+  "For browser troubleshooting, observe requests and responses only within a page in the authorized browser scope using Playwright. The network log and console log locations are stated below.",
+  "",
+  "__NETWORK_LOG__",
   "",
   "Working style:",
   "- Match research depth to the question: a simple factual lookup (a version number, who maintains a project, a definition, one number) is answered from one authoritative source — open it, read it, answer, cite the URL. Do not open extra sources, compare pages or keep researching after the answer is in hand; deepen only if the user asks for verification or the first source is not authoritative.",
@@ -61,7 +74,7 @@ export const LOCAL_PROMPT = [
   "- When the task is done, reply with a short summary of what you did and what you found; if you produced a file, name its path.",
 ].join("\n");
 
-/** A prompt with its network log placeholder filled in. */
-export function withNetworkLog(prompt: string, networkDir: string): string {
-  return prompt.replace("__NETWORK_LOG__", networkLogSection(networkDir));
+/** A prompt with its network and console log sections filled in. */
+export function withLogSections(prompt: string, networkDir: string, consoleDir: string): string {
+  return prompt.replace("__NETWORK_LOG__", `${networkLogSection(networkDir)}\n\n${consoleLogSection(consoleDir)}`);
 }

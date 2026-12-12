@@ -117,6 +117,8 @@ export interface AgentInit {
   agentDir: string;
   /** The shell window's network log directory, one sub-directory per tab (ADR 0008). */
   networkDir: string;
+  /** The shell window's console log directory, one sub-directory per tab (ADR 0025). */
+  consoleDir: string;
   /** Receipt directories of tasks whose agent process died with their REPL journal still open
    * (see settleOrphanedJournal); the worker settles them at boot, before anything reads them. */
   orphanReceiptDirs?: string[];
