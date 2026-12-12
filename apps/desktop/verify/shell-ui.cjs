@@ -941,6 +941,14 @@ async function verifyProjectSelection(window, js, profile) {
   const originalTheme = nativeTheme.themeSource;
   await mkdir(projectDir);
   try {
+    // The project strip renders in local mode only (Tabbit gates it the same way, B-013): switch
+    // into 本机 for this section and restore the global mode at the end.
+    await click('.agent-panel.new-tab .mode-pills button[aria-label="本机"]');
+    await until("local mode reveals the project strip", () => js((trigger) => {
+      const button = document.querySelector(trigger);
+      return Boolean(button && button.offsetParent !== null);
+    }, trigger));
+
     await until("project picker initializes before submit", () => js((trigger) => {
       const button = document.querySelector(trigger);
       return Boolean(button && !button.disabled && button.textContent === "选择项目");
@@ -1009,6 +1017,9 @@ async function verifyProjectSelection(window, js, profile) {
       const btn = document.querySelector(".composer-project-clear");
       return Boolean(btn && !btn.disabled && btn.getAttribute("aria-label")?.startsWith("取消关联项目"));
     }));
+    // Park the physical pointer away from the composer: a leftover OS cursor over the chip makes
+    // :hover match and would race the hover-gate assertion below.
+    window.webContents.sendInputEvent({ type: "mouseMove", x: 2, y: 2 });
     await until("the clear control is hover-gated (hidden until the chip is hovered, Tabbit B-013)", () => js(() => {
       const btn = document.querySelector(".composer-project-clear");
       if (!btn) return false;
@@ -1034,7 +1045,12 @@ async function verifyProjectSelection(window, js, profile) {
   } finally {
     dialog.showOpenDialog = originalShowOpenDialog;
     nativeTheme.themeSource = originalTheme;
+    await js(() => window.piBrowser.agent.setMode("chat")).catch(() => {});
   }
+  await until("chat mode hides the project strip while keeping the picker mounted", () => js((trigger) => {
+    const button = document.querySelector(trigger);
+    return Boolean(button && button.offsetParent === null);
+  }, trigger));
   console.log("PASS: project picker cancel/persist/search/focus, id-only prompt binding and non-destructive project switching");
 }
 

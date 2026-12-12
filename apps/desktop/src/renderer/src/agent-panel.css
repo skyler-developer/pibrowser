@@ -471,6 +471,10 @@ foreground "选择项目" entry (Tabbit CDP: 28px, 999px radius, 0 8px padding, 
 icon, full foreground), selected the same pill; recent candidates stay in the dropdown menu. The
 row hugs the chip (fit-content) so the hover area matches Tabbit's, not the full card width. */
 .composer-project-row { position: relative; display: flex; align-items: center; gap: 4px; width: fit-content; max-width: 100%; min-width: 0; min-height: 28px; /* Tabbit pins the strip 6px above the card (CDP); cancel the composer grid gap wherever it is overridden (empty state 30/20px). */ margin-bottom: calc(6px - var(--composer-gap)); }
+/* Chat mode hides the strip (Tabbit renders it in local mode only, B-013) but keeps the picker
+mounted: it owns the project registry bootstrap, and chat conversations still carry a bound
+project even though the UI offers no way to change it here. */
+.agent-panel:not(.local) .composer-project-row { display: none; }
 .composer-project-row .project-switcher { max-width: 320px; }
 .composer-project-row .project-switcher .settings-select-trigger { width: auto; min-height: 28px; height: 28px; padding: 0 8px; border-radius: 999px; color: var(--fg); font-size: 13px; line-height: 20px; gap: 6px; }
 .composer-project-row .project-switcher .settings-select-trigger:not(:disabled):hover, .composer-project-row .project-switcher.open .settings-select-trigger { background: var(--agent-hover); color: var(--fg); }

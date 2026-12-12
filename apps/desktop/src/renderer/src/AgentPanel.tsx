@@ -1377,7 +1377,9 @@ export const AgentPanel = forwardRef<
         ) : null}
         {/* Project strip attached above the input card (Tabbit's form, B-013): a transparent row on
             the panel background 6px above the card, not inside it — the card's border wraps only
-            the editor and toolbar. */}
+            the editor and toolbar. Displayed in local mode only, like Tabbit (2026-12-12 CDP: the
+            row renders in local mode only; chat conversations keep their bound project) — hidden
+            via CSS because this picker owns the project registry bootstrap. */}
         <div className="composer-project-row">
           <ProjectPicker
             project={active.project}
