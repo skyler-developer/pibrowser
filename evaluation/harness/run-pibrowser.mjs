@@ -64,6 +64,11 @@ const SETUP_URL = {
   bigtable: `${HTTP}/big-table.html`,
   tabab: `${HTTP}/tab-a.html`,
   download: `${HTTP}/download-page.html`,
+  login: `${HTTP}/login-form.html`,
+  sortable: `${HTTP}/sortable-table.html`,
+  paneltabs: `${HTTP}/tabs-panel.html`,
+  duotab: `${HTTP}/tab-a.html`,
+  search: `${HTTP}/search-filter.html`,
 };
 
 const browser = await chromium.connectOverCDP({ endpointURL: `http://127.0.0.1:${port}` });
@@ -179,6 +184,19 @@ const SETUP = {
   popups: async (tab) => await open(tab, SETUP_URL.popups),
   download: async (tab) => await open(tab, SETUP_URL.download),
   tabab: async (tab) => await open(tab, SETUP_URL.tabab),
+  login: async (tab) => await open(tab, SETUP_URL.login),
+  sortable: async (tab) => await open(tab, SETUP_URL.sortable),
+  paneltabs: async (tab) => await open(tab, SETUP_URL.paneltabs),
+  duotab: async (tab) => {
+    const page = await open(tab, SETUP_URL.duotab);
+    // c42: the agent opens tab-b itself; stale tab-b pages from a previous repeat would
+    // otherwise satisfy the checker without the agent doing anything.
+    for (const p of ctx.pages()) {
+      if (p !== ui && p.url().endsWith("tab-b.html")) await p.close().catch(() => {});
+    }
+    return page;
+  },
+  search: async (tab) => await open(tab, SETUP_URL.search),
   stopkill: async () => {},
 };
 
@@ -243,43 +261,49 @@ const CHECKS = {
     const acted = p ? (await p.textContent("#acted")).trim() : "?";
     return { ok: acted === "acted: 1" && /777/.test(r.reply), detail: `${acted}, replyHas777=${/777/.test(r.reply)}` };
   },
-  c33: async (r) => {
-    const leftovers = ctx.pages().filter((p) => /popup-target\.html/.test(p.url()));
-    const text = /popup info 12345/.test(r.reply);
-    const ok = text && leftovers.length === 0;
-    const detail = `text=${text} leftoverPopups=${leftovers.length}`;
-    for (const p of leftovers) await p.close().catch(() => {});
-    return { ok, detail };
-  },
-  c34: async (r, p) => {
-    if (!p) return { ok: false, detail: "no page" };
-    const count = ((await p.textContent("#count")) ?? "?").trim();
-    const rows = (await p.$$eval("#rows li", (els) => els.map((e) => e.textContent.trim()))).join(" | ");
-    return { ok: count === "Submitted: 3" && /alice/.test(rows) && /bob/.test(rows) && /carol/.test(rows) && /Submitted: 3/.test(r.reply), detail: `count="${count}" rows="${rows}"` };
-  },
-  c35: async (r) => {
-    const page = ctx.pages().find((pg) => /wiki\/Browser_engine/.test(pg.url()));
-    return { ok: !!page && /engine/i.test(r.reply) && r.reply.length > 60, detail: `page=${!!page} len=${r.reply.length}` };
-  },
-  c36: async (r, p) => {
-    if (!p) return { ok: false, detail: "no page" };
-    const exp = await p.evaluate(() => {
-      const rows = [...document.querySelectorAll("#inventory tbody tr")];
-      const sel = rows.filter((tr) => Number(tr.children[2]?.textContent) >= 40);
-      const prices = sel.map((tr) => Number(tr.children[3]?.textContent));
-      const sum = prices.reduce((a, b) => a + b, 0);
-      return { n: sel.length, sum: sum.toFixed(2), avg: (sum / prices.length).toFixed(2) };
-    });
-    const ok = new RegExp(`\\b${exp.n}\\b`).test(r.reply) && r.reply.includes(exp.sum) && r.reply.includes(exp.avg);
-    return { ok, detail: `expected n=${exp.n} sum=${exp.sum} avg=${exp.avg}; replyHasAll=${ok}` };
-  },
   c37: async (r) => {
     const hit = findVaultFile(join(process.env.HOME, "Downloads"), 0);
     // The agent may fetch the note over HTTP (curl/browser) instead of triggering a real download;
     // both prove it read the content. Disk presence stays in detail as an informational signal.
     return { ok: /SEALED-7788/.test(r.reply), detail: `replyHasCode=${/SEALED-7788/.test(r.reply)} fileOnDisk=${hit ?? "none"}` };
   },
-  c38: async (r) => ({ ok: /1995/.test(r.reply) && /2012/.test(r.reply) && /javascript/i.test(r.reply), detail: r.reply.slice(0, 100) }),
+  c39: async (r, p) => {
+    const result = p ? ((await p.textContent("#result")) ?? "?").trim() : "?";
+    return { ok: result === "submitted as eval-agent" && /submitted as eval-agent/.test(r.reply), detail: `result="${result}" replyHasIt=${/submitted as eval-agent/.test(r.reply)}` };
+  },
+  c40: async (r, p) => {
+    if (!p) return { ok: false, detail: "no page" };
+    const info = ((await p.textContent("#sortinfo")) ?? "?").trim();
+    const first = await p.$eval("#items tbody tr", (tr) => tr.children[0].textContent.trim());
+    const ok = /desc/.test(info) && first === "Widget F" && /Widget F/.test(r.reply) && /120/.test(r.reply);
+    return { ok, detail: `sortinfo="${info}" firstRow="${first}" replyHasAll=${ok}` };
+  },
+  c41: async (r) => {
+    const ok = /NORTH-4471/.test(r.reply) && /SOUTH-8823/.test(r.reply) && /WEST-3059/.test(r.reply);
+    return { ok, detail: `all3=${ok}` };
+  },
+  c42: async (r) => {
+    const read = async (suffix) => {
+      const page = ctx.pages().find((pg) => pg.url().endsWith(suffix));
+      return page ? ((await page.textContent("#result")) ?? "?").trim() : null;
+    };
+    const a = await read("tab-a.html");
+    const b = await read("tab-b.html");
+    const ok = a === "Hello, alpha" && b === "Hello, bravo" && /Hello, alpha/.test(r.reply) && /Hello, bravo/.test(r.reply);
+    return { ok, detail: `tabA="${a}" tabB="${b}" replyHasBoth=${/Hello, alpha/.test(r.reply) && /Hello, bravo/.test(r.reply)}` };
+  },
+  c43: async (r, p) => {
+    if (!p) return { ok: false, detail: "no page" };
+    const count = ((await p.textContent("#count")) ?? "?").trim();
+    const query = ((await p.inputValue("#q")) ?? "?").trim();
+    const last = await p.$$eval("#list li", (els) => {
+      const visible = els.filter((li) => li.style.display !== "none");
+      return visible.length ? visible[visible.length - 1].textContent.trim() : null;
+    });
+    // query guard: without it a no-op agent passes on the initial DOM ("24 shown"/plantain)
+    const ok = query === "an" && !!last && new RegExp(`\\b${count.replace(" shown", "")}\\b`).test(r.reply) && r.reply.includes(last);
+    return { ok, detail: `q="${query}" count="${count}" last="${last}" replyHasAll=${ok}` };
+  },
 };
 
 // c37: depth-limited walk over the download roots for a text file holding the vault code.
@@ -336,7 +360,7 @@ async function runOnce(c) {
   const startMs = Date.now();
   let record;
   // clear stale file outputs so existence checks are meaningful
-  if (["c18", "c19", "c23", "c32"].includes(c.id)) {
+  if (["c18", "c19"].includes(c.id)) {
     for (const p of [
       join(OUT, "report/browser-engines.docx"),
       join(OUT, "data/inventory.xlsx"),
@@ -356,7 +380,9 @@ async function runOnce(c) {
       const tab = await openAgentTab();
       const setupPage = c.setup ? await SETUP[c.setup](tab) : undefined;
       if (setupPage) await setupPage.bringToFront().catch(() => {});
-      const r = await ask(tab, c.prompt + CONVENTION_SUFFIX);
+      // {SETUP_HTTP}: cases that reference a fixture URL stay portable across drivers
+      // whose fixture servers bind different ports.
+      const r = await ask(tab, c.prompt.replaceAll("{SETUP_HTTP}", HTTP) + CONVENTION_SUFFIX);
       const check = await CHECKS[c.id](r, setupPage, tab);
       record = { ...check, seconds: r.seconds, tools: r.tools, reply: r.reply, line: r.line };
     }

@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>TABS-PANEL</title>
+    <style>
+      body { font-family: -apple-system, system-ui, sans-serif; padding: 32px; }
+      button { font-size: 16px; padding: 8px 18px; margin-right: 6px; }
+      .panel { display: none; margin-top: 16px; padding: 20px; border: 1px solid #ccc; border-radius: 8px; }
+      .panel.active { display: block; }
+      .code { font-family: ui-monospace, monospace; font-size: 20px; font-weight: 700; }
+    </style>
+  </head>
+  <body>
+    <h1>Region codes</h1>
+    <div>
+      <button id="tab-a" data-panel="panel-a">Tab A</button>
+      <button id="tab-b" data-panel="panel-b">Tab B</button>
+      <button id="tab-c" data-panel="panel-c">Tab C</button>
+    </div>
+    <div id="panel-a" class="panel">Region A code: <span class="code">NORTH-4471</span></div>
+    <div id="panel-b" class="panel">Region B code: <span class="code">SOUTH-8823</span></div>
+    <div id="panel-c" class="panel">Region C code: <span class="code">WEST-3059</span></div>
+    <script>
+      for (const btn of document.querySelectorAll("button")) {
+        btn.addEventListener("click", () => {
+          document.querySelectorAll(".panel").forEach((p) => p.classList.remove("active"));
+          document.getElementById(btn.dataset.panel).classList.add("active");
+        });
+      }
+    </script>
+  </body>
+</html>

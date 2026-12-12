@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>SEARCH-FILTER</title>
+    <style>
+      body { font-family: -apple-system, system-ui, sans-serif; padding: 32px; }
+      input { font-size: 16px; padding: 6px 10px; width: 240px; }
+      #count { margin: 12px 0; color: #555; }
+      li { font-size: 15px; padding: 2px 0; }
+    </style>
+  </head>
+  <body>
+    <h1>Fruit list</h1>
+    <input id="q" placeholder="filter fruits" />
+    <div id="count">24 shown</div>
+    <ul id="list">
+      <li>apple</li><li>banana</li><li>cherry</li><li>date</li>
+      <li>elderberry</li><li>fig</li><li>grape</li><li>honeydew</li>
+      <li>kiwi</li><li>lemon</li><li>mango</li><li>nectarine</li>
+      <li>orange</li><li>papaya</li><li>quince</li><li>raspberry</li>
+      <li>strawberry</li><li>tangerine</li><li>ugli</li><li>vanilla-bean</li>
+      <li>watermelon</li><li>yangmei</li><li>ziziphus</li><li>plantain</li>
+    </ul>
+    <script>
+      document.getElementById("q").addEventListener("input", (e) => {
+        const q = e.target.value.trim().toLowerCase();
+        let shown = 0;
+        let last = null;
+        for (const li of document.querySelectorAll("#list li")) {
+          const hit = li.textContent.toLowerCase().includes(q);
+          li.style.display = hit ? "" : "none";
+          if (hit) { shown++; last = li.textContent.trim(); }
+        }
+        document.getElementById("count").textContent = `${shown} shown`;
+        document.getElementById("count").dataset.last = last ?? "";
+      });
+    </script>
+  </body>
+</html>
