@@ -1,0 +1,79 @@
+# ExecPlan：复杂任务的推进记录
+
+当任务复杂到无法在一次对话内讲清或完成时，只靠聊天上下文很容易失控：周期一长，Agent 会遗忘早期约束，人也难以判断当前进展和剩余风险。ExecPlan 是长任务的**共享状态记录**，让任何新会话或新接手者都能回答：任务为什么做、做到哪了、哪些结论已验证、还剩什么风险、下一步是什么。
+
+## 什么时候需要
+
+满足任一条即建 ExecPlan：
+
+- 跨模块或跨层（如同时涉及 Electron 主进程、Agent 核心、存储）
+- 高风险（沙箱、权限、密钥）
+- 多阶段迁移或多天推进
+- 需要多轮会话或多位协作者接力
+
+局部修改、单次对话能完成的任务不需要。
+
+## 目录与生命周期
+
+```
+exec-plan/
+  active/      进行中
+  blocked/     被阻塞，文件内写明阻塞原因与解除条件
+  completed/   已归档：已完成（含结果与复盘），或「待验收」（代码已完成，只剩人工验收）
+  TEMPLATE.md  新建时复制此文件
+```
+
+- 文件名：`YYYY-MM-DD-<英文短名>.md`，日期为创建日；移动目录时不改名
+- 状态变化时移到对应目录，不改文件名；只有 Git 已跟踪的文件才使用 `git mv`。移动后检查相互链接。
+- 有明确结项条件的计划，在实现和验收满足、结果已回写后归档，状态写「已完成」；仅代码完成时，在页首写明剩余验证或阻塞条件。
+- 被替代的设计稿、交接稿可移入 `completed/` 作为历史附件，标明现行入口；不等于父计划已经结项。已归档过程记录不再续写，允许修正引用和补历史说明。
+
+### 「待验收」出口
+
+实现、自动化回归与 CR 都已完成，只差人工 / 真机 / 真实模型验收的计划，**归档到 `completed/`，状态写「待验收」**，不要留在 `active/` 冒充进行中。归档时必须在页首写清：
+
+- 状态：`待验收（归档日期；已完成什么，仅剩下列验收）`
+- 剩余验收：逐条列出还没做的验收项，以及需要的前置条件（例如 API Key、真机、用户走查）
+- 解除条件：验收通过并回写到哪些位置后，状态改为「已完成」
+
+`active/` 只保留真正还在推进的计划。`blocked/` 用于被外部依赖卡住、需要等条件变化的情况；单纯等用户验收不占用 `blocked/`。
+
+## 当前入口
+
+`active/` 按文件首部状态继续工作；`completed/` 中状态为「待验收」的计划按页首的剩余验收继续。
+
+进行中（`active/`）：
+
+- [产品名与代码标识统一为 pibrowser](active/2026-12-12-unified-pibrowser-identifier.md)：代码与文档改名完成，验证与 CR 进行中。
+
+- [本机模式的标签页清单与认领](active/2026-12-12-tab-inventory-and-claim.md)：代码与认领检查完成，待 CR；`verify:task-browser` 整体仍被早于本计划的断言阻塞。
+- [原标签页使用规则与结果页复用](active/2026-12-11-original-tab-and-result-pages.md)：代码与自动化验证完成，两轮 CR 通过，待真实模型验收。
+- [Tabbit 接口调研](active/research/2026-12-07-tabbit-ai-api-research.md)：主要结果已回写，剩余专项以该计划的剩余清单为准。
+- [Tabbit 富文本专项](active/research/2026-12-08-tabbit-rich-text.md)：调研与实现已完成，剩候选项待用户确认与提交。
+
+待验收（`completed/`，页首有剩余验收条件）：
+
+- [本机 REPL](completed/2026-12-07-local-mode-repl.md)：真实 BYOK A/B benchmark 未跑；[异常恢复补充计划](completed/2026-12-08-browser-exception-recovery.md) 已结项，不替代性能验收。
+- [页面引用](completed/2026-12-07-references-inline-context.md)、[Tabbit 四项交互](completed/2026-12-07-tabbit-parity-interactions.md)、[会话历史操作](completed/2026-12-06-conversation-delete-star-fork.md)：保留专项真机验收，不以提交或静态检查代替。
+- [Agent 面板 UI](completed/2026-11-29-agent-panel-ui-polish.md)：v2 观感复查、真机回弹观感与真实模型 benchmark 未登记。
+- [标签页接口日志](completed/2026-11-30-network-log.md)：真实模型排查提示词未实跑。
+
+已完成（`completed/`）：[AI 全功能 UI / 交互走查与 Tabbit 对齐](completed/2026-12-09-ai-full-walkthrough.md)、[图片粘贴](completed/2026-12-06-composer-image-paste.md)、[扩展弹窗修复](completed/2026-12-05-extension-popup-invisible.md) 等；[面板 v1 设计](completed/2026-11-29-agent-panel-ui-polish-design.md) 和 [REPL 交接稿](completed/2026-12-07-local-mode-repl-handoff.md) 是历史附件。
+
+## 更新节奏
+
+每完成一个阶段就同步更新：进展、验证证据、风险变化、关键决策。不要等到全部做完再补写。
+
+## 与长期文档的关系
+
+ExecPlan 保存的是**过程**，不是长期事实源。任务结束前必须做回写：
+
+| ExecPlan 中得到的内容 | 回写到 |
+|---|---|
+| 已实现的模块边界、运行时契约、源码和命令 | 根目录 `ARCHITECTURE.md` |
+| 架构演进方案与设计目标 | `docs/architecture/` |
+| 产品行为、验收口径 | `docs/product/` |
+| 可复用的速查信息（接口契约、映射表） | `docs/reference/` |
+| 重大取舍 | `docs/adr/` |
+
+回写完成后，在 ExecPlan 的「结果与复盘」里列出回写位置。

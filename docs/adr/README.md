@@ -1,0 +1,55 @@
+# 架构决策记录（ADR）
+
+ADR 记录一次取舍的背景、决策与后果。它回答的是「为什么是这样，而不是另一种」，写的是当时的判断，结论写后不改——要改就写一份新的 ADR 取代旧的。
+
+## 什么需要记
+
+- 架构边界与模块划分（如 Playwright 如何接入 Electron 标签页）
+- 技术选型与依赖引入、替换、移除
+- 范围与验收标准的变更
+- 安全模型的调整
+
+拼写修正、目录搬迁之类的日常变更不需要。
+
+## 与 PRD 的分工
+
+- ADR 负责背景、取舍、结论与取代关系；涉及产品行为、范围或验收时，再回写 PRD 对应章节与 §10 的一句结论和链接。纯技术取舍不再同步复述到 PRD。
+- 早期没有 ADR 的确认项可在 PRD §10 与架构设计 §9 追溯；旧条目不能覆盖后续决策。当前实现见 [源码地图](../../ARCHITECTURE.md)。
+
+## 按主题查找
+
+| 主题 | 决策 |
+|---|---|
+| 仓库、Agent 与浏览器接入 | [0001 monorepo](0001-monorepo.md)、[0002 复用 pi](0002-reuse-pi-agent.md)、[0003 utility process](0003-playwright-cdp-utility-process.md)、[0018 本机 REPL](0018-local-mode-repl.md)、[0019 原标签页与结果页](0019-original-tab-and-result-pages.md)、[0021 标签页清单与认领](0021-tab-inventory-and-claim.md)、[0023 统一标识 pibrowser](0023-unified-pibrowser-identifier.md) |
+| 权限、会话持久化与日志 | [0004 M0 试用历史](0004-demo-open-permissions.md)、[0005 双模式](0005-mode-based-permissions.md)、[0006 终点动作类别门](0006-terminal-action-gate.md)、[0007 持久分区](0007-persistent-session-default.md)、[0008 标签网络日志](0008-network-log-per-tab.md)、[0025 标签控制台日志](0025-per-tab-console-log.md)；浏览器门的修订见 [0018](0018-local-mode-repl.md)；对话模式单工具见 [0024](0024-chat-single-browser-tool.md) |
+| 产品插件 | [0009 第三方命令插件](0009-external-plugins.md)、[0010 宿主边界](0010-plugin-first-product-ui.md)、[0011 独立插件包](0011-product-plugin-packages.md) |
+| 界面、模型与会话 | [0012 面板对齐](0012-agent-panel-tabbit-parity.md)、[0015 模型目录](0015-model-provider-catalog.md)、[0016 本地项目](0016-project-selection.md)、[0020 会话面板与输入框](0020-conversation-panel-and-composer.md)、[0022 会话流对齐](0022-conversation-stream-tabbit-alignment.md)（取代并删除了 0013 并行会话、0014 会话归属标签、0017 Lexical） |
+
+## 命名
+
+`NNNN-<英文短名>.md`，四位序号从 `0001` 起，只增不改。新 ADR 取代旧 ADR 时，旧文件的状态改为「已被 NNNN 取代」，文件保留。
+
+## 模板
+
+```md
+# NNNN. <决策标题>
+
+- 状态：已采纳 / 已废弃 / 已被 NNNN 取代
+- 日期：YYYY-MM-DD
+
+## 背景
+
+当时面对什么问题，有哪些约束。
+
+## 决策
+
+做出了什么选择。
+
+## 备选方案
+
+考虑过哪些方案，各自为什么落选。
+
+## 后果
+
+这个选择带来的正面影响、代价和需要后续关注的事项。
+```

@@ -1,15 +1,19 @@
 # ---- 文档（默认不入库）----
-# 只放行已确认不含内部信息的文档；其他文档保持忽略。
+# docs/ 的 Markdown 文档已过内部信息复查，随 Git 分发；截图/JSON/取证脚本等过程材料仍不入库。
 *.md
-/docs/*
-!/docs/reference/
-/docs/reference/*
-!/docs/reference/ui-interaction-guidelines.md
-!/docs/reference/ui-parity-matrix.md
 !/DESIGN.md
 !/ARCHITECTURE.md
 !/README.md
 !/AGENTS.md
+/docs/**
+!/docs/**/
+!/docs/**/*.md
+# 含学城链接或内部系统地址，保持仅本地
+/docs/research/tabbit/90-学城内部资料.md
+/docs/research/tabbit/07-生态与扩展.md
+/docs/exec-plan/completed/2026-11-28-m0-scaffold.md
+/docs/exec-plan/completed/research/2026-11-29-tabbit-panel/desk-research.md
+/docs/exec-plan/completed/research/2026-11-29-ui-parity/tabbit-ui.md
 
 # ---- 外部参考仓库（克隆的第三方项目，仅本地参考）----
 /references/
