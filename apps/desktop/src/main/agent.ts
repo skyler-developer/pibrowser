@@ -59,6 +59,10 @@ interface PromptOptions {
   modelOverride?: { provider: ModelProviderSettings; apiKey: string };
   mode?: AgentMode;
   source?: SourceTab | null;
+  /** True when the prompt revokes the implicit page grant (取消引用，B-020): main skips the
+   * source-tab capture, so the worker gets no sourcePage metadata and a local task borrows no
+   * user tab. */
+  sourceDetached?: boolean;
 }
 
 export class AgentProcess {
@@ -144,7 +148,11 @@ export class AgentProcess {
    * window at a time, and each window's agent process is separate, so only the shared claim
    * registry can see across them. */
   async prompt(text: string, options: PromptOptions = {}): Promise<string> {
-    const { project = null, images, markup, references, htmlContent, modelOverride, mode: promptMode, source = this.captureSourceTab(), ...resume } = options;
+    const { project = null, images, markup, references, htmlContent, modelOverride, mode: promptMode, source = this.captureSourceTab(), sourceDetached = false, ...resume } = options;
+    // 取消引用 (B-020, Tabbit side-panel alignment): a detached prompt revokes the implicit page
+    // grant — no sourcePage metadata in the model-visible prompt and no borrowed source tab for
+    // the task browser. The queued replay carries the flag so a later fire stays detached.
+    const effectiveSource = sourceDetached ? null : source;
     await this.start();
     if (!this.port) throw new Error("agent process unavailable");
     // Resolve the settings before the queue check: from here on the check, the task registration
@@ -154,7 +162,7 @@ export class AgentProcess {
     // A running task on the same session file keeps its turn: the follow-up queues behind it.
     if (resume.conversation && this.busyFor(resume.conversation)) {
       const queue = this.queued.get(resume.conversation) ?? [];
-      queue.push({ text, options: { continued: resume.continued, project, images, markup, references, htmlContent, modelOverride, mode: promptMode, source } });
+      queue.push({ text, options: { continued: resume.continued, project, images, markup, references, htmlContent, modelOverride, mode: promptMode, source: effectiveSource, sourceDetached } });
       this.queued.set(resume.conversation, queue);
       return "queued";
     }
@@ -166,7 +174,7 @@ export class AgentProcess {
       throw new Error("该会话已在另一个窗口中打开。请在那个窗口继续使用它；要在这里使用，请在那边关闭该窗口或删除该会话后再试。");
     }
     try {
-      return await this.beginPrompt(text, { port: this.port, claimState, project, images, markup, references, htmlContent, modelOverride, promptMode, source, resume, settings });
+      return await this.beginPrompt(text, { port: this.port, claimState, project, images, markup, references, htmlContent, modelOverride, promptMode, source: effectiveSource, resume, settings });
     } catch (error) {
       // Nothing was sent to the worker. Only a claim this prompt created is unwound; one the
       // window already held (its worker still holds the conversation) must outlive this prompt.
@@ -189,7 +197,7 @@ export class AgentProcess {
     modelOverride?: { provider: ModelProviderSettings; apiKey: string };
     promptMode: AgentMode | undefined;
     source: SourceTab | null;
-    resume: Omit<PromptOptions, "project" | "images" | "markup" | "references" | "htmlContent" | "modelOverride" | "mode" | "source">;
+    resume: Omit<PromptOptions, "project" | "images" | "markup" | "references" | "htmlContent" | "modelOverride" | "mode" | "source" | "sourceDetached">;
     settings: AgentSettings;
   }): string {
     const { port, claimState, project, images, markup, references, htmlContent, modelOverride, promptMode, source, resume, settings } = parts;

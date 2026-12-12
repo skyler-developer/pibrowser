@@ -372,8 +372,10 @@ export interface AgentApi {
    * the conversation's sticky mode; it overrides the global switch for this prompt (F5). `references`
    * name the pages the composer referenced; the worker reads them and inlines their content.
    * `htmlContent` is the draft's structured form (reference chips keep their data-* attributes), kept
-   * for the replay. */
-  prompt(text: string, options?: { conversation?: string; continued?: boolean; projectId?: string | null; images?: PromptImage[]; markup?: string; references?: PromptReference[]; htmlContent?: string; model?: PromptModelSelection; mode?: AgentMode }): Promise<string>;
+   * for the replay. `sourceDetached` revokes the implicit page grant for this prompt (取消引用，B-020):
+   * main skips the source-tab capture, so the model sees no sourcePage metadata and a local task
+   * borrows no user tab. */
+  prompt(text: string, options?: { conversation?: string; continued?: boolean; projectId?: string | null; images?: PromptImage[]; markup?: string; references?: PromptReference[]; htmlContent?: string; model?: PromptModelSelection; mode?: AgentMode; sourceDetached?: boolean }): Promise<string>;
   /** Releases conversations that are not running. */
   reset(): Promise<void>;
   /** Stops the task with this id; other conversations keep running. */

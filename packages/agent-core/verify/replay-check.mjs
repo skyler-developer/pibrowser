@@ -195,7 +195,9 @@ async function verify() {
     await pageTitle.waitFor();
     // The chip shows favicon/glyph plus the title only (Tabbit side-panel form); the URL lives in the tooltip.
     assert.match(await ui.locator(".agent-page").getAttribute("title"), new RegExp(fixtureUrl.replaceAll(/[.*+?^${}()|[\]\\]/g, "\\$&")));
-    assert.equal(await ui.locator(".agent-page").getByRole("button").count(), 0);
+    // The unbind affordance (B-020) only renders in local mode — the panel runs in chat here, where
+    // no page grant exists to revoke, so the chip has no button (DESIGN §7.7 记录的偏差).
+    assert.equal(await ui.locator(".agent-page").getByRole("button", { name: "取消引用" }).count(), 0);
     await ui.evaluate(() => window.piBrowser.tabs.create());
     await pageTitle.waitFor({ state: "detached" });
     await ui.evaluate((id) => window.piBrowser.tabs.activate(id), fixtureTab.id);
@@ -223,6 +225,8 @@ async function verify() {
     assert.equal(await modeButton("local").getAttribute("aria-pressed"), "true");
     assert.equal(await ui.evaluate(() => window.piBrowser.agent.mode()), "local");
     assert.equal(await messages.count(), 0, "switching to local mode leaves the conversation empty");
+    // In local mode the chip grows its unbind button (B-020): one button reading 取消引用 while attached.
+    assert.equal(await ui.locator(".agent-page").getByRole("button", { name: "取消引用" }).count(), 1);
     await selectMode("chat");
     assert.equal(await modeButton("chat").getAttribute("aria-pressed"), "true");
     assert.equal(await ui.evaluate(() => window.piBrowser.agent.mode()), "chat");

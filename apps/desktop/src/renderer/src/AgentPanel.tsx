@@ -130,6 +130,7 @@ export const AgentPanel = forwardRef<
   const [stopPending, setStopPending] = useState(false);
   const [status, setStatus] = useState("");
   const [actionError, setActionError] = useState("");
+  const [pageDetached, setPageDetached] = useState(false);
   const [initialRetry, setInitialRetry] = useState(0);
   const actionLock = useRef(false);
   const stopLock = useRef(false);
@@ -241,6 +242,7 @@ export const AgentPanel = forwardRef<
     setGroupOverrides(new Map());
     setCopiedKey(null);
     setSearchOpen(false);
+    setPageDetached(false);
     setQuery("");
     setCompletions(null);
     atBottomRef.current = true;
@@ -448,6 +450,13 @@ export const AgentPanel = forwardRef<
   const draftIsUrl = variant === "newTab" && !attachments.length && Boolean(draft) && resolveInput(draft, "bing").kind === "url";
   const showComposerActions = variant === "newTab" && Boolean(draft) && !composerActionsDismissed;
   const tabId = activeTab?.id;
+  // 取消引用 (B-020) follows the attached page: switching the active tab attaches a new page with a
+  // fresh grant, so a detached state must not silently drop the next page's context.
+  useEffect(() => { setPageDetached(false); }, [tabId]);
+  // The prompt mode the next send would run with decides whether the chip's unbind button exists at
+  // all: only a local task borrows the source tab and carries sourcePage metadata (chat's page
+  // context comes from the agent's read-only tools, so there is no grant to revoke).
+  const promptModeNow = active.mode ?? mode;
   const suggests = showComposerActions && !inert && !composerComposing && actionPending === null;
   const suggestions = !composerComposing && completions?.tabId === tabId && completions?.draft === draft ? completions.rows : [];
   const browserPhase = browserPhaseLabel(active.browserReceipts.values());
@@ -606,6 +615,9 @@ export const AgentPanel = forwardRef<
       ...(sessionFile ? { conversation: sessionFile, ...(continued ? { continued: true } : {}) } : {}),
       projectId: project?.id ?? null,
       mode: promptMode,
+      // 取消引用 (B-020, Tabbit side-panel alignment): the detached chip revokes the implicit page
+      // grant for this prompt — no sourcePage metadata and no borrowed source tab.
+      ...(pageDetached ? { sourceDetached: true } : {}),
       ...(images.length ? { images, markup } : {}),
       ...(references.length ? { references, ...(htmlContent ? { htmlContent } : {}) } : {}),
     })
@@ -1393,12 +1405,24 @@ export const AgentPanel = forwardRef<
           {page && pageTitle ? (
             // Page-attachment chip inside the card top (Tabbit side-panel CDP, 2026-12-12): the site
             // favicon (glyph when absent) plus the page title only — no label or URL text, the URL
-            // stays in the tooltip. Renders in every mode; the trailing link icon is decorative
-            // until an unbind capability exists (backlog).
-            <div className="agent-page" title={page.title && page.title !== page.url ? `${pageTitle}\n${page.url}` : page.url}>
+            // stays in the tooltip. Renders in every mode. The link button toggles the implicit page
+            // grant (B-020, aligned with Tabbit's connected/disconnected row): detaching dims the row
+            // and flips the button to 恢复引用; the next prompt then carries no page context. Only a
+            // local task borrows the source tab, so the button renders in local mode only.
+            <div className={`agent-page${pageDetached ? " agent-page-detached" : ""}`} title={page.title && page.title !== page.url ? `${pageTitle}\n${page.url}` : page.url}>
               {page.favicon ? <img className="agent-page-favicon" src={page.favicon} alt="" /> : <PanelIcon name="page" />}
               <span className="agent-page-title">{pageTitle}</span>
-              <span className="agent-page-link"><PanelIcon name="link" /></span>
+              {promptModeNow === "local" ? (
+                <button
+                  type="button"
+                  className="agent-page-link"
+                  aria-label={pageDetached ? "恢复引用" : "取消引用"}
+                  title={pageDetached ? "恢复引用" : "取消引用"}
+                  onClick={(event) => { event.stopPropagation(); setPageDetached((detached) => !detached); }}
+                >
+                  <PanelIcon name="link" />
+                </button>
+              ) : null}
             </div>
           ) : null}
           <Composer

@@ -2070,6 +2070,26 @@ async function verifyShellUi(window, js) {
         Math.round(r.height) === 28 && !chip.querySelector(".agent-page-label") && !chip.querySelector(".agent-page-url") &&
         Boolean(chip.querySelector(".agent-page-favicon, .panel-icon"));
     }));
+    // Unbind capability (B-020, Tabbit side-panel CDP 2026-12-13): the link button toggles the
+    // implicit page grant — the row dims and the button flips to 恢复引用; clicking again re-attaches.
+    // The button only renders in local mode (chat carries no page grant); switch and restore.
+    await js(() => window.piBrowser.agent.setMode("local"));
+    await until("the page chip's link button reads 取消引用 while attached", () => js(() =>
+      document.querySelector(".agent-panel .agent-page .agent-page-link")?.getAttribute("aria-label") === "取消引用"));
+    await click(".agent-panel .agent-page .agent-page-link");
+    await until("detaching dims the row and flips the button to 恢复引用", () => js(() => {
+      const chip = document.querySelector(".agent-panel .agent-page");
+      return Boolean(chip?.classList.contains("agent-page-detached")) &&
+        chip?.querySelector(".agent-page-link")?.getAttribute("aria-label") === "恢复引用" &&
+        getComputedStyle(chip).opacity === "0.5";
+    }));
+    await click(".agent-panel .agent-page .agent-page-link");
+    await until("re-attaching restores the connected chip", () => js(() => {
+      const chip = document.querySelector(".agent-panel .agent-page");
+      return Boolean(chip && !chip.classList.contains("agent-page-detached")) &&
+        chip?.querySelector(".agent-page-link")?.getAttribute("aria-label") === "取消引用";
+    }));
+    await js(() => window.piBrowser.agent.setMode("chat")).catch(() => {});
     assert(await js((selector) => {
       const button = document.querySelector(selector);
       const input = document.querySelector(".omnibox input");
