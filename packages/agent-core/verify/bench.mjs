@@ -216,7 +216,7 @@ const TASKS = {
     const line = (await results()).at(-1);
     // The shell must be usable again straight away: the next prompt starts a fresh agent process.
     const again = await ask("Reply with exactly: ok");
-    return { ok: stopMs < 8_000 && /已停止|失败/.test(line) && /ok/i.test(again.reply), detail: `stop→result ${stopMs} ms, "${line}", then "${again.reply}"`, seconds: (Date.now() - start) / 1000, tools: again.tools, reply: again.reply };
+    return { ok: stopMs < 8_000 && /已暂停生成|失败/.test(line) && /ok/i.test(again.reply), detail: `stop→result ${stopMs} ms, "${line}", then "${again.reply}"`, seconds: (Date.now() - start) / 1000, tools: again.tools, reply: again.reply };
   },
 };
 

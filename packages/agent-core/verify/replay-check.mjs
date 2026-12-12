@@ -457,7 +457,7 @@ async function verify() {
     assert.equal(await draftText(), draft, "switching back preserves the running conversation's unsubmitted draft");
     await stopButton.click();
     await stopButton.waitFor({ state: "detached" });
-    await result.filter({ hasText: "已停止" }).waitFor();
+    await result.filter({ hasText: "已暂停生成" }).waitFor();
     await ui.waitForFunction(() => document.querySelector('button[aria-label="新对话"]')?.disabled === false);
     assert.equal(await draftText(), draft, "stopping keeps the unsubmitted draft");
     assert.deepEqual(await userTexts(), ["Standalone failure", "Fresh question\nSecond line", "Keep running until stopped"]);
@@ -471,7 +471,7 @@ async function verify() {
     await send("Follow up after switching tabs", "done");
     assert.ok(requests.at(-1).includes("Fresh question\nSecond line"), "selecting an existing blank tab preserves the model conversation");
 
-    const stoppedBeforeQueue = await result.filter({ hasText: "已停止" }).count();
+    const stoppedBeforeQueue = await result.filter({ hasText: "已暂停生成" }).count();
     slowRequest = Promise.withResolvers();
     await composer.fill("Keep running until stopped");
     await sendButton.click();
@@ -490,7 +490,7 @@ async function verify() {
     await ui.locator(".entry.agent").filter({ hasText: "Still streaming" }).waitFor();
     await stopButton.click();
     await stopButton.waitFor({ state: "detached" });
-    assert.equal(await result.filter({ hasText: "已停止" }).count(), stoppedBeforeQueue + 1);
+    assert.equal(await result.filter({ hasText: "已暂停生成" }).count(), stoppedBeforeQueue + 1);
     await ui.locator(".agent-action-error").filter({ hasText: "排队中的消息未发送" }).waitFor();
     assert.deepEqual(await userTexts(), ["Standalone failure", "Fresh question\nSecond line", "Keep running until stopped", "Follow up after switching tabs", "Keep running until stopped"], "stopping withdraws the queued bubble instead of marking it sent");
     await composer.fill(draft);
