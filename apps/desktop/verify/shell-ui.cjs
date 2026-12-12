@@ -2058,6 +2058,18 @@ async function verifyShellUi(window, js) {
   try {
     await page.webContents.loadURL("https://site.example/");
     await until("web page shows a site information button", () => js((selector) => Boolean(document.querySelector(selector)), site));
+    // Page-attachment chip (Tabbit side-panel form): lives inside the input card top with a 6px
+    // inset — favicon-or-glyph plus the title only; the URL text is gone and stays in the tooltip.
+    await until("the page-attachment chip sits inside the input card, 6px from the edges", () => js(() => {
+      const card = document.querySelector(".agent-panel .agent-input");
+      const chip = card?.querySelector(":scope > .agent-page");
+      if (!chip) return false;
+      const c = card.getBoundingClientRect();
+      const r = chip.getBoundingClientRect();
+      return Math.round(r.top - c.top) === 6 && Math.round(r.left - c.left) === 6 && Math.round(c.right - r.right) === 6 &&
+        Math.round(r.height) === 28 && !chip.querySelector(".agent-page-label") && !chip.querySelector(".agent-page-url") &&
+        Boolean(chip.querySelector(".agent-page-favicon, .panel-icon"));
+    }));
     assert(await js((selector) => {
       const button = document.querySelector(selector);
       const input = document.querySelector(".omnibox input");

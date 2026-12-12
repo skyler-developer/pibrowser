@@ -409,13 +409,18 @@
 .agent-status-row { display: flex; align-items: center; min-height: 20px; padding: 0 4px; }
 .agent-status { color: var(--agent-accent); font-size: 12px; line-height: 18px; }
 .agent-action-error { margin: 0; color: var(--danger); font-size: 12px; line-height: 18px; overflow-wrap: anywhere; }
-.agent-page { display: flex; align-items: center; gap: 6px; min-width: 0; min-height: 28px; padding: 0 10px; border-radius: 999px; background: var(--agent-context); color: var(--agent-context-muted); font-size: 12px; line-height: 18px; }
-.agent-page > .panel-icon { width: 16px; height: 16px; color: var(--agent-accent); }
-.agent-page-label { flex: none; color: var(--agent-context-fg); font-weight: 500; }
-.agent-page-title, .agent-page-url { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.agent-page-title { flex-shrink: 0; max-width: 48%; color: var(--agent-context-fg); }
-.agent-page-title:nth-last-child(2) { flex-shrink: 1; max-width: none; }
-.agent-page-link { flex: none; display: grid; place-items: center; margin-left: auto; }
+/* Page-attachment chip inside the input card top (Tabbit side-panel CDP, 2026-12-12): a full-width
+   tinted row 6px inside the card edge — favicon (glyph fallback) plus the page title only; the URL
+   stays in the tooltip. Radius 8/8/6/6 as measured; the trailing link icon is decorative until an
+   unbind capability exists (backlog). The tint maps to --agent-inset (Tabbit dark measures a 5%
+   white overlay; same token mapping as the receipt cards, B-008). The negative margins cancel the
+   card's 12px padding and 1px border to land 6px from the card edge — sidebar geometry only: the
+   chip never renders on the new-tab surface (about:blank has no page), whose paddings differ. */
+.agent-page { display: flex; align-items: center; gap: 8px; width: calc(100% + 14px); margin: -7px -7px 0; min-height: 28px; padding: 2px 2px 2px 8px; border-radius: 8px 8px 6px 6px; background: var(--agent-inset); color: var(--agent-context-muted); font-size: 12px; line-height: 18px; }
+.agent-page > .panel-icon { width: 14px; height: 14px; color: var(--agent-accent); flex: none; }
+.agent-page-favicon { width: 14px; height: 14px; object-fit: contain; flex: none; }
+.agent-page-title { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--agent-context-fg); font-weight: 600; }
+.agent-page-link { flex: none; display: grid; place-items: center; width: 24px; height: 24px; margin-left: auto; }
 .agent-page-link .panel-icon { width: 14px; height: 14px; }
 .agent-input { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 12px 12px 10px; border: 1px solid var(--agent-control-line); border-radius: 20px; background: var(--agent-surface); }
 .composer { position: relative; display: flex; flex-direction: column; width: 100%; min-height: 0; }
@@ -631,7 +636,6 @@ where typing goes, and the check mark alone marks the current model. */
   .entry.user { max-width: 84%; }
 }
 @container panel (max-width: 439px) {
-  .agent-page-url { display: none; }
   .md-code-pre { max-height: 240px; }
 }
 @container panel (max-width: 700px) {

@@ -1366,15 +1366,6 @@ export const AgentPanel = forwardRef<
         {actionError && (state === null || !modeReady) ? (
           <button className="chip" onClick={() => { setActionError(""); setInitialRetry((seq) => seq + 1); }}>重试读取状态</button>
         ) : null}
-        {page && pageTitle ? (
-          <div className="agent-page" title={page.title && page.title !== page.url ? `${pageTitle}\n${page.url}` : page.url}>
-            <PanelIcon name="page" />
-            <span className="agent-page-label">当前页</span>
-            <span className="agent-page-title">{pageTitle}</span>
-            {page.url !== pageTitle ? <span className="agent-page-url">{page.url}</span> : null}
-            <span className="agent-page-link"><PanelIcon name="link" /></span>
-          </div>
-        ) : null}
         {/* Project strip attached above the input card (Tabbit's form, B-013): a transparent row on
             the panel background 6px above the card, not inside it — the card's border wraps only
             the editor and toolbar. Displayed in local mode only, like Tabbit (2026-12-12 CDP: the
@@ -1398,6 +1389,17 @@ export const AgentPanel = forwardRef<
           event.stopPropagation();
           closeTabPicker();
         }}>
+          {page && pageTitle ? (
+            // Page-attachment chip inside the card top (Tabbit side-panel CDP, 2026-12-12): the site
+            // favicon (glyph when absent) plus the page title only — no label or URL text, the URL
+            // stays in the tooltip. Renders in every mode; the trailing link icon is decorative
+            // until an unbind capability exists (backlog).
+            <div className="agent-page" title={page.title && page.title !== page.url ? `${pageTitle}\n${page.url}` : page.url}>
+              {page.favicon ? <img className="agent-page-favicon" src={page.favicon} alt="" /> : <PanelIcon name="page" />}
+              <span className="agent-page-title">{pageTitle}</span>
+              <span className="agent-page-link"><PanelIcon name="link" /></span>
+            </div>
+          ) : null}
           <Composer
             ref={composerRef}
             placeholder={running ? "执行中…可先写下来" : variant === "newTab" ? (newTabEmpty ? (mode === "local" ? "描述要处理的网页或本机任务" : "与选中的模型对话") : "继续提问") : "输入任务，或问问当前页面"}

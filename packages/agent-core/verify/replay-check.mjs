@@ -193,7 +193,8 @@ async function verify() {
     const fixtureTab = await ui.evaluate((url) => window.piBrowser.tabs.create(url), fixtureUrl);
     const pageTitle = ui.locator(".agent-page-title").filter({ hasText: /^Sidebar test page$/ });
     await pageTitle.waitFor();
-    assert.equal(await ui.locator(".agent-page-url").textContent(), fixtureUrl);
+    // The chip shows favicon/glyph plus the title only (Tabbit side-panel form); the URL lives in the tooltip.
+    assert.match(await ui.locator(".agent-page").getAttribute("title"), new RegExp(fixtureUrl.replaceAll(/[.*+?^${}()|[\]\\]/g, "\\$&")));
     assert.equal(await ui.locator(".agent-page").getByRole("button").count(), 0);
     await ui.evaluate(() => window.piBrowser.tabs.create());
     await pageTitle.waitFor({ state: "detached" });
@@ -399,7 +400,7 @@ async function verify() {
 
     const regenerateRequests = requests.length;
     await ui.locator(".entry.agent:not(.error) .model-trigger").last().click();
-    await ui.getByRole("menuitem", { name: "用当前模型重新生成", exact: true }).click();
+    await ui.getByRole("menuitem", { name: "用当前模型重新回答", exact: true }).click();
     await ui.locator(".entry.result").waitFor({ state: "detached" });
     await ui.locator(".entry.result").waitFor();
     assert.match(await ui.locator(".entry.result").textContent(), /完成/);
