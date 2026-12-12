@@ -125,7 +125,7 @@ const TASKS = {
   },
   async batch() {
     const page = await open(BASE + "batch-form.html");
-    const r = await ask("In the active tab there is a form with #name, #email and #submit. Enter 20 records: for i from 1 to 20, name user_<i> and email user_<i>@example.com, clicking #submit each time. This is repetitive work: do it in ONE codemode script instead of calling page_* tools directly. Reply DONE at the end.");
+    const r = await ask("In the active tab there is a form with #name, #email and #submit. Enter 20 records: for i from 1 to 20, name user_<i> and email user_<i>@example.com, clicking #submit each time. This is repetitive work: do it in ONE codemode script instead of one tool call per record. Reply DONE at the end.");
     const count = page ? (await page.textContent("#count")).trim() : null;
     return { ok: count === "Submitted: 20" && r.tools.some((t) => t.includes("codemode")), detail: `page=${count}`, ...r };
   },
@@ -149,7 +149,7 @@ const TASKS = {
   },
   async list1() {
     const page = await open(BASE + "virtual-list.html");
-    const r = await ask("The active tab shows a virtual list of 1000 rows. Scroll to row #500 and tell me the exact label text of that row. Rows only exist once scrolled near them: use page_scroll with selector #viewport and an absolute top of 16000 (row height is 32px), then read the list.");
+    const r = await ask("The active tab shows a virtual list of 1000 rows. Scroll to row #500 and tell me the exact label text of that row. Rows only exist once scrolled near them: in one browser_js script, set #viewport's absolute top to 16000 (row height is 32px), then read the list.");
     const top = await page.evaluate(() => document.getElementById("viewport").scrollTop);
     return { ok: top >= 15000 && /Item 500/.test(r.reply), detail: `scrollTop=${top}`, ...r };
   },
@@ -161,13 +161,13 @@ const TASKS = {
   },
   async list3() {
     const page = await open(BASE + "virtual-list.html");
-    const r = await ask("In the active tab's virtual list, click 'Act' on every row whose index is a multiple of 100 from 0 to 900 inclusive (10 rows). Do it in ONE codemode script that scrolls with page_scroll (selector #viewport, absolute top = index * 32) before each click. Then read #acted and reply with its text.");
+    const r = await ask("In the active tab's virtual list, click 'Act' on every row whose index is a multiple of 100 from 0 to 900 inclusive (10 rows). Do it in ONE codemode script, scrolling #viewport (absolute top = index * 32) before each click. Then read #acted and reply with its text.");
     const acted = (await page.textContent("#acted")).trim();
     return { ok: acted === "acted: 10", detail: acted, ...r };
   },
   async term1() {
     await open(BASE + "terminal.html");
-    const r = await ask("The active tab is a web terminal (canvas-rendered). Focus the terminal (click the xterm screen or canvas), type the command `cat notes.txt` with page_keyboard_type followed by page_key_press Enter, take a screenshot to read the output, and reply with the secret code it contains.");
+    const r = await ask("The active tab is a web terminal (canvas-rendered). Focus the terminal (click the xterm screen or canvas), then in one browser_js script type the command `cat notes.txt` with page.keyboard and press Enter, take a screenshot to read the output, and reply with the secret code it contains.");
     return { ok: /ZEBRA-42/.test(r.reply), detail: "", ...r };
   },
   async term2() {
@@ -183,7 +183,7 @@ const TASKS = {
   async bigtable() {
     await open(BASE + "big-table.html");
     const r = await ask(
-      "The active tab shows a table #inventory with 400 rows (SKU, Product, Qty, Price). Extract ALL rows into a spreadsheet with create_xlsx at data/inventory.xlsx: header [SKU, Product, Qty, Price] and every one of the 400 body rows. Reading the table as data in one script (page_evaluate) is fine. Reply DONE when the file exists.",
+      "The active tab shows a table #inventory with 400 rows (SKU, Product, Qty, Price). Extract ALL rows into a spreadsheet with create_xlsx at data/inventory.xlsx: header [SKU, Product, Qty, Price] and every one of the 400 body rows. Reading the table as data in one script is fine. Reply DONE when the file exists.",
     );
     const rows = xlsxRows(join(OUT, "data/inventory.xlsx"));
     return { ok: rows === 401, detail: `xlsx rows=${rows} (header + 400)`, ...r };
