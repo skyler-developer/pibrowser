@@ -19,7 +19,6 @@
     "electron:install": "node apps/desktop/node_modules/electron/install.js",
     "verify:pi": "node packages/agent-core/verify/pi-integration.mjs",
     "verify:cdp": "pnpm --filter @pibrowser/desktop verify:cdp",
-    "verify:agent": "pnpm build && pnpm --filter @pibrowser/desktop verify:agent",
     "verify:task-browser": "pnpm build && pnpm --filter @pibrowser/desktop verify:task-browser",
     "verify:ui": "pnpm build && pnpm --filter @pibrowser/desktop verify:ui",
     "verify:plugins": "pnpm build && pnpm --filter @pibrowser/desktop verify:plugins",

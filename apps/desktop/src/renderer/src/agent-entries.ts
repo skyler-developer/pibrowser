@@ -89,6 +89,7 @@ export const TOOL_LABEL: Record<string, string> = {
   read: "读取文件",
   write: "写入文件",
   edit: "修改文件",
+  browser: "浏览网页",
   browser_js: "执行浏览器脚本",
   list_tabs: "查看标签页",
   page_goto: "打开网页",
@@ -182,7 +183,7 @@ export function stepKind(entry: Pick<Entry, "kind" | "tool">): StepKind {
   if (tool === "read") return "read";
   if (tool === "write" || tool === "edit") return "write";
   if (tool === "web_search") return "search";
-  if (tool.startsWith("page_") || tool === "browser_js" || tool === "list_tabs") return "browse";
+  if (tool === "browser" || tool.startsWith("page_") || tool === "browser_js" || tool === "list_tabs") return "browse";
   return "other";
 }
 

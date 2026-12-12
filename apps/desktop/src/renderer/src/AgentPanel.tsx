@@ -64,6 +64,7 @@ const TOOL_ICON: Record<string, PanelIconName> = {
   read: "file",
   write: "file",
   edit: "file",
+  browser: "globe",
   browser_js: "globe",
   list_tabs: "globe",
   page_goto: "globe",

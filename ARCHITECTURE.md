@@ -64,9 +64,9 @@ apps/desktop/            Electron shell
                          images through the real agent to a local fake model
 packages/agent-core/     Agent core on the pi SDK. No Electron, no Playwright.
   src/index.ts           createBrowserAgentSession: pi session with coding-agent defaults off
-  src/browser-tools.ts   Browser tools as a pi extension, mirroring Playwright's page API (CHAT_TOOL_NAMES;
-                         the exported BROWSER_TOOL_NAMES superset is currently unused)
-  src/permission-gate.ts Minimal URL-allowlist policy on the tool_call event (unused; kept as a verified example)
+  src/browser-tools.ts   The single chat-mode browser tool: one tool whose `action` enum is the
+                         read-and-browse whitelist itself (ADR 0024)
+  src/permission-gate.ts URL-allowlist policy on the browser tool's goto action (unused; kept as an example)
   src/terminal-gate.ts  The local bash destructive-command gate (ADR 0006 / 0018)
   src/browser-repl*.ts   per-task Playwright REPL thread, queued/running waits, deadline/Stop and persistent receipts
   src/browser-evidence.ts runtime navigation/network/page issues, outcome, recovery and page roles
@@ -84,7 +84,7 @@ packages/agent-core/     Agent core on the pi SDK. No Electron, no Playwright.
   src/model-discovery.ts Explicit OpenAI/Anthropic custom-endpoint model discovery
   src/worker.ts          Utility-process entry: hosts the BrowserAdapter and one pi session per conversation
   src/working-directory.ts Resolves one conversation's validated project cwd or legacy mode fallback
-  verify/                Phase 1 script, the phase 4 agent worker, and the capability benchmark driver (bench.mjs)
+  verify/                Phase 1 script, the network-log session check, and the capability benchmark driver (bench.mjs)
 packages/browser-adapter/ Browser access layer. The only place that imports Playwright.
   src/index.ts           BrowserAdapter: connect over CDP, tab registry, tab -> Page by target id
   src/page-context.ts    generic DOM -> markdown renderer plus per-site content recipes (bilibili etc.)
@@ -271,7 +271,6 @@ Run from the repository root with Node 24 (`.nvmrc`) and the pnpm version pinned
 | `pnpm verify:plugins` | Production Electron checks for Chrome-style bundled tab groups, native menu validation, default-view fallback and sandboxed command plugins |
 | `pnpm verify:cdp` | Phase 2 check: Playwright over CDP from a utility process (opens a window briefly) |
 | `pnpm verify:task-browser` | Real shell, utility, pi and scoped REPL with loopback fixtures: HTTP/API/navigation issues, auth handoff, content review, async receipts, deadline/Stop recovery, roles, tab inventory, claiming other tabs, reuse of kept result pages, settling a duplicate onto the original tab, idempotency and chat parity |
-| `pnpm verify:agent` | Historical Phase 4 real-model fixture for the mirror/codemode path (needs `DEEPSEEK_API_KEY` in `.env`); not an acceptance check for the current local REPL |
 | `pnpm verify:extensions` | Real Electron check of the bundled/local MV3 extension lifecycle: install, disable/enable restore across process boundaries, one disposable profile; `PI_BROWSER_VERIFY_EXTENSION_DIR` opts into an unpacked third-party smoke, `PI_BROWSER_VERIFY_EXTENSION_DNR=1` adds modifyHeaders |
 | `pnpm verify:extensions:store` | Opt-in network check against the real Chrome Web Store (store markup, versions and remote rules can change; kept separate from the deterministic suite) |
 | `pnpm verify:ui` | Built shell in Electron with a disposable profile and local pages: tab visuals, shell surfaces and the panel (stubs the model catalog and never starts the agent) |
@@ -282,23 +281,22 @@ Run from the repository root with Node 24 (`.nvmrc`) and the pnpm version pinned
 
 ## Browser tools
 
-In chat, the read-and-browse subset is defined by `CHAT_TOOL_NAMES` in `packages/agent-core/src/browser-tools.ts`. The table lists the browser subset only; pi's built-in `read` is separate. Older fixture-only mirror commands are not part of this mode:
+In chat, the single `browser` tool (ADR 0024) is defined by `createChatBrowserTool` in `packages/agent-core/src/browser-tools.ts`. Its `action` parameter's enum is the whitelist itself — the model cannot express a write operation because no action exists for it. pi's built-in `read` is separate (network logs, ADR 0008):
 
-| Tool | Playwright equivalent |
+| Action | Playwright equivalent |
 |---|---|
 | `list_tabs` | — (shell tab registry; call first) |
-| `page_click_link` | `locator(selector).click()`, anchors only (chat mode's way to follow links) |
-| `page_goto` | `page.goto(url)` |
-| `page_inner_text` | `locator(selector).innerText()` |
-| `page_scroll` | `element.scrollBy` / `scrollTo`, page or a scroll container |
-| `page_scroll_into_view` | `locator(selector).scrollIntoViewIfNeeded()` |
-| `page_read` | `locator(selector ?? "body").innerText()`, truncated |
-| `page_markdown` | `page.evaluate(domToMarkdown)`: the page as markdown (headings, lists, links, code, tables), truncated; starts with site-specific content on supported sites (bilibili video subtitles) |
-| `page_wait_for` | `locator(selector).waitFor({ state })` |
-| `page_screenshot` | `page.screenshot()` |
-| `page_evaluate` | `page.evaluate(expression)`; inspection only by prompt policy, not a read-only JavaScript sandbox |
+| `goto` | `page.goto(url)` |
+| `click_link` | `locator(selector).click()`, anchors only (chat mode's way to follow links) |
+| `scroll` | `element.scrollBy` / `scrollTo`, page or a scroll container |
+| `scroll_into_view` | `locator(selector).scrollIntoViewIfNeeded()` |
+| `inner_text` | `locator(selector).innerText()` |
+| `read` | `locator(selector ?? "body").innerText()`, truncated |
+| `markdown` | `page.evaluate(domToMarkdown)`: the page as markdown (headings, lists, links, code, tables), truncated; starts with site-specific content on supported sites (bilibili video subtitles) |
+| `wait_for` | `locator(selector).waitFor({ state })` |
+| `screenshot` | `page.screenshot()` |
 
-Chat tools take an optional `tab` id and selector-based tools can take a nested `frame` chain. Local mode instead exposes only `browser_js` for browsing. Its task thread holds real Playwright objects connected through a host-scoped CDP transport over the existing MessagePort. Task scope starts with no new pages apart from result pages that earlier turns of the same conversation kept and the user has not moved; `context.newPage()` creates background tabs, up to 16 per task, in the window's existing partition. Source scope is borrowed for a request about the page the user sent the turn from and can never close the user's tab. The `list_tabs` action lists, on demand and without running code or writing a receipt, the original tab, the turn's pages with address, title and role, and every other tab of the window with its id and whether it can be claimed; `claimTab(tabId)` lends a tab the user named to the task without reloading it, brings it to the front, and returns its page for use with task pages in the same script. A claimed tab stays the user's: it keeps the site blocklist, takes no role, is not settled onto the original tab, and goes back when the user navigates it, when a run closes it, or when the turn ends (ADR 0021); `settleToOriginal(page)` closes a task page and reloads the original tab when both are on the same address (ADR 0019). Finishing/Stop drops the connection and releases tabs without closing them; scratch/result/login-handoff/user-original roles survive as display metadata.
+The tool takes an optional `tab` id and selector-based actions can take a nested `frame` chain. Local mode instead exposes only `browser_js` for browsing. Its task thread holds real Playwright objects connected through a host-scoped CDP transport over the existing MessagePort. Task scope starts with no new pages apart from result pages that earlier turns of the same conversation kept and the user has not moved; `context.newPage()` creates background tabs, up to 16 per task, in the window's existing partition. Source scope is borrowed for a request about the page the user sent the turn from and can never close the user's tab. The `list_tabs` action lists, on demand and without running code or writing a receipt, the original tab, the turn's pages with address, title and role, and every other tab of the window with its id and whether it can be claimed; `claimTab(tabId)` lends a tab the user named to the task without reloading it, brings it to the front, and returns its page for use with task pages in the same script. A claimed tab stays the user's: it keeps the site blocklist, takes no role, is not settled onto the original tab, and goes back when the user navigates it, when a run closes it, or when the turn ends (ADR 0021); `settleToOriginal(page)` closes a task page and reloads the original tab when both are on the same address (ADR 0019). Finishing/Stop drops the connection and releases tabs without closing them; scratch/result/login-handoff/user-original roles survive as display metadata.
 
 Every receipt carries navigation/network/page `issues`, page `outcome` and `recovery`. A caught script error does not erase runtime evidence; `ok` describes only the JavaScript return. `wait_ms` limits receipt waiting while `deadline_ms` limits execution. `queued/running` are nonterminal states and `query_receipt` waits on the original request without replaying it. Journals live in task history; an unfinished record after a process restart becomes `uncertain + transport_closed`, never an automatic retry. `browser-receipt` events drive panel states, warning/handoff/review outcomes and history replay independently of truncated tool output.
 
@@ -306,7 +304,7 @@ Every receipt carries navigation/network/page `issues`, page `outcome` and `reco
 
 | Mode | Tools | System prompt |
 |---|---|---|
-| `chat` (default) | `CHAT_TOOL_NAMES`: read, navigate, `page_click_link`, screenshot, pi's built-in `read` (for the network logs, ADR 0008) | `CHAT_PROMPT` |
+| `chat` (default) | single `browser` tool (`action` enum = read-and-browse whitelist, ADR 0024) + pi's built-in `read` (for the network logs, ADR 0008) | `CHAT_PROMPT` |
 | `local` | `browser_js` + pi's built-in `bash` / `read` / `write` / `edit`, deliverables and `codemode` | `LOCAL_PROMPT` |
 
 - The first prompt fixes the conversation's mode; later prompts, including queued prompts, use that mode. The composer switch changes the default for new conversations, not the mode of an existing one.
@@ -415,7 +413,7 @@ Every page view gets a CDP `Network` session through `webContents.debugger` (`ne
 - Writes go through one async queue per tab; a finished line waits up to 2 s for earlier requests still in flight, so the index stays in seq order.
 - Caps: the index is cut to the newest 1500 requests at 2000 lines (their detail files go too); frame files stop at 20 MB.
 - The agent reads the log with pi's `read` (both modes) or `bash` (local mode); the directory is passed in `init.networkDir` and spelled out in the system prompt (`networkLogSection`). There is no dedicated tool.
-- Verified by `node packages/agent-core/verify/network-log-session.mjs` (chat session exposes `read`, prompts carry the directory). The original standalone Electron check (masking, truncation, binary, redirect, WS/SSE, ordering, compaction, close cleanup) is not checked in, so those behaviours have no automated regression; a real-model run of a diagnosis prompt is still open.
+- Verified by `node packages/agent-core/verify/network-log-session.mjs` (chat session exposes `browser` and `read`, prompts carry the directory). The original standalone Electron check (masking, truncation, binary, redirect, WS/SSE, ordering, compaction, close cleanup) is not checked in, so those behaviours have no automated regression; a real-model run of a diagnosis prompt is still open.
 
 ## Build outputs and resolution
 

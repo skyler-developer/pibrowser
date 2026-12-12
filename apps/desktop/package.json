@@ -15,7 +15,6 @@
     "start": "electron .",
     "typecheck": "tsc -p tsconfig.node.json --noEmit && tsc -p tsconfig.web.json --noEmit",
     "verify:cdp": "electron verify/main.cjs",
-    "verify:agent": "electron verify/main.cjs --agent",
     "verify:task-browser": "electron verify/task-browser.cjs",
     "verify:ui": "electron verify/shell-ui.cjs",
     "verify:images": "electron verify/composer-images.cjs",

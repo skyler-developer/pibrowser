@@ -11,12 +11,12 @@ import { SessionManager, createCodemodeExtension, type AgentSession } from "@ear
 import { BrowserAdapter } from "@pibrowser/browser-adapter";
 import {
   CHAT_PROMPT,
-  CHAT_TOOL_NAMES,
+  CHAT_BROWSER_TOOL,
   COMPUTER_TOOL_NAMES,
   DELIVERABLE_TOOL_NAMES,
   LOCAL_PROMPT,
   createBrowserAgentSession,
-  createBrowserTools,
+  createChatBrowserTool,
   createSiteBlocklist,
   createTerminalActionGate,
   createDeliverableTools,
@@ -116,9 +116,8 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
   const event = (e: AgentEvent, promptId: number | null = null) => send({ type: "event", id: promptId, event: e });
 
   function extensions(mode: AgentMode, cwd: string, emit: (e: AgentEvent) => void, promptId: () => number | null) {
-    const tools = createBrowserTools({ adapter, refreshTabs: requestTabs });
     const blocklist = createSiteBlocklist({ blockedSites: () => settings.blockedSites, onBlocked: ({ host }) => emit({ kind: "blocked", callId: "", host }) });
-    if (mode === "chat") return [tools, blocklist];
+    if (mode === "chat") return [createChatBrowserTool({ adapter, refreshTabs: requestTabs }), blocklist];
     return [
       createBrowserJsTool(() => {
         const id = promptId();
@@ -167,7 +166,7 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
   }
 
   function toolNames(mode: AgentMode) {
-    return mode === "local" ? [BROWSER_JS_TOOL, ...COMPUTER_TOOL_NAMES, ...DELIVERABLE_TOOL_NAMES, "codemode"] : [...CHAT_TOOL_NAMES];
+    return mode === "local" ? [BROWSER_JS_TOOL, ...COMPUTER_TOOL_NAMES, ...DELIVERABLE_TOOL_NAMES, "codemode"] : [CHAT_BROWSER_TOOL, "read"];
   }
 
   /** Drops one in-memory session. The mode-switch reopen in `open` uses this directly: it
@@ -397,7 +396,7 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
           if (conversation.sessionFile) event({ kind: "session", sessionFile: conversation.sessionFile, mode: msg.mode }, msg.id);
           // pi drops stopped replies from the next request's context; put the partial text back.
           await salvageInterruptedReply(conversation.session);
-          const continuation = msg.mode === "chat" ? "Page state may have changed; call list_tabs before acting on a tab." : "This turn has its own task browser. Check the site before repeating earlier mutations.";
+          const continuation = msg.mode === "chat" ? "Page state may have changed; call browser with action list_tabs before acting on a tab." : "This turn has its own task browser. Check the site before repeating earlier mutations.";
           const promptText = msg.continued ? `${msg.text}\n\n(Note: this continues an earlier conversation. ${continuation})` : msg.text;
           // Referenced pages are read here and inlined, so the model has their content without a tool call.
           const references = msg.references?.length ? await resolveReferences(adapter, msg.references, { blockedSites: settings.blockedSites, signal: cancelSignal.signal }) : [];

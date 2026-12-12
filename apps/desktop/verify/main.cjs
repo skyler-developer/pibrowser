@@ -4,8 +4,6 @@
 //   pnpm verify:cdp --routes probes the ADR 0018 route-only policy; intentionally reports failure
 //   when shared-context routing cannot isolate shell navigation or block redirected destinations.
 //   pnpm verify:cdp --isolated-routes checks WebContents-scoped request blocking and shared cookies.
-// Phase 4 verification (real model, real agent code) adds --agent:
-//   cd apps/desktop && pnpm verify:agent
 //
 // What this exercises:
 //   - the main process exposes Chromium remote debugging on a random loopback port
@@ -13,18 +11,16 @@
 //     utility process and drives a specific tab without touching the others
 //   - tab identity mapping (tab id <-> CDP target id) comes from the main process over a MessagePort
 //   - a tab opened later by the main process is visible to the agent side
-//   - with --agent: the tab registry is served to a pi session that drives the tabs (phase 4)
 //
 // This file is verification code, not the product's shell.
 
 const { BrowserWindow, MessageChannelMain, WebContentsView, app, nativeTheme, utilityProcess } = require("electron");
 const http = require("node:http");
-const { existsSync, mkdtempSync } = require("node:fs");
+const { mkdtempSync } = require("node:fs");
 const { tmpdir } = require("node:os");
 const path = require("node:path");
 const { removeProfile } = require("./cleanup-profile.cjs");
 
-const AGENT = process.argv.includes("--agent");
 const VERIFY_REPL = process.argv.includes("--repl");
 const VERIFY_ROUTES = process.argv.includes("--routes");
 const VERIFY_ISOLATED_ROUTES = process.argv.includes("--isolated-routes");
@@ -38,13 +34,10 @@ function exit(code) {
     void removeProfile(profile).finally(() => app.exit(code));
   } else app.exit(code);
 }
-const WORKER = path.resolve(
-  __dirname,
-  AGENT ? "../../../packages/agent-core/verify/agent-worker.mjs" : "../../../packages/browser-adapter/verify/cdp-worker.mjs",
-);
+const WORKER = path.resolve(__dirname, "../../../packages/browser-adapter/verify/cdp-worker.mjs");
 const PAGE_A = path.join(__dirname, "pages/tab-a.html");
-const PAGE_B = path.join(__dirname, AGENT ? "pages/batch-form.html" : "pages/tab-b.html");
-const WATCHDOG_MS = AGENT ? 300_000 : 60_000;
+const PAGE_B = path.join(__dirname, "pages/tab-b.html");
+const WATCHDOG_MS = 60_000;
 
 function freeLoopbackPort() {
   return new Promise((resolve, reject) => {
@@ -58,8 +51,6 @@ function freeLoopbackPort() {
 }
 
 async function main() {
-  const envFile = path.resolve(__dirname, "../../../.env");
-  if (AGENT && existsSync(envFile)) process.loadEnvFile(envFile);
   const debuggingPort = await freeLoopbackPort();
   let routeServer;
   let routeFixture;
@@ -209,7 +200,7 @@ async function main() {
           result = await tabs.get(msg.params.id).view.webContents.loadURL(msg.params.url).then(() => "loaded", (error) => error.code);
         } else if (msg.method === "tabs.create") {
           result = await createTab(msg.params.file);
-          if (!AGENT) activate(result.id);
+          activate(result.id);
         } else throw new Error(`unknown method ${msg.method}`);
         port1.postMessage({ type: "rpc-result", id: msg.id, ok: true, result });
       } catch (error) {

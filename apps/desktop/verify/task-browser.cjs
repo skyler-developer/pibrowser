@@ -590,8 +590,8 @@ async function main() {
   const chat = await run("chat-mode", "chat");
   assert.equal(await outcome(chat), "done");
   const chatTools = requests.find(({ intent }) => intent === "chat-mode").tools;
-  assert.deepEqual([...chatTools].sort(), ["list_tabs", "page_goto", "page_click_link", "page_scroll", "page_scroll_into_view", "page_inner_text", "page_read", "page_markdown", "page_wait_for", "page_screenshot", "page_evaluate", "read"].sort());
-  console.log("PASS real task browser: scoped source/task tabs, HTTP/API/navigation issues, handoff/review/warning outcomes, async receipts, deadline/Stop recovery, persistent roles, tab inventory, reuse of kept result pages, settling a duplicate onto the original tab, listing and claiming other tabs, idempotency and unchanged chat tools");
+  assert.deepEqual([...chatTools].sort(), ["browser", "read"].sort());
+  console.log("PASS real task browser: scoped source/task tabs, HTTP/API/navigation issues, handoff/review/warning outcomes, async receipts, deadline/Stop recovery, persistent roles, tab inventory, reuse of kept result pages, settling a duplicate onto the original tab, listing and claiming other tabs, idempotency and the single-tool chat toolset");
 }
 
 main().then(() => 0, (error) => { console.error(error); return 1; }).then(async (code) => {

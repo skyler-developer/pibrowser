@@ -17,7 +17,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import type { CustomProviderRuntime, ModelProviderSettings } from "./protocol.js";
 
-export { createBrowserTools, BROWSER_TOOL_NAMES, CHAT_TOOL_NAMES, COMPUTER_TOOL_NAMES, type BrowserToolsHost } from "./browser-tools.js";
+export { createChatBrowserTool, CHAT_BROWSER_TOOL, COMPUTER_TOOL_NAMES, type BrowserToolsHost } from "./browser-tools.js";
 export { createPermissionGate, type NavigationPolicy } from "./permission-gate.js";
 export { createSiteBlocklist } from "./site-blocklist.js";
 export { createTerminalActionGate } from "./terminal-gate.js";
