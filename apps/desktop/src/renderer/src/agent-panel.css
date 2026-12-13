@@ -171,7 +171,8 @@
   min-height: 48px;
   padding: 7px var(--panel-gutter);
 }
-.agent-head { min-height: 48px; }
+.sidebar { --agent-head-h: 48px; } /* on .sidebar so the history popover (a sidebar child) inherits it too */
+.agent-head { min-height: var(--agent-head-h); }
 .history-head { justify-content: flex-start; border-bottom: 1px solid var(--agent-line); color: var(--fg); }
 .history-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; line-height: 22px; font-weight: 600; }
 .history-head .nav:last-child { margin-left: auto; }
@@ -562,11 +563,35 @@ where typing goes, and the check mark alone marks the current model. */
 .agent-no-match p, .history-empty p { margin: 0 0 12px; }
 
 .history-layer { position: absolute; inset: 0; z-index: 3; }
-.history-backdrop { position: absolute; inset: 0; background: light-dark(#18181b1f, #00000052); animation: history-backdrop-enter var(--motion-pop) var(--ease-enter) both; }
+/* B-027: the overlay history is an anchored popover like Tabbit's — a transparent click-catcher
+ * (no dimming; clicking the panel underneath closes it) and a 288px card under the entry button. */
+.history-backdrop { position: absolute; inset: 0; }
 .history { position: absolute; inset: 0; display: flex; flex-direction: column; background: var(--agent-bg); color: var(--fg); animation: history-enter var(--motion-panel) var(--ease-enter) both; }
-.history-overlay { inset: 8px; overflow: hidden; border: 1px solid var(--agent-line); border-radius: 16px; box-shadow: 0 16px 44px light-dark(#18181b24, #00000066); }
+.history-overlay {
+  inset: auto;
+  top: var(--agent-head-h); /* anchored under the history entry in the agent head (Tabbit anchors below its 36px head) */
+  right: 16px;
+  width: 288px;
+  max-width: calc(100% - 32px); /* the sidebar can go down to 280px; never overflow either edge */
+  max-height: calc(100% - var(--agent-head-h) - 16px);
+  overflow: hidden;
+  border: 0;
+  border-radius: 28px;
+  padding: 4px;
+  box-shadow:
+    light-dark(rgba(0, 0, 0, 0.08), rgba(255, 255, 255, 0.196)) 0 0 0 0.5px inset,
+    0 4px 12px rgba(0, 0, 0, 0.3),
+    0 -1px 2px rgba(0, 0, 0, 0.3);
+  transform-origin: top right;
+  animation: history-pop-enter var(--motion-pop) var(--ease-enter) both;
+}
+/* The delete confirm is absolutely positioned inside the card; a short list must not clip it.
+ * Capped at the popover's own max-height so a very short sidebar never pushes it past the panel. */
+.history-overlay:has(.history-confirm-layer) { min-height: min(240px, calc(100% - var(--agent-head-h) - 16px)); }
+/* Higher specificity than .history.closing below so the popover exits with its own scale animation;
+ * 160ms matches HISTORY_EXIT_MS in App.tsx (the unmount delay). */
+.history.history-overlay.closing { animation: history-pop-exit 160ms var(--ease-exit) both; }
 .history-layer.closing { pointer-events: none; }
-.history-layer.closing .history-backdrop { animation: history-backdrop-exit 120ms var(--ease-exit) both; }
 .history.closing { pointer-events: none; animation: history-exit 160ms var(--ease-exit) both; }
 .history-filters { flex: none; display: grid; gap: 8px; padding: 10px var(--panel-gutter) 8px; }
 .history-filter-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
@@ -626,6 +651,9 @@ where typing goes, and the check mark alone marks the current model. */
 .history-overlay .history-item, .history-overlay .history-item-main { border-radius: 12px; }
 .history-overlay .history-text { font-size: 13px; line-height: 18px; }
 .history-overlay .history-empty { text-align: center; }
+/* The 288px card swaps the 16px panel gutter for a tighter one (Tabbit pads its popover by 4px+inner). */
+.history-overlay .history-filters { padding: 10px 8px 8px; }
+.history-overlay .history-body { padding: 2px 8px 8px; }
 
 /* Delete confirm: modal within the drawer; Esc is answered by the confirm first (UI 规范 §4). */
 .history-confirm-layer { position: absolute; inset: 0; z-index: 5; display: grid; place-items: center; padding: 16px; background: light-dark(#0a0a0b40, #00000080); border-radius: inherit; animation: panel-pop var(--motion-fast) ease-out both; }
@@ -641,8 +669,8 @@ where typing goes, and the check mark alone marks the current model. */
 .agent-log:focus-visible, .history-body:focus-visible { outline-offset: -3px; }
 @keyframes history-enter { from { opacity: 0; transform: translateX(10px); } to { opacity: 1; transform: none; } }
 @keyframes history-exit { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateX(8px); } }
-@keyframes history-backdrop-enter { from { opacity: 0; } to { opacity: 1; } }
-@keyframes history-backdrop-exit { from { opacity: 1; } to { opacity: 0; } }
+@keyframes history-pop-enter { from { opacity: 0; transform: scale(0.95); } to { opacity: 1; transform: none; } }
+@keyframes history-pop-exit { from { opacity: 1; transform: none; } to { opacity: 0; transform: scale(0.95); } }
 /* New-tab surface (Tabbit-shaped): history is a left column; the panel keeps its padding clear of it
    and the header toggle slides over to sit at the column's top-right corner. */
 /* The user drags the column edge between 240 and 480px; 45% keeps the composer usable on narrow windows. */

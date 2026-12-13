@@ -2053,6 +2053,11 @@ async function verifyShellUi(window, js) {
   assert(await js(() => document.querySelector(".agent-panel").inert), "the history drawer makes the underlying Agent panel inert");
   assert(await js(() => document.querySelector(".history-overlay").getAttribute("aria-modal") === "true" &&
     Boolean(document.querySelector(".history-backdrop"))), "the sidebar history is a floating modal with a backdrop");
+  // B-027: the overlay is an anchored popover, not a full-height drawer — 288px wide, 16px off the
+  // panel's right edge, opening below the 48px agent head, and never reaching the sidebar bottom.
+  // 288 assumes the default sidebar width; a 280px sidebar clamps it to 248 via max-width.
+  // Wait out the scale entrance animation before measuring.
+  await until("history popover anchors under the agent head at 288px", () => js(() => { const d = document.querySelector(".history-overlay"); const r = d.getBoundingClientRect(); const s = document.querySelector(".sidebar").getBoundingClientRect(); return r.width === 288 && Math.round(s.right - r.right) === 16 && r.top === s.top + 48 && r.bottom < s.bottom && getComputedStyle(d).borderRadius === "28px" && getComputedStyle(d).maxHeight === "calc(100% - 64px)"; }));
   assert(await js(() => document.querySelectorAll(".history-tabs .history-tab").length === 3 &&
     Boolean(document.querySelector('.history-search input[aria-label="搜索项目或会话"]')) &&
     Boolean(document.querySelector(".history-live")) &&

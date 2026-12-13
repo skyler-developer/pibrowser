@@ -317,9 +317,11 @@ async function verify() {
     assert.equal(await ui.locator(".history-overlay").getAttribute("aria-modal"), "true");
     assert.equal(await ui.locator(".history-backdrop").count(), 1);
     assert.equal(await ui.locator(".history-overlay").evaluate((dialog) => {
-      // Offset geometry is independent of the in-flight translateX entrance animation.
-      return dialog.offsetLeft === 8 && dialog.offsetParent.clientWidth - dialog.offsetLeft - dialog.offsetWidth === 8;
-    }), true, "the history modal keeps an 8px visual inset");
+      // B-027: the overlay is an anchored popover — 288px wide, 16px off the panel's right edge,
+      // opening under the 48px agent head. Offset metrics ignore the in-flight entrance transform.
+      const parent = dialog.offsetParent.clientWidth;
+      return dialog.offsetWidth === 288 && dialog.offsetTop === 48 && parent - dialog.offsetLeft - dialog.offsetWidth === 16;
+    }), true, "the history popover keeps its anchored 288px geometry");
     await ui.emulateMedia({ colorScheme: "dark" });
     await capture("12-history-dark-360");
     await ui.emulateMedia({ colorScheme: "light" });
