@@ -6,7 +6,7 @@ import type { TabManager } from "./tabs";
 
 type Json = Record<string, unknown>;
 interface Command { id: number; method: string; params?: Json; sessionId?: string }
-interface Target { id: string; tabId: string; contents: WebContents; primary: string; removeDestroyedListener(): void; /** Set on a user tab the model claimed: it stays the user's and is only lent to the task. */ claimed?: boolean }
+interface Target { id: string; tabId: string; contents: WebContents; primary: string; removeDestroyedListener(): void; /** Set on a user tab the model claimed: it stays the user's and is only lent to the task. */ claimed?: boolean; /** Set on a popup adopted from the user's own tab: it keeps the user's site blocklist on task navigations (ADR 0021). */ inheritsBlocklist?: boolean }
 /** A tab outside the task that `list_tabs` offers to claim, or names the reason it cannot be. */
 export interface ClaimableTab { tabId: string; url: string; title: string; claimable: boolean; reason?: string }
 export interface SourceTab { tabId: string; url: string; title: string; navigationVersion: number }
@@ -207,8 +207,11 @@ export class TaskBrowser {
       const session = this.sessions.get(sessionId);
       if (!session || session.target.contents.isDestroyed()) throw new Error("Unknown task page session");
       const { target, native } = session;
+      // A claimed tab and the popups it opened while lent keep the user's site blocklist on every
+      // navigation of this session, not only the popup-opening moment (ADR 0021).
+      const usersPage: string | undefined = target.claimed ? "A claimed tab" : target.inheritsBlocklist ? "A popup of the user's tab" : undefined;
       if (active.scope === "source") this.checkSourceDocument(target.contents);
-      else if (target.claimed) this.checkSourceDocument(target.contents, "A claimed tab");
+      else if (usersPage) this.checkSourceDocument(target.contents, usersPage);
       if (method === "Target.getTargetInfo") {
         if (params.targetId !== undefined) throw new Error("Explicit target lookup is not available on a page session");
         return { targetInfo: this.info(target) };
@@ -224,7 +227,7 @@ export class TaskBrowser {
       if (method === "Page.setBypassCSP" && params.enabled !== false) throw new Error("Task page security policy cannot be disabled");
       if (method === "Page.navigate") {
         if (typeof params.url !== "string" || !isTaskPageUrl(params.url)) throw new Error("This URL scheme is unavailable to task pages");
-        if (active.scope === "source" || session.target.claimed) this.checkSourceUrl(params.url, session.target.claimed ? "A claimed tab" : undefined);
+        if (active.scope === "source" || usersPage) this.checkSourceUrl(params.url, active.scope === "source" ? undefined : usersPage);
       }
       if (method === "Network.setBypassServiceWorker" && params.bypass !== true) throw new Error("Task pages always bypass Service Workers");
       if (method === "Target.setAutoAttach") {
@@ -347,8 +350,8 @@ export class TaskBrowser {
           if (target) this.dropAdopted(target);
         });
         const releasePolicy = await this.applyPolicy(contents, true);
-        if (revoked) throw new Error("The user navigated the result page while attaching");
         release = () => { releasePolicy(); releaseTab?.(); };
+        if (revoked) throw new Error("The user navigated the result page while attaching");
         if (this.connection !== active || this.released || contents.isDestroyed() || !tab.targetId) throw new Error("The result page changed while attaching");
         const target = this.trackTarget(tab.targetId, tab.id, contents, (closed) => this.dropAdopted(closed));
         this.adoptedReleases.set(target, release);
@@ -393,24 +396,34 @@ export class TaskBrowser {
     if (!active || this.released || (opener === "source") !== (active.scope === "source")) return;
     if (!tab || !tab.targetId || tab.view.webContents.isDestroyed()) return;
     if (this.targets.size >= MAX_PAGES) return;
+    let releaseTab: (() => void) | undefined;
+    let revoked = false;
     let release: (() => void) | undefined;
     try {
       this.tabs.setPopupHooks(popupTabId, (id) => void this.adoptPopup(id, opener), opener === "task" ? undefined : (details) => !blockedTaskHost(details.url, this.blockedSites()));
-      const releaseTab = this.tabs.borrowTaskTab(popupTabId, () => {
+      releaseTab = this.tabs.borrowTaskTab(popupTabId, () => {
+        revoked = true;
         const target = [...this.targets.values()].find((item) => item.tabId === popupTabId);
         if (target) this.dropAdopted(target);
       }, "scratch");
       const releasePolicy = await this.applyPolicy(tab.view.webContents, true);
-      release = () => { releasePolicy(); releaseTab(); };
+      // The borrow and the page policy land before anything can throw below: a popup that cannot
+      // join must give both back, or it stays marked borrowed with task rules for the session.
+      release = () => { releasePolicy(); releaseTab?.(); };
+      if (revoked) throw new Error("The user took the popup back while it was joining");
       if (this.connection !== active || this.released || tab.view.webContents.isDestroyed()) throw new Error("The popup changed while attaching");
       const target = this.trackTarget(tab.targetId, popupTabId, tab.view.webContents, (closed) => this.dropAdopted(closed));
+      // A popup the user's own page opened inherits that page's site blocklist (ADR 0021); only
+      // popups of task-created pages may go anywhere a task page can.
+      if (opener !== "task") target.inheritsBlocklist = true;
       this.adoptedReleases.set(target, release);
       this.targets.set(target.id, target);
       this.attach(target, active);
       this.publishSnapshot();
     } catch {
       // The popup closed or the task moved on before it could join; give back what was taken.
-      release?.();
+      if (release) release();
+      else releaseTab?.();
       this.tabs.clearPopupHooks(popupTabId);
     }
   }
