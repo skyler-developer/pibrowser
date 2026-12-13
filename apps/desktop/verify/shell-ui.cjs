@@ -1076,6 +1076,11 @@ async function verifyProjectSelection(window, js, profile) {
         await js((trigger) => document.querySelector(trigger)?.textContent === "selected-project", trigger);
     });
 
+    // projects.pick() refocuses the composer one frame later; when the verify window is not the
+    // key window that frame is delivered late and would steal focus while the menu below is open,
+    // so the later Escape lands on the composer and never closes the menu. Let it land first.
+    await until("picked project settles the composer refocus before reopening the menu", () => js(() =>
+      document.activeElement?.classList.contains("composer-editor") === true));
     await click(trigger);
     await until("recent project exposes its name and canonical path", () => js((canonical) => {
       const menu = document.querySelector(".project-switcher .settings-select-menu");
@@ -1091,6 +1096,8 @@ async function verifyProjectSelection(window, js, profile) {
     await writeWindowCapture("/tmp/pibrowser-project-picker-dark.png", window);
     nativeTheme.themeSource = originalTheme;
     await key("Escape");
+    await until("Escape closes the project menu after the screenshots", () => js((trigger) =>
+      document.activeElement === document.querySelector(trigger) && !document.querySelector(".project-switcher .settings-select-menu"), trigger));
 
     const calls = [];
     ipcMain.removeHandler("agent:prompt");
