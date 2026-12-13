@@ -46,6 +46,10 @@ export interface AppSettings {
   panelWidth: number;
   /** New-tab history column width in CSS pixels; user-resizable by dragging its edge. */
   historyColumnWidth: number;
+  /** The first-launch offer to import from Chrome was declined; importing also ends it. */
+  chromeImportPromptDismissed: boolean;
+  /** The Chrome profile imported last, for the settings page to show. */
+  lastChromeImport: { profileId: string; profileName: string; at: string } | null;
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -65,6 +69,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   theme: "system",
   panelWidth: LAYOUT.sidebarWidth,
   historyColumnWidth: HISTORY_COLUMN_WIDTH.default,
+  chromeImportPromptDismissed: false,
+  lastChromeImport: null,
 };
 
 /** The deliverables directory's default while the product identifier was still OpenAgentBrowser. */
@@ -76,6 +82,14 @@ export function isThemePreference(value: unknown): value is ThemePreference {
 
 interface LegacySettingsFile extends Partial<AppSettings> {
   provider?: ModelProviderSettings;
+}
+
+/** The last-import record of a parsed file, when it names a profile; anything else means "never imported". */
+function lastChromeImport(value: unknown): AppSettings["lastChromeImport"] {
+  if (!value || typeof value !== "object") return null;
+  const record = value as { profileId?: unknown; profileName?: unknown; at?: unknown };
+  if (typeof record.profileId !== "string" || typeof record.profileName !== "string" || typeof record.at !== "string") return null;
+  return { profileId: record.profileId, profileName: record.profileName, at: record.at };
 }
 
 /** Extracts { selectedModel, customProviders } from a parsed file, migrating the old single-provider
@@ -206,6 +220,8 @@ export class SettingsStore {
       panelWidth: typeof parsed.panelWidth === "number" && Number.isFinite(parsed.panelWidth) ? parsed.panelWidth : DEFAULT_SETTINGS.panelWidth,
       theme: isThemePreference(parsed.theme) ? parsed.theme : DEFAULT_SETTINGS.theme,
       historyColumnWidth: clampHistoryColumnWidth(parsed.historyColumnWidth),
+      chromeImportPromptDismissed: parsed.chromeImportPromptDismissed === true,
+      lastChromeImport: lastChromeImport(parsed.lastChromeImport),
       // A deliverables directory that still equals the pre-rename default follows the new default;
       // any other directory is the user's own choice and stays (ADR 0023).
       ...(parsed.workspaceDir === LEGACY_DEFAULT_WORKSPACE_DIR ? { workspaceDir: DEFAULT_SETTINGS.workspaceDir } : {}),

@@ -1,16 +1,25 @@
-// Bookmarks (matrix H4/H5): a flat list persisted to userData, no folders (scope decision).
+// Bookmarks (matrix H4/H5): pages and folders persisted to userData. The bar shows the root entries
+// (`parentId` null); a folder holds pages or other folders. Electron-free so node:test can drive it.
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { BookmarkEntry } from "../shared/ipc";
+import type { BookmarkEntry, BookmarkFolder, BookmarkNode } from "../shared/ipc";
+
+/** A bookmark tree to add in one go, in display order; `createdAt` is an ISO date or omitted for "now". */
+export type ImportedBookmark =
+  | { kind: "bookmark"; title: string; url: string; createdAt?: string }
+  | { kind: "folder"; title: string; createdAt?: string; children: ImportedBookmark[] };
 
 export class BookmarkStore {
   private entries: BookmarkEntry[] = [];
   private nextId = 1;
   private loaded = false;
   private readonly listeners = new Set<() => void>();
+  private readonly userData: string;
 
-  constructor(private readonly userData: string) {}
+  constructor(userData: string) {
+    this.userData = userData;
+  }
 
   private get file(): string {
     return join(this.userData, "bookmarks.json");
@@ -21,9 +30,14 @@ export class BookmarkStore {
     this.loaded = true;
     if (!existsSync(this.file)) return;
     try {
-      const parsed = JSON.parse(readFileSync(this.file, "utf8")) as { entries?: BookmarkEntry[]; nextId?: number };
-      // Files written before `favicon` existed have no icon; the bar falls back to /favicon.ico.
-      this.entries = (parsed.entries ?? []).map((entry) => ({ ...entry, favicon: entry.favicon ?? null }));
+      const parsed = JSON.parse(readFileSync(this.file, "utf8")) as {
+        entries?: Array<{ id?: number; title?: string; url?: string; favicon?: string | null; createdAt?: string; parentId?: number | null; kind?: string }>;
+        nextId?: number;
+      };
+      // Files written before folders and icons existed hold plain pages on the bar.
+      this.entries = (parsed.entries ?? []).map((entry): BookmarkEntry => entry.kind === "folder"
+        ? { kind: "folder", id: entry.id ?? 0, title: entry.title ?? "", createdAt: entry.createdAt ?? new Date().toISOString(), parentId: entry.parentId ?? null }
+        : { kind: "bookmark", id: entry.id ?? 0, title: entry.title ?? "", url: entry.url ?? "", favicon: entry.favicon ?? null, createdAt: entry.createdAt ?? new Date().toISOString(), parentId: entry.parentId ?? null });
       this.nextId = parsed.nextId ?? Math.max(0, ...this.entries.map((entry) => entry.id)) + 1;
     } catch {
       this.entries = [];
@@ -36,30 +50,104 @@ export class BookmarkStore {
     for (const listener of this.listeners) listener();
   }
 
+  private pages(): BookmarkNode[] {
+    return this.entries.filter((entry): entry is BookmarkNode => entry.kind === "bookmark");
+  }
+
   list(): BookmarkEntry[] {
     this.load();
     return this.entries;
   }
 
-  /** Adds a bookmark; adding the same URL twice updates the title and icon instead of duplicating. */
+  /** Adds a page to the bar; adding the same URL twice, wherever it is, updates the title and icon instead of duplicating. */
   add(title: string, url: string, favicon: string | null = null): void {
     this.load();
-    const existing = this.entries.find((entry) => entry.url === url);
+    const existing = this.pages().find((entry) => entry.url === url);
     if (existing) {
       existing.title = title;
       if (favicon) existing.favicon = favicon;
       this.persist();
       return;
     }
-    this.entries.push({ id: this.nextId++, title: title || url, url, favicon, createdAt: new Date().toISOString() });
+    this.entries.push({ kind: "bookmark", id: this.nextId++, title: title || url, url, favicon, createdAt: new Date().toISOString(), parentId: null });
     this.persist();
   }
 
+  /** Number of pages inside the entry: 1 for a page, or every page below a folder. */
+  countPages(id: number): number {
+    this.load();
+    const target = this.entries.find((entry) => entry.id === id);
+    if (!target) return 0;
+    if (target.kind === "bookmark") return 1;
+    const folderIds = new Set<number>([id]);
+    let grew = true;
+    while (grew) {
+      grew = false;
+      for (const entry of this.entries) {
+        if (entry.kind === "folder" && entry.parentId !== null && folderIds.has(entry.parentId) && !folderIds.has(entry.id)) {
+          folderIds.add(entry.id);
+          grew = true;
+        }
+      }
+    }
+    return this.pages().filter((page) => page.parentId !== null && folderIds.has(page.parentId)).length;
+  }
+
+  /** Removes a page, or a folder together with every folder and page below it. */
   remove(id: number): void {
     this.load();
-    const before = this.entries.length;
-    this.entries = this.entries.filter((entry) => entry.id !== id);
-    if (this.entries.length !== before) this.persist();
+    const target = this.entries.find((entry) => entry.id === id);
+    if (!target) return;
+    const removed = new Set<number>([id]);
+    let grew = true;
+    while (grew) {
+      grew = false;
+      for (const entry of this.entries) {
+        if (entry.parentId !== null && removed.has(entry.parentId) && !removed.has(entry.id)) {
+          removed.add(entry.id);
+          grew = true;
+        }
+      }
+    }
+    this.entries = this.entries.filter((entry) => !removed.has(entry.id));
+    this.persist();
+  }
+
+  /** Adds a tree below the bar, keeping folder structure and order. A page whose URL is already
+   * bookmarked anywhere is skipped, and a folder that already exists under the same parent is reused,
+   * so importing twice adds nothing the second time. */
+  importTree(items: ImportedBookmark[]): { added: number; folders: number; skipped: number } {
+    this.load();
+    const urls = new Set(this.pages().map((page) => page.url));
+    const result = { added: 0, folders: 0, skipped: 0 };
+    const createdAt = new Date().toISOString();
+    const walk = (children: ImportedBookmark[], parentId: number | null) => {
+      for (const item of children) {
+        if (item.kind === "folder") {
+          const title = item.title || "文件夹";
+          const existing = this.entries.find((entry): entry is BookmarkFolder => entry.kind === "folder" && entry.parentId === parentId && entry.title === title);
+          if (existing) {
+            walk(item.children, existing.id);
+            continue;
+          }
+          const folder = { kind: "folder" as const, id: this.nextId++, title, createdAt: item.createdAt ?? createdAt, parentId };
+          this.entries.push(folder);
+          result.folders++;
+          walk(item.children, folder.id);
+          continue;
+        }
+        if (urls.has(item.url)) {
+          result.skipped++;
+          continue;
+        }
+        urls.add(item.url);
+        this.entries.push({ kind: "bookmark", id: this.nextId++, title: item.title || item.url, url: item.url, favicon: null, createdAt: item.createdAt ?? createdAt, parentId });
+        result.added++;
+      }
+    };
+    walk(items, null);
+    if (result.added || result.folders) this.persist();
+    return result;
   }
 
   onChange(listener: () => void): () => void {

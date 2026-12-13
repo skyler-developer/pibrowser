@@ -44,6 +44,7 @@ exec-plan/
 
 进行中（`active/`）：
 
+- [从 Chrome 导入书签、历史与扩展](active/2026-12-13-chrome-import.md)：书签文件夹、书签 / 历史 / 登录态 / 扩展导入与首次启动引导已实现，自动化验证与 CR 通过，待真实 Chrome 导入验收。
 - [产品名与代码标识统一为 pibrowser](active/2026-12-12-unified-pibrowser-identifier.md)：代码与文档改名完成，验证与 CR 进行中。
 
 - [本机模式的标签页清单与认领](active/2026-12-12-tab-inventory-and-claim.md)：代码与认领检查完成，待 CR；`verify:task-browser` 整体仍被早于本计划的断言阻塞。

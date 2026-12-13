@@ -17,6 +17,7 @@
     "verify:cdp": "electron verify/main.cjs",
     "verify:task-browser": "electron verify/task-browser.cjs",
     "verify:ui": "electron verify/shell-ui.cjs",
+    "verify:chrome-import": "electron verify/chrome-import.cjs",
     "verify:images": "electron verify/composer-images.cjs",
     "verify:plugins": "electron verify/plugins.cjs",
     "verify:extensions": "node verify/extensions.cjs",

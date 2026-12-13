@@ -16,6 +16,8 @@ import {
   maxPanelWidth,
   type AgentState,
   type AppSettingsView,
+  type BookmarkEntry,
+  type ChromeImportOptions,
   type ConversationDetail,
   type CustomModelConfig,
   type LayoutState,
@@ -35,6 +37,10 @@ import { blockedTaskHost, isTaskPageUrl } from "./task-browser";
 import { ENGINE_LABEL, engineSearchUrl, resolveInput } from "./address";
 import { BookmarkStore } from "./bookmarks";
 import { ChromeExtensionHost } from "./chrome-extensions";
+import { chromeUserDataDir, sweepHistoryCopies } from "./chrome-import";
+import { ChromeImportService } from "./chrome-import-service";
+import type { ChromeCookieSeed } from "./chrome-import";
+import { readChromeCookieKey } from "./chrome-keychain";
 import { CUSTOM_PROVIDER_ID, resolveDiscoverRequest } from "./discovery-request";
 import { DownloadManager } from "./downloads";
 import { HistoryStore } from "./history-store";
@@ -147,6 +153,7 @@ export class ShellApp {
   private readonly tasks: TaskStore;
   private readonly history: HistoryStore;
   private readonly bookmarks: BookmarkStore;
+  private readonly chromeImport: ChromeImportService;
   private readonly downloads = new DownloadManager();
   private readonly zoom: ZoomStore;
   private readonly plugins: PluginHost;
@@ -183,6 +190,20 @@ export class ShellApp {
     this.tasks = new TaskStore(userData);
     this.history = new HistoryStore(userData);
     this.bookmarks = new BookmarkStore(userData);
+    this.chromeImport = new ChromeImportService({
+      chromeUserDataDir: () => chromeUserDataDir(),
+      bookmarks: this.bookmarks,
+      history: this.history,
+      extensionHost: () => this.readyExtensionHost(),
+      cookieKey: () => readChromeCookieKey(),
+      setCookie: (cookie) => setImportedCookie(cookie),
+      settings: () => this.settings,
+      saveSettings: (next) => {
+        this.settingsStore.save(next);
+        this.settings = next;
+        this.publishSettingsChange();
+      },
+    });
     this.zoom = new ZoomStore(userData);
     this.plugins = new PluginHost(userData, () => this.publishPlugins());
     this.projects = new ProjectStore(userData);
@@ -216,6 +237,7 @@ export class ShellApp {
     // Network logs die with their tabs; whatever is on disk is from a crashed or killed previous run.
     await NetworkLog.purge(this.userData);
     await ConsoleLog.purge(this.userData);
+    await sweepHistoryCopies();
     await this.plugins.load();
     app.once("will-quit", () => this.plugins.dispose());
     this.registerQuitGuard();
@@ -1318,6 +1340,8 @@ export class ShellApp {
       hasApiKey: hasApiKeys[this.settings.selectedModel.providerId] === true,
       hasApiKeys,
       keyStorageAvailable: await safeStorage.isAsyncEncryptionAvailable(),
+      chromeImportPrompt: this.chromeImport.promptPending(),
+      lastChromeImport: this.settings.lastChromeImport ? { profileName: this.settings.lastChromeImport.profileName, at: this.settings.lastChromeImport.at } : null,
     };
   }
 
@@ -1632,6 +1656,46 @@ export class ShellApp {
       this.bookmarks.add(String(title), String(url), favicon ? String(favicon) : null),
     );
     ipcMain.handle(IPC.BOOKMARKS_REMOVE, (_e, id: number) => this.bookmarks.remove(Number(id)));
+    // The bookmarks bar sits above the page views, so its menus are native menus the main process opens.
+    ipcMain.handle(IPC.BOOKMARKS_POPUP_FOLDER, perWindow((s, id: unknown, x: unknown, y: unknown, onlyIds: unknown) => {
+        const at = finitePoint(x, y);
+        const ids = Array.isArray(onlyIds) && onlyIds.every((value) => typeof value === "number") ? onlyIds : null;
+        if (!at || (id !== null && typeof id !== "number")) return;
+        this.popupBookmarkFolder(s, typeof id === "number" ? id : null, at[0], at[1], ids);
+    }));
+    ipcMain.handle(IPC.BOOKMARKS_POPUP_ITEM_MENU, perWindow((s, id: unknown, x: unknown, y: unknown) => {
+        const at = finitePoint(x, y);
+        if (typeof id !== "number" || !at) return;
+        this.popupBookmarkItemMenu(s, id, at[0], at[1]);
+    }));
+    // Temporary windows never import: their settings page shares the shell bundle but has no profile to fill.
+    const importWindow = (event: Electron.IpcMainInvokeEvent): Shell => {
+      const owner = pluginWindow(event);
+      if (owner.temporary) throw new Error("临时窗口不能导入 Chrome 数据");
+      return owner;
+    };
+    ipcMain.handle(IPC.CHROME_IMPORT_SCAN, (event) => {
+      importWindow(event);
+      return this.chromeImport.scan();
+    });
+    ipcMain.handle(IPC.CHROME_IMPORT_PREVIEW, async (event, profileId: unknown) => {
+      importWindow(event);
+      if (typeof profileId !== "string") throw new Error("无效的 Chrome 配置文件");
+      return this.chromeImport.preview(profileId);
+    });
+    ipcMain.handle(IPC.CHROME_IMPORT_RUN, async (event, profileId: unknown, options: unknown) => {
+      const owner = importWindow(event);
+      if (typeof profileId !== "string") throw new Error("无效的 Chrome 配置文件");
+      const raw = (options ?? {}) as Record<string, unknown>;
+      const parsed: ChromeImportOptions = { bookmarks: raw.bookmarks === true, history: raw.history === true, cookies: raw.cookies === true, extensions: raw.extensions === true };
+      if (!parsed.bookmarks && !parsed.history && !parsed.cookies && !parsed.extensions) throw new Error("请选择至少一项要导入的内容");
+      if (owner.win.isDestroyed()) throw new Error("窗口已关闭");
+      return this.chromeImport.run(owner.win, profileId, parsed);
+    });
+    ipcMain.handle(IPC.CHROME_IMPORT_DISMISS_PROMPT, (event) => {
+      importWindow(event);
+      this.chromeImport.dismissPrompt();
+    });
     ipcMain.handle(IPC.DOWNLOADS_OPEN_TAB, perWindow((s) => s.tabs.openInternalPage("downloads")));
     ipcMain.handle(IPC.DOWNLOADS_OPEN_FOLDER, perWindow(async () => {
       const folder = app.getPath("downloads");
@@ -1851,117 +1915,174 @@ export class ShellApp {
     }));
   }
 
-  private publishSettingsChange(): void {
+    private publishSettingsChange(): void {
     for (const { win } of this.shells.values()) {
-      if (!win.isDestroyed()) win.webContents.send(IPC.SETTINGS_CHANGED);
+    if (!win.isDestroyed()) win.webContents.send(IPC.SETTINGS_CHANGED);
+    }
+    }
+
+    /** The pages of one folder (or of the bar) as a native menu below `x`/`y`, with nested folders as submenus. */
+    private popupBookmarkFolder(shell: Shell, folderId: number | null, x: number, y: number, onlyIds: readonly number[] | null): void {
+    const children = this.bookmarks.list().filter((entry) => entry.parentId === folderId && (!onlyIds || onlyIds.includes(entry.id)));
+    if (!children.length || shell.win.isDestroyed()) return;
+    Menu.buildFromTemplate(children.map((entry) => this.bookmarkMenuItem(shell, entry))).popup({ window: shell.win, x: Math.round(x), y: Math.round(y) });
+    }
+
+    private bookmarkMenuItem(shell: Shell, entry: BookmarkEntry): Electron.MenuItemConstructorOptions {
+    if (entry.kind === "bookmark") {
+    // A menu item opens in the current tab, like clicking the page on the bar.
+        return { label: entry.title || entry.url, click: () => void shell.tabs.navigate(entry.url) };
+    }
+    const children = this.bookmarks.list().filter((child) => child.parentId === entry.id);
+    return {
+    label: entry.title || "文件夹",
+    submenu: children.length ? children.map((child) => this.bookmarkMenuItem(shell, child)) : [{ label: "空文件夹", enabled: false }],
+    };
+    }
+
+    /** Right-click menu of one entry on the bar: open it, or delete it (a folder together with its contents). */
+    private popupBookmarkItemMenu(shell: Shell, id: number, x: number, y: number): void {
+    const entry = this.bookmarks.list().find((candidate) => candidate.id === id);
+    if (!entry || shell.win.isDestroyed()) return;
+    const template: Electron.MenuItemConstructorOptions[] = [];
+    if (entry.kind === "bookmark") {
+    template.push(
+    { label: "打开", click: () => void shell.tabs.navigate(entry.url) },
+    { label: "在新标签页中打开", click: () => void shell.tabs.create(entry.url) },
+    );
+    } else {
+    template.push({ label: "打开文件夹中的书签", submenu: this.bookmarks.list().filter((child) => child.parentId === entry.id).map((child) => this.bookmarkMenuItem(shell, child)) });
+    }
+    template.push({ type: "separator" }, {
+    label: entry.kind === "folder" ? "删除文件夹" : "删除书签",
+    click: () => void this.removeBookmark(shell, entry),
+    });
+    Menu.buildFromTemplate(template).popup({ window: shell.win, x: Math.round(x), y: Math.round(y) });
+    }
+
+    /** A folder with pages asks first, because deleting it discards every page below it. */
+    private async removeBookmark(shell: Shell, entry: BookmarkEntry): Promise<void> {
+    const pages = this.bookmarks.countPages(entry.id);
+    if (entry.kind === "folder" && pages > 0) {
+    if (shell.win.isDestroyed()) return;
+    const { response } = await dialog.showMessageBox(shell.win, {
+    type: "warning",
+    buttons: ["取消", "删除"],
+    defaultId: 0,
+    cancelId: 0,
+    message: `删除文件夹“${entry.title}”？`,
+    detail: `其中的 ${pages} 个书签会一并删除。此操作无法撤销。`,
+    });
+    if (response !== 1) return;
+    }
+    this.bookmarks.remove(entry.id);
+    }
+
+    /** Rebuilds the application menu (C11). Re-run when settings that the menu reflects change. */
+    rebuildMenu(): void {
+      const focused = this.focusedShell();
+      const pluginItems = focused && !focused.temporary ? this.plugins.menus("application").map((item) => ({
+        label: item.label,
+        click: () => {
+          const window = this.focusedShell();
+          if (!window || window.temporary) return;
+          const tab = item.needsTab ? window.tabs.list().find((tab) => tab.active) : undefined;
+          if (item.needsTab && !tab) return;
+          this.clickPlugin(window, item, tab ? { tabId: tab.id } : undefined);
+        },
+      })) : [];
+      Menu.setApplicationMenu(
+        buildAppMenu({
+          warnBeforeQuit: this.settings.warnBeforeQuit,
+          pluginItems,
+          onWarnBeforeQuitToggle: (value) => {
+            this.settings.warnBeforeQuit = value;
+            this.settingsStore.save(this.settings);
+            this.rebuildMenu();
+          },
+          // Cmd-T opens next to the active tab; the strip's "+" button still appends, as in Chrome.
+          onNewTab: () => this.forEachShell((s) => s.tabs.create(HOME_URL, { atIndex: s.tabs.indexOf(s.tabs.activeTabId() ?? "") + 1 })),
+          onReopenTab: () => this.forEachShell((s) => void s.tabs.reopenClosedTab()),
+          onNewWindow: () => void this.openWindow({ partition: MAIN_PARTITION }),
+          onNewTempWindow: () => void this.openWindow({ partition: `pibrowser-temp-${Date.now().toString(36)}` }),
+          onToggleRail: () => this.forEachShell((s) => this.setRailCollapsed(s, !s.railCollapsed)),
+          verticalTabs: this.settings.tabLayout === "vertical",
+          onToggleVerticalTabs: () => {
+            this.settings.tabLayout = this.settings.tabLayout === "vertical" ? "horizontal" : "vertical";
+            this.settingsStore.save(this.settings);
+            this.rebuildMenu();
+            for (const shell of this.shells.values()) {
+              shell.tabs.layout();
+              shell.win.webContents.send(IPC.SHELL_LAYOUT_CHANGED, this.layoutState(shell));
+            }
+          },
+          onCloseTab: () => this.forEachShell((s) => s.tabs.closeActive()),
+          onCloseWindow: () => this.forEachShell((s) => s.win.close()),
+          onZoomIn: () => this.forEachShell((s) => s.tabs.zoomIn()),
+          onZoomOut: () => this.forEachShell((s) => s.tabs.zoomOut()),
+          onZoomReset: () => this.forEachShell((s) => s.tabs.zoomReset()),
+          onReload: () => this.forEachShell((s) => s.tabs.reload()),
+          onHardReload: () => this.forEachShell((s) => s.tabs.hardReload()),
+          onStop: () => this.forEachShell((s) => s.tabs.stopLoading()),
+          onNextTab: () => this.forEachShell((s) => s.tabs.selectNeighbour(1)),
+          onPreviousTab: () => this.forEachShell((s) => s.tabs.selectNeighbour(-1)),
+          onDevTools: () => this.forEachShell((s) => s.tabs.activeDevTools()),
+          onBack: () => this.forEachShell((s) => s.tabs.back()),
+          onForward: () => this.forEachShell((s) => s.tabs.forward()),
+          onFocusAddressBar: () => this.forEachShell((s) => {
+            if (s.siteInfo) s.siteInfo.close("address");
+            else s.win.webContents.send(IPC.SHELL_FOCUS_ADDRESS_BAR);
+          }),
+          showFullUrls: this.settings.alwaysShowFullUrls,
+          onToggleShowFullUrls: () => {
+            this.settings.alwaysShowFullUrls = !this.settings.alwaysShowFullUrls;
+            this.settingsStore.save(this.settings);
+            this.rebuildMenu();
+            for (const shell of this.shells.values()) shell.win.webContents.send(IPC.SHELL_LAYOUT_CHANGED, this.layoutState(shell));
+          },
+          showBookmarksBar: this.settings.showBookmarksBar,
+          onToggleBookmarksBar: () => {
+            this.settings.showBookmarksBar = !this.settings.showBookmarksBar;
+            this.settingsStore.save(this.settings);
+            this.rebuildMenu();
+            for (const shell of this.shells.values()) {
+              shell.tabs.layout();
+              shell.win.webContents.send(IPC.SHELL_LAYOUT_CHANGED, this.layoutState(shell));
+            }
+          },
+          onTogglePanel: () => this.forEachShell((s) => this.togglePanel(s)),
+          onFind: () => this.forEachShell((s) => s.win.webContents.send(IPC.SHELL_OPEN_FIND)),
+          onFindNext: () => this.forEachShell((s) => s.win.webContents.send(IPC.SHELL_FIND_NEXT)),
+          onFindPrevious: () => this.forEachShell((s) => s.win.webContents.send(IPC.SHELL_FIND_PREVIOUS)),
+          onPrint: () => this.forEachShell((s) => s.tabs.print()),
+          onOpenSettings: () => this.forEachShell((s) => s.win.webContents.send(IPC.SHELL_OPEN_SETTINGS)),
+          onOpenHistory: () => this.forEachShell((s) => s.win.webContents.send(IPC.SHELL_OPEN_HISTORY)),
+          onOpenDownloads: () => this.forEachShell((s) => s.win.webContents.send(IPC.SHELL_OPEN_DOWNLOADS)),
+          onToggleBookmark: () => this.forEachShell((s) => s.win.webContents.send(IPC.SHELL_TOGGLE_BOOKMARK)),
+        }),
+      );
+    }
+
+    private setRailCollapsed(shell: Shell, collapsed: boolean): void {
+      shell.railCollapsed = collapsed;
+      shell.tabs.layout();
+      shell.win.webContents.send(IPC.SHELL_LAYOUT_CHANGED, this.layoutState(shell));
+    }
+
+    private focusedShell(): Shell | undefined {
+      return [...this.shells.values()].find((s) => s.win.isFocused()) ?? [...this.shells.values()][0];
+    }
+
+    private forEachShell(fn: (shell: Shell) => void): void {
+      const focused = this.focusedShell();
+      if (focused) fn(focused);
+    }
+
+    /** Whether a window-level overlay is covering the page area. */
+    setPageHidden(hidden: boolean): void {
+      this.pageHidden = hidden;
     }
   }
-
-  /** Rebuilds the application menu (C11). Re-run when settings that the menu reflects change. */
-  rebuildMenu(): void {
-    const focused = this.focusedShell();
-    const pluginItems = focused && !focused.temporary ? this.plugins.menus("application").map((item) => ({
-      label: item.label,
-      click: () => {
-        const window = this.focusedShell();
-        if (!window || window.temporary) return;
-        const tab = item.needsTab ? window.tabs.list().find((tab) => tab.active) : undefined;
-        if (item.needsTab && !tab) return;
-        this.clickPlugin(window, item, tab ? { tabId: tab.id } : undefined);
-      },
-    })) : [];
-    Menu.setApplicationMenu(
-      buildAppMenu({
-        warnBeforeQuit: this.settings.warnBeforeQuit,
-        pluginItems,
-        onWarnBeforeQuitToggle: (value) => {
-          this.settings.warnBeforeQuit = value;
-          this.settingsStore.save(this.settings);
-          this.rebuildMenu();
-        },
-        // Cmd-T opens next to the active tab; the strip's "+" button still appends, as in Chrome.
-        onNewTab: () => this.forEachShell((s) => s.tabs.create(HOME_URL, { atIndex: s.tabs.indexOf(s.tabs.activeTabId() ?? "") + 1 })),
-        onReopenTab: () => this.forEachShell((s) => void s.tabs.reopenClosedTab()),
-        onNewWindow: () => void this.openWindow({ partition: MAIN_PARTITION }),
-        onNewTempWindow: () => void this.openWindow({ partition: `pibrowser-temp-${Date.now().toString(36)}` }),
-        onToggleRail: () => this.forEachShell((s) => this.setRailCollapsed(s, !s.railCollapsed)),
-        verticalTabs: this.settings.tabLayout === "vertical",
-        onToggleVerticalTabs: () => {
-          this.settings.tabLayout = this.settings.tabLayout === "vertical" ? "horizontal" : "vertical";
-          this.settingsStore.save(this.settings);
-          this.rebuildMenu();
-          for (const shell of this.shells.values()) {
-            shell.tabs.layout();
-            shell.win.webContents.send(IPC.SHELL_LAYOUT_CHANGED, this.layoutState(shell));
-          }
-        },
-        onCloseTab: () => this.forEachShell((s) => s.tabs.closeActive()),
-        onCloseWindow: () => this.forEachShell((s) => s.win.close()),
-        onZoomIn: () => this.forEachShell((s) => s.tabs.zoomIn()),
-        onZoomOut: () => this.forEachShell((s) => s.tabs.zoomOut()),
-        onZoomReset: () => this.forEachShell((s) => s.tabs.zoomReset()),
-        onReload: () => this.forEachShell((s) => s.tabs.reload()),
-        onHardReload: () => this.forEachShell((s) => s.tabs.hardReload()),
-        onStop: () => this.forEachShell((s) => s.tabs.stopLoading()),
-        onNextTab: () => this.forEachShell((s) => s.tabs.selectNeighbour(1)),
-        onPreviousTab: () => this.forEachShell((s) => s.tabs.selectNeighbour(-1)),
-        onDevTools: () => this.forEachShell((s) => s.tabs.activeDevTools()),
-        onBack: () => this.forEachShell((s) => s.tabs.back()),
-        onForward: () => this.forEachShell((s) => s.tabs.forward()),
-        onFocusAddressBar: () => this.forEachShell((s) => {
-          if (s.siteInfo) s.siteInfo.close("address");
-          else s.win.webContents.send(IPC.SHELL_FOCUS_ADDRESS_BAR);
-        }),
-        showFullUrls: this.settings.alwaysShowFullUrls,
-        onToggleShowFullUrls: () => {
-          this.settings.alwaysShowFullUrls = !this.settings.alwaysShowFullUrls;
-          this.settingsStore.save(this.settings);
-          this.rebuildMenu();
-          for (const shell of this.shells.values()) shell.win.webContents.send(IPC.SHELL_LAYOUT_CHANGED, this.layoutState(shell));
-        },
-        showBookmarksBar: this.settings.showBookmarksBar,
-        onToggleBookmarksBar: () => {
-          this.settings.showBookmarksBar = !this.settings.showBookmarksBar;
-          this.settingsStore.save(this.settings);
-          this.rebuildMenu();
-          for (const shell of this.shells.values()) {
-            shell.tabs.layout();
-            shell.win.webContents.send(IPC.SHELL_LAYOUT_CHANGED, this.layoutState(shell));
-          }
-        },
-        onTogglePanel: () => this.forEachShell((s) => this.togglePanel(s)),
-        onFind: () => this.forEachShell((s) => s.win.webContents.send(IPC.SHELL_OPEN_FIND)),
-        onFindNext: () => this.forEachShell((s) => s.win.webContents.send(IPC.SHELL_FIND_NEXT)),
-        onFindPrevious: () => this.forEachShell((s) => s.win.webContents.send(IPC.SHELL_FIND_PREVIOUS)),
-        onPrint: () => this.forEachShell((s) => s.tabs.print()),
-        onOpenSettings: () => this.forEachShell((s) => s.win.webContents.send(IPC.SHELL_OPEN_SETTINGS)),
-        onOpenHistory: () => this.forEachShell((s) => s.win.webContents.send(IPC.SHELL_OPEN_HISTORY)),
-        onOpenDownloads: () => this.forEachShell((s) => s.win.webContents.send(IPC.SHELL_OPEN_DOWNLOADS)),
-        onToggleBookmark: () => this.forEachShell((s) => s.win.webContents.send(IPC.SHELL_TOGGLE_BOOKMARK)),
-      }),
-    );
-  }
-
-  private setRailCollapsed(shell: Shell, collapsed: boolean): void {
-    shell.railCollapsed = collapsed;
-    shell.tabs.layout();
-    shell.win.webContents.send(IPC.SHELL_LAYOUT_CHANGED, this.layoutState(shell));
-  }
-
-  private focusedShell(): Shell | undefined {
-    return [...this.shells.values()].find((s) => s.win.isFocused()) ?? [...this.shells.values()][0];
-  }
-
-  private forEachShell(fn: (shell: Shell) => void): void {
-    const focused = this.focusedShell();
-    if (focused) fn(focused);
-  }
-
-  /** Whether a window-level overlay is covering the page area. */
-  setPageHidden(hidden: boolean): void {
-    this.pageHidden = hidden;
-  }
-}
 
 function hostOf(url: string): string {
   try {
@@ -2020,6 +2141,32 @@ interface SettingsUpdate {
   customProviders?: CustomProviderConfig[];
   /** The settings page's current single-provider form; translated onto the fields above. */
   legacyProvider?: ModelProviderSettings;
+}
+
+/**
+ * Writes one Chrome cookie into the main session. A host_key with a leading dot is sent to
+ * subdomains too and needs Electron's `domain`; without the dot the cookie stays host-only, which
+ * Electron only keeps when `domain` is left out.
+ */
+async function setImportedCookie(cookie: ChromeCookieSeed): Promise<void> {
+  const host = cookie.domain.replace(/^\./, "");
+  const details: Electron.CookiesSetDetails = {
+    url: `${cookie.secure ? "https" : "http"}://${host}${cookie.path || "/"}`,
+    name: cookie.name,
+    value: cookie.value,
+    path: cookie.path || "/",
+    secure: cookie.secure,
+    httpOnly: cookie.httpOnly,
+    sameSite: cookie.sameSite,
+    ...(cookie.expiresAt !== null ? { expirationDate: cookie.expiresAt } : {}),
+    ...(cookie.domain.startsWith(".") ? { domain: host } : {}),
+  };
+  await session.fromPartition(MAIN_PARTITION).cookies.set(details);
+}
+
+/** A finite pair of window coordinates from an IPC call, or null. */
+function finitePoint(x: unknown, y: unknown): [number, number] | null {
+  return typeof x === "number" && typeof y === "number" && Number.isFinite(x) && Number.isFinite(y) ? [x, y] : null;
 }
 
 function parseSettingsUpdate(value: unknown): SettingsUpdate {

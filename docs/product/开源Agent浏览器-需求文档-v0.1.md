@@ -1,7 +1,7 @@
 # 开源 Agent 浏览器需求文档（PRD）
 
 - 产品名：**PI 浏览器**（安装包、Dock、应用菜单、窗口标题与一切对外文案使用此名）；仓库与代码标识统一用词干 `pibrowser`（2026-12-12 起，ADR 0023，取代旧代号 OpenAgentBrowser / `oab`）
-- 版本：v0.35（§10 第 45 项：标签页控制台日志，ADR 0025）
+- 版本：v0.36（§10 第 46 项：从 Chrome 导入书签、历史与扩展，书签支持文件夹，ADR 0026）
 - 状态：M0 技术验证已完成，当前处于 M1 MVP 迭代。本文描述产品目标与验收，不等同于当前功能清单；实现见 [源码地图](../../ARCHITECTURE.md)。
 - 对标产品：Tabbit（美团光年之外）、Comet、ChatGPT Atlas、Dia
 - 参考开源项目：BrowserOS / BrowserOS neo、Yab、Zen、browser-use、karpo-browser、electron-chrome-extensions、Playwright MCP、agent-browser
@@ -33,7 +33,7 @@
 ### 3.1 目标
 - 普通用户（非开发者）下载安装后，无需配置开发环境即可使用 AI 对话与 Agent 任务。
 - Agent 任务在典型办公场景（资料调研、表单填写、后台配置、内容发布）达到可用成功率，并支持人工接管。
-- 支持导入 Chrome 的登录态、书签、密码与扩展。
+- 支持导入 Chrome 的登录态、书签与扩展；密码的导入见 §5.1 的说明。
 - 核心数据（会话、截图、历史、任务产物）默认留在本机。
 
 ### 3.2 非目标（首版不做）
@@ -58,7 +58,7 @@
 ### 5.1 浏览器基础能力（P0/P1）
 - P0：多标签浏览、地址栏搜索、历史、下载管理、收藏。
 - P0：默认水平标签栏，保留可选垂直布局与手动标签分组；按任务自动分组作为后续候选。
-- P0：从 Chrome 一键导入登录态、书签、密码。
+- P0：从 Chrome 一键导入登录态、书签与密码。**已实现**登录态（Cookie，导入时请求一次系统钥匙串授权）、书签（支持文件夹并保留 Chrome 的文件夹结构）、最近 500 条历史记录，入口为设置页「从 Chrome 导入」与首次启动引导。密码导入列为 P1，依赖密码保存与填充能力。见 [ADR 0026](../adr/0026-chrome-import-and-bookmark-folders.md)。
 - P1：多工作空间（Spaces）、分屏、智能分组、云同步（可选，默认关闭）。
 
 ### 5.2 AI 对话与上下文（P0）
@@ -101,7 +101,7 @@
 
 ### 5.6 Chrome 扩展体系（P0/P1）
 - P0：支持安装与运行主流 Chrome 扩展（Manifest V3 优先），提供扩展管理页；首版以 **Top 20 主流扩展白名单**为验收范围。
-- P0：从 Chrome 导入扩展列表，能自动安装的自动安装，不兼容项明确提示。
+- P0：从 Chrome 导入扩展列表，能自动安装的自动安装，不兼容项明确提示。**已实现**：商店扩展按 ID 重新安装、本地扩展复制安装，每个扩展安装前保留与手动安装相同的权限确认；Chrome 内置、已停用、Manifest V2 与找不到文件的扩展不导入并逐条说明原因。见 [ADR 0026](../adr/0026-chrome-import-and-bookmark-folders.md)。
 - P0：扩展与 Agent 隔离：Agent 不得静默调用高权限扩展能力。
 - P1：逐步扩展兼容性白名单与社区兼容报告；不兼容扩展回退方案。
 - 明确边界：首版以「Top 20 主流扩展可用」为目标，不承诺完整复刻 Chrome 扩展运行时。
@@ -252,11 +252,13 @@
 43. **产品名与代码标识**：2026-12-12 用户确认，对外产品名为 PI 浏览器，仓库与全部代码标识统一用词干 `pibrowser`（`@pibrowser/*`、`window.piBrowser`、`pibrowser://`、`com.pibrowser.*`），取代旧代号 OpenAgentBrowser / `oab`；旧配置目录与默认交付目录在启动时迁移到新名称。修订第 9 项，见 [ADR 0023](../adr/0023-unified-pibrowser-identifier.md)。
 44. **对话模式单工具 browser**：2026-12-12 用户确认，对话模式的 11 个原子 page_* 工具合并为单一 `browser` 工具，`action` 参数枚举即白名单（list_tabs / goto / click_link / scroll / scroll_into_view / inner_text / read / markdown / wait_for / screenshot），读+导航+跟链的权限边界不变；`page_evaluate` 不进白名单（任意 JS 求值不能在「工具集即权限」模型里保留）。修订第 19 项的工具集形态，见 [ADR 0024](../adr/0024-chat-single-browser-tool.md)。
 45. **标签页控制台日志**：2026-12-12 用户确认，每个标签页额外记录控制台消息（debug/info/warning/error，经 `webContents` 的 console-message 事件，不另接 CDP debugger），存储为「概览索引 + 按需详情」两级（`console/<window>/<tab>/index.jsonl` + `<seq>.json`），生命周期、脱敏与压缩策略与网络日志一致（ADR 0008）；Agent 沿用 `read` 按需读取，不新增工具，两种模式均可读。见 [ADR 0025](../adr/0025-per-tab-console-log.md)。
+46. **从 Chrome 导入与书签文件夹**：2026-12-13 用户确认，PI 浏览器从本机 Chrome 导入书签、最近 500 条历史记录、登录态（Cookie）和已启用的扩展；书签改为支持文件夹并保留 Chrome 的文件夹结构。导入登录态需要一次系统钥匙串授权，用户已接受授权弹窗显示为系统命令；密码导入列为 P1；历史记录维持 500 条上限；入口为设置页分组加首次启动的一次引导。见 [ADR 0026](../adr/0026-chrome-import-and-bookmark-folders.md)。
 
 ## 11. 更新记录
 
 | 日期 | 版本 | 变更内容 |
 |---|---|---|
+| 2026-12-13 | v0.36 | §10 新增第 46 项：从 Chrome 导入书签、历史记录、登录态与扩展，书签支持文件夹；密码导入列为 P1，范围同步到 §3.1、§5.1、§5.6（ADR 0026）。 |
 | 2026-11-28 | v0.4 | 文档一致性修订（不改结论）：§8 扩展兼容指标改为「Top 20 为首版验收范围，Top 50 为后续观测指标」，与 §5.6、§10 第 6 项对齐 |
 | 2026-11-28 | v0.5 | §10 新增第 15 项：仓库形态采用 monorepo（见 ADR 0001） |
 | 2026-11-28 | v0.6 | §10 新增第 16 项：Agent 核心复用 pi（见 ADR 0002）；第 13 项 Demo 默认沙箱由「worker 隔离 + API 白名单」改为 pi codemode |

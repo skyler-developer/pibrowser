@@ -454,6 +454,8 @@ body.omnibox-editing .top-tabs-slot {
 
 .bookmark {
   display: flex;
+  /* Entries keep their width and overflow the bar; the overflow menu takes the rest. */
+  flex: none;
   align-items: center;
   gap: 6px;
   max-width: 200px;
@@ -497,6 +499,24 @@ body.omnibox-editing .top-tabs-slot {
   background: var(--hover);
 }
 .bookmark:active { background: var(--pressed); }
+
+/* Folders and the overflow menu have a glyph instead of a site icon. */
+.bookmark-folder .bookmark-icon,
+.bookmark-overflow svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--muted);
+}
+
+.bookmark-overflow {
+  flex: none;
+  justify-content: center;
+  width: 28px;
+  max-width: 28px;
+  padding: 0;
+  margin-left: auto;
+}
 
 /* ---- find bar (E2) ---- */
 .findbar {
@@ -1464,6 +1484,19 @@ body.panel-dragging { cursor: col-resize; user-select: none; }
 .settings-button.danger { color: var(--danger); }
 .settings-button.danger-filled { border-color: var(--danger); background: var(--danger); color: light-dark(#ffffff, #1f1f23); }
 .settings-button:disabled { opacity: 0.5; }
+/* ---- settings: import from Chrome ---- */
+.settings-import-missing { margin: 0 0 18px; color: var(--muted); font-size: 12px; line-height: 18px; }
+.settings-import-extension-list { padding: 0 0 14px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; line-height: 18px; }
+.settings-import-extension-list summary { padding: 10px 0 4px; color: var(--fg); cursor: pointer; }
+.settings-import-extension-list ul { margin: 0; padding: 0 0 0 18px; display: grid; gap: 4px; }
+.settings-import-extension-list li { display: flex; flex-wrap: wrap; gap: 4px 8px; }
+.settings-import-extension-list li strong { color: var(--fg); font-weight: 500; }
+.settings-import-extension-list li.skipped strong { color: var(--muted); }
+.settings-import-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 14px 0 18px; border-top: 1px solid var(--line); }
+.settings-import-actions .settings-inline-status { margin: 0; }
+.settings-import-report { padding: 0 0 18px; }
+.settings-import-report ul { margin: 0; padding-left: 18px; color: var(--muted); font-size: 12px; line-height: 18px; display: grid; gap: 4px; }
+
 .settings-notice { margin: 10px 0 0; padding: 9px 11px; border-radius: 8px; background: var(--surface-inset); font-size: 12px; line-height: 18px; }
 .settings-notice.success { color: var(--success); }
 .settings-notice.error { color: var(--danger); }

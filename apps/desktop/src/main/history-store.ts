@@ -11,6 +11,13 @@ export interface HistoryEntry {
   visitedAt: string;
 }
 
+/** A visit from another browser, before it has an id. */
+export interface HistorySeed {
+  url: string;
+  title: string;
+  visitedAt: string;
+}
+
 /** Same cap as the task history (PRD §10 decision): keep the newest N, drop the rest. */
 const MAX_ENTRIES = 500;
 /** Re-visiting the same URL within this window updates the entry instead of adding one. */
@@ -20,8 +27,11 @@ export class HistoryStore {
   private entries: HistoryEntry[] = [];
   private nextId = 1;
   private loaded = false;
+  private readonly userData: string;
 
-  constructor(private readonly userData: string) {}
+  constructor(userData: string) {
+    this.userData = userData;
+  }
 
   private get file(): string {
     return join(this.userData, "history.json");
@@ -101,5 +111,28 @@ export class HistoryStore {
     this.load();
     this.entries = [];
     this.persist();
+  }
+
+  /** Adds visits from another browser, newest first overall, keeping the cap. A visit already recorded
+   * for the same page at the same time is not added twice. Returns how many of them the history now
+   * holds: visits older than the cap are dropped again at once. */
+  merge(seeds: HistorySeed[]): number {
+    this.load();
+    const known = new Set(this.entries.map((entry) => `${entry.visitedAt}|${entry.url}`));
+    const imported = new Set<number>();
+    for (const seed of seeds) {
+      if (!/^https?:/i.test(seed.url) || !Number.isFinite(Date.parse(seed.visitedAt))) continue;
+      const key = `${seed.visitedAt}|${seed.url}`;
+      if (known.has(key)) continue;
+      known.add(key);
+      const id = this.nextId++;
+      imported.add(id);
+      this.entries.push({ id, url: seed.url, title: seed.title, visitedAt: seed.visitedAt });
+    }
+    if (!imported.size) return 0;
+    this.entries.sort((a, b) => Date.parse(b.visitedAt) - Date.parse(a.visitedAt));
+    if (this.entries.length > MAX_ENTRIES) this.entries.length = MAX_ENTRIES;
+    this.persist();
+    return this.entries.filter((entry) => imported.has(entry.id)).length;
   }
 }

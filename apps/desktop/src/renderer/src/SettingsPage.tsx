@@ -7,8 +7,11 @@ import { SettingRow } from "./SettingRow";
 import { SettingsSelect } from "./SettingsSelect";
 import { PluginSettings } from "./installed-plugin-ui/PluginUi";
 import { ChromeExtensionSettings } from "./ChromeExtensions";
+import { ChromeImportSettings } from "./ChromeImportSettings";
 
-type Section = "ai" | "appearance" | "privacy" | "shortcuts" | "plugins";
+type Section = "ai" | "appearance" | "privacy" | "import" | "shortcuts" | "plugins";
+/** Another part of the shell asks the page to open on one section; `sequence` tells a new request from one already handled. */
+export type SettingsSectionRequest = { sequence: number; section: "plugins" | "import" };
 type SaveState = "saved" | "dirty" | "saving" | "error";
 type Notice = { scope: "directory" | "privacy"; tone: "success" | "error"; text: string };
 type SearchItem = { target: string; section: Section; title: string; detail: string; keywords: string };
@@ -17,6 +20,7 @@ const SECTIONS: Array<{ id: Section; label: string; description: string; icon: s
   { id: "ai", label: "AI 与 Agent", description: "配置模型、API Key 和 Agent 的默认行为。", icon: "sparkles" },
   { id: "appearance", label: "外观与行为", description: "调整浏览器外观、标签布局和搜索方式。", icon: "appearance" },
   { id: "privacy", label: "隐私与安全", description: "管理 Agent 的网站访问范围和本机浏览数据。", icon: "shield" },
+  { id: "import", label: "从 Chrome 导入", description: "把 Chrome 的书签、历史记录、扩展和登录状态带到 PI 浏览器。", icon: "import" },
   { id: "shortcuts", label: "快捷键与手势", description: "查找浏览器和 Agent 面板的键盘快捷键。", icon: "keyboard" },
   { id: "plugins", label: "插件", description: "管理内置功能开关与本地开发者插件。", icon: "puzzle" },
 ];
@@ -54,6 +58,7 @@ const SEARCH_ITEMS: SearchItem[] = [
   { target: "settings-warn-quit", section: "appearance", title: "退出前确认", detail: "按 ⌘Q 退出时显示确认", keywords: "quit 关闭 退出 确认" },
   { target: "settings-blocked-sites", section: "privacy", title: "AI 不可访问的网站", detail: "按域名禁止 Agent 打开或读取网站", keywords: "blocked 域名 网站 权限 隐私 安全" },
   { target: "settings-clear-data", section: "privacy", title: "清除浏览数据", detail: "清除网站登录状态、存储与缓存", keywords: "cookie cache 登录 缓存 删除 清除" },
+  { target: "settings-chrome-import-profile", section: "import", title: "从 Chrome 导入", detail: "导入书签、历史记录、扩展和登录状态", keywords: "chrome import 导入 书签 历史 扩展 迁移 bookmarks history" },
   { target: "settings-plugins", section: "plugins", title: "插件管理", detail: "内置可选插件与本地开发者插件", keywords: "plugin extension 插件 扩展" },
   { target: "settings-chrome-extensions", section: "plugins", title: "Chrome 扩展", detail: "安装、启用、停用或移除 Chrome 扩展", keywords: "chrome extension 扩展 商店 广告 翻译" },
 ];
@@ -94,6 +99,7 @@ function SettingsIcon({ name }: { name: string }) {
       {name === "close" ? <path d="m6 6 12 12M18 6 6 18" /> : null}
       {name === "eye" ? <><path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z" /><circle cx="12" cy="12" r="2.5" /></> : null}
       {name === "eye-off" ? <><path d="m4 4 16 16M10 6.2c.6-.1 1.3-.2 2-.2 6 0 9.5 6 9.5 6a17 17 0 0 1-2.2 2.8M6.2 7.3A16 16 0 0 0 2.5 12s3.5 6 9.5 6c1.4 0 2.6-.3 3.7-.8M9.8 9.8a3 3 0 0 0 4.4 4.4" /></> : null}
+      {name === "import" ? <><path d="M12 4v10" /><path d="m8 10 4 4 4-4" /><path d="M5 15v3a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3" /></> : null}
     </svg>
   );
 }
@@ -126,17 +132,19 @@ function NoticeText({ notice, scope }: { notice: Notice | null; scope: Notice["s
 
 // The settings tab is drawn by the shell. Preferences apply immediately; text fields commit on
 // blur/Enter or when the user leaves the tab.
-export function SettingsPage({ tabId, visible, productPluginOptions, pluginsRequest }: {
+export function SettingsPage({ tabId, visible, productPluginOptions, sectionRequest }: {
   tabId: string;
   visible: boolean;
-  pluginsRequest: number;
+  /** Undefined when no other surface asked for a section; then the page opens on the first one. */
+  sectionRequest?: SettingsSectionRequest;
   productPluginOptions: readonly { id: string; label: string; description: string; enabled: boolean; toggle: () => void }[];
 }) {
   const [navigation, setNavigation] = useState<{ section: Section; handledRequest: number }>(() => ({
-    section: pluginsRequest ? "plugins" : "ai", handledRequest: pluginsRequest,
+    section: sectionRequest ? sectionRequest.section : "ai", handledRequest: sectionRequest?.sequence ?? 0,
   }));
-  const section = navigation.handledRequest === pluginsRequest ? navigation.section : "plugins";
-  const setSection = (next: Section) => setNavigation({ section: next, handledRequest: pluginsRequest });
+  const requestSequence = sectionRequest?.sequence ?? 0;
+  const section = sectionRequest && navigation.handledRequest !== requestSequence ? sectionRequest.section : navigation.section;
+  const setSection = (next: Section) => setNavigation({ section: next, handledRequest: requestSequence });
   const [view, setView] = useState<AppSettingsView | null>(null);
   const [draft, setDraft] = useState<ModelSettingsDraft | null>(null);
   const [loadAttempt, setLoadAttempt] = useState(0);
@@ -528,7 +536,7 @@ export function SettingsPage({ tabId, visible, productPluginOptions, pluginsRequ
               </div>
             ) : null}
 
-            {!view && section !== "plugins" && section !== "shortcuts" ? (
+            {!view && section !== "plugins" && section !== "shortcuts" && section !== "import" ? (
               <div className="surface-state" role={loadError ? "alert" : "status"} aria-busy={!loadError}>
                 <p className="surface-state-title">{loadError ? "设置加载失败" : "正在加载设置…"}</p>
                 {loadError ? <><p>{loadError}</p><button className="surface-state-action" onClick={() => { setLoadError(""); setLoadAttempt((attempt) => attempt + 1); }}>重新加载设置</button></> : null}
@@ -650,6 +658,8 @@ export function SettingsPage({ tabId, visible, productPluginOptions, pluginsRequ
                 </section>
               </>
             ) : null}
+
+            {section === "import" ? <ChromeImportSettings lastImport={view?.lastChromeImport ?? null} /> : null}
 
             {section === "plugins" ? (
               <div className="settings-plugin-list" id="settings-plugins" tabIndex={-1}>

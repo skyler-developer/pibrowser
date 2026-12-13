@@ -2,7 +2,7 @@
 
 import { contextBridge, ipcRenderer } from "electron";
 import { injectBrowserAction } from "electron-chrome-extensions/browser-action";
-import { IPC, type AgentApi, type AgentEvent, type AgentMode, type AgentState, type BookmarksApi, type BrowserHistoryApi, type ChromeExtensionsApi, type DownloadsApi, type HistoryApi, type OmniboxApi, type OmniboxPopupApi, type AuthApi, type PermissionsApi, type ProjectsApi, type SettingsApi, type ShellApi, type StatusBubbleApi, type TabsApi } from "../shared/ipc";
+import { IPC, type AgentApi, type AgentEvent, type AgentMode, type AgentState, type BookmarksApi, type BrowserHistoryApi, type ChromeExtensionsApi, type ChromeImportApi, type DownloadsApi, type HistoryApi, type OmniboxApi, type OmniboxPopupApi, type AuthApi, type PermissionsApi, type ProjectsApi, type SettingsApi, type ShellApi, type StatusBubbleApi, type TabsApi } from "../shared/ipc";
 
 import type { PluginsApi } from "../shared/plugins";
 
@@ -90,7 +90,16 @@ const bookmarks: BookmarksApi = {
   list: () => ipcRenderer.invoke(IPC.BOOKMARKS_LIST),
   add: (title, url, favicon) => ipcRenderer.invoke(IPC.BOOKMARKS_ADD, title, url, favicon ?? null),
   remove: (id) => ipcRenderer.invoke(IPC.BOOKMARKS_REMOVE, id),
+  popupFolder: (id, x, y, onlyIds) => ipcRenderer.invoke(IPC.BOOKMARKS_POPUP_FOLDER, id, x, y, onlyIds ?? null),
+  popupItemMenu: (id, x, y) => ipcRenderer.invoke(IPC.BOOKMARKS_POPUP_ITEM_MENU, id, x, y),
   onChanged: (listener) => on(IPC.BOOKMARKS_CHANGED, listener),
+};
+
+const chromeImport: ChromeImportApi = {
+  scan: () => ipcRenderer.invoke(IPC.CHROME_IMPORT_SCAN),
+  preview: (profileId) => ipcRenderer.invoke(IPC.CHROME_IMPORT_PREVIEW, profileId),
+  run: (profileId, options) => ipcRenderer.invoke(IPC.CHROME_IMPORT_RUN, profileId, options),
+  dismissPrompt: () => ipcRenderer.invoke(IPC.CHROME_IMPORT_DISMISS_PROMPT),
 };
 
 const downloads: DownloadsApi = {
@@ -226,5 +235,5 @@ if (process.argv.includes("--pibrowser-site-info")) {
   contextBridge.exposeInMainWorld("piBrowserStatusBubble", statusBubble);
 } else {
   if (process.argv.includes("--pibrowser-extension-actions")) injectBrowserAction();
-  contextBridge.exposeInMainWorld("piBrowser", { tabs, omnibox, agent, history, browserHistory, bookmarks, downloads, permissions, auth, settings, projects, shell, plugins, chromeExtensions });
+  contextBridge.exposeInMainWorld("piBrowser", { tabs, omnibox, agent, history, browserHistory, bookmarks, downloads, permissions, auth, settings, projects, shell, plugins, chromeExtensions, chromeImport });
 }

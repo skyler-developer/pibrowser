@@ -21,6 +21,7 @@
     "verify:cdp": "pnpm --filter @pibrowser/desktop verify:cdp",
     "verify:task-browser": "pnpm build && pnpm --filter @pibrowser/desktop verify:task-browser",
     "verify:ui": "pnpm build && pnpm --filter @pibrowser/desktop verify:ui",
+    "verify:chrome-import": "pnpm build && pnpm --filter @pibrowser/desktop verify:chrome-import",
     "verify:plugins": "pnpm build && pnpm --filter @pibrowser/desktop verify:plugins",
     "verify:extensions": "pnpm build && pnpm --filter @pibrowser/desktop verify:extensions",
     "verify:extensions:store": "pnpm build && pnpm --filter @pibrowser/desktop verify:extensions:store",

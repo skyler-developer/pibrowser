@@ -220,6 +220,13 @@ export class ChromeExtensionHost {
     return this.serializeMutation(() => this.installUnpackedExclusive(owner, sourcePath));
   }
 
+  /** Downloads a store extension by id and installs it after the same permission confirmation a store
+   * page install shows. Resolves false when the user declines. Used by the Chrome import. */
+  installFromStore(owner: BrowserWindow, idValue: unknown): Promise<boolean> {
+    const id = validId(idValue);
+    return this.serializeMutation(() => this.installStore(id, owner, () => !owner.isDestroyed()));
+  }
+
   private async installUnpackedExclusive(owner: BrowserWindow, sourcePath: string): Promise<boolean> {
     const source = await realpath(sourcePath);
     const destination = join(this.localPath, createHash("sha256").update(source).digest("hex"));

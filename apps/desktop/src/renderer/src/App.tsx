@@ -16,7 +16,9 @@ import { DownloadsIndicator, DownloadsPage } from "./Downloads";
 import { FindBar } from "./FindBar";
 import { HistoryDrawer } from "./HistoryDrawer";
 import { HistoryPage } from "./HistoryPage";
+import { ImportPrompt } from "./ImportPrompt";
 import { PermissionPrompt } from "./PermissionPrompt";
+import type { SettingsSectionRequest } from "./SettingsPage";
 import { SettingsPage } from "./SettingsPage";
 import type { RunPlugin } from "../../shared/plugins";
 import { usePluginView } from "./installed-plugin-ui/PluginUi";
@@ -78,7 +80,10 @@ export function App({ productPlugins }: { productPlugins: readonly ProductUiPlug
   const [panelDragging, setPanelDragging] = useState(false);
   const [historyLeaving, setHistoryLeaving] = useState(false);
   const [chromeExtensionsAvailable, setChromeExtensionsAvailable] = useState(false);
-  const [pluginsRequest, setPluginsRequest] = useState<{ tabId: string; sequence: number }>();
+  const [sectionRequest, setSectionRequest] = useState<{ tabId: string } & SettingsSectionRequest>();
+  // False until the first settings snapshot says whether the import offer is due, so nothing else
+  // claims the new-tab surface first.
+  const [importPrompt, setImportPrompt] = useState<{ known: boolean; pending: boolean }>({ known: false, pending: false });
   const [bookmarks, setBookmarks] = useState<BookmarkEntry[]>([]);
   const [modelView, setModelView] = useState<ModelSelectionView | null>(null);
   const [findOpen, setFindOpen] = useState(false);
@@ -144,11 +149,11 @@ export function App({ productPlugins }: { productPlugins: readonly ProductUiPlug
       setHistoryLeaving(false);
     }, HISTORY_EXIT_MS);
   }, [cancelHistoryExit]);
-  const openSettings = useCallback((showPlugins = false) => {
+  const openSettings = useCallback((section?: SettingsSectionRequest["section"]) => {
     closeOverlay(false);
     setFindOpen(false);
     void window.piBrowser.settings.open().then((tabId) => {
-      if (showPlugins) setPluginsRequest((request) => ({ tabId, sequence: (request?.sequence ?? 0) + 1 }));
+      if (section) setSectionRequest((request) => ({ tabId, section, sequence: (request?.sequence ?? 0) + 1 }));
     }).catch(() => setPluginError("无法打开设置，请重试"));
   }, [closeOverlay]);
   const openDownloads = useCallback(() => {
@@ -185,13 +190,14 @@ export function App({ productPlugins }: { productPlugins: readonly ProductUiPlug
   // history drawer opens itself on the session surface once. An explicit close stays closed — the
   // toolbar toggle is the way back — so the auto-open never fights the user's own overlay choice.
   // It waits for the first tab list: before that `active` is null and the surface only looks like
-  // a new tab, and opening here would pin the drawer over a real page that activates next.
+  // a new tab, and opening here would pin the drawer over a real page that activates next. The
+  // first-launch import offer comes first; the drawer opens once that is answered.
   const historyAutoOpened = useRef(false);
   useEffect(() => {
-    if (historyAutoOpened.current || !tabsReady || !newTabSurface || overlay !== "none") return;
+    if (historyAutoOpened.current || !tabsReady || !newTabSurface || overlay !== "none" || !importPrompt.known || importPrompt.pending) return;
     historyAutoOpened.current = true;
     openOverlay("taskHistory");
-  }, [tabsReady, newTabSurface, overlay, openOverlay]);
+  }, [tabsReady, newTabSurface, overlay, importPrompt, openOverlay]);
   // The drawer belongs to the session surface: navigating away (address bar, a link from history,
   // the fixture flows) leaves it behind as an overlay that only an explicit close would lift, so
   // the surface transition closes it, exactly like submitting a prompt does.
@@ -200,7 +206,7 @@ export function App({ productPlugins }: { productPlugins: readonly ProductUiPlug
     if (wasNewTabSurface.current && !newTabSurface && overlayRef.current === "taskHistory") closeOverlay(false);
     wasNewTabSurface.current = newTabSurface;
   }, [newTabSurface, closeOverlay]);
-  const currentBookmark = active ? bookmarks.find((bookmark) => bookmark.url === active.url) : undefined;
+  const currentBookmark = active ? bookmarks.find((bookmark) => bookmark.kind === "bookmark" && bookmark.url === active.url) : undefined;
 
   useEffect(() => {
     let useInitial = true;
@@ -238,12 +244,14 @@ export function App({ productPlugins }: { productPlugins: readonly ProductUiPlug
     const refresh = () => {
       const id = ++request;
       void window.piBrowser.settings.get().then((view) => {
-        if (id === request) setModelView({
-          selectedModel: view.selectedModel,
-          modelByProvider: view.modelByProvider,
-          customProviders: view.customProviders,
-          hasApiKeys: view.hasApiKeys,
-        });
+      if (id !== request) return;
+      setModelView({
+        selectedModel: view.selectedModel,
+        modelByProvider: view.modelByProvider,
+        customProviders: view.customProviders,
+        hasApiKeys: view.hasApiKeys,
+      });
+      setImportPrompt({ known: true, pending: view.chromeImportPrompt });
       }).catch(() => undefined);
     };
     const off = window.piBrowser.settings.onChanged(refresh);
@@ -394,7 +402,7 @@ export function App({ productPlugins }: { productPlugins: readonly ProductUiPlug
   // ⌘D: toggle a bookmark for the current page. The star button does the same.
   const toggleBookmark = () => {
     if (!active || !/^https?:/.test(active.url)) return;
-    const existing = bookmarks.find((bookmark) => bookmark.url === active.url);
+    const existing = bookmarks.find((bookmark) => bookmark.kind === "bookmark" && bookmark.url === active.url);
     if (existing) void window.piBrowser.bookmarks.remove(existing.id);
     else void window.piBrowser.bookmarks.add(active.title || active.url, active.url, active.favicon);
   };
@@ -471,7 +479,7 @@ export function App({ productPlugins }: { productPlugins: readonly ProductUiPlug
           {chromeExtensionsAvailable ? <ChromeExtensionActions tabId={active?.webContentsId ?? -1} /> : null}
           {chromeExtensionsAvailable ? (
             <button type="button" className="nav" title="管理 Chrome 扩展" aria-label="管理 Chrome 扩展"
-              onClick={() => openSettings(true)}>
+                onClick={() => openSettings("plugins")}>
               <ToolbarIcon kind="puzzle" />
             </button>
           ) : null}
@@ -627,7 +635,7 @@ export function App({ productPlugins }: { productPlugins: readonly ProductUiPlug
       ) : null}
       {settingsTabId ? (
         <SettingsPage key={settingsTabId} tabId={settingsTabId} visible={settingsVisible}
-          pluginsRequest={pluginsRequest?.tabId === settingsTabId ? pluginsRequest.sequence : 0}
+        sectionRequest={sectionRequest?.tabId === settingsTabId ? { sequence: sectionRequest.sequence, section: sectionRequest.section } : undefined}
           productPluginOptions={productPlugins.flatMap((plugin) => plugin.optional ? [{
             id: plugin.id, ...plugin.optional, enabled: enabledProductPlugins.has(plugin.id), toggle: () => toggleProductPlugin(plugin),
           }] : [])} />
@@ -636,6 +644,20 @@ export function App({ productPlugins }: { productPlugins: readonly ProductUiPlug
       {downloadsTabId ? <DownloadsPage key={downloadsTabId} tabId={downloadsTabId} visible={downloadsVisible} /> : null}
       <PermissionPrompt railWidth={railWidth} top={stripTop} />
       <AuthPrompt railWidth={railWidth} top={stripTop} />
+      {importPrompt.pending && isNewTab ? (
+        <ImportPrompt
+          onImport={() => {
+            // Going to the settings page answers the offer too; otherwise the next settings change would bring it back.
+            setImportPrompt({ known: true, pending: false });
+            void window.piBrowser.chromeImport.dismissPrompt().catch(() => undefined);
+            openSettings("import");
+          }}
+          onDismiss={() => {
+            setImportPrompt({ known: true, pending: false });
+            void window.piBrowser.chromeImport.dismissPrompt().catch(() => setImportPrompt({ known: true, pending: true }));
+          }}
+        />
+      ) : null}
     </>
   );
 }
