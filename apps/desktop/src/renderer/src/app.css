@@ -11,8 +11,11 @@
   --line: light-dark(#e4e4e7, #414145);
   --control-line: light-dark(#80808a, #82828d);
   --surface-inset: light-dark(#eeeef1, #323234);
-  --chrome: light-dark(#dee1e6, #202124);
+  --chrome: light-dark(#dee1e6, #262626);
   --toolbar: light-dark(#ffffff, #303134);
+  /* The address-bar row: Tabbit's native toolbar row measures #262626 in dark, brighter than its
+   * bookmark bar (#313131 ≈ our --toolbar) which keeps its own token. */
+  --topbar: light-dark(#ffffff, #262626);
   --hover: color-mix(in srgb, var(--fg) 7%, var(--panel));
   --pressed: color-mix(in srgb, var(--fg) 13%, var(--panel));
   --accent-soft: color-mix(in srgb, var(--accent) 12%, var(--panel));
@@ -112,7 +115,7 @@ button {
   gap: 8px;
   padding: 0 12px;
   -webkit-app-region: drag;
-  background: var(--toolbar);
+  background: var(--topbar);
   box-shadow: inset 0 -1px var(--line);
 }
 

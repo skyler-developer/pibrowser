@@ -38,8 +38,8 @@
  * --workspace-page-background plus its default newtab wallpaper (--workspace-default-gradient:
  * light #fff→#fafafa, dark #242424→#1f1f1f, fully opaque), kept as the same formulas rather than
  * flat values. Children stay transparent so one gradient spans the surface without seams. On this
- * surface --agent-bg is only a fallback color and the opaque fill of small floating layers (e.g.
- * .history-item-actions); the visible background is the gradient. */
+ * surface --agent-bg is only a fallback color and the fill of opaque floating layers; row action
+ * buttons hover with the translucent --agent-hover instead. */
 .sidebar.new-tab-surface {
   --agent-bg: light-dark(color-mix(in srgb, white 75%, #f4f4f6), color-mix(in srgb, #141414 85%, #232324));
   background: linear-gradient(180deg, light-dark(#ffffff, #242424), light-dark(#fafafa, #1f1f1f)) var(--agent-bg);
@@ -633,7 +633,7 @@ where typing goes, and the check mark alone marks the current model. */
 .history-item:hover, .history-item:focus-within { background: var(--agent-hover); }
 .history-item.opening { background: var(--agent-accent-soft); }
 .history-item-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; min-height: 32px; max-width: 100%; padding: 4px 10px; border-radius: 8px; color: var(--fg); text-align: left; }
-.history-item-actions { position: absolute; top: 50%; right: 6px; z-index: 1; display: flex; gap: 2px; padding: 2px; border-radius: 7px; background: var(--agent-bg); opacity: 0; transition: opacity var(--motion-fast) ease-out; }
+.history-item-actions { position: absolute; top: 50%; right: 6px; z-index: 1; display: flex; gap: 2px; padding: 2px; border-radius: 7px; background: var(--agent-hover); opacity: 0; transition: opacity var(--motion-fast) ease-out; }
 .history-item:hover .history-item-actions, .history-item:focus-within .history-item-actions, .history-item.confirming .history-item-actions { opacity: 1; }
 .history-item .history-time { padding-right: 0; }
 .history-item:hover .history-time, .history-item:focus-within .history-time { padding-right: 66px; }
