@@ -82,7 +82,9 @@ for (const p of ctx.pages()) {
 if (!ui) throw new Error(`shell UI page not found; pages: ${ctx.pages().map((p) => p.url()).join(", ")}`);
 // 每用例：点 New tab 重置为新会话
 async function openAgentTab() {
-  await ui.getByLabel("New tab").click();
+  // exact: the history column's accessible names carry whole prompts, and case-insensitive
+  // substring matching ("New tab" in "…in a new tab you…") would break strict mode.
+  await ui.getByLabel("New tab", { exact: true }).click();
   await ui.waitForTimeout(1500);
   await ui.getByRole("textbox", { name: "输入任务", exact: true }).waitFor({ state: "visible", timeout: 10000 });
   return ui;
