@@ -42,7 +42,8 @@ export interface BrowserPageRoleEntry {
 }
 
 /** A page the task navigated to or opened, as the answer's source row shows it (B-018). The URL is
- * sanitized like all durable browser evidence; the title degrades to the hostname when unavailable. */
+ * sanitized like all durable browser evidence; the title is redacted like other browser-originated
+ * text and degrades to the hostname when unavailable. */
 export interface BrowserSource {
   url: string;
   title: string;

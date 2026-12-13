@@ -10,6 +10,7 @@ import type { ReplResult } from "./browser-repl.js";
 import {
   BrowserReceiptCollector,
   emptyBrowserEvidence,
+  safeBrowserText,
   safeBrowserUrl,
   type BrowserEvidence,
   type BrowserIssueCode,
@@ -163,12 +164,14 @@ async function evaluate({ code, tabs, activeTabId, source: original, inventory }
           const { url, held } = await hostCommand("PI_BROWSER.claim", { tabId }) as { targetId: string; url: string; held?: boolean };
           // The shell attaches the tab and its page joins `pages()` when the attachment event arrives,
           // which can be after the reply. A tab this connection already held gets no new page, so the
-          // one at its address is returned instead.
+          // one at its address is returned instead. That address can also drift while the page joins
+          // (SPA hash routes, redirects, rewrites), so a page that joined during the claim matches by
+          // join order alone once the address match comes up empty.
           const deadline = Date.now() + (held ? 0 : 5000);
-          for (let known = pages().filter((open) => open.url() === url); ; known = pages().filter((open) => open.url() === url)) {
+          for (let known = pages().filter((open) => open.url() === url), joined = pages().filter((open) => !before.has(open)); ; known = pages().filter((open) => open.url() === url), joined = pages().filter((open) => !before.has(open))) {
             const fresh = known.filter((open) => !before.has(open));
-            const page: Page | undefined = fresh[fresh.length - 1] ?? known[0];
-            if (page && (fresh.length > 0 || (held && known.length === 1))) {
+            const page: Page | undefined = fresh[fresh.length - 1] ?? (held ? (known.length === 1 ? known[0] : undefined) : joined.length === 1 ? joined[0] : undefined);
+            if (page) {
               claimedPages.add(page);
               receipts.markClaimed(page);
               return page;
@@ -227,7 +230,10 @@ async function collectSources(evidence: BrowserEvidence, pages: Page[]): Promise
   // result posts, inside the call's own deadline (the 93.8s serial-collection lesson, tab-title.ts).
   return Promise.all([...new Set(urls)].slice(0, 20).map(async (url): Promise<BrowserSource> => {
     const open = pages.find((page) => !page.isClosed() && safeBrowserUrl(page.url()) === url);
-    const title = ((open ? await tabTitle(open) : "") || hostnameOf(url)).slice(0, 200);
+    // A still-loading or untitled page reports its own address, query included ("Loading
+    // http://host/path?secret=…"), as the title; redact titles like other browser-originated text
+    // so a query never becomes durable evidence.
+    const title = safeBrowserText((open ? await tabTitle(open) : "") || hostnameOf(url)).slice(0, 200);
     return { url, title };
   }));
 }
