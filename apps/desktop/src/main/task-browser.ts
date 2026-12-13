@@ -280,7 +280,7 @@ export class TaskBrowser {
       case "PI_BROWSER.claimableTabs":
         if (active.scope !== "task") throw new Error("Tabs are claimed in the task scope");
         await (active.initializing ??= this.initialize(active));
-        return { tabs: this.claimableTabs(), claimedUrls: [...this.claimed.keys()].map((target) => target.contents.getURL()) };
+        return { tabs: this.claimableTabs(), claimedUrls: [...this.claimed.keys()].map((target) => target.contents.getURL()), claimedTargets: [...this.claimed.keys()].map((target) => target.id) };
       case "PI_BROWSER.claim":
         if (active.scope !== "task") throw new Error("Tabs are claimed in the task scope");
         await (active.initializing ??= this.initialize(active));

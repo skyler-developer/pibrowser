@@ -211,8 +211,15 @@ const server = createServer(async (req, res) => {
         const claimed = await claimTab(${JSON.stringify(claimTargetId)}); usePage(claimed);
         assert.equal(await claimed.locator('p').innerText(), 'Fixture content'); return 'reclaimed:' + pages().length;
       ` });
-      if (turn === 5) return request("browser_js", { action: "list_tabs" });
-      if (turn === 6) return request("browser_js", { effect: "read", request_id: "claim-kept", code: `
+      if (turn === 5) return request("browser_js", { effect: "read", request_id: "claim-same-address", code: `
+        const twin = await context.newPage(); await twin.goto(${JSON.stringify(base + "/claim-target")});
+        const list = await tabList();
+        setPageRole('result', twin);
+        await twin.close();
+        return [...new Set(list.tabs.filter((tab) => tab.url === ${JSON.stringify(base + "/claim-target")}).map((tab) => tab.role))].sort().join(',');
+      ` });
+      if (turn === 6) return request("browser_js", { action: "list_tabs" });
+      if (turn === 7) return request("browser_js", { effect: "read", request_id: "claim-kept", code: `
         const claimed = pages().find((open) => open.url() === ${JSON.stringify(base + "/claim-target")});
         const refused = {};
         for (const [name, attempt] of Object.entries({ role: () => setPageRole('result', claimed), settle: () => settleToOriginal(claimed) })) {
@@ -220,16 +227,16 @@ const server = createServer(async (req, res) => {
         }
         return refused;
       ` });
-      if (turn === 7) {
+      if (turn === 8) {
         await waitFor("user navigates the claimed tab", () => claimNavigated);
         return request("browser_js", { effect: "read", request_id: "claim-revoked", code: "return pages().map((open) => open.url()).join(' ');"});
       }
-      if (turn === 8) return request("browser_js", { effect: "read", request_id: "claim-close", code: `
+      if (turn === 9) return request("browser_js", { effect: "read", request_id: "claim-close", code: `
         const claimed = await claimTab(${JSON.stringify(claimTargetId)}); usePage(claimed);
         await claimed.close();
         return pages().length;
       ` });
-      if (turn === 9) return request("browser_js", { effect: "read", request_id: "claim-close-unload", code: `
+      if (turn === 10) return request("browser_js", { effect: "read", request_id: "claim-close-unload", code: `
         const claimed = await claimTab(${JSON.stringify(claimTargetId)}); usePage(claimed);
         await claimed.close({ runBeforeUnload: true });
         return pages().length;
@@ -322,7 +329,7 @@ async function main() {
   await js((id) => window.piBrowser.tabs.activate(id), original.id);
     claimTargetId = claimTarget.id;
     const claim = await run("claim-mode", "local");
-    await waitFor("model reached the revoke step", () => requests.filter(({ intent }) => intent === "claim-mode").length >= 8, 40000).catch((error) => {
+    await waitFor("model reached the revoke step", () => requests.filter(({ intent }) => intent === "claim-mode").length >= 9, 40000).catch((error) => {
     console.error("claim-mode receipts", JSON.stringify((() => { try { return readLog(claim, "browser-receipts.jsonl").map(({ id, result }) => [id, result?.status, String(result?.message).slice(0, 400)]); } catch { return "none yet"; } })()));
     console.error("claim-mode replies", JSON.stringify(requests.filter(({ intent }) => intent === "claim-mode").map(({ result }) => result)).slice(0, 2000));
     throw error;
@@ -336,6 +343,9 @@ async function main() {
   assert.equal(readLog(claim, "browser-receipts.jsonl").find(({ id, result }) => result && id === "claim-mix").result.value, "2", "a claimed tab and a task page can be used in one script");
   assert.match(keptValue.role, /setPageRole applies to task pages only/);
   assert.match(keptValue.settle, /not a task page/);
+  const twins = readLog(claim, "browser-receipts.jsonl").find(({ id, result }) => result && id === "claim-same-address").result;
+  assert.equal(twins.status, "ok", twins.message);
+  assert.equal(twins.value, "scratch,user-original", "a task page at the claimed tab's address keeps its own role");
   assert.deepEqual(kept.outcome.pageRoles.filter((entry) => entry.pageUrl === `${base}/claim-target`).map((entry) => entry.role), ["user-original"], "a receipt never gives a claimed tab a task page's role");
   assert.equal(readLog(claim, "browser-receipts.jsonl").find(({ id, result }) => result && id === "claim-reclaim").result.value, "reclaimed:2", "a scope change does not drop a claimed tab");
   const claimListings = () => requests.filter(({ intent, result }) => intent === "claim-mode" && result).map(({ result }) => result).filter((result) => typeof result === "string" && result.includes('"tabId"')).map((result) => JSON.parse(result));

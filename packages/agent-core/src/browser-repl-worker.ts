@@ -18,6 +18,7 @@ import {
   type BrowserSource,
 } from "./browser-evidence.js";
 import { tabTitle } from "./tab-title.js";
+import { PageIdentity, type WireMessage } from "./page-identity.js";
 
 interface RunMessage {
   type: "run";
@@ -45,8 +46,14 @@ export interface TabEntry {
 const { debuggingPort, scoped, scope, taskDir } = workerData as { debuggingPort?: number; scoped: boolean; scope?: "task" | "source"; taskDir: string };
 const port = parentPort;
 if (!port) throw new Error("The browser REPL entry must run in a worker thread.");
+// Joins the shell's target ids to this connection's pages by watching the wire in both
+// directions; see PageIdentity for how a page is asked for its session.
+const identity = new PageIdentity();
 const transport: ConnectOverCDPTransport = {
-  send: (message) => port.postMessage({ type: "cdp", message }),
+  send: (message) => {
+    identity.observeCommand(message as WireMessage);
+    port.postMessage({ type: "cdp", message });
+  },
   close: () => {
     port.postMessage({ type: "cdp.close" });
     transport.onclose?.();
@@ -141,11 +148,30 @@ async function evaluate({ code, tabs, activeTabId, source: original, inventory }
               }))),
             ] };
           }
-          const { tabs, claimedUrls } = await hostCommand("PI_BROWSER.claimableTabs", {}) as { tabs: { tabId: string; url: string; title: string; claimable: boolean; reason?: string }[]; claimedUrls: string[] };
-          // Claimed pages are told by address; a task page at the same address would take the user's
-          // role here. The host is authoritative and refuses roles for a claimed tab, so this stays
-          // a display heuristic.
-          for (const open of pages()) if (claimedUrls.includes(open.url())) { claimedPages.add(open); receipts.markClaimed(open); }
+          const { tabs, claimedUrls, claimedTargets } = await hostCommand("PI_BROWSER.claimableTabs", {}) as { tabs: { tabId: string; url: string; title: string; claimable: boolean; reason?: string }[]; claimedUrls: string[]; claimedTargets: string[] };
+          // Claimed pages are named by target id over the wire. Without a claim in force nothing
+          // needs identifying at all; the address match stays as the fallback for a page the wire
+          // could not identify, minus any address another page has already proven to be the task's
+          // own — the host's authoritative role refusal backs the display either way.
+          const knownTaskAddresses = new Set<string>();
+          const open = pages();
+          if (claimedTargets.length > 0 || claimedUrls.length > 0) {
+            const targetIds = await Promise.all(open.map((candidate) => identity.targetIdOf(candidate)));
+            for (const [index, candidate] of open.entries()) {
+              const targetId = targetIds[index];
+              if (targetId !== undefined && claimedTargets.includes(targetId)) {
+                claimedPages.add(candidate);
+                receipts.markClaimed(candidate);
+              } else if (targetId !== undefined) {
+                knownTaskAddresses.add(candidate.url());
+              }
+            }
+          }
+          for (const candidate of open) {
+            if (claimedPages.has(candidate) || !claimedUrls.includes(candidate.url()) || knownTaskAddresses.has(candidate.url())) continue;
+            claimedPages.add(candidate);
+            receipts.markClaimed(candidate);
+          }
           return { tabs: [
             ...(source ? [{ url: source.url, title: source.title.slice(0, 200), role: "user-original" as const, original: true }] : []),
             ...await Promise.all(pages().map(async (open): Promise<TabEntry> => ({
@@ -161,21 +187,32 @@ async function evaluate({ code, tabs, activeTabId, source: original, inventory }
           if (scope !== "task") throw new Error("claimTab applies to the task scope.");
           if (typeof tabId !== "string" || !tabId) throw new Error("claimTab expects a tab id from tabList().");
           const before = new Set(pages());
-          const { url, held } = await hostCommand("PI_BROWSER.claim", { tabId }) as { targetId: string; url: string; held?: boolean };
-          // The shell attaches the tab and its page joins `pages()` when the attachment event arrives,
-          // which can be after the reply. A tab this connection already held gets no new page, so the
-          // one at its address is returned instead. That address can also drift while the page joins
-          // (SPA hash routes, redirects, rewrites), so a page that joined during the claim matches by
-          // join order alone once the address match comes up empty.
+          const { targetId, url, held } = await hostCommand("PI_BROWSER.claim", { tabId }) as { targetId: string; url: string; held?: boolean };
+          // The shell names the tab by a CDP target id, which outlives any address drift while the
+          // page joins (SPA hash routes, redirects, rewrites), so pages are identified over the wire
+          // and the claim matches the id first. A page the wire cannot name falls back to the
+          // address match: by fresh pages the claim brought in, join order when the address already
+          // drifted, and for a tab this connection already held a single address match.
           const deadline = Date.now() + (held ? 0 : 5000);
-          for (let known = pages().filter((open) => open.url() === url), joined = pages().filter((open) => !before.has(open)); ; known = pages().filter((open) => open.url() === url), joined = pages().filter((open) => !before.has(open))) {
-            const fresh = known.filter((open) => !before.has(open));
+          const asked = new WeakSet<Page>();
+          const adopt = (page: Page) => { claimedPages.add(page); receipts.markClaimed(page); return page; };
+          for (;;) {
+            const open = pages();
+            const byIdentity = open.find((candidate) => identity.cachedTargetId(candidate) === targetId);
+            if (byIdentity) return adopt(byIdentity);
+            // Identify the unknown pages; one pass is bounded by the probe timeout, and pages that
+            // stay unknown do without a second ask in this claim.
+            const probed = await Promise.all(open.filter((candidate) => !asked.has(candidate)).map(async (candidate): Promise<[Page, string | undefined]> => {
+              asked.add(candidate);
+              return [candidate, await identity.targetIdOf(candidate)];
+            }));
+            const identified = probed.find(([, candidateId]) => candidateId === targetId);
+            if (identified) return adopt(identified[0]);
+            const known = open.filter((candidate) => candidate.url() === url);
+            const fresh = known.filter((candidate) => !before.has(candidate));
+            const joined = open.filter((candidate) => !before.has(candidate));
             const page: Page | undefined = fresh[fresh.length - 1] ?? (held ? (known.length === 1 ? known[0] : undefined) : joined.length === 1 ? joined[0] : undefined);
-            if (page) {
-              claimedPages.add(page);
-              receipts.markClaimed(page);
-              return page;
-            }
+            if (page) return adopt(page);
             if (Date.now() >= deadline) {
               if (held && known.length === 0) throw new Error("The tab is still claimed but no longer at its address; use its page from pages().");
               if (known.length > 1) throw new Error("Two pages share this tab's address; use the one to keep from pages().");
@@ -257,6 +294,7 @@ port.on("message", (message: RunMessage | { type: "cdp"; message: object }) => {
       else pending.resolve(reply?.result);
       return;
     }
+    identity.observeEvent(reply as WireMessage);
     transport.onmessage?.(message.message);
   } else void evaluate(message).then((result) => port.postMessage({ type: "result", result }));
 });
