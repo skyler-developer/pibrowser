@@ -84,7 +84,9 @@ async function main() {
     const workspaceDir = join(profile, "workspace");
     await mkdir(workspaceDir);
     const settingsFile = join(profile, "settings.json");
-    await writeFile(settingsFile, JSON.stringify({ workspaceDir }));
+    // The disposable profile has no dismissed-import marker; on machines with Chrome installed the
+    // first-launch import prompt would modal over the new-tab surface and eat real pointer events.
+    await writeFile(settingsFile, JSON.stringify({ workspaceDir, chromeImportPromptDismissed: true }));
     const { window, js } = await launchShell(profile);
     const only = process.env.PI_BROWSER_VERIFY_ONLY;
     if (only && only !== "model" && only !== "downloads" && only !== "shell" && only !== "newtab" && only !== "visual") throw new Error(`Unknown PI_BROWSER_VERIFY_ONLY: ${only}`);
@@ -391,7 +393,8 @@ async function verifySettingsExperience(window, js, settingsFile) {
   window.setContentSize(1280, 800);
   await click(settingsButton);
   await until("redesigned settings ready", () => js(() => Boolean(document.querySelector('.settings:not([hidden]) #settings-provider'))));
-  assert.equal(await js(() => document.querySelectorAll(".settings-nav button").length), 5);
+  // Six sections since the Chrome import settings (ai/appearance/privacy/import/shortcuts/plugins).
+  assert.equal(await js(() => document.querySelectorAll(".settings-nav button").length), 6);
 
   await setInput('input[aria-label="搜索设置"]', "完整 URL");
   await until("settings search finds a cross-section result", () => js(() => document.querySelector(".settings-search-results")?.textContent.includes("显示完整 URL")));
@@ -1008,6 +1011,11 @@ async function verifyModelSwitcher(window, js, settingsFile) {
   }
   await js(() => window.piBrowser.tabs.create());
   await until("the replacement tab restores a fresh panel surface", () => js(() => Boolean(document.querySelector(".agent-panel.new-tab.empty [role='textbox'][aria-label='输入任务']"))));
+  // The dismissal above flips the window-wide panel flag; restore it so the later sidebar checks
+  // (which navigate the same tab onto ordinary pages) do not inherit a folded panel. togglePanel's
+  // argument is the animate flag, not the target state — it always toggles — hence the guard.
+  await js(async () => { if (!(await window.piBrowser.shell.layout()).panelVisible) await window.piBrowser.shell.togglePanel(false); });
+  await until("the Agent panel is visible again after the B-030 dismissal", () => js(() => !document.getElementById("agent-sidebar").hidden));
   console.log("PASS: model switcher opens upward without a search field, keyboard, failure recovery and the settings entry; tasks show their actual model and parallel conversations never cross");
 }
 
@@ -2170,11 +2178,20 @@ async function verifyShellUi(window, js) {
   await until("backdrop click dismisses history and returns focus", () => focused(history));
   await until("history exit copy unmounts", () => js(() => !document.querySelector(".history")));
 
-  await focus(".omnibox input");
+  // Address-focus preservation only applies between ordinary pages: switching onto a new-tab
+  // panel tab hands focus to its composer. Pin the cycle with a page tab so the switch target
+  // is deterministic regardless of the panel tabs earlier sections left behind.
   const active = await js(async () => (await window.piBrowser.tabs.list()).find((tab) => tab.active).id);
+  const switchTarget = await js(() => window.piBrowser.tabs.create("data:text/html,<title>Tab switch target</title>"));
+  await until("switch target tab exists", () => js(async (id) => Boolean((await window.piBrowser.tabs.list()).find((tab) => tab.id === id)), switchTarget.id));
+  await js((id) => window.piBrowser.tabs.activate(id), switchTarget.id);
+  await js((id) => window.piBrowser.tabs.activate(id), active);
+  await until("activated tab is back on screen", () => js(async (id) => (await window.piBrowser.tabs.list()).find((tab) => tab.active).id === id, active));
+  await focus(".omnibox input");
   await key("Tab", { ctrlKey: true });
   await until("keyboard tab switch", () => js(async (id) => (await window.piBrowser.tabs.list()).find((tab) => tab.active).id !== id, active));
   assert(await focused(".omnibox input"), "tab switching preserves address focus");
+  await js(async (id, back) => { await window.piBrowser.tabs.activate(back); await window.piBrowser.tabs.close(id); }, switchTarget.id, active);
 
   const views = window.contentView.children.filter(isPageView(window));
   await Promise.all(views.map((view) => view.webContents.loadFile(join(__dirname, "pages", "tab-a.html"))));

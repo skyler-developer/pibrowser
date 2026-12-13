@@ -92,6 +92,9 @@ async function verify() {
     server.listen(0, "127.0.0.1");
     await once(server, "listening");
     writeFileSync(join(profile, "settings.json"), JSON.stringify({
+      // The disposable profile has no dismissed-import marker; on machines with Chrome installed
+      // the first-launch import prompt would modal over the composer and block every click.
+      chromeImportPromptDismissed: true,
       selectedModel: { providerId: "history-mock", modelId: "history-fixture" },
       customProviders: [{
         id: "history-mock",
