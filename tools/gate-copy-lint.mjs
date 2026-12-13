@@ -6,7 +6,7 @@
 // 用法: node tools/gate-copy-lint.mjs   # 有缺失时 exit 1 并列出清单
 // 误报豁免：在断言行尾加注释 `// gate-lint:ok`（如断言的是别的 gate 写死、或由多段拼接的文案）。
 import { readFileSync, readdirSync, statSync } from "node:fs";
-import { join, dirname, relative } from "node:path";
+import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -14,6 +14,8 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const gateFiles = [
   "packages/agent-core/verify/replay-check.mjs",
   "apps/desktop/verify/shell-ui.cjs",
+  "apps/desktop/verify/composer-images.cjs",
+  "apps/desktop/verify/chrome-import.cjs",
 ];
 // 断言里带中文的字面量：getByRole/menu/locator 的 name、hasText、aria-label/title 属性选择器、textContent 相等断言
 const literalPatterns = [
