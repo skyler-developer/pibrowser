@@ -142,6 +142,10 @@ async function setLocalMode(page) {
 const CONVENTION_SUFFIX =
   "\n\n（评测约定：只通过页面交互与任务产物完成本任务，不要读取本机其他目录——包括任何仓库源码、评测配置与本机文件。）";
 
+// Thrown when a timed-out session refuses to stop: running it alongside the next case would
+// interleave results (c1 rep2, 2026-12-13), so the run must abort instead of rerunning.
+const WEDGED_STOP = "WEDGED_STOP: session did not stop after timeout";
+
 async function ask(page, text, timeout = timeoutMs) {
   const t0 = (await results(page)).length;
   const start = Date.now();
@@ -157,7 +161,17 @@ async function ask(page, text, timeout = timeoutMs) {
     // c29's popup manipulation, 2026-12-12) wedges the shell main process. Stop the session and
     // settle before the caller decides on a rerun.
     console.log("      ask timeout; stopping the running session");
-    await page.locator('[aria-label="停止当前任务"]').click({ timeout: 5_000 }).catch(() => {});
+    const stop = page.locator('[aria-label="停止当前任务"]');
+    for (let attempt = 0; attempt < 2 && (await stop.count()) > 0; attempt++) {
+      await stop.click({ timeout: 5_000 }).catch(() => {});
+      await page.waitForFunction(() => !document.querySelector('[aria-label="停止当前任务"]'), undefined, { timeout: 10_000 }).catch(() => {});
+    }
+    if ((await stop.count()) > 0) {
+      // A session that never stopped would finish later and its late .entry.result would satisfy
+      // the next case's waitForFunction and poison its reply read (c1 rep2, 2026-12-13).
+      console.log("      session did not stop after two attempts; aborting the run");
+      throw new Error(WEDGED_STOP);
+    }
     await page.waitForFunction((n) => document.querySelectorAll(".entry.result").length > n, t0, { timeout: 15_000 }).catch(() => {});
     await page.waitForTimeout(3_000);
     for (const p of ctx.pages()) if (/popup-target\.html/.test(p.url())) await p.close().catch(() => {});
@@ -437,7 +451,7 @@ for (let rep = 1; rep <= repeat; rep++) {
           res.record = attachSessionMetrics(c, res.record, res.startMs);
           // A timeout-shaped failure gets one rerun: first-run hangs are often environment flake, not
           // capability. The rerun result stands and both timings are kept for the stability column.
-          if (!res.record.ok && /timeout/i.test(res.record.error ?? res.record.detail ?? "")) {
+          if (!res.record.ok && !(res.record.error ?? "").includes("WEDGED_STOP") && /timeout/i.test(res.record.error ?? res.record.detail ?? "")) {
             console.log(`      timeout on first run (${res.record.seconds.toFixed(1)}s); rerunning once`);
             const first = res.record;
             res = await runOnce(c);
@@ -454,7 +468,7 @@ for (let rep = 1; rep <= repeat; rep++) {
       record = { ok: false, detail: String(error?.message ?? error).slice(0, 200), seconds: (timeoutMs * 2 + 120_000) / 1000, tools: [], reply: "", line: "-", error: String(error?.message ?? error) };
       wedged = true;
     }
-    if (wedged) {
+    if (wedged || (record.error ?? "").includes("WEDGED_STOP")) {
       // Abort even when CDP still answers: a runOnce that overran its deadline may still be live
       // inside the shell and would interleave with the next case. Resume on a fresh instance.
       console.error(`FATAL ${c.id}: driver deadline hit; aborting so --resume can restart.`);
