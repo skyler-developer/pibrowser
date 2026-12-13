@@ -53,7 +53,7 @@ function outcomeLabel(outcome?: TaskOutcome): string {
   return outcome ? OUTCOME[outcome] : "未完成";
 }
 
-function HistoryIcon({ name }: { name: "back" | "refresh" | "search" | "clear" | "star" | "star-filled" | "fork" | "trash" }) {
+function HistoryIcon({ name }: { name: "back" | "refresh" | "search" | "clear" | "star" | "star-filled" | "fork" | "trash" | "chevron" }) {
   const path = {
     back: "M19 12H5m7-7-7 7 7 7",
     refresh: "M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6",
@@ -63,6 +63,7 @@ function HistoryIcon({ name }: { name: "back" | "refresh" | "search" | "clear" |
     "star-filled": "M12 3.6l2.5 5.2 5.6.8-4 4 .9 5.6-5-2.7-5 2.7.9-5.6-4-4 5.6-.8Z",
     fork: "M6 4v10a5 5 0 0 0 5 5h7m-3-3 3 3-3 3",
     trash: "M4 7h16M9 7V5h6v2m-9 0 1 13h10l1-13M10 11v6M14 11v6",
+    chevron: "m6 9 6 6 6-6",
   }[name];
   return (
     <svg className="panel-icon" viewBox="0 0 24 24" fill={name === "star-filled" ? "currentColor" : "none"} stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -74,7 +75,8 @@ function HistoryIcon({ name }: { name: "back" | "refresh" | "search" | "clear" |
 /** Task history, shaped like Tabbit's: mode scope filter, title search, date-grouped rows of
  * "状态点 + 标题 + 相对时间" plus per-row actions (star / fork / delete, ExecPlan 2026-12-06).
  * `overlay` floats above the narrow sidebar with a dismissible backdrop; `column` is the nonmodal
- * left column of the new-tab surface, dismissed from the panel's toggle. */
+ * left column of the new-tab surface, dismissed from the panel's toggle. The overlay's sections
+ * fold like Tabbit's in-panel history popover (B-026); the column keeps Tabbit's static headers. */
 export function HistoryDrawer({ variant, closing, width, onResize, live, onSwitchLive, onClose, onOpenConversation, onDeleted, actions }: {
   variant: "overlay" | "column";
   /** True only for the visual exit copy; the parent has already restored the underlying UI. */
@@ -98,7 +100,7 @@ export function HistoryDrawer({ variant, closing, width, onResize, live, onSwitc
   const [filter, setFilter] = useState<ModeFilter>("all");
   const [titleQuery, setTitleQuery] = useState("");
   // Tabbit's sidebar keeps search behind a trigger button that swaps in the field in place; the
-  // overlay has no Tabbit counterpart and keeps the field always visible.
+  // Tabbit history popover has no search field, so the overlay keeps its own field always visible.
   const [searchOpen, setSearchOpen] = useState(variant === "overlay");
   const [openingId, setOpeningId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -107,6 +109,8 @@ export function HistoryDrawer({ variant, closing, width, onResize, live, onSwitc
   const [now, setNow] = useState(() => Date.now());
   /** The conversation whose deletion is awaiting confirmation; its row keeps the actions visible. */
   const [confirmDelete, setConfirmDelete] = useState<ConversationSummary | null>(null);
+  // Overlay only: Tabbit's popover sections fold from their headers; column headers stay static.
+  const [collapsedGroups, setCollapsedGroups] = useState<ReadonlySet<string>>(new Set());
   const [deleting, setDeleting] = useState(false);
   const [forkingId, setForkingId] = useState<string | null>(null);
   const deleteLock = useRef(false);
@@ -340,6 +344,26 @@ export function HistoryDrawer({ variant, closing, width, onResize, live, onSwitc
   }, [filtered, now]);
 
   const hasConversations = (conversations?.length ?? 0) > 0;
+  const LIVE_GROUP = "进行中";
+  const toggleGroup = (label: string) =>
+    setCollapsedGroups((prev) => {
+      const next = new Set(prev);
+      if (next.has(label)) next.delete(label);
+      else next.add(label);
+      return next;
+    });
+  /** Section header: a fold toggle in the overlay, plain text in the column. */
+  const groupHeader = (label: string) =>
+    variant === "overlay" ? (
+      <button type="button" className="history-group-toggle" aria-expanded={!collapsedGroups.has(label)} onClick={() => toggleGroup(label)}>
+        {label}
+        <HistoryIcon name="chevron" />
+      </button>
+    ) : (
+      label
+    );
+  // Folding is overlay-only and gated by variant here, not just by which header renders: the same
+  // component instance serves both variants, so a stale collapsed set must not hide column rows.
   const liveMatches = live.filter((item) => !needle || item.title.toLowerCase().includes(needle));
   const filteredOut = hasConversations && filtered.length === 0;
   const resetFilters = () => {
@@ -481,8 +505,8 @@ export function HistoryDrawer({ variant, closing, width, onResize, live, onSwitc
         {conversations && !hasConversations && !liveMatches.length ? <div className="history-empty">还没有历史会话。返回后输入任务，第一段对话会出现在这里。</div> : null}
         {liveMatches.length ? (
           <section className="history-group" aria-label="进行中">
-            <h2 className="history-group-title">进行中</h2>
-            {liveMatches.map((item) => (
+            <h2 className="history-group-title">{groupHeader(LIVE_GROUP)}</h2>
+            {variant === "overlay" && collapsedGroups.has(LIVE_GROUP) ? null : liveMatches.map((item) => (
               <button
                 key={item.id}
                 type="button"
@@ -507,8 +531,8 @@ export function HistoryDrawer({ variant, closing, width, onResize, live, onSwitc
         ) : null}
         {groups.map(([label, items]) => (
           <section className="history-group" key={label} aria-label={label}>
-            <h2 className="history-group-title">{label}</h2>
-            {items.map((conversation) => {
+            <h2 className="history-group-title">{groupHeader(label)}</h2>
+            {variant === "overlay" && collapsedGroups.has(label) ? null : items.map((conversation) => {
               const outcome = outcomeLabel(conversation.latestOutcome);
               const time = formatTime(conversation.updatedAt, now);
               const model = conversation.modelName ? `${conversation.providerName ? `${conversation.providerName} · ` : ""}${conversation.modelName}` : "";

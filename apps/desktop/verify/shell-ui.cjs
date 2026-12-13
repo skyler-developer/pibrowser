@@ -2442,6 +2442,9 @@ async function verifyParallelConversations(window, js, until) {
     const rows = [...document.querySelectorAll(".history-column .history-item.live")];
     return rows.length === 2 && rows.some((row) => row.textContent.includes("第一个会话")) && rows.some((row) => row.textContent.includes("当前"));
   }));
+  // Folding is an overlay-only behavior; the column keeps Tabbit's static plain-text headers (B-026).
+  assert(await js(() => Boolean(document.querySelector(".history-column .history-group-title")) &&
+    !document.querySelector(".history-column .history-group-toggle")), "the column keeps plain headers and never renders fold toggles");
   await js(() => [...document.querySelectorAll(".history-column .history-item.live")].find((row) => row.textContent.includes("第一个会话")).click());
   await until("switching back shows the first conversation intact", async () => { const t = await thread(); return t.taskId === a && JSON.stringify(t.text) === JSON.stringify(["A 的回复"]); });
   // Picking a live conversation closes the history column, like picking a stored one.
