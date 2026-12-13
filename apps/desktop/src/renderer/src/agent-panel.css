@@ -35,15 +35,20 @@
 }
 
 /* The new-tab surface paints the whole sidebar — panel and history column together — with Tabbit's
- * --workspace-page-background (light: white 75% over #f4f4f6; dark: #141414 85% over #232324),
- * kept as the same color-mix formulas rather than flat values. */
+ * --workspace-page-background plus its default newtab wallpaper (--workspace-default-gradient:
+ * light #fff→#fafafa, dark #242424→#1f1f1f, fully opaque), kept as the same formulas rather than
+ * flat values. Children stay transparent so one gradient spans the surface without seams. On this
+ * surface --agent-bg is only a fallback color and the opaque fill of small floating layers (e.g.
+ * .history-item-actions); the visible background is the gradient. */
 .sidebar.new-tab-surface {
   --agent-bg: light-dark(color-mix(in srgb, white 75%, #f4f4f6), color-mix(in srgb, #141414 85%, #232324));
-  background: var(--agent-bg);
+  background: linear-gradient(180deg, light-dark(#ffffff, #242424), light-dark(#fafafa, #1f1f1f)) var(--agent-bg);
 }
 
-/* A blank tab is the conversation surface itself. It never sits beside a second sidebar composer. */
+/* A blank tab is the conversation surface itself. It never sits beside a second sidebar composer.
+   The surface gradient lives on .sidebar.new-tab-surface; the panel stays transparent above it. */
 .agent-panel.new-tab {
+  background: transparent;
   --agent-surface: light-dark(#ffffff, #2d2a27);
   --agent-inset: light-dark(#efefec, #3a3734);
   --agent-line: light-dark(#deded8, #514b46);
@@ -683,7 +688,7 @@ where typing goes, and the check mark alone marks the current model. */
 .sidebar.new-tab-surface { --history-column-effective: min(var(--history-column-width, 300px), 45%); }
 /* Opening the column is deliberately slower than the generic panel motion: it moves the whole
    surface aside, and a 200ms slide read as a jump. The content area follows at the same pace. */
-.sidebar.new-tab-surface .history-column { inset: 0 auto 0 0; width: var(--history-column-effective); border-right: 1px solid var(--agent-line); overflow: hidden; animation: history-enter-left 360ms var(--ease-enter) both; }
+.sidebar.new-tab-surface .history-column { inset: 0 auto 0 0; width: var(--history-column-effective); border-right: 1px solid var(--agent-line); overflow: hidden; background: transparent; animation: history-enter-left 360ms var(--ease-enter) both; }
 .agent-panel.new-tab { transition: padding-left 200ms var(--ease-enter); }
 .agent-panel.new-tab.history-column-open { transition-duration: 360ms; }
 .agent-panel.new-tab.empty .agent-head { transition: left 200ms var(--ease-enter); }
