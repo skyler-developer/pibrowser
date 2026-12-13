@@ -2642,9 +2642,11 @@ async function verifyAgentScrolling(window, js) {
   await js(() => {
     [...document.querySelectorAll(".tool-run-head")].find((head) => head.textContent.includes("读取文件 ×2"))?.click();
   });
-  await until("the run's rail caps its own height", () => js(() => {
+  await until("the run's body caps its own height", () => js(() => {
+    // B-014 (2026-12-13): the level's left rail is gone — the step pills carry the tint, and the
+    // run body only keeps its height cap so a long task stays inside the panel.
     const body = document.querySelector(".tool-run-body");
-    return Boolean(body) && getComputedStyle(body).maxHeight === "384px" && getComputedStyle(body).borderLeftWidth === "1px";
+    return Boolean(body) && getComputedStyle(body).maxHeight === "384px" && getComputedStyle(body).borderLeftWidth === "0px";
   }));
   await js(() => {
     [...document.querySelectorAll(".tool-run-head")].find((head) => head.textContent.includes("读取文件 ×2"))?.click();

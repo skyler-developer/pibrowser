@@ -2,7 +2,7 @@
 // Shapes only; the shell imports this file as types, never as code.
 
 import type { TabInfo } from "@pibrowser/browser-adapter";
-import type { BrowserEvidence, BrowserTargetSnapshot } from "./browser-evidence.js";
+import type { BrowserEvidence, BrowserSource, BrowserTargetSnapshot } from "./browser-evidence.js";
 
 /** chat: read-only (read pages, follow links, answer). local: everything, except terminal actions (ADR 0005/0006). */
 export type AgentMode = "chat" | "local";
@@ -259,7 +259,7 @@ export type AgentEvent =
     /** Process exit code, end events only, for tools that report one (pi's shell tools). */
     exitCode?: number;
   }
-  | ({ kind: "browser-receipt"; requestId: string; status: "queued" | "running" | "ok" | "error" | "uncertain" } & BrowserEvidence)
+  | ({ kind: "browser-receipt"; requestId: string; status: "queued" | "running" | "ok" | "error" | "uncertain"; sources?: BrowserSource[] } & BrowserEvidence)
   | { kind: "message"; text: string }
   /** The assistant turn's thinking (reasoning) text, extracted after the message completed and
    *  emitted before `message`; Tabbit-shaped, it renders as one 思考过程 disclosure node. It is

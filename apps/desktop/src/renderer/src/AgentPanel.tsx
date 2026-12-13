@@ -4,7 +4,7 @@ import { resolveInput } from "../../shared/address";
 import { copyText, Markdown } from "./Markdown";
 import { Composer, segmentsHtml, segmentsMarkup, type ComposerHandle, type ComposerImage, type ComposerKeyContext, type ComposerValue } from "./Composer";
 import { conversations } from "./conversations";
-import { browserPhaseLabel, formatClock, formatDuration, formatTokens, IMAGE_ONLY_TEXT, MODE_LABEL, OUTCOME_LABEL, recentOutput, runLabel, runsOf, STAGE_LABEL, stageStatusLabel, stepKind, toolCommand, toolStatusLabel, type Entry, type StepKind } from "./agent-entries";
+import { browserPhaseLabel, formatClock, formatDuration, formatTokens, IMAGE_ONLY_TEXT, MODE_LABEL, OUTCOME_LABEL, recentOutput, runLabel, runsOf, sourceLineMap, STAGE_LABEL, stageStatusLabel, stepKind, toolCommand, toolStatusLabel, type Entry, type StepKind } from "./agent-entries";
 import { modelAcceptsImages, resolveModelName, useModelCatalog } from "./ModelCatalogClient";
 import { ModelSwitcher, type ModelSelectionView } from "./ModelSwitcher";
 import { PanelIcon, type PanelIconName } from "./PanelIcon";
@@ -464,6 +464,8 @@ export const AgentPanel = forwardRef<
   const showStatus = stopPending || actionPending !== null || running || state === null || !modeReady || !active.projectReady || projectPending;
   const needle = query.trim().toLowerCase();
   const visible = useMemo(() => (needle ? entries.filter((entry) => entry.text.toLowerCase().includes(needle)) : entries), [entries, needle]);
+  // A turn's browser receipts become the reply's source row (B-018, Tabbit 2.0.47 citation row).
+  const turnSources = useMemo(() => sourceLineMap(entries), [entries]);
 
   useEffect(() => {
     if (!suggests || !tabId) return;
@@ -1026,6 +1028,29 @@ export const AgentPanel = forwardRef<
         return (
           <div key={entry.key} className={`entry agent ${entry.error ? "error" : ""} ${entry.streaming ? "streaming" : ""}`} aria-busy={entry.streaming || undefined}>
             <Markdown text={entry.text} />
+            {(() => {
+              const sources = turnSources.get(entry.key);
+              if (!sources?.length) return null;
+              return (
+                <div className="source-row" aria-label="来源">
+                  {sources.map((source) => (
+                    <a
+                      key={source.url}
+                      className="source-chip"
+                      href={source.url}
+                      title={source.url}
+                      onClick={(event) => {
+                        // Sources open in a new tab, like the message's own links.
+                        event.preventDefault();
+                        void window.piBrowser.tabs.create(source.url);
+                      }}
+                    >
+                      {source.title || source.url}
+                    </a>
+                  ))}
+                </div>
+              );
+            })()}
             {entry.kind === "agent" && !entry.error && turnClosed(entry) ? (
               <div className="message-footer">
                 <button className="message-action" title={copiedKey === entry.key ? "已复制" : "复制回答"} aria-label={copiedKey === entry.key ? "已复制" : "复制回答"} onClick={() => void copyAnswer(entry)}>

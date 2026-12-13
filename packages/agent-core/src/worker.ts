@@ -139,7 +139,7 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
         const readSignal = taskSignal && signal ? AbortSignal.any([taskSignal, signal]) : taskSignal ?? signal;
         return readOriginal(id, readSignal);
       }, (receipt) => {
-        emit({ kind: "browser-receipt", requestId: receipt.request_id, status: receipt.status, issues: receipt.issues, outcome: receipt.outcome, recovery: receipt.recovery });
+        emit({ kind: "browser-receipt", requestId: receipt.request_id, status: receipt.status, issues: receipt.issues, outcome: receipt.outcome, recovery: receipt.recovery, ...(receipt.sources?.length ? { sources: receipt.sources } : {}) });
       }),
       createDeliverableTools({ workspaceDir: cwd, onFile: (path) => emit({ kind: "file", path }) }),
       createTerminalActionGate({ onHandoff: (info) => emit({ kind: "handoff", callId: "", ...info }) }),

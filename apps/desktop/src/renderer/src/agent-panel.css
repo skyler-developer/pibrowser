@@ -250,6 +250,13 @@
 .file-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .file-action { flex: none; color: var(--agent-accent); font-size: 11px; }
 
+/* Source row under a reply (B-018, Tabbit 2.0.47 citation row): small hairline chips naming the
+   pages the turn's browser calls touched; each opens its page in a new tab. */
+.source-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.source-chip { display: inline-flex; align-items: center; max-width: 100%; padding: 3px 10px; border: 1px solid color-mix(in srgb, var(--fg) 10%, transparent); border-radius: 999px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 12px; line-height: 18px; }
+.source-chip:hover, .source-chip:focus-visible { border-color: color-mix(in srgb, var(--fg) 20%, transparent); color: var(--agent-accent); }
+.source-chip:focus-visible { outline: 2px solid var(--agent-accent); outline-offset: 1px; }
+
 .message-footer { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-height: 32px; margin-top: 6px; color: var(--muted); }
 .message-action { display: grid; place-items: center; flex: none; width: 24px; height: 24px; padding: 0; border-radius: 999px; }
 .message-action:hover { background: var(--agent-hover); color: var(--fg); }
@@ -295,7 +302,7 @@
    a horizontally scrolling pre. Long blocks fold, keeping the header and its actions in place. */
 .md-code { position: relative; margin: 9px 0 0; border: 1px solid var(--agent-line); border-radius: 12px; background: var(--agent-code); overflow: hidden; }
 .md-code-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 36px; padding: 0 6px 0 12px; }
-.md-code-lang { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-family: ui-monospace, monospace; font-size: 11px; line-height: 16px; text-transform: uppercase; letter-spacing: 0.04em; }
+.md-code-lang { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-family: ui-monospace, monospace; font-size: 11px; line-height: 16px; letter-spacing: 0.04em; }
 .md-code-actions { display: flex; flex: none; align-items: center; gap: 2px; }
 .md-code-action { display: inline-flex; align-items: center; justify-content: center; gap: 4px; height: 24px; padding: 0 7px; border-radius: 7px; color: var(--muted); font-size: 11px; line-height: 16px; }
 .md-code-action:hover, .md-code-action:focus-visible { background: var(--agent-hover); color: var(--fg); }
@@ -311,10 +318,10 @@
 
 /* Table: a card with its own action pill, shown on hover or keyboard focus. */
 .md-table-box { position: relative; border: 1px solid var(--agent-line); border-radius: 12px; overflow: hidden; }
-.md-table-actions { position: absolute; top: 6px; right: 6px; z-index: 1; display: flex; align-items: center; gap: 2px; padding: 2px; border: 1px solid var(--agent-line); border-radius: 9px; background: var(--agent-surface); opacity: 0; transition: opacity 120ms; }
+.md-table-actions { position: absolute; top: 6px; right: 6px; z-index: 1; display: flex; align-items: center; gap: 2px; padding: 2px; border: 0; border-radius: 999px; background: light-dark(#e2e2de, #333333); opacity: 0; transition: opacity 120ms; }
 .md-table-box:hover .md-table-actions, .md-table-actions:focus-within { opacity: 1; }
-.md-table-action { display: grid; place-items: center; width: 26px; height: 26px; padding: 0; border-radius: 6px; color: var(--muted); }
-.md-table-action:hover, .md-table-action:focus-visible { background: var(--agent-hover); color: var(--fg); }
+.md-table-action { display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border-radius: 999px; color: light-dark(var(--muted), rgb(255 255 255 / 75%)); }
+.md-table-action:hover, .md-table-action:focus-visible { background: rgb(255 255 255 / 10%); color: var(--fg); }
 .md-table-action:focus-visible { outline: 2px solid var(--agent-accent); outline-offset: 1px; }
 .md-table-action .panel-icon { width: 14px; height: 14px; }
 .md-table-wrap { overflow-x: auto; overscroll-behavior: contain auto; }
@@ -346,9 +353,10 @@
 .tool-group-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); }
 /* The turn's own row puts its elapsed time after the chevron, in the weakest text role. */
 .tool-group-duration { flex: none; margin-left: 6px; white-space: nowrap; color: var(--muted); font-variant-numeric: tabular-nums; }
-/* Each level below the turn hangs off a left rail; a run of repeated calls caps its own height so a
-   long task stays inside the panel instead of pushing the rest of the conversation away. */
-.tool-stage-body, .tool-run-body { display: flex; flex-direction: column; gap: 4px; margin: 4px 0 4px 8px; padding-left: 12px; border-left: 1px solid color-mix(in srgb, var(--fg) 10%, transparent); }
+/* Each level below the turn: step rows are self-contained pills (Tabbit 2.0.47 warm pill rows,
+   B-014 baseline decision 2026-12-13: follow the reference's current form), so the level keeps only
+   an indent; a run of repeated calls caps its own height so a long task stays inside the panel. */
+.tool-stage-body, .tool-run-body { display: flex; flex-direction: column; gap: 4px; margin: 4px 0 4px 8px; }
 .tool-run-body { max-height: 384px; overflow-y: auto; overscroll-behavior: contain; }
 .dot { flex: none; width: 8px; height: 8px; margin: 0; border-radius: 50%; background: var(--muted); }
 .dot.fail { background: var(--danger); }
@@ -377,6 +385,21 @@
 .tool-time { font-variant-numeric: tabular-nums; }
 .tool-toggle > .panel-icon { transition: transform 200ms ease-out; }
 .tool-toggle[aria-expanded="true"] > .panel-icon { transform: rotate(180deg); }
+/* Step rows inside an expanded stage (B-014, Tabbit 2.0.47 CDP 2026-12-12): 26px warm pills at
+   11px — the row itself carries the accent tint, so the left rail is gone. The receipt row keeps
+   its status colours below. */
+.tool-stage-body .tool-toggle, .tool-run-body .tool-toggle {
+  min-height: 26px; margin-left: 0; padding: 0 8px 0 6px; border-radius: 60px;
+  background: color-mix(in srgb, var(--agent-accent) 12%, transparent);
+  font-size: 11px; line-height: 16px;
+}
+.tool-stage-body .tool-toggle:hover, .tool-stage-body .tool-toggle:focus-visible,
+.tool-run-body .tool-toggle:hover, .tool-run-body .tool-toggle:focus-visible {
+  background: color-mix(in srgb, var(--agent-accent) 20%, transparent);
+}
+.tool-stage-body .tool-title, .tool-run-body .tool-title { color: var(--muted); }
+/* Error rows keep the failed step's title red like its state and time, not the pill's muted gray. */
+.entry.tool.error .tool-stage-body .tool-title, .entry.tool.error .tool-run-body .tool-title { color: var(--danger); }
 .tool-node { margin: 8px 0; padding: 12px; border-radius: 8px; background: var(--agent-inset); }
 .tool-command { margin: 0 0 8px; color: var(--muted); font-family: ui-monospace, monospace; font-size: 12px; line-height: 16px; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-all; }
 .tool-output { margin: 0; max-height: 256px; overflow: auto; overscroll-behavior: contain auto; color: var(--fg); font-family: ui-monospace, monospace; font-size: 12px; line-height: 20px; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-all; }
@@ -438,6 +461,12 @@
 .composer-chip-node { display: inline-block; vertical-align: middle; }
 .composer-chip { position: relative; display: inline-flex; align-items: center; gap: 3px; margin: 0 2px; padding: 1px 8px 1px 6px; border: 1px solid var(--agent-line); border-radius: 999px; background: var(--agent-inset); color: var(--fg); font-size: 12px; line-height: 18px; white-space: nowrap; vertical-align: middle; user-select: none; -webkit-user-select: none; }
 .composer-chip:hover { border-color: var(--agent-control-line); }
+/* Reference chip in the text stream (B-023, Tabbit 2.0.47 CDP 2026-12-13): a transparent inline
+   pill at 14px/500 in the accent colour with a hairline border — the reference's chip reads as
+   text-tinted, not as a gray card. Icon follows the text colour. */
+.composer-chip-reference { background: transparent; border-color: color-mix(in srgb, var(--fg) 8%, transparent); color: var(--agent-accent); font-size: 14px; font-weight: 500; line-height: 20px; }
+.composer-chip-reference:hover { border-color: color-mix(in srgb, var(--fg) 16%, transparent); }
+.composer-chip-reference .panel-icon { color: currentColor; }
 .composer-chip .panel-icon { width: 12px; height: 12px; color: var(--muted); }
 .composer-chip-label { max-width: 160px; overflow: hidden; text-overflow: ellipsis; }
 /* A sent message shows the picture itself in place of the paperclip (Tabbit's echo of pasted images). */

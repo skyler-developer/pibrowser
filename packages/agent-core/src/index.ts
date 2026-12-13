@@ -35,6 +35,7 @@ export type {
   BrowserPageRole,
   BrowserPageRoleEntry,
   BrowserRecovery,
+  BrowserSource,
   BrowserTargetSnapshot,
 } from "./browser-evidence.js";
 export type { BrowserQuery, BrowserRun, ReplReceipt, ReplResult } from "./browser-repl.js";

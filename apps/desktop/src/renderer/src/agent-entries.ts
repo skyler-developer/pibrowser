@@ -1,4 +1,5 @@
 import type { AgentEvent, AgentMode, ConversationDetail, TaskOutcome } from "../../shared/ipc";
+import type { BrowserSource } from "@pibrowser/agent-core";
 
 // Pure entry model for the Agent panel: one entry per user message, mode line, tool call, agent
 // reply or result, built from agent events. Shared by the panel and the conversation store, so
@@ -43,6 +44,9 @@ export interface Entry {
   requestId?: string;
   /** Browser rows: the receipt's status; queued/running keep the row's live dot spinning. */
   receiptStatus?: BrowserReceiptStatus;
+  /** Browser rows: pages this call navigated to or opened; the turn's reply shows them as its
+   *  source row (B-018). Only terminal receipts carry them. */
+  sources?: BrowserSource[];
 }
 
 export const MODE_LABEL: Record<AgentMode, string> = { chat: "对话", local: "本机" };
@@ -307,6 +311,7 @@ export function entriesFor(event: AgentEvent, key: { current: number }, task: Ta
         receiptStatus: event.status,
         running: event.status === "queued" || event.status === "running",
         error: event.status === "error",
+        ...(event.sources?.length ? { sources: event.sources } : {}),
       }];
     }
     case "done": {
@@ -345,8 +350,34 @@ export function applyBrowserReceipt(entries: readonly Entry[], event: BrowserRec
     running: fresh.running,
     error: fresh.error,
     receiptStatus: fresh.receiptStatus,
+    ...(fresh.sources ? { sources: fresh.sources } : previous.sources ? { sources: previous.sources } : {}),
   };
   return entries.map((entry, position) => position === index ? updated : entry);
+}
+
+/** Groups a turn's browser sources onto the agent reply they belong to: the source row renders at
+ * the end of the answer, like the reference product's citation row (B-018). Sources from a turn's
+ * receipt rows merge by URL; a new user prompt starts a fresh turn. Both the live store and history
+ * replay derive this from the same entries, so the row is reconstructable from the session log. */
+export function sourceLineMap(entries: readonly Entry[]): Map<number, BrowserSource[]> {
+  const map = new Map<number, BrowserSource[]>();
+  let pending: BrowserSource[] = [];
+  for (const entry of entries) {
+    if (entry.kind === "browser" && entry.sources?.length) {
+      for (const source of entry.sources) {
+        if (!pending.some((existing) => existing.url === source.url)) pending.push(source);
+      }
+      continue;
+    }
+    if (entry.kind === "agent") {
+      if (!pending.length) continue;
+      map.set(entry.key, pending);
+      pending = [];
+      continue;
+    }
+    if (entry.kind === "user") pending = [];
+  }
+  return map;
 }
 
 /** Replay retained turns in order. Each turn already shows its outcome, so omit closing result rows.
