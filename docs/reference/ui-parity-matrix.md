@@ -1,8 +1,9 @@
 # UI 对齐矩阵（UI Parity Matrix）
 
-> **定位**：本矩阵只保留**规格**——目标行为、来源、优先级与验收标准，以及候选清单（§9）、待真机补验清单（§10）与未落地项和已知偏差（§11）。**实现状态与接线不在这里维护**，见 [源码地图 · Shell UI](../../ARCHITECTURE.md#shell-behaviour-by-parity-batch)；逐批落地过程见 `docs/exec-plan/completed/2026-11-29-ui-parity.md` 与各专项计划（本地知识库，干净克隆中不存在）。
+> **定位**：本矩阵只保留**规格**——目标行为、来源、优先级与验收标准，以及候选清单（§9）、待真机补验清单（§10）与未落地项和已知偏差（§11）。**实现状态与接线不在这里维护**，见 [源码地图 · Shell UI](../../ARCHITECTURE.md#shell-behaviour-by-parity-batch)；逐批落地过程见 `docs/exec-plan/completed/`
+> 下的 `2026-11-29-ui-parity.md` 与各专项计划。
 > 来源标记：**C§n** = Chrome 基线报告（`exec-plan/completed/research/2026-11-29-ui-parity/chrome-baseline.md` 第 n 节）；**T§n** = Tabbit 实操报告（同目录 `tabbit-ui.md`）；**E§n** = Electron 能力报告（同目录 `electron-capabilities.md`）。
-> 对齐基线版本：Chrome 157 stable（macOS）/ Tabbit 1.23.15（2026-12-12 实机已升级 2.0.47，A13/A14 按 2.0.47 取证） / Electron 45。口径：浏览器基础 UI 对齐 Chrome；AI 面板按 Tabbit 实机对齐交互与视觉（ADR 0012，本地知识库），未实现能力不放装饰性入口。
+> 对齐基线版本：Chrome 157 stable（macOS）/ Tabbit 1.23.15（2026-12-12 实机已升级 2.0.47，A13/A14 按 2.0.47 取证） / Electron 45。口径：浏览器基础 UI 对齐 Chrome；AI 面板按 Tabbit 实机对齐交互与视觉（[ADR 0012](../adr/0012-agent-panel-tabbit-parity.md)），未实现能力不放装饰性入口。
 > C→D→E→F→G 是原项目批次，不是当前排期。当前设计遵循 [UI 与交互规范](ui-interaction-guidelines.md)。标 ⚠️ 的为需真机补验项（见 §10）。
 
 ## 0. 已确认决策（2026-11-29 用户确认）
@@ -198,4 +199,4 @@
 
 ## 逐批落地过程
 
-逐批实现、当时的验证证据与截图不在本矩阵维护：见 `docs/exec-plan/completed/` 下的 UI 全面对齐、Chrome 标签 UI、Agent 面板 UI、模型目录专项计划（本地知识库，干净克隆中不存在）与 git 历史。
+逐批实现、当时的验证证据与截图不在本矩阵维护：见 `docs/exec-plan/completed/` 下的 UI 全面对齐、Chrome 标签 UI、Agent 面板 UI、模型目录专项计划与 git 历史。

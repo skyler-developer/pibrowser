@@ -1,6 +1,6 @@
 # 文档地图与记录规则
 
-这是维护者工作区的本地知识库。随 Git 分发的阅读入口是 [README](../README.md)、[源码地图](../ARCHITECTURE.md)、[DESIGN.md](../DESIGN.md) 与 [UI 与交互规范](reference/ui-interaction-guidelines.md)；Agent 协作入口见 [AGENTS.md](../AGENTS.md)。
+这是仓库知识库的文档地图。`docs/` 下的 Markdown 文档均已逐份通过公开边界复查并随 Git 分发；少数含内部信息的文档与全部非 Markdown 过程材料由 `.gitignore` 排除在仓库外（见文末[本地与公开边界](#本地与公开边界)）。Agent 协作入口见 [AGENTS.md](../AGENTS.md)。
 
 ## 按问题查阅
 

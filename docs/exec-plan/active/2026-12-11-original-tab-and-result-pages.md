@@ -25,7 +25,7 @@
 
 - 自动合并不安全：填好未提交的表单与原页面地址相同，自动关闭会丢失成果，因此改由模型按页调用 `settleToOriginal`，宿主只做地址校验。
 - 接回结果页的条件：任务结束时记录会话与地址；后续轮次建立连接时，仅接回仍停在记录地址上的结果页。会话文件在首轮由 worker 的 `session` 事件告知，`TaskBrowser.bindConversation` 在此时补记。
-- 宿主与 REPL 之间的自定义命令（`OAB.results`、`OAB.settleToOriginal`）与 Playwright 命令走同一通道，使用负数 id 区分。
+- 宿主与 REPL 之间的自定义命令（`PI_BROWSER.results`、`PI_BROWSER.settleToOriginal`）与 Playwright 命令走同一通道，使用负数 id 区分。
 - `list_tabs` 不经回执日志，也不产生 `browser-receipt` 事件。
 
 ## 4. 验收方式

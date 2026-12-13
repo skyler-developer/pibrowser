@@ -34,7 +34,7 @@ M0 技术验证已完成，当前处于 MVP 迭代。产品已具备基础浏览
 
 当前实现见 [`ARCHITECTURE.md`](ARCHITECTURE.md)，界面视觉与动效见 [`DESIGN.md`](DESIGN.md)，界面变更见 [UI 与交互规范](docs/reference/ui-interaction-guidelines.md)。
 
-PRD、ADR、执行计划、调研与任务模板属于维护者的本地知识库（`docs/` 下除 UI 与交互规范、UI 对齐矩阵外的文档），不随 Git 分发；维护者工作区从 `docs/README.md` 查阅。
+PRD、ADR、执行计划、调研与任务模板均随 Git 分发在 `docs/` 下（均已逐份通过公开边界复查）；少数含内部信息的文档与全部非 Markdown 过程材料由 `.gitignore` 排除在仓库外。文档地图见 [docs/README.md](docs/README.md)。
 
 ## 参与协作
 

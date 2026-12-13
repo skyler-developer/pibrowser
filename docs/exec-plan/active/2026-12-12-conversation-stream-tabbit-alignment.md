@@ -23,5 +23,5 @@
 
 ## 验收
 
-- 每完成一行：Tabbit 同位置 CDP 属性表进矩阵对应行；`OAB_VERIFY_ONLY=shell` 相关断言更新并通过；当日报告记录对照证据。
+- 每完成一行：Tabbit 同位置 CDP 属性表进矩阵对应行；`PI_BROWSER_VERIFY_ONLY=shell` 相关断言更新并通过；当日报告记录对照证据。
 - 全部完成后：DESIGN.md §7.7「会话流」小节删除已退场行的条目；ARCHITECTURE.md Shell UI 一节同步。
