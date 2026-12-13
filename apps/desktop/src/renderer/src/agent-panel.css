@@ -9,7 +9,7 @@
   --agent-context: light-dark(#efefec, #535354);
   --agent-context-fg: light-dark(#18181b, #e5e5e5);
   --agent-context-muted: light-dark(#62626b, #e0e0e0);
-  --agent-hover: light-dark(#eaeae6, #5b5b5c);
+  --agent-hover: light-dark(rgb(0 0 0 / 5%), rgb(255 255 255 / 7%));
   --agent-line: light-dark(#deded8, #5b5b5c);
   --agent-control-line: light-dark(#80808a, #92929a);
   --agent-accent: light-dark(#1d4ed8, #60a5fa);
@@ -34,12 +34,18 @@
   line-height: 24px;
 }
 
+/* The new-tab surface paints the whole sidebar — panel and history column together — with Tabbit's
+ * --workspace-page-background (light: white 75% over #f4f4f6; dark: #141414 85% over #232324),
+ * kept as the same color-mix formulas rather than flat values. */
+.sidebar.new-tab-surface {
+  --agent-bg: light-dark(color-mix(in srgb, white 75%, #f4f4f6), color-mix(in srgb, #141414 85%, #232324));
+  background: var(--agent-bg);
+}
+
 /* A blank tab is the conversation surface itself. It never sits beside a second sidebar composer. */
 .agent-panel.new-tab {
-  --agent-bg: light-dark(#f7f7f5, #20201f);
   --agent-surface: light-dark(#ffffff, #2d2a27);
   --agent-inset: light-dark(#efefec, #3a3734);
-  --agent-hover: light-dark(#eaeae6, #45413d);
   --agent-line: light-dark(#deded8, #514b46);
   --agent-control-line: light-dark(#a5a5a0, #5d5751);
   /* Tabbit keeps the conversation in a column of about 60% of the surface; messages and the composer
