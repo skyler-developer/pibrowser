@@ -24,8 +24,10 @@ function composerInstall() {
     else document.execCommand("delete");
     await settle();
   };
-  // The typed text: text nodes and line breaks, with a pasted-image chip rendered as `@name`. A
-  // `<br>` that only terminates a paragraph (so the caret has a line to sit on) is not a line break.
+  // The typed text: text nodes and line breaks, mirroring the product's readText — a tab reference
+  // chip reads as its `@title`, a quote chip as its excerpt, and a pasted-image chip as nothing
+  // (the image travels as its own prompt block, never as text). A `<br>` that only terminates a
+  // paragraph (so the caret has a line to sit on) is not a line break.
   window.__piBrowserComposerText = (selector) => {
     const root = document.querySelector(selector);
     if (!root) return null;
@@ -34,7 +36,12 @@ function composerInstall() {
         // Lexical renders a text node as a span marked data-lexical-text.
         if (node.nodeType === 3 || node instanceof Element && node.hasAttribute("data-lexical-text")) return node.textContent;
         if (node.nodeName === "BR") return "\n";
-        if (node.classList.contains("composer-chip-node")) return `@${node.querySelector(".composer-chip-label")?.textContent ?? ""}`;
+        if (node.classList.contains("composer-chip-node")) {
+          if (node.querySelector(".composer-chip-reference")) return `@${node.querySelector(".composer-chip-label")?.textContent ?? ""}`;
+          if (node.querySelector(".quote-chip")) return node.querySelector(".quote-chip-text")?.textContent.replace(/^“|”$/g, "") ?? "";
+          // A pasted-image chip is not text: the image travels as its own prompt block.
+          return "";
+        }
         return "";
       }).join("");
       // The editor has one paragraph, so trailing `<br>`s (the state's final line break node and the

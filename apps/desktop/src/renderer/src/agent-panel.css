@@ -468,8 +468,8 @@
 .composer .composer-editor { display: block; flex: 1; width: 100%; min-height: 50px; max-height: min(140px, 27vh); padding: 2px; border: 0; background: transparent; color: var(--fg); font: inherit; font-size: 14px; line-height: 22px; outline: none; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
 .composer .composer-editor > p { margin: 0; }
 .composer-placeholder { position: absolute; top: 2px; left: 2px; right: 2px; color: var(--muted); opacity: 1; pointer-events: none; user-select: none; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-/* Quote and reference chips are inline atomic nodes: they sit in the text, move with the caret and
- * wrap with the line. (Pasted images are attachment cards above the text, not editor nodes.) */
+/* Quote, reference and pasted-image chips are inline atomic nodes: they sit in the text, move with
+ * the caret and wrap with the line. */
 .composer-chip-node { display: inline-block; vertical-align: middle; }
 .composer-chip { position: relative; display: inline-flex; align-items: center; gap: 3px; margin: 0 2px; padding: 1px 8px 1px 6px; border: 1px solid var(--agent-line); border-radius: 999px; background: var(--agent-inset); color: var(--fg); font-size: 12px; line-height: 18px; white-space: nowrap; vertical-align: middle; user-select: none; -webkit-user-select: none; }
 .composer-chip:hover { border-color: var(--agent-control-line); }
@@ -495,13 +495,14 @@
 /* A sent image's preview is the picture at its own size: no frame, it floats over the transcript. */
 .composer-chip-preview-natural { padding: 0; border: 0; background: none; box-shadow: none; }
 .composer-chip-preview-natural img { width: 100%; height: 100%; border-radius: 6px; object-fit: contain; }
-/* Pasted images are attachment cards above the text (Tabbit's draft form): one full-width row per
- * image — thumbnail, file name, Remove — instead of an inline chip inside the words. */
-.composer-attachments { display: flex; flex-direction: column; gap: 6px; padding: 0 2px 4px; }
-.composer-attachment { display: flex; width: 100%; margin: 0; padding: 5px 8px 5px 5px; border-radius: 10px; text-align: left; }
-.composer-attachment .composer-chip-thumb { width: 26px; height: 26px; border-radius: 6px; }
-.composer-attachment .composer-chip-label { flex: 1; max-width: none; }
-.composer-attachment .composer-chip-remove { position: static; margin-left: auto; }
+/* Draft image chips are inline mention chips (B-003, Tabbit 2.0.47 实测规格）：透明 pill、accent 色
+ * 14px/500、总高 24px（line-height 22px + 两侧 1px 透明边框）、水平内边距 6px、间距 3px；缩略图
+ * 18×18、radius 2px、底色 --agent-inset（对应 Tabbit 的 --intensity-10）；文件名截断于 12rem；
+ * Remove 钮沿用 .composer-chip-remove 的 hover/focus-within 显隐。 */
+.composer-chip-image { padding: 0 5px; margin: 0 2px; border-color: transparent; background: transparent; color: var(--agent-accent); font-size: 14px; font-weight: 500; line-height: 22px; }
+.composer-chip-image:hover { border-color: transparent; }
+.composer-chip-image .composer-chip-thumb { width: 18px; height: 18px; border-radius: 2px; background: var(--agent-inset); }
+.composer-chip-image .composer-chip-label { max-width: 12rem; }
 .agent-search input::placeholder { color: var(--muted); opacity: 1; }
 /* A user bubble holds its image chips and its words in one wrapping row: a chip sits where the image
  * was pasted, and the words take the remaining width (or wrap under the chips when narrow). */

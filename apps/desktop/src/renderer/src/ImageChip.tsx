@@ -1,7 +1,7 @@
-// The image chip shared by the composer's attachment cards and the user's sent messages, and a
+// The image chip shared by the composer's inline draft chips and the user's sent messages, and a
 // hover preview portalled to the body (a popup inside the editor or the transcript would be clipped
-// by their scrolling). A chip in the draft (as an attachment card) and a sent message show the
-// thumbnail; only draft cards carry a Remove control.
+// by their scrolling). Both show the thumbnail; a sent message chip has the tight sent-message
+// padding, and only draft chips carry a Remove control.
 import { useEffect, useRef, useState, type SyntheticEvent } from "react";
 import { createPortal } from "react-dom";
 import { PanelIcon } from "./PanelIcon";
@@ -13,12 +13,15 @@ export interface ImageChipProps {
   name: string;
   src: string;
   preview: ChipPreview;
-  /** Show the picture itself as the thumbnail (attachment cards and sent messages); the paperclip
+  /** Show the picture itself as the thumbnail (draft chips and sent messages); the paperclip
    * remains for a broken or missing preview. */
   thumbnail: boolean;
+  /** The sent-message chip look (tight padding around the thumbnail); the composer's draft chips
+   * pass false for their inline mention-chip look. */
+  sent?: boolean;
   /** Only chips in the draft can be removed. */
   onRemove?: () => void;
-  /** Extra class on the chip root, e.g. the composer's attachment-card look. */
+  /** Extra class on the chip root, e.g. the composer's inline mention-chip look. */
   className?: string;
 }
 
@@ -43,7 +46,7 @@ function placeChipPopup(chip: DOMRect, width: number, height: number, prefer: "a
   return { top, left };
 }
 
-export function ImageChip({ name, src, preview, thumbnail, onRemove, className }: ImageChipProps) {
+export function ImageChip({ name, src, preview, thumbnail, sent, onRemove, className }: ImageChipProps) {
   const label = `@${name}`;
   const chipRef = useRef<HTMLSpanElement>(null);
   const [popup, setPopup] = useState<{ top: number; left: number } | null>(null);
@@ -86,7 +89,7 @@ export function ImageChip({ name, src, preview, thumbnail, onRemove, className }
   return (
     <span
       ref={chipRef}
-      className={`composer-chip ${thumbnail ? "composer-chip-sent" : ""} ${className ?? ""}`}
+      className={`composer-chip ${sent ? "composer-chip-sent" : ""} ${className ?? ""}`}
       title={label}
       // Over/out with a relatedTarget check is the reliable enter/leave pair for a chip whose
       // remove button and preview are separate hover targets.

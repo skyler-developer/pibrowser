@@ -1,8 +1,8 @@
 // Verify pasted images in the built shell through the real agent path: renderer paste -> IPC ->
 // main process -> agent utility process -> pi -> a local fake OpenAI-compatible model. Disposable
-// profile; no real provider is contacted. Covers: attachment cards above the text (thumbnail + file
-// name, Remove control, hover preview, focusable removal), image-only send, the request the model
-// receives, the user bubble, the history replay, the text-only-model guard and the narrow sidebar.
+// profile; no real provider is contacted. Covers: pasted images as inline mention chips (thumbnail
+// + file name, Remove control, hover preview, focusable removal), image-only send, the request the
+// model receives, the user bubble, the history replay, the text-only-model guard and the narrow sidebar.
 //
 // Unlike shell-ui.cjs this harness runs the real agent process, so the shell's DevTools endpoint must
 // come up: the built shell is required synchronously at start-up, exactly like a normal launch, which
@@ -184,62 +184,73 @@ async function main() {
     await js(() => document.querySelector('.agent-head button[aria-label="新对话"]').click());
     await until("the keyboard check is cleared", async () => (await text()) === "");
 
-    // Two pasted images become two attachment cards above the text: nothing but cards is in the
-    // draft, so Send enables without text and the placeholder gives way.
+    // Two pasted images become two inline mention chips in the text flow (B-003, Tabbit's form):
+    // nothing but chips is in the draft, so Send enables without text and the placeholder gives way.
     assert.equal(await paste(2), true, "an image paste is consumed by the composer");
-    await until("two cards", async () => (await chips()) === 2);
-    assert.equal(await text(), "", "a card is not editor content: the draft text stays empty");
-    assert.equal(await js(() => document.querySelector(".composer-attachment .composer-chip-label").textContent), "image.png", "a card shows the pasted file name next to its thumbnail");
-    assert.equal(await js(() => document.querySelector(".composer-attachment .composer-chip-label").getAttribute("aria-label")), "@image.png", "a card's accessible name is `@name`");
-    assert.equal(await js(() => document.querySelector(".composer-attachment").getAttribute("role")), null, "the card is not a leaf for assistive technology: its Remove button must stay reachable");
-    assert.equal(await js(() => Boolean(document.querySelector(".composer-attachment .composer-chip-thumb"))), true, "a card shows the picture itself as the thumbnail");
-    assert.equal(await js(() => Boolean(document.querySelector(".composer-placeholder"))), false, "cards alone hide the placeholder");
+    await until("two chips", async () => (await chips()) === 2);
+    assert.equal(await text(), "", "an image chip is not text: the draft text stays empty");
+    assert.equal(await js(() => document.querySelector(".composer-chip-image .composer-chip-label").textContent), "image.png", "a chip shows the pasted file name next to its thumbnail");
+    assert.equal(await js(() => document.querySelector(".composer-chip-image .composer-chip-label").getAttribute("aria-label")), "@image.png", "a chip's accessible name is `@name`");
+    assert.equal(await js(() => document.querySelector(".composer-chip-image").getAttribute("role")), null, "the chip is not a leaf for assistive technology: its Remove button must stay reachable");
+    assert.equal(await js(() => Boolean(document.querySelector(".composer-chip-image .composer-chip-thumb"))), true, "a chip shows the picture itself as the thumbnail");
+    assert.equal(await js(() => Boolean(document.querySelector(".composer-placeholder"))), false, "chips alone hide the placeholder");
     assert.equal(await js((send) => document.querySelector(send).disabled, send), false, "images alone enable Send");
-    assert.deepEqual(await js(() => [...document.querySelectorAll(".composer-attachment .composer-chip-remove")].map((button) => button.getAttribute("aria-label"))), ["Remove @image.png", "Remove @image.png"], "each card has a Remove control named after it");
-    assert(await js(() => [...document.querySelectorAll(".composer-attachment .composer-chip-remove")].every((button) => button.getBoundingClientRect().width >= 24 && button.getBoundingClientRect().height >= 24)), "remove controls meet the 24px hit-area minimum");
-    assert(await js(() => [...document.querySelectorAll(".composer-attachment")].every((card) => {
-      const rect = card.getBoundingClientRect();
-      const composer = card.closest(".agent-input").getBoundingClientRect();
-      return rect.left >= composer.left && rect.right <= composer.right && rect.top >= composer.top;
-    })), "cards sit inside the composer box");
+    // The chip matches the Tabbit mention-chip measurements (B-003 evidence): a transparent pill
+    // (not a card), 24px tall, with an 18×18 thumbnail.
+    const chipStyle = await js(() => {
+      const chip = document.querySelector(".agent-input .composer-chip-image");
+      const cs = getComputedStyle(chip);
+      const thumb = chip.querySelector(".composer-chip-thumb");
+      return { bg: cs.backgroundColor, height: chip.getBoundingClientRect().height, thumb: [Math.round(thumb.getBoundingClientRect().width), Math.round(thumb.getBoundingClientRect().height)] };
+    });
+    assert.equal(chipStyle.bg, "rgba(0, 0, 0, 0)", "the chip is a transparent pill, not a card");
+    assert(await js((height) => Math.abs(height - 24) <= 1, chipStyle.height), "the chip is 24px tall, the Tabbit mention-chip height");
+    assert.deepEqual(chipStyle.thumb, [18, 18], "the thumbnail is 18×18, the Tabbit mention-chip size");
+    assert.deepEqual(await js(() => [...document.querySelectorAll(".composer-chip-image .composer-chip-remove")].map((button) => button.getAttribute("aria-label"))), ["Remove @image.png", "Remove @image.png"], "each chip has a Remove control named after it");
+    assert(await js(() => [...document.querySelectorAll(".composer-chip-image .composer-chip-remove")].every((button) => button.getBoundingClientRect().width >= 24 && button.getBoundingClientRect().height >= 24)), "remove controls meet the 24px hit-area minimum");
+    assert(await js(() => [...document.querySelectorAll(".composer-chip-image")].every((chip) => {
+      const rect = chip.getBoundingClientRect();
+      const editor = chip.closest("[role='textbox']").getBoundingClientRect();
+      return rect.left >= editor.left && rect.right <= editor.right && rect.top >= editor.top;
+    })), "chips sit inside the editor text flow");
     nativeTheme.themeSource = "light";
     await until("light theme applies", () => js(() => matchMedia("(prefers-color-scheme: light)").matches));
-    const light = await capture("01-two-cards-light.png");
+    const light = await capture("01-two-chips-light.png");
     nativeTheme.themeSource = "dark";
     await until("dark theme applies", () => js(() => matchMedia("(prefers-color-scheme: dark)").matches));
-    const dark = await capture("02-two-cards-dark.png");
+    const dark = await capture("02-two-chips-dark.png");
     nativeTheme.themeSource = sourceTheme;
 
-    // Hovering a card shows a 256px preview above it; leaving hides it again. The card's root
-    // carries both classes (composer-chip composer-attachment), so the selector is compound.
-    const cardChip = ".composer-attachment.composer-chip";
-    await hoverFirstChip(true, cardChip);
-    await until("the hover preview appears", async () => (await preview(cardChip)) !== null);
-    const shown = await preview(cardChip);
+    // Hovering a chip shows a 256px preview above it; leaving hides it again. The chip's root
+    // carries both classes (composer-chip composer-chip-image), so the selector is compound.
+    const draftChip = ".composer-chip-image.composer-chip";
+    await hoverFirstChip(true, draftChip);
+    await until("the hover preview appears", async () => (await preview(draftChip)) !== null);
+    const shown = await preview(draftChip);
     assert.deepEqual(shown.size, [256, 256], "the preview is 256 by 256");
     assert.deepEqual(shown.natural, [320, 200], "the preview shows the pasted image at full resolution");
-    assert.equal(shown.above, true, "the preview floats above the card");
+    assert.equal(shown.above, true, "the preview floats above the chip");
     const hover = await capture("03-hover-preview.png");
-    await hoverFirstChip(false, cardChip);
-    await until("the hover preview disappears", async () => (await preview(cardChip)) === null);
+    await hoverFirstChip(false, draftChip);
+    await until("the hover preview disappears", async () => (await preview(draftChip)) === null);
 
     // Keyboard: the Remove control is a real focusable button, so it is reachable with Tab; activating
-    // it removes that card whole. Electron's injected keydowns skip the native button activation,
+    // it removes that chip whole. Electron's injected keydowns skip the native button activation,
     // so the activation goes through the button itself, the way the platform would deliver it.
-    await js(() => document.querySelector(".composer-attachment .composer-chip-remove").focus());
+    await js(() => document.querySelector(".composer-chip-image .composer-chip-remove").focus());
     await new Promise((resolve) => setTimeout(resolve, 80));
     assert.equal(await js(() => document.activeElement?.getAttribute("aria-label")), "Remove @image.png", "the Remove control takes focus, so it is reachable from the keyboard");
-    await js(() => document.querySelector(".composer-attachment .composer-chip-remove").click());
-    await until("one card left", async () => (await chips()) === 1);
-    assert.equal(await text(), "", "the other card keeps the draft text empty");
+    await js(() => document.querySelector(".composer-chip-image .composer-chip-remove").click());
+    await until("one chip left", async () => (await chips()) === 1);
+    assert.equal(await text(), "", "the other chip keeps the draft text empty");
 
-    // Typing lands in the text under the cards; the draft text reported to the panel stays the
-    // typed words alone (cards are no longer editor content, whatever the paste order).
+    // Typing lands in the text next to the chip; the draft text reported to the panel stays the
+    // typed words alone (image chips are never text, whatever the paste order).
     await type("这张图是什么颜色？");
-    assert.equal(await text(), "这张图是什么颜色？", "typed text lands in the editor and the card stays");
-    assert.equal((await chips()), 1, "the card survives typing");
+    assert.equal(await text(), "这张图是什么颜色？", "typed text lands in the editor and the chip stays");
+    assert.equal((await chips()), 1, "the chip survives typing");
 
-    // The text-only model refuses the send and keeps the draft (text and card).
+    // The text-only model refuses the send and keeps the draft (text and chip).
     await selectModel("e2e-text");
     await pressEnter();
     await until("the text-only guard explains the refusal", () => js(() => document.querySelector(".agent-action-error")?.textContent.includes("不支持图片输入")));
@@ -314,9 +325,9 @@ async function main() {
     assert.equal(detail.turns.length, 2, "both turns are stored");
     assert.deepEqual(detail.turns.map((turn) => turn.images?.length ?? 0), [1, 1], "each turn reads its image back as a data URL");
     assert.match(detail.turns[0].images[0], /^data:image\/png;base64,/);
-    await startFreshConversation();
-    await js(() => document.querySelector('.agent-head button[aria-label="展开历史会话"]').click());
-    const historyTitle = "这张图是什么颜色？";
+await startFreshConversation();
+await js(() => document.querySelector('.agent-head button[aria-label="展开历史会话"]').click());
+const historyTitle = "这张图是什么颜色？";
     await until("the history column lists the stored conversation", () => js((title) => [...document.querySelectorAll(".history-column .history-item:not(.live)")].some((row) => row.textContent.includes(title)), historyTitle));
     await js((title) => [...document.querySelectorAll(".history-column .history-item:not(.live)")].find((row) => row.textContent.includes(title)).querySelector(".history-item-main").click(), historyTitle);
     await until("the replayed conversation shows both images", () => js(() => document.querySelectorAll(".entry.user .composer-chip").length === 2 && !document.querySelector(".history-column")));
@@ -337,23 +348,24 @@ async function main() {
     assert.deepEqual(await bubbleImages(), [[320, 200], [320, 200]], "a record without a layout still shows both images");
     const replay = await capture("08-history-replay.png");
 
-    // Narrow sidebar (280px): a normal page shows the side panel; three cards stack without overflow.
+    // Narrow sidebar (280px): a normal page shows the side panel; three chips wrap inside the
+    // editor without horizontal overflow.
     await js(() => window.piBrowser.tabs.navigate("data:text/html,<title>page</title><h1>page</h1>"));
     await js(() => window.piBrowser.shell.setPanelWidth(280));
     await until("the side panel composer replaces the full-page one", () => js((field) => Boolean(document.querySelector(`.agent-panel:not(.new-tab) ${field}`)), field));
     await until("the panel is 280px wide", () => js(() => Math.abs(document.querySelector(".agent-panel").getBoundingClientRect().width - 280) <= 1));
     assert.equal(await paste(3), true, "image paste works in the sidebar composer too");
-    await until("three cards in the sidebar", async () => (await chips()) === 3);
+    await until("three chips in the sidebar", async () => (await chips()) === 3);
     await type("侧栏");
-    assert.equal(await text(), "侧栏", "typing stays in the editor under the cards");
+    assert.equal(await text(), "侧栏", "typing stays in the editor next to the chips");
     assert(await js(() => {
       const composer = document.querySelector(".agent-panel:not(.new-tab) .agent-input");
       const editor = composer.querySelector("[role='textbox']");
       const rect = composer.getBoundingClientRect();
       const box = editor.getBoundingClientRect();
       return composer.scrollWidth <= composer.clientWidth && rect.right <= innerWidth && box.right <= rect.right && editor.scrollWidth <= editor.clientWidth &&
-        [...composer.querySelectorAll(".composer-attachment")].every((card) => { const r = card.getBoundingClientRect(); return r.left >= rect.left && r.right <= rect.right; });
-    }), "three cards fit the 280px composer without overflow");
+        [...composer.querySelectorAll(".composer-chip-image")].every((chip) => { const r = chip.getBoundingClientRect(); return r.left >= box.left && r.right <= box.right; });
+    }), "three chips fit the 280px composer without overflow");
     const sidebar = await capture("09-sidebar-280px.png");
     for (const width of [360, 560]) {
       await js((width) => window.piBrowser.shell.setPanelWidth(width), width);
@@ -362,10 +374,10 @@ async function main() {
         const composer = document.querySelector(".agent-panel:not(.new-tab) .agent-input");
         const editor = composer.querySelector("[role='textbox']").getBoundingClientRect();
         return composer.scrollWidth <= composer.clientWidth && composer.getBoundingClientRect().right <= innerWidth &&
-          [...composer.querySelectorAll(".composer-attachment")].every((card) => { const r = card.getBoundingClientRect(); return r.left >= editor.left && r.right <= editor.right; });
-      }), `three cards fit the ${width}px composer without overflow`);
+          [...composer.querySelectorAll(".composer-chip-image")].every((chip) => { const r = chip.getBoundingClientRect(); return r.left >= editor.left && r.right <= editor.right; });
+      }), `three chips fit the ${width}px composer without overflow`);
     }
-    console.log("PASS: pasted images — attachment cards, hover preview, focusable removal, text-only guard, real agent path to the model, image-only send, history replay and the 280px sidebar");
+    console.log("PASS: pasted images — inline mention chips, hover preview, focusable removal, text-only guard, real agent path to the model, image-only send, history replay and the 280px sidebar");
     for (const file of [light, dark, hover, replay, sidebar].filter(Boolean)) console.log(`  screenshot: ${file}`);
   } finally {
     nativeTheme.themeSource = sourceTheme;

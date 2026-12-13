@@ -35,7 +35,7 @@ export function UserImages({ text, markup, names, images }: { text: string; mark
   return (
     <div className="entry-user-flow">
       {splitPrompt(text, markup, names).map((piece, position) => (piece.type === "image"
-        ? <ImageChip key={`image-${piece.index}`} name={names[piece.index] ?? ""} src={images[piece.index] ?? ""} preview="natural" thumbnail />
+        ? <ImageChip key={`image-${piece.index}`} name={names[piece.index] ?? ""} src={images[piece.index] ?? ""} preview="natural" thumbnail sent />
         : <div key={`text-${position}`} className="entry-user-text"><Markdown text={piece.text} /></div>))}
     </div>
   );
