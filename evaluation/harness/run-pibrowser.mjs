@@ -104,7 +104,10 @@ async function expandTools(page) {
   return page.$$eval(".entry.tool", (els) => els.map((e) => e.dataset.tool ?? e.textContent.trim().replace(/\s+/g, " ")));
 }
 
-// 在壳 UI 的地址栏里导航当前 tab 到 setup 页面；先关闭所有同后缀残留标签页（含同 URL）避免判定读错页
+// 把 setup 页面导航到当前 tab；先关闭所有同后缀残留标签页（含同 URL）避免判定读错页。
+// 导航走应用 API 而不是地址栏回车：B-030 之后，在 Agent 面板自己的新标签页面上用未修饰的
+// 地址栏提交（plain Enter）就是「用 URL 替换面板」手势，会折叠面板。程序化导航同一终态、
+// 不触发该手势，setup 语义与其他路径（带 disposition 的打开、agent 侧导航）一致。
 async function open(page, url) {
   const suffix = url.split("/").pop();
   for (const p of ctx.pages()) {
@@ -113,12 +116,7 @@ async function open(page, url) {
     if (/localhost:5173/.test(u) || u === "about:blank") continue;
     if (u.endsWith(suffix)) await p.close().catch(() => {});
   }
-  const bar = page.locator(".omnibox .input").first();
-  if (!(await bar.count())) throw new Error("omnibox not found");
-  await bar.click();
-  await bar.fill("");
-  await bar.fill(url);
-  await page.keyboard.press("Enter");
+  await page.evaluate((target) => window.piBrowser.tabs.navigate(target), url);
   await page.waitForTimeout(2500);
   const target = ctx.pages().find((p) => p.url().endsWith(suffix) || p.url() === url);
   if (target) await target.bringToFront().catch(() => {});

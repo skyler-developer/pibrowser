@@ -54,4 +54,4 @@
 - 2026-12-13：实现落地。关键发现：Playwright 1.65 的用户表达式求值不从 `Runtime.evaluate.expression` 上线，而是经 utility-script 包装走 `Runtime.callFunctionOn`，字符串表达式作为求值参数出现在 `params.arguments[].value`；身份握手对两种形状都匹配。工具调试日志与“IDENTITY/WIRE”临时探针已全部移除。
 - 2026-12-13 验证：`tools/page-identity.test.mjs` 7/7；`pnpm typecheck`、`pnpm test` 180/180、eslint 改动文件无错误；`pnpm verify:task-browser` 连跑两次全绿（含新增 `claim-same-address` 回归断言：任务页与认领页同地址时任务页保持自己的角色、`setPageRole` 不被误拒）。
 - 2026-12-13 评测复跑（已完成并记录，证据在 `evaluation/evidence/runs/`）：c27 3/3 通过（9.4/5.8/12.1s，当日不同跑次对该用例的观测带宽为 2–13s，未超 2.5×自身波动）。setup 类用例（c28/c39/c42）在无本改动的干净 HEAD 上同样 0 通过：受已推送的 `4ff7d38`（B-030「URL 替换标签页时关闭 Agent 面板」）与评测 setup 流程（地址栏导航后等待输入框）的契约冲突阻塞，先用例需复现并排除：与本改动无关。评测器同步修复了 `New tab` 定位器的子串误匹配（会话历史按钮的可访问名携带完整 prompt，含 "in a new tab" 的用例使 strict mode 爆炸；独立提交，仅健壮性，不改指标口径）。
-- 遗留：评测 setup 流程与 B-030 行为的契约冲突需产品/评测器侧决策修复（所有 setup 用例当前不可跑）；下一轮评测用例集完整复跑待该问题解决后执行。
+- 遗留：评测 setup 流程与 B-030 行为的契约冲突已于同日解决（用户决策：改评测 setup 流程）——驱动 setup 导航改走应用 API `window.piBrowser.tabs.navigate`，避开面板新标签页上的 plain-Enter 折叠手势；受影响子集 c27/c28/c39/c42 ×3 复跑 12/12 通过（耗时在同日基线噪声带内）。坑 22 与 v1.8 已记入 `evaluation/methodology.md`。下一轮产品侧跑次前按 §9 先重建基线。
