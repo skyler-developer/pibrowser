@@ -121,7 +121,6 @@ export function HistoryDrawer({ variant, closing, width, onResize, live, onSwitc
   const mounted = useRef(false);
   const dismissed = useRef(false);
   const openingLock = useRef(false);
-  const closeRef = useRef<HTMLButtonElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const searchTriggerRef = useRef<HTMLButtonElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -170,9 +169,10 @@ export function HistoryDrawer({ variant, closing, width, onResize, live, onSwitc
   }, [closing, variant]);
 
   // Focus hand-off across the form swap: into the field on open, back to the trigger on close.
+  // The overlay has no header (Tabbit's popover is headless), so its initial focus is the search field.
   useEffect(() => {
     if (closing) return;
-    (variant === "column" ? (searchOpen ? searchRef.current : searchTriggerRef.current) : closeRef.current)?.focus({ preventScroll: true });
+    (variant === "column" ? (searchOpen ? searchRef.current : searchTriggerRef.current) : searchRef.current)?.focus({ preventScroll: true });
   }, [closing, variant, searchOpen]);
 
   /** Opens the in-place search form; the field mounts after this render and takes focus below. */
@@ -378,7 +378,8 @@ export function HistoryDrawer({ variant, closing, width, onResize, live, onSwitc
       ref={dialogRef}
       className={`history history-${variant} ${closing ? "closing" : ""}`}
       role="dialog"
-      aria-labelledby={titleId}
+      aria-labelledby={variant === "column" ? titleId : undefined}
+      aria-label={variant === "overlay" ? "历史会话" : undefined}
       aria-modal={variant === "overlay" ? true : undefined}
       aria-hidden={closing || undefined}
       inert={closing}
@@ -407,23 +408,21 @@ export function HistoryDrawer({ variant, closing, width, onResize, live, onSwitc
         }
       }}
     >
-      <div className="history-head">
-        {variant === "column" ? <img className="history-mark" src={productLogo} alt="" width="24" height="24" aria-hidden="true" /> : (
-          <button ref={closeRef} className="nav history-back" onClick={close} title="返回对话（Esc）" aria-label="返回对话">
-            <HistoryIcon name="back" />
+      {/* Tabbit's popover is headless: the column keeps its header, the overlay starts at the
+       * filters (B-028). Overlay closing paths stay Esc, the backdrop and the head toggle. */}
+      {variant === "column" ? (
+        <div className="history-head">
+          <img className="history-mark" src={productLogo} alt="" width="24" height="24" aria-hidden="true" />
+          <span className="history-title" id={titleId}>最近</span>
+          {actions}
+          <button className="nav" onClick={refresh} disabled={busy} title="刷新列表" aria-label="刷新列表">
+            <HistoryIcon name="refresh" />
           </button>
-        )}
-        <span className="history-title" id={titleId}>{variant === "column" ? "最近" : "历史会话"}</span>
-        {actions}
-        <button className="nav" onClick={refresh} disabled={busy} title="刷新列表" aria-label="刷新列表">
-          <HistoryIcon name="refresh" />
-        </button>
-        {variant === "column" ? (
           <button className="nav" onClick={close} title="收起侧边栏" aria-label="收起侧边栏">
             <HistoryIcon name="back" />
           </button>
-        ) : null}
-      </div>
+        </div>
+      ) : null}
       <div className="history-filters">
         <div className="history-filter-row">
           <div className="history-tabs" role="group" aria-label="按模式筛选历史会话">

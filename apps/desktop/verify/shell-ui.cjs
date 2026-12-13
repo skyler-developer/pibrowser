@@ -2049,7 +2049,7 @@ async function verifyShellUi(window, js) {
   const history = '.agent-head button[aria-label="历史会话"]';
   await until("history trigger ready", () => js((selector) => Boolean(document.querySelector(`${selector}:enabled`)), history));
   await click(history);
-  await until("history drawer opens", () => js(() => Boolean(document.querySelector(".history-head button"))));
+  await until("history popover opens headless like Tabbit", () => js(() => Boolean(document.querySelector(".history-overlay:not(.closing)")) && !document.querySelector(".history-overlay .history-head")));
   assert(await js(() => document.querySelector(".agent-panel").inert), "the history drawer makes the underlying Agent panel inert");
   assert(await js(() => document.querySelector(".history-overlay").getAttribute("aria-modal") === "true" &&
     Boolean(document.querySelector(".history-backdrop"))), "the sidebar history is a floating modal with a backdrop");
@@ -2062,10 +2062,10 @@ async function verifyShellUi(window, js) {
     Boolean(document.querySelector('.history-search input[aria-label="搜索项目或会话"]')) &&
     Boolean(document.querySelector(".history-live")) &&
     Boolean(document.querySelector(".history-empty"))), "history shows mode filters, title search and an empty state");
-  await until("history drawer takes focus", () => focused(".history-head button"));
+  await until("history popover takes focus in the search field", () => focused('.history-search input[aria-label="搜索项目或会话"]'));
   await focus(".history-body");
   await keyOn(".history-body", "Tab");
-  assert(await focused(".history-head button"), "Tab wraps the last history control to the first");
+  assert(await focused(".history-filters .history-tab"), "Tab wraps the last history control to the first filter");
   // The overlay search field is always mounted; an empty field lets Esc fall through to close the drawer.
   await focus('.history-search input[aria-label="搜索项目或会话"]');
   await key("Escape");
@@ -2073,8 +2073,9 @@ async function verifyShellUi(window, js) {
     await js(() => !document.querySelector(".agent-panel").inert));
   await click(history);
   await until("history can reopen during its exit transition", () => js(() => Boolean(document.querySelector(".history-overlay:not(.closing)"))));
-  await until("reopened history recovers its initial focus", () => focused(".history-head button"));
-  await click(".history-backdrop");
+  await until("reopened history recovers its initial focus", () => focused('.history-search input[aria-label="搜索项目或会话"]'));
+  // B-028: a click on the conversation area must land on the backdrop and dismiss the popover.
+  assert(await js(() => { const log = document.querySelector(".agent-log").getBoundingClientRect(); const d = document.querySelector(".history-overlay").getBoundingClientRect(); const el = document.elementFromPoint(Math.max(log.left + 40, d.left - 60), Math.min((log.top + log.bottom) / 2, d.bottom - 10)); if (!el?.classList.contains("history-backdrop")) return false; el.dispatchEvent(new MouseEvent("click", { bubbles: true })); return true; }), "clicking the conversation area dismisses the popover through the backdrop");
   await until("backdrop click dismisses history and returns focus", () => focused(history));
   await until("history exit copy unmounts", () => js(() => !document.querySelector(".history")));
 
