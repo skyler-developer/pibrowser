@@ -87,10 +87,11 @@ async function main() {
     await writeFile(settingsFile, JSON.stringify({ workspaceDir }));
     const { window, js } = await launchShell(profile);
     const only = process.env.PI_BROWSER_VERIFY_ONLY;
-    if (only && only !== "model" && only !== "downloads" && only !== "shell" && only !== "newtab") throw new Error(`Unknown PI_BROWSER_VERIFY_ONLY: ${only}`);
+    if (only && only !== "model" && only !== "downloads" && only !== "shell" && only !== "newtab" && only !== "visual") throw new Error(`Unknown PI_BROWSER_VERIFY_ONLY: ${only}`);
     if (only === "model") await verifyModelSwitcher(window, js, settingsFile);
     else if (only === "downloads") await verifyDownloadsTab(window, js, profile);
     else if (only === "newtab") await verifyNewTabWindow(window, js);
+    else if (only === "visual") await verifySurfaceColors(window, js);
     else if (only === "shell") {
       await verifyModelSwitcher(window, js, settingsFile);
       await verifyShellUi(window, js);
@@ -103,6 +104,7 @@ async function main() {
       await verifyThemePreference(js, settingsFile);
       await verifySettingsExperience(window, js, settingsFile);
       await verifyModelSwitcher(window, js, settingsFile);
+      await verifySurfaceColors(window, js);
       await verifyProjectSelection(window, js, profile);
       await verifyShellUi(window, js);
       await verifyOmniboxSuggestions(window, js);
@@ -122,6 +124,60 @@ async function main() {
 
 function closeSettingsTab(js) {
   return js(() => document.querySelector('[data-tab-id] button[title="关闭 设置"]')?.click());
+}
+
+/** B-031 regression guard: the new-tab surface must paint Tabbit's page background plus its opaque
+ * wallpaper gradient, the panel hover fill must stay the translucent Tabbit fill token, and the
+ * address-bar row must keep its own (brighter than the bookmark bar) dark shade. All assertions
+ * accept either theme so the suite runs under whatever theme the host is in. */
+async function verifySurfaceColors(window, js) {
+  const read = () => js(() => {
+    const surface = document.querySelector(".sidebar.new-tab-surface");
+    if (!surface) return null;
+    return {
+      image: getComputedStyle(surface).backgroundImage,
+      color: getComputedStyle(surface).backgroundColor,
+      hover: getComputedStyle(surface).getPropertyValue("--agent-hover").trim(),
+      chromeToken: getComputedStyle(surface).getPropertyValue("--chrome").trim(),
+      topbar: getComputedStyle(document.querySelector(".topbar")).backgroundColor,
+    };
+  });
+  const GRADIENTS = [
+    [[255, 255, 255], [250, 250, 250]],
+    [[36, 36, 36], [31, 31, 31]],
+  ];
+  const PAGE_BGS = [[252, 252, 253], [22, 22, 22]];
+  const TOPBARS = [[255, 255, 255], [38, 38, 38]];
+  const stops = (image) => [...image.matchAll(/rgba?\((\d+), (\d+), (\d+)/g)].map((m) => [+m[1], +m[2], +m[3]]);
+  const sameStops = (a, b) => a.length === b.length && a.every((c, i) => c[0] === b[i][0] && c[1] === b[i][1] && c[2] === b[i][2]);
+  // Chromium renders color-mix() results as color(srgb r g b) with 0..1 channels; older rgb() strings
+  // stay 0..255. Accept both spellings, with a small tolerance for the float form.
+  const channels = (color) => {
+    const rgb = color.match(/^rgb\((\d+), (\d+), (\d+)\)$/);
+    if (rgb) return [+rgb[1], +rgb[2], +rgb[3]];
+    const srgb = color.match(/^color\(srgb ([\d.]+) ([\d.]+) ([\d.]+)\)$/);
+    if (srgb) return [srgb[1], srgb[2], srgb[3]].map((v) => Math.round(+v * 255));
+    return null;
+  };
+  const near = (a, b) => a.every((v, i) => Math.abs(v - b[i]) <= 1.5);
+  await until("new-tab surface paints the wallpaper gradient", async () => {
+    const s = await read();
+    return Boolean(s) && GRADIENTS.some((g) => sameStops(stops(s.image), g));
+  });
+  await until("new-tab surface keeps Tabbit's page background as fallback", async () => {
+    const s = await read();
+    const c = s && channels(s.color);
+    return Boolean(c) && PAGE_BGS.some((expected) => near(c, expected));
+  });
+  await until("panel hover fill stays the translucent Tabbit fill token", async () => {
+    const s = await read();
+    return Boolean(s) && s.hover === "light-dark(rgb(0 0 0 / 5%), rgb(255 255 255 / 7%))";
+  });
+  await until("address-bar row keeps its dedicated shade (brighter than the bookmark bar)", async () => {
+    const s = await read();
+    const c = s && channels(s.topbar);
+    return Boolean(c) && TOPBARS.some((expected) => near(c, expected)) && s.chromeToken === "light-dark(#dee1e6, #262626)";
+  });
 }
 
 async function verifyDownloadsTab(window, js, profile) {

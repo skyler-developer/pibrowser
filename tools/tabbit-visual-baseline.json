@@ -1,0 +1,31 @@
+{
+  "meta": {
+    "purpose": "Tabbit visual-token drift baseline (B-031 retro). The daily automation runs tools/tabbit-visual-baseline.mjs against a live Tabbit (CDP 9333) and reports deviations from these recorded values, so a Tabbit update that moves the target cannot silently invalidate an alignment. Values are CSS custom-property declarations read from .workspace-theme — they are immune to per-user wallpaper settings (which override --newtab-page-gradient on the element layer).",
+    "recorded": "2026-12-13",
+    "tabbitVersion": "2.0.47",
+    "sources": "dark values captured live via CDP; light values from the public CDN stylesheet (7263be38/e423f09f) because the host machine runs dark.",
+    "note": "Native chrome colors (tab strip, toolbar row, bookmark bar) are outside the page and can only be captured by screen pixels; they live under 'manual' and are compared by periodic spot-check, not by this script."
+  },
+  "auto": {
+    "dark": {
+      "pageBackground": "color-mix(in srgb, #141414 85%, #232324)",
+      "defaultGradient": "linear-gradient(180deg, #242424, #1f1f1f)",
+      "fillA3": "#ffffff12"
+    },
+    "light": {
+      "pageBackground": "color-mix(in srgb, white 75%, var(--background))",
+      "defaultGradient": "linear-gradient(180deg, #ffffff, #fafafa)",
+      "fillA3": "#0000000d"
+    }
+  },
+  "manual": {
+    "dark": {
+      "nativeChrome": "#262626",
+      "bookmarkBar": "#313131"
+    },
+    "light": {
+      "nativeChrome": "not captured yet",
+      "bookmarkBar": "not captured yet"
+    }
+  }
+}

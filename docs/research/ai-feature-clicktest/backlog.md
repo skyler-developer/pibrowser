@@ -3,6 +3,16 @@
 > 本台账由每日点击测试自动化维护：编号 / 所属功能 / 现象 / Tabbit 对照 / 严重级别 / 首次发现日期 / 状态。
 > 只记录待决策或待修复项；已修复的条目状态改为「已修复（日期 + 提交）」后保留编号不复用。
 
+## 视觉取证规范（B-031 复盘新增，2026-12-13）
+
+凡涉及「背景 / 表面 / 浮层 / 边框」类 UI 对齐，取证必须同时取到三件，缺一按未取证处理：
+
+1. **computed `backgroundColor`**——注意 Chromium 把 `color-mix()` 结果输出为 `color(srgb r g b)`（0..1 通道）而非 `rgb()`；
+2. **computed `backgroundImage`**——底色之上常叠渐变/壁纸（Tabbit 的 `--workspace-default-gradient` 全不透明盖住 page-background，只对齐底色会得出假对齐，B-031 首轮勘误的直接教训）；渐变适配双主题需把色标写成 `light-dark(...)`（`background-image` 整体不能包 `light-dark()`）；
+3. **样式表源规则**——`document.styleSheets.cssRules` 常被 CORS 挡住，先列 href 再从 CDN 本地下载 grep；只看元素 computed 值会漏掉 token 分层（底色与壁纸是两个变量）与用户设置污染（壁纸覆盖 `--newtab-page-gradient`）。取「变量声明值」对用户设置免疫，是 token 基线对比的口径（tools/tabbit-visual-baseline.mjs）。
+
+原生 chrome（标签栏/地址栏行/书签栏）不在页面层，CDP 不可达，只能屏幕像素取证（screencapture + 逐行扫描；注意 Retina 2x 坐标减半）。机制守护分三层：PIB 侧 verify:ui `PI_BROWSER_VERIFY_ONLY=visual` 断言 token 不回退；Tabbit 侧每日基线对比 `tools/tabbit-visual-baseline.mjs`（未在线 SKIP 不阻塞）；原生 chrome 色人工/周期抽查（基线 manual 段）。
+
 | 编号 | 所属功能 | 现象 | Tabbit 对照 | 严重级别 | 首次发现 | 状态 |
 |---|---|---|---|---|---|---|
 | B-001 | 会话历史 | 历史抽屉搜索结果将当前会话固定在首位，排序来源未确认 | Tabbit panel 提问目录无搜索功能，无法对照 | P3 | 2026-12-11 | 已确认（2026-12-13，用户决策）：无参考产品对照，置顶当前会话符合对话产品惯例，保留现状 |
