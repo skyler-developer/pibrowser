@@ -14,6 +14,9 @@ export interface ProductTab {
    * terminal action, user-original is the page the user was on when the task started. Absent on
    * plain tabs and on snapshots recorded before task roles existed. */
   readonly taskRole?: "scratch" | "result" | "login-handoff" | "user-original";
+  /** The task group (one per conversation) this tab belongs to, Tabbit-parity (B-034): strips
+   * render one collapsible chip per group instead of per-tab badges. Absent on user tabs. */
+  readonly taskGroup?: { id: string; name: string };
 }
 
 /** Capabilities injected by the host into trusted product UI providers. */
@@ -25,6 +28,8 @@ export interface ProductTabs {
    * there; on another window it joins that window. */
   dragEnd(id: string, screenX: number, screenY: number): Promise<void>;
   activate(id: string): Promise<void>;
+  /** Opens (or focuses) the home page of the task group `id` (Tabbit's group home, B-034). */
+  openGroup(id: string): Promise<void>;
   close(id: string): Promise<void>;
   move(id: string, toIndex: number): Promise<void>;
   /** Opens the host tab menu with optional bounded provider items after New Tab to the Right.

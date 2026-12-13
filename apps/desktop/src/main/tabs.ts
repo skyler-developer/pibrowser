@@ -39,6 +39,9 @@ interface Tab {
   openerId?: string;
   /** Persistent display role; independent of whether the task still controls this tab. */
   taskRole?: TaskPageRole;
+  /** Conversation (session file) whose task opened this tab; the strips group these tabs under
+   * one chip named after the conversation. Claimed user tabs never join the group. */
+  taskGroupId?: string;
   /** Set when a receipt assigned the current taskRole during the active borrow. A receipt role
    * survives the borrow even when it equals the borrow's own role (user-original), so the original
    * tab keeps its badge after the user takes it back; the borrow default alone does not. */
@@ -77,6 +80,8 @@ export interface TabManagerOptions {
   bounds: ContentBounds;
   /** Session partition for every tab. Without a `persist:` prefix it is in-memory only. */
   partition: string;
+  /** Resolves the display name of a task group (a conversation, by session file) for the strips. */
+  taskGroupName?: (conversation: string) => string | undefined;
   /** The search engine new searches go to (settings, matrix decision). */
   engine: () => SearchEngine;
   /** Called when a page finishes loading, so the shell can record browser history (D4/H1). */
@@ -294,6 +299,36 @@ export class TabManager {
     return [...this.tabs.values()].filter((tab) => tab.retainedResult?.conversation === conversation && !tab.view.webContents.isDestroyed() && tab.navigationVersion === tab.retainedResult.navigationVersion && tab.view.webContents.getURL() === tab.retainedResult.url);
   }
 
+  /** Assigns the tab to a task group (its conversation's session file); the strips render one
+   * chip per group. Claiming detaches (undefined) a leftover task tab from its old group. */
+  setTaskGroup(id: string, groupId: string | undefined): void {
+    const tab = this.tabs.get(id);
+    if (!tab || tab.taskGroupId === groupId) return;
+    tab.taskGroupId = groupId;
+    this.notify();
+  }
+
+  /** Opens (or focuses) a task group's home page: member cards, bookmark-all, new tab (B-034). */
+  async openTaskGroupPage(conversationId: string): Promise<void> {
+    const url = `${INTERNAL_PAGES["task-group"].url}/${encodeURIComponent(conversationId)}`;
+    const segment = url.split("/").pop()?.toLowerCase();
+    const existing = this.order.find((id) => {
+      const tab = this.tabs.get(id);
+      return tab && !tab.navigationError && !tab.pendingUrl && internalPageForUrl(tab.view.webContents.getURL()) === "task-group" && tab.view.webContents.getURL().split("/").pop()?.toLowerCase() === segment;
+    });
+    const openerId = this.activeId;
+    if (existing) {
+      const tab = this.tabs.get(existing);
+      if (tab && openerId && this.activeId !== existing) tab.openerId = openerId;
+      this.activate(existing);
+      return;
+    }
+    const { id } = await this.create(url, { activate: true });
+    const tab = this.tabs.get(id);
+    // Closing the group home returns to the tab that opened it, like Chrome's close rule.
+    if (tab && openerId) tab.openerId = openerId;
+  }
+
   /** Updates the display role without changing task ownership or closing the tab. */
   setTaskRole(id: string, role: TaskPageRole): void {
     const tab = this.tabs.get(id);
@@ -371,7 +406,7 @@ export class TabManager {
     log.start();
     const consoleLog = this.options.consoleLog.attach(view.webContents, id);
     consoleLog.start();
-    const tab: Tab = { id, view, targetId: "", log, consoleLog, loading: true, pendingUrl: page ? INTERNAL_PAGES[page].url : undefined, favicon: null, audible: false, pinned: false, fromPage, navigationVersion: 0 };
+    const tab: Tab = { id, view, targetId: "", log, consoleLog, loading: true, pendingUrl: page === "task-group" ? initialUrl : page ? INTERNAL_PAGES[page].url : undefined, favicon: null, audible: false, pinned: false, fromPage, navigationVersion: 0 };
     // Mute Site applies to tabs opened later on the same site, not just the ones open now.
     if (this.mutedSites.has(hostOf(initialUrl))) view.webContents.setAudioMuted(true);
     this.tabs.set(id, tab);
@@ -851,7 +886,10 @@ export class TabManager {
     }
     if (tab.releaseTask && !isTaskPageUrl(url)) return Promise.resolve();
     const page = internalPageForUrl(url);
-    return tab.view.webContents.loadURL(page ? INTERNAL_PAGES[page].url : url).catch(() => { /* Navigation errors are handled by did-fail-load. */ });
+    // The task group home's path segment carries the conversation id; keep it intact, unlike the
+    // canonical (id-less) form of the other internal pages (B-034).
+    const target = page && page !== "task-group" ? INTERNAL_PAGES[page].url : url;
+    return tab.view.webContents.loadURL(target).catch(() => { /* Navigation errors are handled by did-fail-load. */ });
   }
 
   /** Trackpad swipe between pages: fingers moving right go back, left go forward, as in Chrome. */
@@ -873,7 +911,9 @@ export class TabManager {
     if (!tab) return;
     tab.revokeTaskBorrow?.();
     const page = internalPageForUrl(tab.view.webContents.getURL());
-    if (page && !tab.navigationError && !tab.pendingUrl) this.options.onReloadInternalPage(page, id);
+    // The group home is a plain document, unlike the shell-state pages whose reload is a signal.
+    if (page === "task-group") tab.view.webContents.reload();
+    else if (page && !tab.navigationError && !tab.pendingUrl) this.options.onReloadInternalPage(page, id);
     else if (hard) tab.view.webContents.reloadIgnoringCache();
     else tab.view.webContents.reload();
   }
@@ -1080,12 +1120,18 @@ export class TabManager {
     const page = tab.navigationError ? undefined : internalPageForUrl(webContents.getURL());
     const internal = page ? INTERNAL_PAGES[page] : undefined;
     const host = hostOf(url);
+    // The task group home's path segment is the conversation id: the tab title is the group's
+    // name, and the summary keeps the full URL so the renderer can read the id back out.
+    const taskGroupId = page === "task-group" ? decodeURIComponent(url.split("/").pop() ?? "") : undefined;
+    const internalTitle = page === "task-group" && taskGroupId ? this.options.taskGroupName?.(taskGroupId) ?? INTERNAL_PAGES["task-group"].title : internal?.title;
     return {
       id: tab.id,
       webContentsId: webContents.id,
-      url: internal && !tab.pendingUrl ? internal.url : url,
+      // Canonicalize the committed internal URL (Chromium appends a slash), except the task group
+      // home, whose id segment is load-bearing.
+      url: internal && !tab.pendingUrl && page !== "task-group" ? internal.url : url,
       ...(page ? { internalPage: page } : {}),
-      title: tab.titleOverride ?? (internal?.title ?? (tab.navigationError ? hostOf(tab.navigationError.url) || "无法访问此网站" : webContents.getTitle())),
+      title: tab.titleOverride ?? (internalTitle ?? (tab.navigationError ? hostOf(tab.navigationError.url) || "无法访问此网站" : webContents.getTitle())),
       active: tab.id === this.activeId,
       canGoBack: history.canGoBack(),
       canGoForward: history.canGoForward(),
@@ -1096,6 +1142,8 @@ export class TabManager {
       muted: this.mutedSites.has(host),
       pinned: tab.pinned,
       ...(tab.taskRole ? { taskRole: tab.taskRole } : {}),
+      // Tabbit names a task's strip group 任务：<conversation title>; keep that form verbatim.
+      ...(tab.taskGroupId ? { taskGroup: { id: tab.taskGroupId, name: this.options.taskGroupName?.(tab.taskGroupId) ?? "任务" } } : {}),
       fromPage: tab.fromPage,
       zoomPercent: Math.round(Math.pow(1.2, webContents.getZoomLevel()) * 100),
     };
@@ -1120,6 +1168,7 @@ const SETTINGS_FAVICON = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="h
 const INTERNAL_FAVICONS: Record<InternalPage, string> = {
   settings: SETTINGS_FAVICON,
   downloads: `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#707984" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-4-4 4 4 4-4M4 16v4h16v-4"/></svg>')}`,
+  "task-group": `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" fill="#b28f67"/></svg>')}`,
 };
 
 /** The new tab opens on the in-shell Agent page (matrix N1), drawn by the renderer. */

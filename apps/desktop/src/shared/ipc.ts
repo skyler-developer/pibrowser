@@ -34,6 +34,7 @@ export type {
 export const INTERNAL_PAGES = {
   settings: { url: "pibrowser://settings", title: "设置" },
   downloads: { url: "pibrowser://downloads", title: "下载记录" },
+  "task-group": { url: "pibrowser://task-group", title: "任务组" },
 } as const;
 
 export type InternalPage = keyof typeof INTERNAL_PAGES;
@@ -42,6 +43,8 @@ export type InternalPage = keyof typeof INTERNAL_PAGES;
 export function internalPageForUrl(url: string): InternalPage | undefined {
   if (/^piBrowser:\/\/settings\/?$/i.test(url)) return "settings";
   if (/^(?:pibrowser|chrome):\/\/downloads\/?$/i.test(url)) return "downloads";
+  // The task group home carries the conversation id as its path segment (encoded session file).
+  if (/^(?:pibrowser|chrome):\/\/task-group(?:\/|\?|$)/i.test(url)) return "task-group";
   return undefined;
 }
 
@@ -77,6 +80,9 @@ export interface TabSummary {
   pinned: boolean;
   /** Task-owned display role. Finishing a task releases control without clearing this marker. */
   taskRole?: TaskPageRole;
+  /** The tab's task group (one per conversation, Tabbit-parity B-034): the strips render one
+   * collapsible chip per group instead of per-tab badges. Absent on user tabs and claimed tabs. */
+  taskGroup?: { id: string; name: string };
   /** Opened by the page itself (window.open / target=_blank), so its about:blank is page content. */
   fromPage: boolean;
   /** Zoom as a percentage (100 = default); Chrome shows it in the omnibox when it differs. */
@@ -90,6 +96,8 @@ export interface TabsApi {
   /** Opens a new tab; without a URL it opens the in-shell new-tab page. */
   create(url?: string): Promise<TabSummary>;
   activate(id: string): Promise<void>;
+  /** Opens (or focuses) the home page of a task group: its member cards, bookmark-all, new tab. */
+  openTaskGroupPage(conversationId: string): Promise<void>;
   close(id: string): Promise<void>;
   /** Navigates the active tab, or opens the input elsewhere when `disposition` says so; the input
    * may be a URL or a search term. Resolves to the tab it opened, when it opened one. */
@@ -794,6 +802,7 @@ export const IPC = {
   PLUGINS_ERROR: "plugins:error",
   TABS_LIST: "tabs:list",
   TABS_CREATE: "tabs:create",
+  TABS_OPEN_TASK_GROUP: "tabs:open-task-group",
   TABS_ACTIVATE: "tabs:activate",
   TABS_CLOSE: "tabs:close",
   TABS_NAVIGATE: "tabs:navigate",

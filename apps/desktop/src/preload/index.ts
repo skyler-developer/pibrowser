@@ -30,6 +30,7 @@ const tabs: TabsApi = {
   list: () => ipcRenderer.invoke(IPC.TABS_LIST),
   create: (url) => ipcRenderer.invoke(IPC.TABS_CREATE, url),
   activate: (id) => ipcRenderer.invoke(IPC.TABS_ACTIVATE, id),
+  openTaskGroupPage: (conversationId) => ipcRenderer.invoke(IPC.TABS_OPEN_TASK_GROUP, conversationId),
   close: (id) => ipcRenderer.invoke(IPC.TABS_CLOSE, id),
   navigate: (input, disposition) => ipcRenderer.invoke(IPC.TABS_NAVIGATE, input, disposition ?? null),
   dragEnd: (id, x, y) => ipcRenderer.invoke(IPC.TABS_DRAG_END, id, x, y),

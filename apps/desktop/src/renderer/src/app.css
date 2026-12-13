@@ -1642,3 +1642,127 @@ body.panel-dragging { cursor: col-resize; user-select: none; }
 .window-lights .light.minimize { background: #febc2e; }
 .window-lights .light.toggleFullScreen { background: #28c840; }
 .window-lights .light:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 3px; }
+
+/* Task group home (B-034): member cards of a conversation's task group, drawn over the group
+   tab's empty internal document like the settings and downloads pages. */
+.task-group-page {
+  position: absolute;
+  inset: var(--page-top) 0 0 var(--rail-w);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 48px 32px;
+  gap: 24px;
+  background: var(--bg);
+  overflow-y: auto;
+}
+
+.task-group-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: min(960px, 100%);
+}
+
+.task-group-head .dot {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--tab-task-dot, #b28f67);
+}
+
+.task-group-head h1 {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.task-group-head .count { color: var(--muted); font-size: 13px; flex: none; }
+
+.task-group-head .bookmark-all {
+  flex: none;
+  margin-left: auto;
+  padding: 5px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--fg);
+  font-size: 13px;
+}
+
+.task-group-head .bookmark-all:hover:not(:disabled) { background: color-mix(in srgb, var(--fg) 6%, transparent); }
+.task-group-head .bookmark-all:disabled { color: var(--muted); cursor: default; }
+
+.task-group-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 16px;
+  width: min(960px, 100%);
+}
+
+.task-group-card {
+  position: relative;
+  display: flex;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel, var(--bg));
+  overflow: hidden;
+}
+
+.task-group-card.active { border-color: var(--tab-task-dot, #b28f67); }
+
+.task-group-card .open {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  min-width: 0;
+  padding: 14px 12px;
+  text-align: left;
+}
+
+.task-group-card .open:hover { background: color-mix(in srgb, var(--fg) 5%, transparent); }
+
+.task-group-card .favicon { width: 16px; height: 16px; flex: none; border-radius: 3px; }
+.task-group-card .favicon.fallback { display: inline-block; background: var(--line); }
+
+.task-group-card .title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+}
+
+.task-group-card .close {
+  flex: none;
+  align-self: flex-start;
+  margin: 6px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1;
+}
+
+.task-group-card .close:hover { background: color-mix(in srgb, var(--fg) 8%, transparent); color: var(--fg); }
+
+.task-group-new {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 120px;
+  border: 1px dashed var(--line);
+  border-radius: 12px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.task-group-new:hover { color: var(--fg); border-color: var(--tab-task-dot, #b28f67); }
+.task-group-new .plus { font-size: 22px; line-height: 1; }

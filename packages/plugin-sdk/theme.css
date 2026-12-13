@@ -15,6 +15,8 @@
   --tab-accent: var(--pibrowser-tab-accent, light-dark(#1d4ed8, #60a5fa));
   --tab-accent-soft: var(--pibrowser-tab-accent-soft, color-mix(in srgb, var(--tab-accent) 12%, var(--tab-panel)));
   --tab-warning: var(--pibrowser-tab-warning, light-dark(#92400e, #fde68a));
+  /* Task-group chip dot (Tabbit 2.0.47 measured peak #B28F67); same in both color schemes. */
+  --tab-task-dot: var(--pibrowser-tab-task-dot, #b28f67);
   --tab-hover: var(--pibrowser-tab-hover, color-mix(in srgb, var(--tab-fg) 7%, var(--tab-panel)));
   --tab-pressed: var(--pibrowser-tab-pressed, color-mix(in srgb, var(--tab-fg) 13%, var(--tab-panel)));
   --tab-motion: var(--pibrowser-tab-motion, 120ms);

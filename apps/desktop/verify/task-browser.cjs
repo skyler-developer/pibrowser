@@ -305,6 +305,22 @@ async function main() {
   denied = `http://localhost:${server.address().port}`;
   const window = await waitFor("shell window", () => BrowserWindow.getAllWindows()[0]);
   const js = (fn, ...args) => window.webContents.executeJavaScript(`(${fn})(...${JSON.stringify(args)})`);
+  // A real hit-tested click: Electron drag regions swallow renderer-synthesized events, so the
+  // strip's group chip (which sits inside the strip's drag region) can only be clicked through
+  // the input pipeline.
+  const clickAt = async (selector) => {
+    // The strip's input events are dropped while the window lacks system focus (CI flake).
+    window.focus();
+    const point = await js((sel) => {
+      const el = document.querySelector(sel);
+      if (!el) return null;
+      el.scrollIntoView({ block: "nearest", inline: "nearest" });
+      const box = el.getBoundingClientRect();
+      return { x: Math.round(box.left + box.width / 2), y: Math.round(box.top + box.height / 2) };
+    }, selector);
+    if (!point) throw new Error(`clickAt: ${selector} not found`);
+    for (const type of ["mouseDown", "mouseUp"]) window.webContents.sendInputEvent({ type, ...point, button: "left", clickCount: 1 });
+  };
   await waitFor("shell preload", () => js(() => Boolean(window.piBrowser?.settings)));
   await js((baseUrl) => window.piBrowser.settings.save({ blockedSites: ["localhost"], selectedModel: { providerId: "custom-task-test", modelId: "test" }, customProviders: [{ id: "custom-task-test", name: "Fixture", api: "openai-completions", baseUrl, models: [{ id: "test" }] }] }), `${base}/v1`);
   const original = await js((url) => window.piBrowser.tabs.create(url), `${base}/sign-in`);
@@ -453,7 +469,8 @@ async function main() {
   assert.ok(finalReceipt(auth, "auth-handoff").issues.some((issue) => issue.code === "AUTHENTICATION_REQUIRED"));
   const authTab = (await list()).find((tab) => tab.url === `${base}/401`);
   assert.equal(authTab?.taskRole, "login-handoff");
-  await waitFor("visible login handoff badge", () => js((id) => document.querySelector(`[data-tab-id="${id}"] [data-role="login-handoff"]`)?.textContent === "待接管", authTab.id));
+  // Badges are gone (B-034): the handoff page now shows only through its task group.
+  await waitFor("login handoff page in its task group", () => js((id) => Boolean(document.querySelector(`[data-tab-id="${id}"]`)) && Boolean(document.querySelector(".strip-group-chip, .rail-group-chip")), authTab.id));
   const access = await run("access-handoff", "local");
   assert.equal(await outcome(access), "needs-handoff");
   assert.ok(finalReceipt(access, "access-handoff").issues.some((issue) => issue.code === "SITE_ACCESS_BLOCKED"));
@@ -505,8 +522,36 @@ async function main() {
   assert.ok(roleReceipt.outcome.closedPages.some((url) => url === `${base}/extra`));
   const resultTab = (await list()).find((tab) => tab.taskRole === "result" && tab.url === `${base}/work`);
   assert.ok(resultTab, "result role survives finish");
-  await waitFor("visible result badge", () => js((id) => document.querySelector(`[data-tab-id="${id}"] [data-role="result"]`)?.textContent === "结果", resultTab.id));
+  // The result tab carries no badge (B-034); it is a member of the conversation's task group.
+  await waitFor("result page in its task group", () => js((id) => Boolean(document.querySelector(`[data-tab-id="${id}"]`)) && Boolean(document.querySelector(".strip-group-chip, .rail-group-chip")), resultTab.id));
+  assert.equal(await js((id) => document.querySelector(`[data-tab-id="${id}"]`)?.getAttribute("aria-label")?.includes("任务："), resultTab.id), true, "the member tab names its task group");
   assert.ok((await list()).some((tab) => tab.id === original.id && tab.taskRole === "user-original"));
+
+  // The group home (B-034): the chip's name opens it, member cards render, and clicking the chip
+  // again focuses the same page instead of stacking copies. The selector is scoped to this
+  // conversation's chip — earlier sections leave other conversations' groups in the strip.
+  const workGroupId = resultTab.taskGroup?.id;
+  assert.ok(workGroupId, "the result tab carries its conversation id");
+  const chipSel = (part) => `.strip-group-chip[data-group-id="${workGroupId}"] ${part}, .rail-group-chip[data-group-id="${workGroupId}"] ${part}`;
+  await clickAt(chipSel(".chip-name"));
+  await waitFor("task group home", () => js(() => document.querySelector(".task-group-page")?.querySelectorAll(".task-group-card").length >= 1));
+  assert.equal(await js(() => document.querySelector(".task-group-head h1")?.textContent?.startsWith("任务：") ?? false), true, "the home shows the group's 任务：<title> name");
+  // A second click while another tab is active must focus the existing home, not stack a copy.
+  await js((id) => window.piBrowser.tabs.activate(id), original.id);
+  await clickAt(chipSel(".chip-name"));
+  const refocused = await waitFor("group home refocused", async () => {
+    const homes = (await list()).filter((tab) => tab.internalPage === "task-group");
+    return homes.length === 1 && homes[0].active ? homes[0] : null;
+  });
+  assert.ok(refocused, "a second chip click reuses and focuses the open group home");
+  const groupHomeId = (await list()).find((tab) => tab.internalPage === "task-group")?.id;
+  if (groupHomeId) await js((id) => window.piBrowser.tabs.close(id), groupHomeId);
+  // The chevron collapses the group: member tabs leave the strip until it is expanded again.
+  const memberSelector = `[data-tab-id="${resultTab.id}"]`;
+  await clickAt(chipSel(".chevron"));
+  await waitFor("group collapsed", () => js((sel) => !document.querySelector(sel), memberSelector));
+  await clickAt(chipSel(".chevron"));
+  await waitFor("group expanded", () => js((sel) => Boolean(document.querySelector(sel)), memberSelector));
 
   const inventory = await run("inventory-mode", "local");
   assert.equal(await outcome(inventory), "done");

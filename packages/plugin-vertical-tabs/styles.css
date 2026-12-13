@@ -74,27 +74,55 @@
   white-space: nowrap;
 }
 
-/* Task-browser role badge: text-first (临时 / 结果 / 待接管), color only reinforces it. The
-   badge never shrinks the close button; the title truncates instead. */
-.rail .role {
+/* Task group chip (Tabbit parity, B-034): a pill with the task-group dot, the conversation name
+   and a collapse chevron; member tabs render after it and hide when collapsed. Measured from
+   Tabbit 2.0.47: elevated pill on the rail, peach dot. */
+.rail-group-chip {
   flex: none;
-  padding: 0 5px;
-  border-radius: 5px;
-  font-size: 11px;
-  line-height: 16px;
-  background: var(--tab-hover);
+  display: flex;
+  align-items: center;
+  max-width: 100%;
+  border-radius: 999px;
+  background: var(--tab-panel);
   color: var(--tab-muted);
+  font-size: 12px;
 }
 
-.rail .role[data-role="result"] {
-  background: var(--tab-accent-soft);
-  color: var(--tab-accent);
+.rail-group-chip:hover { background: var(--tab-hover); color: var(--tab-fg); }
+
+.rail-group-chip .chip-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 3px 2px 3px 8px;
 }
 
-.rail .role[data-role="login-handoff"] {
-  background: color-mix(in srgb, var(--tab-warning) 14%, var(--tab-panel));
-  color: var(--tab-warning);
+.rail-group-chip .chip-name:hover { color: var(--tab-fg); }
+
+.rail-group-chip .dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--tab-task-dot);
 }
+
+.rail-group-chip .name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rail-group-chip .chevron {
+  flex: none;
+  display: flex;
+  align-items: center;
+  padding: 3px 6px 3px 2px;
+}
+
+.rail-group-chip .chevron:hover { color: var(--tab-fg); }
+.rail-group-chip svg { flex: none; width: 12px; height: 12px; }
 
 .rail-tab .close {
   margin-left: auto;

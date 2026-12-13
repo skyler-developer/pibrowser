@@ -20,6 +20,7 @@ import { ImportPrompt } from "./ImportPrompt";
 import { PermissionPrompt } from "./PermissionPrompt";
 import type { SettingsSectionRequest } from "./SettingsPage";
 import { SettingsPage } from "./SettingsPage";
+import { TaskGroupPage } from "./TaskGroupPage";
 import type { RunPlugin } from "../../shared/plugins";
 import { usePluginView } from "./installed-plugin-ui/PluginUi";
 import { createProductUiRegistry, ProductUiSlot } from "./product-plugin-host/ProductUi";
@@ -164,7 +165,10 @@ export function App({ productPlugins }: { productPlugins: readonly ProductUiPlug
   const active = tabs.find((t) => t.active);
   const settingsActive = active?.internalPage === "settings";
   const downloadsActive = active?.internalPage === "downloads";
-  const internalActive = settingsActive || downloadsActive;
+  // The task-group home carries its conversation id in the URL path (encoded session file); it is
+  // a full internal page like Settings and Downloads, so the Agent panel stays hidden on it.
+  const taskGroupId = active?.internalPage === "task-group" ? decodeURIComponent(active.url.split("/").pop() ?? "") : undefined;
+  const internalActive = settingsActive || downloadsActive || taskGroupId !== undefined;
   const pageHidden = overlay === "browserHistory";
   const settingsVisible = settingsActive && !pageHidden;
   const downloadsVisible = downloadsActive && !pageHidden;
@@ -642,6 +646,7 @@ export function App({ productPlugins }: { productPlugins: readonly ProductUiPlug
       ) : null}
       {overlay === "browserHistory" ? <HistoryPage railWidth={railWidth} onClose={() => closeOverlay()} /> : null}
       {downloadsTabId ? <DownloadsPage key={downloadsTabId} tabId={downloadsTabId} visible={downloadsVisible} /> : null}
+      {taskGroupId && !pageHidden ? <TaskGroupPage groupId={taskGroupId} tabs={tabs} /> : null}
       <PermissionPrompt railWidth={railWidth} top={stripTop} />
       <AuthPrompt railWidth={railWidth} top={stripTop} />
       {importPrompt.pending && isNewTab ? (

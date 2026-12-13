@@ -84,27 +84,57 @@
   white-space: nowrap;
 }
 
-/* Task-browser role badge: text-first (临时 / 结果 / 待接管), color only reinforces it. The
-   badge never shrinks the close button; the title truncates instead. */
-.strip-tab .role {
+/* Task group chip (Tabbit parity, B-034): a pill with the task-group dot, the conversation name
+   and a collapse chevron; member tabs render after it and hide when collapsed. Measured from
+   Tabbit 2.0.47: elevated pill on the strip, peach dot. */
+.strip-group-chip {
   flex: none;
-  padding: 0 5px;
-  border-radius: 5px;
-  font-size: 11px;
-  line-height: 16px;
-  background: var(--tab-hover);
+  display: flex;
+  align-items: center;
+  max-width: 180px;
+  border-radius: 999px;
+  background: var(--tab-panel);
   color: var(--tab-muted);
+  font-size: 12px;
+  /* The strip is a window drag region; the chip's buttons need their clicks back (B-034). */
+  -webkit-app-region: no-drag;
 }
 
-.strip-tab .role[data-role="result"] {
-  background: var(--tab-accent-soft);
-  color: var(--tab-accent);
+.strip-group-chip:hover { background: var(--tab-hover); color: var(--tab-fg); }
+
+.strip-group-chip .chip-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 3px 2px 3px 8px;
 }
 
-.strip-tab .role[data-role="login-handoff"] {
-  background: color-mix(in srgb, var(--tab-warning) 14%, var(--tab-panel));
-  color: var(--tab-warning);
+.strip-group-chip .chip-name:hover { color: var(--tab-fg); }
+
+.strip-group-chip .dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--tab-task-dot);
 }
+
+.strip-group-chip .name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.strip-group-chip .chevron {
+  flex: none;
+  display: flex;
+  align-items: center;
+  padding: 3px 6px 3px 2px;
+}
+
+.strip-group-chip .chevron:hover { color: var(--tab-fg); }
+.strip-group-chip svg { flex: none; width: 12px; height: 12px; }
 
 .strip-tab .close {
   flex: none;
@@ -121,7 +151,7 @@
 }
 
 @container (max-width: 54px) {
-  .strip-tab .title, .strip-tab .audio, .strip-tab .role { display: none; }
+  .strip-tab .title, .strip-tab .audio { display: none; }
   .strip-tab:not(.active) .favicon, .strip-tab:not(.active) .spinner { margin-inline: auto; }
   .strip-tab .close { margin-left: auto; }
   .strip-tab.active .favicon, .strip-tab.active .spinner { display: none; }

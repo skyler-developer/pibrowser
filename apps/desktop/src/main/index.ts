@@ -627,6 +627,11 @@ export class ShellApp {
     const tabs = new TabManager({
       contentView: win.contentView,
       partition: options.partition,
+      // Tabbit names the group 任务：<conversation title>; without a title the strips fall back.
+      taskGroupName: (conversation) => {
+        const title = this.tasks.listConversations().find((item) => item.sessionFile === conversation)?.title;
+        return title ? `任务：${title}` : undefined;
+      },
       bounds: () => this.contentBounds(shellRecord),
       onLayout: () => shellRecord.statusBubble?.layout(),
       engine: () => this.settings.searchEngine,
@@ -1599,6 +1604,10 @@ export class ShellApp {
     ipcMain.handle(IPC.TABS_LIST, perWindow((s) => s.tabs.list()));
     ipcMain.handle(IPC.TABS_CREATE, perWindow((s, url) => s.tabs.create(typeof url === "string" && url ? url : HOME_URL)));
     ipcMain.handle(IPC.TABS_ACTIVATE, perWindow((s, id) => s.tabs.activate(String(id))));
+    ipcMain.handle(IPC.TABS_OPEN_TASK_GROUP, perWindow((s, conversationId) => {
+      if (typeof conversationId !== "string" || !conversationId) throw new Error("openTaskGroupPage expects the conversation's session file");
+      return s.tabs.openTaskGroupPage(conversationId);
+    }));
     ipcMain.handle(IPC.TABS_CLOSE, perWindow((s, id) => s.tabs.close(String(id))));
     ipcMain.handle(IPC.TABS_NAVIGATE, perWindow((s, input, disposition) => this.navigateFromOmnibox(s, String(input), disposition)));
     ipcMain.handle(IPC.TABS_DRAG_END, perWindow((s, id, x, y) => this.dropTab(s, id, x, y)));

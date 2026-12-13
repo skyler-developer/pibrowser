@@ -74,9 +74,15 @@ export class TaskBrowser {
   }
 
   /** Names the conversation once the worker has opened its session file. A turn that continues a
-   * conversation knows it from the start; the turn that opens it only learns it from this event. */
+   * conversation knows it from the start; the turn that opens it only learns it from this event.
+   * Pages opened before the name landed join the conversation's tab group now (B-034). */
   bindConversation(conversation: string): void {
-    this.conversation ??= conversation;
+    if (!this.conversation) {
+      this.conversation = conversation;
+      for (const target of this.receiptTargets()) {
+        if (!target.claimed && !target.contents.isDestroyed()) this.tabs.setTaskGroup(target.tabId, conversation);
+      }
+    }
   }
 
   async readSource(): Promise<string> {
@@ -406,6 +412,8 @@ export class TaskBrowser {
         const target = [...this.targets.values()].find((item) => item.tabId === popupTabId);
         if (target) this.dropAdopted(target);
       }, "scratch");
+      // A popup a task page opened is task content: it joins the conversation's group too.
+      if (opener === "task" && this.conversation) this.tabs.setTaskGroup(popupTabId, this.conversation);
       const releasePolicy = await this.applyPolicy(tab.view.webContents, true);
       // The borrow and the page policy land before anything can throw below: a popup that cannot
       // join must give both back, or it stays marked borrowed with task rules for the session.
@@ -474,6 +482,9 @@ export class TaskBrowser {
     if (reason) throw new Error(reason);
     if (this.targets.size >= MAX_PAGES) throw new Error("Close an unused task page first (maximum 16)");
     const target = await this.lendTab(tabId, active);
+    // A claimed tab is the user's again in the strips: detach it from any task group it kept from
+    // an earlier task, so another conversation never shows it under that conversation's chip.
+    this.tabs.setTaskGroup(tabId, undefined);
     this.claimedTabIds.push(tabId);
     this.tabs.activate(tabId);
     return { targetId: target.id, url: target.contents.getURL() };
@@ -658,6 +669,9 @@ export class TaskBrowser {
 
   private async create(): Promise<Target> {
     const tab = await this.tabs.createTaskTab("about:blank", (contents) => this.applyPolicy(contents, true));
+    // The tab joins the conversation's strip group (Tabbit parity, B-034); a first turn may not
+    // know its conversation yet, bindConversation stamps those pages once it lands.
+    if (this.conversation) this.tabs.setTaskGroup(tab.id, this.conversation);
     if (this.released) {
       this.tabs.releaseTaskTab(tab.id);
       throw new Error("Task browser has finished");
