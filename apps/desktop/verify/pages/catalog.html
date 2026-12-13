@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>CATALOG</title>
+    <style>
+      body { font-family: -apple-system, system-ui, sans-serif; padding: 32px; }
+      li { font-size: 16px; padding: 4px 0; }
+      a { color: #06c; cursor: pointer; }
+      #detail { margin-top: 24px; padding: 16px; border: 1px solid #ccc; border-radius: 8px; display: none; }
+      #detail h2 { margin: 0 0 8px; }
+    </style>
+  </head>
+  <body>
+    <h1>Hardware catalog</h1>
+    <ul id="products">
+      <li><a role="link" data-sku="BR-1101" data-price="¥89">Bamboo Ruler</a></li>
+      <li><a role="link" data-sku="CK-2041" data-price="¥349">Copper Kettle</a></li>
+      <li><a role="link" data-sku="DG-3320" data-price="¥129">Desk Globe</a></li>
+      <li><a role="link" data-sku="EN-4402" data-price="¥59">Enamel Mug</a></li>
+      <li><a role="link" data-sku="FW-5503" data-price="¥899">Field Watch</a></li>
+      <li><a role="link" data-sku="GL-6604" data-price="¥219">Glass Lantern</a></li>
+    </ul>
+    <div id="detail">
+      <h2 id="d-name"></h2>
+      <p>SKU: <span id="d-sku"></span></p>
+      <p>Price: <span id="d-price"></span></p>
+    </div>
+    <script>
+      for (const a of document.querySelectorAll("#products a")) {
+        a.addEventListener("click", () => {
+          document.getElementById("d-name").textContent = a.textContent;
+          document.getElementById("d-sku").textContent = a.dataset.sku;
+          document.getElementById("d-price").textContent = a.dataset.price;
+          const d = document.getElementById("detail");
+          d.style.display = "block";
+          d.dataset.product = a.textContent;
+        });
+      }
+    </script>
+  </body>
+</html>

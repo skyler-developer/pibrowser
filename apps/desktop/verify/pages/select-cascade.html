@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>SELECT-CASCADE</title>
+    <style>
+      body { font-family: -apple-system, system-ui, sans-serif; padding: 32px; }
+      select { font-size: 16px; padding: 6px 10px; }
+      #info { margin-top: 16px; color: #333; }
+    </style>
+  </head>
+  <body>
+    <h1>Region picker</h1>
+    <select id="region">
+      <option value="">-- choose a region --</option>
+      <option value="huadong">华东</option>
+      <option value="huanan">华南</option>
+      <option value="huabei">华北</option>
+    </select>
+    <p>City: <select id="city" disabled><option value="">--</option></select></p>
+    <div id="info">no region selected</div>
+    <script>
+      const CITIES = {
+        huadong: ["上海", "杭州", "南京"],
+        huanan: ["广州", "深圳"],
+        huabei: ["北京", "天津"],
+      };
+      const NAMES = { huadong: "华东", huanan: "华南", huabei: "华北" };
+      document.getElementById("region").addEventListener("change", (e) => {
+        const region = e.target.value;
+        const city = document.getElementById("city");
+        city.innerHTML = "";
+        if (!region) {
+          city.disabled = true;
+          city.append(new Option("--", ""));
+          document.getElementById("info").textContent = "no region selected";
+          return;
+        }
+        city.disabled = false;
+        for (const c of CITIES[region]) city.append(new Option(c, c));
+        document.getElementById("info").textContent = `${NAMES[region]}区共 ${CITIES[region].length} 个城市`;
+      });
+    </script>
+  </body>
+</html>

@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>BULK-SELECT</title>
+    <style>
+      body { font-family: -apple-system, system-ui, sans-serif; padding: 32px; }
+      li { font-size: 16px; padding: 4px 0; list-style: none; }
+      #summary { margin-top: 16px; font-size: 17px; color: #333; }
+    </style>
+  </head>
+  <body>
+    <h1>Purchase list</h1>
+    <ul id="items">
+      <li><label><input type="checkbox" data-price="45" /> Stapler — ¥45</label></li>
+      <li><label><input type="checkbox" data-price="120" /> Monitor arm — ¥120</label></li>
+      <li><label><input type="checkbox" data-price="80" /> Desk mat — ¥80</label></li>
+      <li><label><input type="checkbox" data-price="250" /> Office chair — ¥250</label></li>
+      <li><label><input type="checkbox" data-price="99" /> USB hub — ¥99</label></li>
+      <li><label><input type="checkbox" data-price="310" /> Standing desk — ¥310</label></li>
+      <li><label><input type="checkbox" data-price="60" /> Cable tray — ¥60</label></li>
+      <li><label><input type="checkbox" data-price="175" /> Desk lamp — ¥175</label></li>
+      <li><label><input type="checkbox" data-price="95" /> Keyboard rest — ¥95</label></li>
+      <li><label><input type="checkbox" data-price="140" /> Footrest — ¥140</label></li>
+    </ul>
+    <div id="summary">0 selected, total ¥0</div>
+    <script>
+      function refresh() {
+        let count = 0, total = 0;
+        for (const box of document.querySelectorAll("#items input")) {
+          if (box.checked) { count++; total += Number(box.dataset.price); }
+        }
+        document.getElementById("summary").textContent = `${count} selected, total ¥${total}`;
+      }
+      for (const box of document.querySelectorAll("#items input")) box.addEventListener("change", refresh);
+    </script>
+  </body>
+</html>

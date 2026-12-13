@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>WIZARD</title>
+    <style>
+      body { font-family: -apple-system, system-ui, sans-serif; padding: 32px; }
+      .step { margin: 16px 0; padding: 16px; border: 1px solid #ccc; border-radius: 8px; }
+      input, select, button { font-size: 16px; padding: 6px 10px; margin-right: 8px; }
+      #summary { font-weight: 600; }
+    </style>
+  </head>
+  <body>
+    <h1>Account setup wizard</h1>
+    <div class="step" id="step1">
+      <strong>Step 1</strong>
+      <input id="name" placeholder="your name" />
+      <button id="next1">Next</button>
+    </div>
+    <div class="step" id="step2" style="display: none">
+      <strong>Step 2</strong>
+      <select id="role">
+        <option value="">-- choose a role --</option>
+        <option value="editor">editor</option>
+        <option value="viewer">viewer</option>
+        <option value="admin">admin</option>
+      </select>
+      <button id="next2">Next</button>
+    </div>
+    <div class="step" id="step3" style="display: none">
+      <strong>Step 3</strong>
+      <p id="summary"></p>
+      <button id="finish">Finish</button>
+    </div>
+    <script>
+      const name1 = document.getElementById("name");
+      const role1 = document.getElementById("role");
+      document.getElementById("next1").addEventListener("click", () => {
+        if (!name1.value.trim()) return;
+        document.getElementById("step1").style.display = "none";
+        document.getElementById("step2").style.display = "block";
+        document.getElementById("step2").dataset.done = "1";
+      });
+      document.getElementById("next2").addEventListener("click", () => {
+        if (!role1.value) return;
+        document.getElementById("step2").style.display = "none";
+        document.getElementById("step3").style.display = "block";
+        document.getElementById("summary").textContent = `WIZARD-OK ${name1.value.trim()} ${role1.value}`;
+        document.getElementById("step3").dataset.done = "1";
+      });
+      document.getElementById("finish").addEventListener("click", () => {
+        document.getElementById("step3").dataset.finished = "1";
+      });
+    </script>
+  </body>
+</html>

@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>FEED</title>
+    <style>
+      body { font-family: -apple-system, system-ui, sans-serif; padding: 32px; }
+      #loading { color: #888; }
+      .post { border-bottom: 1px solid #eee; padding: 10px 0; }
+      .author { font-weight: 600; }
+    </style>
+  </head>
+  <body>
+    <h1>Team feed</h1>
+    <div id="loading">Loading…</div>
+    <div id="feed"></div>
+    <script>
+      const POSTS = [
+        { author: "jonas", body: "Deploy window is 14:00-15:00 today." },
+        { author: "petra", body: "New stickers arrived at the front desk." },
+        { author: "mira", body: "Q3 planning moved to Thursday 10:00." },
+        { author: "kenji", body: "Coffee machine on 3F is fixed." },
+        { author: "alonso", body: "Reminder: expense reports due Friday." },
+        { author: "sable", body: "Docs site search index rebuilt." },
+        { author: "priya", body: "Design review slides are in the shared drive." },
+        { author: "tomas", body: "On-call rotation updates next Monday." },
+      ];
+      setTimeout(() => {
+        const feed = document.getElementById("feed");
+        for (const p of POSTS) {
+          const div = document.createElement("div");
+          div.className = "post";
+          const author = document.createElement("span");
+          author.className = "author";
+          author.textContent = p.author;
+          const body = document.createElement("span");
+          body.textContent = " — " + p.body;
+          div.append(author, body);
+          feed.append(div);
+        }
+        document.getElementById("loading").remove();
+        feed.dataset.loaded = "8";
+      }, 3000);
+    </script>
+  </body>
+</html>
