@@ -459,7 +459,14 @@ export function App({ productPlugins }: { productPlugins: readonly ProductUiPlug
       )}
       {fullScreen ? <TrafficLights /> : null}
       <div className="topbar" style={{ left: railWidth, top: stripTop }}>
-        <AddressBar active={active} showFullUrls={showFullUrls} bookmarked={Boolean(currentBookmark)} onToggleBookmark={toggleBookmark} />
+        <AddressBar active={active} showFullUrls={showFullUrls} bookmarked={Boolean(currentBookmark)} onToggleBookmark={toggleBookmark}
+          onNavigateCurrentTab={() => {
+            // Tabbit replaces its panel tab when a URL is typed over it (B-030): a current-tab
+            // navigation away from the new-tab surface dismisses the Agent panel; the session
+            // stays in history. The panel folds on the submit intent, not on the navigation's
+            // outcome, and agent-driven navigation keeps the panel.
+            if (isNewTab && panelVisibleRef.current) void window.piBrowser.shell.togglePanel();
+          }} />
         <span className="strip-actions">
           {chromeExtensionsAvailable ? <ChromeExtensionActions tabId={active?.webContentsId ?? -1} /> : null}
           {chromeExtensionsAvailable ? (

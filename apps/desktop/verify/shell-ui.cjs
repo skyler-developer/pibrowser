@@ -917,6 +917,41 @@ async function verifyModelSwitcher(window, js, settingsFile) {
   // The other tabs stay (Ctrl-Tab cycling needs more than one).
   await js(() => window.piBrowser.tabs.create());
   await until("a fresh blank tab is active", () => js(() => Boolean(document.querySelector(".agent-panel.new-tab.empty [role='textbox'][aria-label='输入任务']"))));
+  // B-030: typing a URL over the panel tab replaces it, as in Tabbit — the Agent panel dismisses
+  // with the navigation (the session only remains in history), and a fresh blank tab brings the
+  // full-panel surface back. A modified submit opens the URL in another tab and keeps the panel.
+  session.fromPartition("persist:pibrowser-main").protocol.handle("https", (request) => new Response(
+    "<!doctype html><meta charset=utf-8><title>replaced</title>", { headers: { "Content-Type": "text/html" } }));
+  try {
+    await js(() => {
+      const input = document.querySelector("input[aria-label='搜索或输入网址']");
+      input.focus();
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, "https://tabs.example/elsewhere");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", metaKey: true, bubbles: true, cancelable: true }));
+    });
+    await until("a modified submit opens a background tab and keeps the Agent panel", async () =>
+      (await listTabs()).some((tab) => tab.url === "https://tabs.example/elsewhere") &&
+      await js(() => !document.getElementById("agent-sidebar").hidden));
+    await js(async () => {
+      const tab = (await window.piBrowser.tabs.list()).find((t) => t.url === "https://tabs.example/elsewhere");
+      await window.piBrowser.tabs.close(tab.id);
+    });
+    await js(() => {
+      const input = document.querySelector("input[aria-label='搜索或输入网址']");
+      input.focus();
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, "https://tabs.example/replaced");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    });
+    await until("typing a URL over the panel tab dismisses the Agent panel like Tabbit", async () =>
+      (await listTabs()).find((tab) => tab.active).url === "https://tabs.example/replaced" &&
+      await js(() => document.getElementById("agent-sidebar").hidden));
+  } finally {
+    session.fromPartition("persist:pibrowser-main").protocol.unhandle("https");
+  }
+  await js(() => window.piBrowser.tabs.create());
+  await until("the replacement tab restores a fresh panel surface", () => js(() => Boolean(document.querySelector(".agent-panel.new-tab.empty [role='textbox'][aria-label='输入任务']"))));
   console.log("PASS: model switcher opens upward without a search field, keyboard, failure recovery and the settings entry; tasks show their actual model and parallel conversations never cross");
 }
 

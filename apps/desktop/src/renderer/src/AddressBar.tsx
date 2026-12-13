@@ -11,9 +11,13 @@ type AddressBarProps = {
   showFullUrls: boolean;
   bookmarked: boolean;
   onToggleBookmark(): void;
+  /** The omnibox submitted a default (unmodified) navigation for the current tab (plain Enter, a
+   * picked suggestion, or paste-and-go), before the navigation request goes out. Navigations with
+   * a disposition (new-tab, foreground-tab, new-window) leave this tab alone and do not fire it. */
+  onNavigateCurrentTab?(): void;
 };
 
-export function AddressBar({ active, showFullUrls, bookmarked, onToggleBookmark }: AddressBarProps) {
+export function AddressBar({ active, showFullUrls, bookmarked, onToggleBookmark, onNavigateCurrentTab }: AddressBarProps) {
   const url = active?.url ?? "";
   const context = `${active?.id ?? ""}:${url}`;
   const host = active?.navigationError ? "" : webHostOf(url);
@@ -132,6 +136,8 @@ export function AddressBar({ active, showFullUrls, bookmarked, onToggleBookmark 
       // dropdown dismissed, ready to correct the terms and open another one.
       setDismissed(true);
     } else {
+      // Only a plain, unmodified submit replaces this tab; a disposition opens the URL elsewhere.
+      if (!disposition && target.trim()) onNavigateCurrentTab?.();
       setDraft(null);
       input.current?.blur();
     }
@@ -162,6 +168,7 @@ export function AddressBar({ active, showFullUrls, bookmarked, onToggleBookmark 
         void window.piBrowser.tabs.navigate(value.trim(), disposition);
       } else {
         const target = value.trim();
+        if (target && !disposition) onNavigateCurrentTab?.();
         setDraft(null);
         setSuggestions([]);
         input.current?.blur();
@@ -172,6 +179,7 @@ export function AddressBar({ active, showFullUrls, bookmarked, onToggleBookmark 
     // Shift-Cmd-V pastes the clipboard and opens it; the main process reads the clipboard.
     if (event.metaKey && event.shiftKey && !event.altKey && !event.ctrlKey && event.key.toLowerCase() === "v") {
       event.preventDefault();
+      onNavigateCurrentTab?.();
       setDraft(null);
       input.current?.blur();
       void window.piBrowser.shell.pasteAndGo();
