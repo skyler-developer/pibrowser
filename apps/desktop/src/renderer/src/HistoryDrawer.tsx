@@ -3,6 +3,7 @@ import type { PointerEvent as ReactPointerEvent } from "react";
 import { HISTORY_COLUMN_WIDTH } from "../../shared/history-column";
 import type { AgentMode, ConversationDetail, ConversationSummary, TaskOutcome } from "../../shared/ipc";
 import productLogo from "./assets/product-logo.png";
+import { PanelIcon } from "./PanelIcon";
 
 const OUTCOME: Record<TaskOutcome, string> = {
   done: "完成",
@@ -51,25 +52,6 @@ function formatTime(iso: string, now: number): string {
 
 function outcomeLabel(outcome?: TaskOutcome): string {
   return outcome ? OUTCOME[outcome] : "未完成";
-}
-
-function HistoryIcon({ name }: { name: "back" | "refresh" | "search" | "clear" | "star" | "star-filled" | "fork" | "trash" | "chevron" }) {
-  const path = {
-    back: "M19 12H5m7-7-7 7 7 7",
-    refresh: "M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6",
-    search: "M16 16l4 4M18 11a7 7 0 1 1-14 0 7 7 0 0 1 14 0Z",
-    clear: "m6 6 12 12M18 6 6 18",
-    star: "M12 3.6l2.5 5.2 5.6.8-4 4 .9 5.6-5-2.7-5 2.7.9-5.6-4-4 5.6-.8Z",
-    "star-filled": "M12 3.6l2.5 5.2 5.6.8-4 4 .9 5.6-5-2.7-5 2.7.9-5.6-4-4 5.6-.8Z",
-    fork: "M6 4v10a5 5 0 0 0 5 5h7m-3-3 3 3-3 3",
-    trash: "M4 7h16M9 7V5h6v2m-9 0 1 13h10l1-13M10 11v6M14 11v6",
-    chevron: "m6 9 6 6 6-6",
-  }[name];
-  return (
-    <svg className="panel-icon" viewBox="0 0 24 24" fill={name === "star-filled" ? "currentColor" : "none"} stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d={path} />
-    </svg>
-  );
 }
 
 /** Task history, shaped like Tabbit's: mode scope filter, title search, date-grouped rows of
@@ -357,7 +339,7 @@ export function HistoryDrawer({ variant, closing, width, onResize, live, onSwitc
     variant === "overlay" ? (
       <button type="button" className="history-group-toggle" aria-expanded={!collapsedGroups.has(label)} onClick={() => toggleGroup(label)}>
         {label}
-        <HistoryIcon name="chevron" />
+        <PanelIcon name="down" />
       </button>
     ) : (
       label
@@ -416,10 +398,10 @@ export function HistoryDrawer({ variant, closing, width, onResize, live, onSwitc
           <span className="history-title" id={titleId}>最近</span>
           {actions}
           <button className="nav" onClick={refresh} disabled={busy} title="刷新列表" aria-label="刷新列表">
-            <HistoryIcon name="refresh" />
+            <PanelIcon name="refresh" />
           </button>
           <button className="nav" onClick={close} title="收起侧边栏" aria-label="收起侧边栏">
-            <HistoryIcon name="back" />
+            <PanelIcon name="back" />
           </button>
         </div>
       ) : null}
@@ -434,13 +416,13 @@ export function HistoryDrawer({ variant, closing, width, onResize, live, onSwitc
           </div>
           {variant === "column" && !searchOpen ? (
             <button ref={searchTriggerRef} type="button" className="history-search-trigger" onClick={openSearch} title="搜索项目或会话" aria-label="搜索项目或会话">
-              <HistoryIcon name="search" />
+              <PanelIcon name="search" />
             </button>
           ) : null}
         </div>
         {searchOpen ? (
         <div className="history-search">
-          <HistoryIcon name="search" />
+          <PanelIcon name="search" />
           <input
             ref={searchRef}
             value={titleQuery}
@@ -461,13 +443,13 @@ export function HistoryDrawer({ variant, closing, width, onResize, live, onSwitc
           />
           {titleQuery && variant === "overlay" ? (
             <button type="button" className="history-clear" aria-label="清除搜索" onClick={() => setTitleQuery("")}>
-              <HistoryIcon name="clear" />
+              <PanelIcon name="close" />
             </button>
           ) : null}
           {variant === "column" ? (
             // One close button doubles as clear: it resets the query and returns to the trigger.
             <button type="button" className="history-clear" aria-label="关闭历史搜索" title="关闭历史搜索" onClick={closeSearch}>
-              <HistoryIcon name="clear" />
+              <PanelIcon name="close" />
             </button>
           ) : null}
         </div>
@@ -566,7 +548,7 @@ export function HistoryDrawer({ variant, closing, width, onResize, live, onSwitc
                       disabled={busy}
                       onClick={() => toggleStar(conversation)}
                     >
-                      <HistoryIcon name={conversation.starred ? "star-filled" : "star"} />
+                      <PanelIcon name={conversation.starred ? "star-filled" : "star"} />
                     </button>
                     <button
                       type="button"
@@ -576,7 +558,7 @@ export function HistoryDrawer({ variant, closing, width, onResize, live, onSwitc
                       disabled={busy}
                       onClick={() => void fork(conversation)}
                     >
-                      <HistoryIcon name="fork" />
+                      <PanelIcon name="fork" />
                     </button>
                     <button
                       type="button"
@@ -589,7 +571,7 @@ export function HistoryDrawer({ variant, closing, width, onResize, live, onSwitc
                         setConfirmDelete(conversation);
                       }}
                     >
-                      <HistoryIcon name="trash" />
+                      <PanelIcon name="trash" />
                     </button>
                   </div>
                 </div>
