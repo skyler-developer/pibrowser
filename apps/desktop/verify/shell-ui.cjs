@@ -1962,6 +1962,12 @@ async function verifyShellUi(window, js) {
   const focus = (selector) => js((selector) => document.querySelector(selector).focus(), selector);
   const focused = (selector) => js((selector) => document.activeElement?.matches(selector), selector);
   const key = (key, extra = {}) => js((key, extra) => document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...extra })), key, extra);
+  const setInput = (selector, value) => js((selector, value) => {
+    const input = document.querySelector(selector);
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.focus();
+  }, selector, value);
 
   assert(await js(() => document.querySelector(".omnibox input").value === "" &&
     !document.querySelector('button[aria-label="Site information"], .site-panel')),
@@ -1981,6 +1987,29 @@ async function verifyShellUi(window, js) {
   "the new-tab history column keeps the composer usable, stays nonmodal and marks the toggle");
   const columnWidth = () => js(() => document.querySelector(".history-column").getBoundingClientRect().width);
   const keyOn = (selector, key) => js((selector, key) => document.querySelector(selector).dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })), selector, key);
+  // Tabbit keeps search behind a trigger that swaps the field in place; Esc collapses it and the
+  // query resets, so the list never stays filtered while the field is hidden.
+  assert(await js(() => !document.querySelector(".history-column .history-search") &&
+    Boolean(document.querySelector('.history-column button[aria-label="搜索项目或会话"]'))),
+  "the column keeps search behind an in-place trigger, Tabbit form");
+  await click('.history-column button[aria-label="搜索项目或会话"]');
+  await until("opening the trigger swaps in the search field with focus", () => focused('.history-column input[aria-label="搜索项目或会话"]'));
+  await keyOn('.history-column input[aria-label="搜索项目或会话"]', "Escape");
+  await until("Esc collapses the empty search form back to the trigger", () => js(() =>
+    Boolean(document.querySelector('.history-column button[aria-label="搜索项目或会话"]')) &&
+    !document.querySelector(".history-column .history-search")));
+  assert(await focused('.history-column button[aria-label="搜索项目或会话"]'), "collapsing search returns focus to its trigger");
+  await click('.history-column button[aria-label="搜索项目或会话"]');
+  await until("search field ready again", () => focused('.history-column input[aria-label="搜索项目或会话"]'));
+  await setInput('.history-column input[aria-label="搜索项目或会话"]', "zzz-no-match");
+  await keyOn('.history-column input[aria-label="搜索项目或会话"]', "Escape");
+  await until("first Esc clears the query and keeps the form", () => js(() =>
+    document.querySelector('.history-column input[aria-label="搜索项目或会话"]')?.value === ""));
+  await keyOn('.history-column input[aria-label="搜索项目或会话"]', "Escape");
+  await until("second Esc collapses the cleared form", () => js(() =>
+    Boolean(document.querySelector('.history-column button[aria-label="搜索项目或会话"]')) &&
+    !document.querySelector(".history-column .history-search")));
+  assert(await focused('.history-column button[aria-label="搜索项目或会话"]'), "collapse returns focus to the trigger again");
   await js(() => document.querySelector(".history-resizer").focus());
   await keyOn(".history-resizer", "ArrowRight");
   await until("ArrowRight widens the column by 16px", async () => await columnWidth() === 316);
@@ -2025,13 +2054,15 @@ async function verifyShellUi(window, js) {
   assert(await js(() => document.querySelector(".history-overlay").getAttribute("aria-modal") === "true" &&
     Boolean(document.querySelector(".history-backdrop"))), "the sidebar history is a floating modal with a backdrop");
   assert(await js(() => document.querySelectorAll(".history-tabs .history-tab").length === 3 &&
-    Boolean(document.querySelector('.history-search input[aria-label="搜索历史记录"]')) &&
+    Boolean(document.querySelector('.history-search input[aria-label="搜索项目或会话"]')) &&
     Boolean(document.querySelector(".history-live")) &&
     Boolean(document.querySelector(".history-empty"))), "history shows mode filters, title search and an empty state");
   await until("history drawer takes focus", () => focused(".history-head button"));
   await focus(".history-body");
   await keyOn(".history-body", "Tab");
   assert(await focused(".history-head button"), "Tab wraps the last history control to the first");
+  // The overlay search field is always mounted; an empty field lets Esc fall through to close the drawer.
+  await focus('.history-search input[aria-label="搜索项目或会话"]');
   await key("Escape");
   await until("history drawer returns focus before its exit finishes", async () => await focused(history) &&
     await js(() => !document.querySelector(".agent-panel").inert));

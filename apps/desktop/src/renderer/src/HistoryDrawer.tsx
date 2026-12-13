@@ -97,6 +97,9 @@ export function HistoryDrawer({ variant, closing, width, onResize, live, onSwitc
   const [conversations, setConversations] = useState<ConversationSummary[] | null>(null);
   const [filter, setFilter] = useState<ModeFilter>("all");
   const [titleQuery, setTitleQuery] = useState("");
+  // Tabbit's sidebar keeps search behind a trigger button that swaps in the field in place; the
+  // overlay has no Tabbit counterpart and keeps the field always visible.
+  const [searchOpen, setSearchOpen] = useState(variant === "overlay");
   const [openingId, setOpeningId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -116,6 +119,7 @@ export function HistoryDrawer({ variant, closing, width, onResize, live, onSwitc
   const openingLock = useRef(false);
   const closeRef = useRef<HTMLButtonElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
+  const searchTriggerRef = useRef<HTMLButtonElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const columnResize = useRef<{ pointerId: number; startX: number; startWidth: number } | null>(null);
@@ -157,10 +161,24 @@ export function HistoryDrawer({ variant, closing, width, onResize, live, onSwitc
 
   useEffect(() => {
     if (closing) return;
-    // Reopening during exit reuses this component, including its dismiss guard and focus path.
+    // Reopening during exit reuses this component, including its dismiss guard.
     dismissed.current = false;
-    (variant === "column" ? searchRef.current : closeRef.current)?.focus({ preventScroll: true });
   }, [closing, variant]);
+
+  // Focus hand-off across the form swap: into the field on open, back to the trigger on close.
+  useEffect(() => {
+    if (closing) return;
+    (variant === "column" ? (searchOpen ? searchRef.current : searchTriggerRef.current) : closeRef.current)?.focus({ preventScroll: true });
+  }, [closing, variant, searchOpen]);
+
+  /** Opens the in-place search form; the field mounts after this render and takes focus below. */
+  const openSearch = () => setSearchOpen(true);
+
+  /** Closes the search form the Tabbit way: the query resets and the list shows unfiltered. */
+  const closeSearch = () => {
+    setSearchOpen(false);
+    setTitleQuery("");
+  };
 
   // Relative times stay honest while the drawer remains open.
   useEffect(() => {
@@ -383,13 +401,21 @@ export function HistoryDrawer({ variant, closing, width, onResize, live, onSwitc
         ) : null}
       </div>
       <div className="history-filters">
-        <div className="history-tabs" role="group" aria-label="按模式筛选历史会话">
-          {FILTERS.map((option) => (
-            <button key={option.value} type="button" className="history-tab" aria-pressed={filter === option.value} onClick={() => setFilter(option.value)}>
-              {option.label}
+        <div className="history-filter-row">
+          <div className="history-tabs" role="group" aria-label="按模式筛选历史会话">
+            {FILTERS.map((option) => (
+              <button key={option.value} type="button" className="history-tab" aria-pressed={filter === option.value} onClick={() => setFilter(option.value)}>
+                {option.label}
+              </button>
+            ))}
+          </div>
+          {variant === "column" && !searchOpen ? (
+            <button ref={searchTriggerRef} type="button" className="history-search-trigger" onClick={openSearch} title="搜索项目或会话" aria-label="搜索项目或会话">
+              <HistoryIcon name="search" />
             </button>
-          ))}
+          ) : null}
         </div>
+        {searchOpen ? (
         <div className="history-search">
           <HistoryIcon name="search" />
           <input
@@ -397,22 +423,32 @@ export function HistoryDrawer({ variant, closing, width, onResize, live, onSwitc
             value={titleQuery}
             onChange={(event) => setTitleQuery(event.target.value)}
             onKeyDown={(event) => {
-              // First Escape clears the filter; the next one closes the drawer.
-              if (event.key !== "Escape" || !titleQuery || event.nativeEvent.isComposing || event.keyCode === 229) return;
+              // First Escape clears the filter; in the column the next one collapses the form.
+              // An empty overlay field falls through so the drawer's own Esc still closes it.
+              if (event.key !== "Escape" || event.nativeEvent.isComposing || event.keyCode === 229) return;
+              if (!titleQuery && variant !== "column") return;
               event.preventDefault();
               event.stopPropagation();
-              setTitleQuery("");
+              if (titleQuery) setTitleQuery("");
+              else closeSearch();
             }}
-            placeholder="搜索历史记录"
-            aria-label="搜索历史记录"
+            placeholder="搜索项目或会话…"
+            aria-label="搜索项目或会话"
             spellCheck={false}
           />
-          {titleQuery ? (
+          {titleQuery && variant === "overlay" ? (
             <button type="button" className="history-clear" aria-label="清除搜索" onClick={() => setTitleQuery("")}>
               <HistoryIcon name="clear" />
             </button>
           ) : null}
+          {variant === "column" ? (
+            // One close button doubles as clear: it resets the query and returns to the trigger.
+            <button type="button" className="history-clear" aria-label="关闭历史搜索" title="关闭历史搜索" onClick={closeSearch}>
+              <HistoryIcon name="clear" />
+            </button>
+          ) : null}
         </div>
+        ) : null}
       </div>
       {variant === "column" ? (
         <div

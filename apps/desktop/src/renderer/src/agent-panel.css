@@ -569,6 +569,10 @@ where typing goes, and the check mark alone marks the current model. */
 .history-layer.closing .history-backdrop { animation: history-backdrop-exit 120ms var(--ease-exit) both; }
 .history.closing { pointer-events: none; animation: history-exit 160ms var(--ease-exit) both; }
 .history-filters { flex: none; display: grid; gap: 8px; padding: 10px var(--panel-gutter) 8px; }
+.history-filter-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.history-search-trigger { flex: none; display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border-radius: 7px; color: var(--muted); }
+.history-search-trigger:hover { background: var(--agent-hover); color: var(--fg); }
+.history-search-trigger .panel-icon { width: 15px; height: 15px; }
 .history-tabs { display: inline-flex; gap: 2px; width: fit-content; padding: 2px; border-radius: 9px; background: var(--agent-inset); }
 .history-tab { min-height: 26px; padding: 0 12px; border-radius: 7px; color: var(--muted); font-size: 12px; line-height: 18px; }
 .history-tab:hover { color: var(--fg); }
@@ -589,10 +593,10 @@ where typing goes, and the check mark alone marks the current model. */
 .history-group { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1px; }
 .history-group + .history-group { margin-top: 10px; }
 .history-group-title { margin: 4px 0 3px; padding: 0 10px; color: var(--muted); font-size: 11px; line-height: 16px; font-weight: 500; }
-.history-item { flex: none; position: relative; display: flex; min-width: 0; max-width: 100%; border-radius: 9px; }
+.history-item { flex: none; position: relative; display: flex; min-width: 0; max-width: 100%; border-radius: 8px; }
 .history-item:hover, .history-item:focus-within { background: var(--agent-hover); }
 .history-item.opening { background: var(--agent-accent-soft); }
-.history-item-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; min-height: 36px; max-width: 100%; padding: 6px 10px; border-radius: 9px; color: var(--fg); text-align: left; }
+.history-item-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; min-height: 32px; max-width: 100%; padding: 4px 10px; border-radius: 8px; color: var(--fg); text-align: left; }
 .history-item-actions { position: absolute; top: 50%; right: 6px; z-index: 1; display: flex; gap: 2px; padding: 2px; border-radius: 7px; background: var(--agent-bg); opacity: 0; transition: opacity var(--motion-fast) ease-out; }
 .history-item:hover .history-item-actions, .history-item:focus-within .history-item-actions, .history-item.confirming .history-item-actions { opacity: 1; }
 .history-item .history-time { padding-right: 0; }
@@ -608,9 +612,9 @@ where typing goes, and the check mark alone marks the current model. */
 .history-dot.cancelled { background: var(--muted); }
 .history-dot.unfinished { background: var(--warning); }
 .history-dot.done-warnings, .history-dot.needs-handoff, .history-dot.needs-review { background: var(--warning); }
-.history-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; line-height: 20px; }
+.history-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; line-height: 20px; }
 .history-project { flex: 0 1 auto; max-width: 88px; overflow: hidden; color: var(--muted); font-size: 11px; line-height: 16px; text-overflow: ellipsis; white-space: nowrap; }
-.history-time { flex: none; color: var(--muted); font-size: 11px; line-height: 16px; font-variant-numeric: tabular-nums; }
+.history-time { flex: none; color: var(--muted); font-size: 12px; line-height: 16px; font-variant-numeric: tabular-nums; }
 
 /* Delete confirm: modal within the drawer; Esc is answered by the confirm first (UI 规范 §4). */
 .history-confirm-layer { position: absolute; inset: 0; z-index: 5; display: grid; place-items: center; padding: 16px; background: light-dark(#0a0a0b40, #00000080); border-radius: inherit; animation: panel-pop var(--motion-fast) ease-out both; }

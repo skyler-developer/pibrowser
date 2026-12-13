@@ -328,7 +328,7 @@ async function verify() {
 
     const history = ui.locator(".history-overlay");
     const historyFilters = history.getByRole("group", { name: "按模式筛选历史会话", exact: true });
-    const historySearch = history.getByRole("textbox", { name: "搜索历史记录", exact: true });
+    const historySearch = history.getByRole("textbox", { name: "搜索项目或会话", exact: true });
     await historyFilters.getByRole("button", { name: "本机", exact: true }).click();
     await history.getByText("该模式下还没有会话。", { exact: true }).waitFor();
     assert.equal(await historyRows.count(), 0);
