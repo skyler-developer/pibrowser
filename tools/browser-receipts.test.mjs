@@ -11,7 +11,7 @@ import { test } from "node:test";
 
 register("./ts-resolve.mjs", import.meta.url);
 const { BrowserRepl } = await import("../packages/agent-core/src/browser-repl.ts");
-const { safeBrowserText, safeBrowserUrl } = await import("../packages/agent-core/src/browser-evidence.ts");
+const { BrowserReceiptCollector, safeBrowserText, safeBrowserUrl } = await import("../packages/agent-core/src/browser-evidence.ts");
 
 function fingerprint(code, effect = "read", scope = "task") {
   return createHash("sha256").update((scope === "source" ? "source\0" : "") + effect + "\0" + code).digest("hex");
@@ -74,4 +74,26 @@ test("a journal write rejection settles the wait without an unhandled rejection"
     if (existsSync(file)) unlinkSync(file);
     if (existsSync(taskDir)) rmdirSync(taskDir);
   }
+});
+
+test("a popup whose address is not yet committed still shows up in the receipt", () => {
+  // window.open() targets report an empty address until the CDP attach completes. An empty
+  // string used to be filtered out of openedPages/pageRoles, so the agent's own receipt never
+  // mentioned the popup it had just opened and it retried blindly (c29, 2026-12-13).
+  let pageListener;
+  const noopPage = () => ({ url: () => "", isClosed: () => false, on: () => {} });
+  const original = { url: () => "http://fixture.local/popups.html", isClosed: () => false, on: () => {},
+    goto: noopPage, reload: noopPage, goBack: noopPage, goForward: noopPage, waitForNavigation: noopPage, waitForURL: noopPage };
+  const popup = { url: () => "", isClosed: () => false, on: () => {},
+    goto: noopPage, reload: noopPage, goBack: noopPage, goForward: noopPage, waitForNavigation: noopPage, waitForURL: noopPage };
+  const context = {
+    pages: () => [original, popup],
+    on: (event, cb) => { if (event === "page") pageListener = cb; },
+  };
+  const collector = new BrowserReceiptCollector(context, "scratch");
+  const mark = collector.begin(original);
+  pageListener(popup);
+  const evidence = collector.finish(mark, original);
+  assert.deepEqual(evidence.outcome.openedPages, ["about:blank"]);
+  assert.ok(evidence.outcome.pageRoles.some((entry) => entry.pageUrl === "about:blank" && entry.role === "scratch"));
 });

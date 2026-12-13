@@ -141,7 +141,9 @@ async function evaluate({ code, tabs, activeTabId, source: original, inventory }
             return { tabs: [
               ...(scope === "source" || !source ? [] : [{ url: source.url, title: source.title.slice(0, 200), role: "user-original" as const, original: true }]),
               ...await Promise.all(pages().map(async (open): Promise<TabEntry> => ({
-                url: open.url(),
+                // A freshly opened popup reports an empty address until CDP attach completes;
+                // show about:blank instead so the agent can recognize it as a real page.
+                url: open.url() || "about:blank",
                 title: (await tabTitle(open)).slice(0, 200),
                 role: receipts.roleOf(open),
                 original: scope === "source",
@@ -175,7 +177,7 @@ async function evaluate({ code, tabs, activeTabId, source: original, inventory }
           return { tabs: [
             ...(source ? [{ url: source.url, title: source.title.slice(0, 200), role: "user-original" as const, original: true }] : []),
             ...await Promise.all(pages().map(async (open): Promise<TabEntry> => ({
-              url: open.url(),
+              url: open.url() || "about:blank",
               title: (await tabTitle(open)).slice(0, 200),
               role: claimedPages.has(open) ? "user-original" : receipts.roleOf(open),
               original: false,

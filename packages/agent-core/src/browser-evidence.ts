@@ -225,7 +225,10 @@ export class BrowserReceiptCollector {
       const url = safeBrowserUrl(page.url());
       if (url) this.lastUrls.set(page, url);
     }
-    return this.lastUrls.get(page) ?? "";
+    // A freshly window.open()-ed target reports an empty address until the CDP attach completes;
+    // an empty string would be filtered out of openedPages/pageRoles, so the agent's own receipt
+    // would never mention the popup it just opened (c29 attribution, 2026-12-13).
+    return this.lastUrls.get(page) ?? "about:blank";
   }
 
   private push(event: EvidenceEventInput): void {
