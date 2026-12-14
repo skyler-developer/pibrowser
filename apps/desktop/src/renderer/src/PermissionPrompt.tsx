@@ -1,3 +1,4 @@
+import { t } from "./ui-text";
 import { useEffect, useId, useRef, useState } from "react";
 import { LAYOUT, type PermissionDecision, type PermissionRequest } from "../../shared/ipc";
 
@@ -38,7 +39,7 @@ export function PermissionPrompt({ railWidth, top }: { railWidth: number; top: n
         // Never steal focus if the user already moved to a different shell control.
         if (document.activeElement !== document.body && document.activeElement !== document.documentElement) return;
         if (target?.isConnected && target !== document.body && target !== document.documentElement && !target.closest("[inert]") && !target.matches(":disabled")) target.focus({ preventScroll: true });
-        else document.querySelector<HTMLElement>('.settings-head button, .page-overlay-search, .page-overlay-head button, .history-head button, button[title="设置"]')?.focus({ preventScroll: true });
+        else document.querySelector<HTMLElement>(t(".settings-head button, .page-overlay-search, .page-overlay-head button, .history-head button, button[title=\"设置\"]", ".settings-head button, .page-overlay-search, .page-overlay-head button, .history-head button, button[title=\"Settings\"]"))?.focus({ preventScroll: true });
       }
     });
     return () => cancelAnimationFrame(frame);
@@ -57,7 +58,7 @@ export function PermissionPrompt({ railWidth, top }: { railWidth: number; top: n
       currentRequest.current = null;
       setRequest(null);
     } catch {
-      if (currentRequest.current?.id === active.id) setError("权限决定未发送，请重试");
+      if (currentRequest.current?.id === active.id) setError(t("权限决定未发送，请重试", "The permission decision was not sent. Try again"));
     } finally {
       if (responding.current === active.id) {
         responding.current = null;
@@ -104,14 +105,14 @@ export function PermissionPrompt({ railWidth, top }: { railWidth: number; top: n
       </svg>
       <div style={{ flex: "1 1 auto", minWidth: 0, fontSize: 13, lineHeight: "16px" }}>
         <strong id={titleId} title={request.origin} style={{ display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{request.origin}</strong>
-        <p id={descriptionId} title={`想要使用${request.label}`} style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontSize: 13, lineHeight: "16px" }}>
-          {error ? <span role="alert">{error}</span> : busy ? "正在发送权限决定…" : `想要使用${request.label}`}
+        <p id={descriptionId} title={t(`想要使用${request.label}`, `wants to use ${request.label}`)} style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontSize: 13, lineHeight: "16px" }}>
+          {error ? <span role="alert">{error}</span> : busy ? t("正在发送权限决定…", "Sending the decision…") : t(`想要使用${request.label}`, `wants to use ${request.label}`)}
         </p>
       </div>
       <div className="permission-actions" style={{ flexDirection: "row", flexShrink: 0 }}>
-        <button type="button" className="nav" style={{ width: "auto", whiteSpace: "nowrap", minHeight: 32 }} aria-disabled={busy} onClick={() => void answer("allow-once")}>{twoButtons ? "允许" : "仅本次允许"}</button>
-        {!twoButtons ? <button type="button" className="nav" style={{ width: "auto", whiteSpace: "nowrap", minHeight: 32 }} aria-disabled={busy} onClick={() => void answer("allow-always")}>每次访问都允许</button> : null}
-        <button ref={deny} type="button" className="nav" style={{ width: "auto", whiteSpace: "nowrap", minHeight: 32 }} title="不允许（Esc）" aria-disabled={busy} onClick={() => void answer("deny")}>不允许</button>
+        <button type="button" className="nav" style={{ width: "auto", whiteSpace: "nowrap", minHeight: 32 }} aria-disabled={busy} onClick={() => void answer("allow-once")}>{twoButtons ? t("允许", "Allow") : t("仅本次允许", "Allow once")}</button>
+        {!twoButtons ? <button type="button" className="nav" style={{ width: "auto", whiteSpace: "nowrap", minHeight: 32 }} aria-disabled={busy} onClick={() => void answer("allow-always")}>{t("每次访问都允许", "Allow every time")}</button> : null}
+        <button ref={deny} type="button" className="nav" style={{ width: "auto", whiteSpace: "nowrap", minHeight: 32 }} title={t("不允许（Esc）", "Don't allow (Esc)")} aria-disabled={busy} onClick={() => void answer("deny")}>{t("不允许", "Don't allow")}</button>
       </div>
     </div>
   );

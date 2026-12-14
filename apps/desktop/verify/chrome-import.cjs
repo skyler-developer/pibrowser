@@ -82,6 +82,8 @@ async function main() {
     menu.popup = (options) => { poppedMenus.push([template, options]); };
     return menu;
   };
+  // The UI language is pinned, so menu and dialog labels can be looked up by name on any machine.
+  app.getLocale = () => "zh-CN";
   await import("../out/main/index.js");
   await until("browser shell", () => BrowserWindow.getAllWindows().length > 0);
   const window = BrowserWindow.getAllWindows()[0];

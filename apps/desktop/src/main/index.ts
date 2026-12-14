@@ -62,6 +62,7 @@ import { PluginHost } from "./plugin-host";
 import { isRevealPathAllowed, ProjectStore } from "./project-store";
 import { parsePromptImages, parsePromptMarkup } from "./prompt-images";
 import { migrateMainPartition } from "./partition-migration";
+import { uiLanguage, t } from "./ui-text";
 import { parsePromptHtmlContent, parsePromptReferences } from "./prompt-references";
 import type { PluginAction, PluginResult, PluginView } from "../shared/plugins";
 
@@ -361,9 +362,9 @@ export class ShellApp {
     }
     void dialog.showMessageBox({
       type: "warning",
-      message: "要打开外部应用吗？",
-      detail: `${url}\n此链接将由其他应用打开。`,
-      buttons: ["取消", "打开"],
+      message: t("要打开外部应用吗？", "Open in an external app?"),
+      detail: `${url}\n${t("此链接将由其他应用打开。", "This link will be opened by another app.")}`,
+      buttons: [t("取消", "Cancel"), t("打开", "Open")],
       defaultId: 0,
       cancelId: 0,
       noLink: true,
@@ -386,8 +387,8 @@ export class ShellApp {
     this.pendingAuth.set(id, { webContentsId, win, answer });
     win.webContents.send(IPC.AUTH_REQUEST, {
       id,
-      title: realm ? `登录到“${realm}”` : `登录到 ${server}`,
-      message: `${server} 要求输入用户名和密码。`,
+      title: realm ? t(`登录到“${realm}”`, `Sign in to "${realm}"`) : t(`登录到 ${server}`, `Sign in to ${server}`),
+      message: t(`${server} 要求输入用户名和密码。`, `${server} requires a username and password.`),
     });
   }
 
@@ -418,9 +419,9 @@ export class ShellApp {
       // keeps serving every window while it is up.
       void dialog.showMessageBox({
         type: "warning",
-        message: "要访问此网站吗？",
-        detail: `${host} 的安全证书无效。攻击者可能会窃取你的信息。`,
-        buttons: ["返回", "仍要访问"],
+        message: t("要访问此网站吗？", "Visit this website?"),
+        detail: t(`${host} 的安全证书无效。攻击者可能会窃取你的信息。`, `The security certificate for ${host} is not valid. Attackers might be trying to steal your information.`),
+        buttons: [t("返回", "Go back"), t("仍要访问", "Visit anyway")],
         defaultId: 0,
         cancelId: 0,
         noLink: true,
@@ -470,11 +471,11 @@ export class ShellApp {
       void dialog
         .showMessageBox({
           type: "question",
-          buttons: ["取消", "退出"],
+          buttons: [t("取消", "Cancel"), t("退出", "Quit")],
           defaultId: 1,
           cancelId: 0,
-          message: `退出 ${APP_NAME}？`,
-          detail: "所有窗口和进行中的任务都会关闭。",
+          message: t(`退出 ${APP_NAME}？`, `Quit ${APP_NAME}?`),
+          detail: t("所有窗口和进行中的任务都会关闭。", "All windows and running tasks will be closed."),
         })
         .then(({ response }) => {
           if (response === 1) {
@@ -606,7 +607,7 @@ export class ShellApp {
         additionalArguments: temporary ? [] : ["--pibrowser-extension-actions"],
       },
     });
-    const windowTitle = () => (temporary ? `${APP_NAME} — 临时窗口` : APP_NAME);
+    const windowTitle = () => (temporary ? `${APP_NAME} — ${t("临时窗口", "Temporary Window")}` : APP_NAME);
     win.setTitle(windowTitle());
     const shellRecord: Shell = { win, tabs: null as unknown as TabManager, agent: null as unknown as AgentProcess, railCollapsed: false, panelVisible: true, fullScreen: false, temporary, partition: options.partition };
     const networkLog = new NetworkLog(join(this.userData, "network", `w-${++this.windowSeq}`));
@@ -696,7 +697,7 @@ export class ShellApp {
       onTitle: (title) => {
         // Chrome titles a window after its page; native fullscreen leaves the bar to the system.
         if (win.isDestroyed() || win.isFullScreen()) return;
-        win.setTitle(title ? (temporary ? `${title} — 临时窗口` : title) : windowTitle());
+        win.setTitle(title ? (temporary ? `${title} — ${t("临时窗口", "Temporary Window")}` : title) : windowTitle());
       },
     });
     shellRecord.tabs = tabs;
@@ -1138,24 +1139,24 @@ export class ShellApp {
     const taskGroupConversationId = tab.taskGroupId;
     const additions = this.productMenuTemplate(contributedItems, (itemId) => { selected = itemId; });
     const template: Electron.MenuItemConstructorOptions[] = [
-      { label: "New Tab to the Right", accelerator: "CmdOrCtrl+T", click: () => void shell.tabs.create(HOME_URL, { atIndex: index + 1 }) },
+      { label: t("向右侧新建标签页", "New Tab to the Right"), accelerator: "CmdOrCtrl+T", click: () => void shell.tabs.create(HOME_URL, { atIndex: index + 1 }) },
       ...additions,
       ...(additions.length ? [{ type: "separator" } as Electron.MenuItemConstructorOptions] : []),
-      { label: "Reload", accelerator: "CmdOrCtrl+R", click: () => shell.tabs.reloadTab(id) },
+      { label: t("重新加载", "Reload"), accelerator: "CmdOrCtrl+R", click: () => shell.tabs.reloadTab(id) },
       { type: "separator" },
-      { label: "Duplicate", click: () => void shell.tabs.duplicate(id) },
-      { label: tab.pinned ? "Unpin Tab" : "Pin Tab", click: () => shell.tabs.togglePin(id) },
-      { label: muted ? "Unmute Site" : "Mute Site", enabled: tab.audible || muted, click: () => shell.tabs.toggleMuteSite(id) },
-      { label: "Move Tab to New Window", click: () => void this.moveTabToNewWindow(shell, id) },
+      { label: t("复制", "Duplicate"), click: () => void shell.tabs.duplicate(id) },
+      { label: tab.pinned ? t("取消固定标签页", "Unpin Tab") : t("固定标签页", "Pin Tab"), click: () => shell.tabs.togglePin(id) },
+      { label: muted ? t("取消将网站静音", "Unmute Site") : t("将网站静音", "Mute Site"), enabled: tab.audible || muted, click: () => shell.tabs.toggleMuteSite(id) },
+      { label: t("将标签页移到新窗口", "Move Tab to New Window"), click: () => void this.moveTabToNewWindow(shell, id) },
       { type: "separator" },
-      { label: "Copy Link", enabled: url.startsWith("http"), click: () => clipboard.writeText(url) },
+      { label: t("复制链接", "Copy Link"), enabled: url.startsWith("http"), click: () => clipboard.writeText(url) },
       // Tabbit's upgraded strip toggles the group from the chip, so the group home (B-034) lost its
       // strip entry; the host menu keeps the page reachable for a conversation's own tabs.
-      ...(taskGroupConversationId ? [{ type: "separator" } as Electron.MenuItemConstructorOptions, { label: "Open Task Group Home", click: () => void shell.tabs.openTaskGroupPage(taskGroupConversationId) }] : []),
+      ...(taskGroupConversationId ? [{ type: "separator" } as Electron.MenuItemConstructorOptions, { label: t("打开任务组主页", "Open Task Group Home"), click: () => void shell.tabs.openTaskGroupPage(taskGroupConversationId) }] : []),
       { type: "separator" },
-      { label: "Close Tab", accelerator: "CmdOrCtrl+W", click: () => shell.tabs.close(id) },
-      { label: "Close Other Tabs", enabled: shell.tabs.count() > 1, click: () => shell.tabs.closeOthers(id) },
-      { label: this.settings.tabLayout === "vertical" ? "Close Tabs Below" : "Close Tabs to the Right", enabled: !last, click: () => shell.tabs.closeTabsBelow(id) },
+      { label: t("关闭标签页", "Close Tab"), accelerator: "CmdOrCtrl+W", click: () => shell.tabs.close(id) },
+      { label: t("关闭其他标签页", "Close Other Tabs"), enabled: shell.tabs.count() > 1, click: () => shell.tabs.closeOthers(id) },
+      { label: this.settings.tabLayout === "vertical" ? t("关闭下方的标签页", "Close Tabs Below") : t("关闭右侧的标签页", "Close Tabs to the Right"), enabled: !last, click: () => shell.tabs.closeTabsBelow(id) },
       ...this.pluginTabMenu(shell, id),
     ];
     const menu = Menu.buildFromTemplate(template);
@@ -1183,6 +1184,7 @@ export class ShellApp {
     const engine = this.settings.searchEngine;
     const url = wc.getURL();
     const target: PageMenuTarget = {
+      language: uiLanguage(),
       engine,
       canGoBack: wc.navigationHistory.canGoBack(),
       canGoForward: wc.navigationHistory.canGoForward(),
@@ -1233,15 +1235,15 @@ export class ShellApp {
       // Translating or settled: the state's own action. An extraction (0 done) or a just-started
       // run cancels without a count to show.
       return state.phase === "translated"
-        ? { label: "显示原文", enabled: true, click: () => translate.restore(tabId) }
-        : { label: state.done > 0 ? `取消翻译（已翻译 ${state.done} 段）` : "取消翻译", enabled: true, click: () => translate.cancel(tabId) };
+        ? { label: t("显示原文", "Show original"), enabled: true, click: () => translate.restore(tabId) }
+        : { label: state.done > 0 ? t(`取消翻译（已翻译 ${state.done} 段）`, `Cancel translation (${state.done} translated)`) : t("取消翻译", "Cancel translation"), enabled: true, click: () => translate.cancel(tabId) };
     }
-    if (state) return { label: "翻译失败，重试", enabled: true, click: () => void translate.retry(tabId) };
+    if (state) return { label: t("翻译失败，重试", "Translation failed, retry"), enabled: true, click: () => void translate.retry(tabId) };
     const locale = app.getLocale();
     if (pageMatchesTarget(translate.pageLangOf(tabId), locale)) {
-      return { label: `页面已是${targetLanguageFor(locale)}`, enabled: false, click: () => {} };
+      return { label: t(`页面已是${targetLanguageFor(locale)}`, `Page is already in ${targetLanguageFor(locale)}`), enabled: false, click: () => {} };
     }
-    return { label: `翻译为${targetLanguageFor(locale)}`, enabled: true, click: () => void translate.start(tabId) };
+    return { label: t(`翻译为${targetLanguageFor(locale)}`, `Translate to ${targetLanguageFor(locale)}`), enabled: true, click: () => void translate.start(tabId) };
   }
 
   /** Save Link As… / Save Image As…: ask where first, as Chrome does, then download to the chosen file. */
@@ -1262,7 +1264,7 @@ export class ShellApp {
       await wc.savePage(filePath, "HTMLComplete");
     } catch (error) {
       if (shell.win.isDestroyed()) return;
-      void dialog.showMessageBox(shell.win, { type: "error", message: "无法保存页面", detail: error instanceof Error ? error.message : String(error) });
+      void dialog.showMessageBox(shell.win, { type: "error", message: t("无法保存页面", "The page could not be saved"), detail: error instanceof Error ? error.message : String(error) });
     }
   }
 
@@ -1470,12 +1472,14 @@ export class ShellApp {
     const resolved = text ? resolveInput(text, this.settings.searchEngine) : null;
     const menu = Menu.buildFromTemplate([
       {
-        label: resolved ? `Paste and Go to ${resolved.url}` : "Paste and Go",
+        label: resolved ? t(`粘贴并转到 ${resolved.url}`, `Paste and Go to ${resolved.url}`) : t("粘贴并转到", "Paste and Go"),
         enabled: resolved?.kind === "url",
         click: () => resolved && shell.tabs.navigateUrl(resolved.url),
       },
       {
-        label: text ? `Paste and Search for "${text.length > 32 ? `${text.slice(0, 32)}…` : text}"` : "Paste and Search",
+        label: text
+          ? t(`粘贴并搜索“${text.length > 32 ? `${text.slice(0, 32)}…` : text}”`, `Paste and Search for "${text.length > 32 ? `${text.slice(0, 32)}…` : text}"`)
+          : t("粘贴并搜索", "Paste and Search"),
         enabled: resolved?.kind === "search",
         click: () => resolved && shell.tabs.navigateUrl(resolved.url),
       },
@@ -1486,9 +1490,9 @@ export class ShellApp {
   /** The reload button's menu (D6). */
   private popupReloadMenu(shell: Shell): void {
     const menu = Menu.buildFromTemplate([
-      { label: "Normal Reload", click: () => shell.tabs.reload() },
-      { label: "Hard Reload", click: () => shell.tabs.hardReload() },
-      { label: "Empty Cache and Hard Reload", click: () => shell.tabs.emptyCacheHardReload() },
+      { label: t("正常重新加载", "Normal Reload"), click: () => shell.tabs.reload() },
+      { label: t("强制重新加载", "Hard Reload"), click: () => shell.tabs.hardReload() },
+      { label: t("清空缓存并强制重新加载", "Empty Cache and Hard Reload"), click: () => shell.tabs.emptyCacheHardReload() },
     ]);
     menu.popup({ window: shell.win });
   }
@@ -1722,6 +1726,7 @@ export class ShellApp {
       if (!s.win.isDestroyed()) s.win.webContents.focus();
       return "popup";
     }));
+    ipcMain.on(IPC.UI_LANGUAGE, (event) => { event.returnValue = uiLanguage(); });
     ipcMain.on(IPC.OMNIBOX_POPUP_HOVER, (event, version, index) => this.relayOmniboxPopupIntent(event, IPC.SHELL_OMNIBOX_POPUP_HOVER, version, index));
     ipcMain.on(IPC.OMNIBOX_POPUP_CHOOSE, (event, version, index, disposition) => this.relayOmniboxPopupIntent(event, IPC.SHELL_OMNIBOX_POPUP_CHOOSE, version, index, disposition));
     ipcMain.on(IPC.OMNIBOX_POPUP_REMOVE, (event, version, index) => this.relayOmniboxPopupIntent(event, IPC.SHELL_OMNIBOX_POPUP_REMOVE, version, index));
@@ -2015,8 +2020,8 @@ export class ShellApp {
     }
     const children = this.bookmarks.list().filter((child) => child.parentId === entry.id);
     return {
-    label: entry.title || "文件夹",
-    submenu: children.length ? children.map((child) => this.bookmarkMenuItem(shell, child)) : [{ label: "空文件夹", enabled: false }],
+    label: entry.title || t("文件夹", "Folder"),
+    submenu: children.length ? children.map((child) => this.bookmarkMenuItem(shell, child)) : [{ label: t("空文件夹", "Empty folder"), enabled: false }],
     };
     }
 
@@ -2027,14 +2032,14 @@ export class ShellApp {
     const template: Electron.MenuItemConstructorOptions[] = [];
     if (entry.kind === "bookmark") {
     template.push(
-    { label: "打开", click: () => void shell.tabs.navigate(entry.url) },
-    { label: "在新标签页中打开", click: () => void shell.tabs.create(entry.url) },
+    { label: t("打开", "Open"), click: () => void shell.tabs.navigate(entry.url) },
+    { label: t("在新标签页中打开", "Open in New Tab"), click: () => void shell.tabs.create(entry.url) },
     );
     } else {
-    template.push({ label: "打开文件夹中的书签", submenu: this.bookmarks.list().filter((child) => child.parentId === entry.id).map((child) => this.bookmarkMenuItem(shell, child)) });
+    template.push({ label: t("打开文件夹中的书签", "Open bookmarks in folder"), submenu: this.bookmarks.list().filter((child) => child.parentId === entry.id).map((child) => this.bookmarkMenuItem(shell, child)) });
     }
     template.push({ type: "separator" }, {
-    label: entry.kind === "folder" ? "删除文件夹" : "删除书签",
+    label: entry.kind === "folder" ? t("删除文件夹", "Delete folder") : t("删除书签", "Delete bookmark"),
     click: () => void this.removeBookmark(shell, entry),
     });
     Menu.buildFromTemplate(template).popup({ window: shell.win, x: Math.round(x), y: Math.round(y) });
@@ -2047,11 +2052,11 @@ export class ShellApp {
     if (shell.win.isDestroyed()) return;
     const { response } = await dialog.showMessageBox(shell.win, {
     type: "warning",
-    buttons: ["取消", "删除"],
+    buttons: [t("取消", "Cancel"), t("删除", "Delete")],
     defaultId: 0,
     cancelId: 0,
-    message: `删除文件夹“${entry.title}”？`,
-    detail: `其中的 ${pages} 个书签会一并删除。此操作无法撤销。`,
+    message: t(`删除文件夹“${entry.title}”？`, `Delete folder “${entry.title}”?`),
+    detail: t(`其中的 ${pages} 个书签会一并删除。此操作无法撤销。`, `Its ${pages} bookmarks will be deleted too. This cannot be undone.`),
     });
     if (response !== 1) return;
     }

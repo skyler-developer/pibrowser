@@ -1,3 +1,4 @@
+import { t } from "./ui-text";
 import { useEffect, useId, useRef, useState } from "react";
 import { LAYOUT, type AuthRequest } from "../../shared/ipc";
 
@@ -89,11 +90,11 @@ export function AuthPrompt({ railWidth, top }: { railWidth: number; top: number 
         <strong id={titleId} title={request.title} style={{ display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{request.title}</strong>
         <p id={messageId} title={request.message} style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontSize: 13, lineHeight: "16px" }}>{request.message}</p>
       </div>
-      <input ref={usernameField} type="text" value={username} placeholder="用户名" aria-label="用户名" autoComplete="off" disabled={busy} onChange={(event) => setUsername(event.target.value)} style={fieldStyle} />
-      <input type="password" value={password} placeholder="密码" aria-label="密码" autoComplete="off" disabled={busy} onChange={(event) => setPassword(event.target.value)} style={fieldStyle} />
+      <input ref={usernameField} type="text" value={username} placeholder={t("用户名", "Username")} aria-label={t("用户名", "Username")} autoComplete="off" disabled={busy} onChange={(event) => setUsername(event.target.value)} style={fieldStyle} />
+      <input type="password" value={password} placeholder={t("密码", "Password")} aria-label={t("密码", "Password")} autoComplete="off" disabled={busy} onChange={(event) => setPassword(event.target.value)} style={fieldStyle} />
       <div className="permission-actions" style={{ flexDirection: "row", flexShrink: 0 }}>
-        <button type="submit" className="nav" style={{ width: "auto", whiteSpace: "nowrap", minHeight: 32 }} aria-disabled={busy}>登录</button>
-        <button type="button" className="nav" style={{ width: "auto", whiteSpace: "nowrap", minHeight: 32 }} title="取消（Esc）" aria-disabled={busy} onClick={() => void respond(null)}>取消</button>
+        <button type="submit" className="nav" style={{ width: "auto", whiteSpace: "nowrap", minHeight: 32 }} aria-disabled={busy}>{t("登录", "Sign in")}</button>
+        <button type="button" className="nav" style={{ width: "auto", whiteSpace: "nowrap", minHeight: 32 }} title={t("取消（Esc）", "Cancel (Esc)")} aria-disabled={busy} onClick={() => void respond(null)}>{t("取消", "Cancel")}</button>
       </div>
     </form>
   );

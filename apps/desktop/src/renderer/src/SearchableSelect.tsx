@@ -1,3 +1,4 @@
+import { t } from "./ui-text";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
 
@@ -44,7 +45,7 @@ function groupSearchableOptions(filtered: ReadonlyArray<SearchableOption>): Sear
 // the search field is left out (short menus, e.g. the Agent panel's quick model switcher) and the
 // trigger keeps focus for keyboard navigation. Choosing an option is the only commit path; Escape
 // and outside presses close without changing the saved value.
-export function SearchableSelect({ id, value, options, onChange, describedBy, disabled = false, searchable = true, searchPlaceholder, listLabel, emptyText = "无匹配项", loadingText = "正在加载…", status = "ready", onRetry, footerLabel, onFooterSelect, selectedLabel, className, forceUp = false, note, leading }: {
+export function SearchableSelect({ id, value, options, onChange, describedBy, disabled = false, searchable = true, searchPlaceholder, listLabel, emptyText = t("无匹配项", "No matches"), loadingText = t("正在加载…", "Loading…"), status = "ready", onRetry, footerLabel, onFooterSelect, selectedLabel, className, forceUp = false, note, leading }: {
   id: string;
   value: string;
   options: ReadonlyArray<SearchableOption>;
@@ -302,7 +303,7 @@ export function SearchableSelect({ id, value, options, onChange, describedBy, di
                   />
                 </div>
               ) : null}
-              <div className="settings-select-list" id={`${id}-list`} role="listbox" aria-label={searchPlaceholder ?? listLabel ?? "选项列表"} ref={listRef}>
+              <div className="settings-select-list" id={`${id}-list`} role="listbox" aria-label={searchPlaceholder ?? listLabel ?? t("选项列表", "Options")} ref={listRef}>
                 {filtered.length ? groupSearchableOptions(filtered).map((group, groupIndex) => (
                   <div key={group.section ?? `group-${groupIndex}`}>
                     {group.section ? <div className="settings-select-group-label">{group.section}</div> : null}
@@ -339,8 +340,8 @@ export function SearchableSelect({ id, value, options, onChange, describedBy, di
             </>
           ) : (
             <div className={`settings-select-state${status === "error" ? " error" : ""}`} role="status">
-              <p>{status === "loading" ? loadingText : "列表加载失败。"}</p>
-              {status === "error" && onRetry ? <button type="button" className="settings-button" onClick={onRetry}>重试</button> : null}
+              <p>{status === "loading" ? loadingText : t("列表加载失败。", "The list could not be loaded.")}</p>
+              {status === "error" && onRetry ? <button type="button" className="settings-button" onClick={onRetry}>{t("重试", "Try again")}</button> : null}
             </div>
           )}
           {footerLabel || note ? (

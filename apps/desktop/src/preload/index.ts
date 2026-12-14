@@ -209,6 +209,8 @@ const chromeExtensions: ChromeExtensionsApi = {
   onChanged: (listener) => on(IPC.CHROME_EXTENSIONS_CHANGED, listener),
 };
 
+// Every renderer window shows UI text, so each one learns the UI language first.
+contextBridge.exposeInMainWorld("piBrowserUiLanguage", ipcRenderer.sendSync(IPC.UI_LANGUAGE));
 if (process.argv.includes("--pibrowser-site-info")) {
   // The floating view cannot access the shell's browser, settings, or Agent APIs.
   contextBridge.exposeInMainWorld("piBrowserSiteInfo", { close: (focusAddress = false) => ipcRenderer.send(IPC.SITE_INFO_CLOSE, focusAddress) });

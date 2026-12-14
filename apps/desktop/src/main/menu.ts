@@ -1,9 +1,11 @@
-// macOS application menu (matrix C11), aligned with Chrome 157's menu structure on macOS.
+// macOS application menu (matrix C11), aligned with Chrome 157's menu structure on macOS. Labels follow
+// the UI language; items with a role keep the name Electron gives them.
 // Menu accelerators are the primary keyboard path for browser shortcuts; the page-level
 // Cmd+1..9 / Ctrl-Tab equivalents are handled per-window in TabManager instead (Chrome keeps
 // those out of its menus too).
 
 import { Menu, app } from "electron";
+import { t } from "./ui-text";
 
 export interface MenuActions {
   warnBeforeQuit: boolean;
@@ -58,7 +60,7 @@ export function buildAppMenu(actions: MenuActions): Menu {
       // Chrome hides this option in its app menu. Chrome's press-and-hold confirm cannot be
       // reproduced with Electron (it needs raw NSEvent monitoring), so the setting drives a
       // confirmation dialog at quit time instead; noted as a known deviation in the matrix.
-      { label: "Warn Before Quitting", type: "checkbox", checked: actions.warnBeforeQuit, click: (item) => actions.onWarnBeforeQuitToggle(item.checked) },
+      { label: t("退出前确认", "Warn Before Quitting"), type: "checkbox", checked: actions.warnBeforeQuit, click: (item) => actions.onWarnBeforeQuitToggle(item.checked) },
       { type: "separator" },
       { role: "services" },
       { type: "separator" },
@@ -72,23 +74,23 @@ export function buildAppMenu(actions: MenuActions): Menu {
   const items: Electron.MenuItemConstructorOptions[] = [
     ...(isMac ? [appMenu] : []),
     {
-      label: "File",
+      label: t("文件", "File"),
       submenu: [
-        { label: "New Tab", accelerator: "CmdOrCtrl+T", click: actions.onNewTab },
-        { label: "New Window", accelerator: "CmdOrCtrl+N", click: actions.onNewWindow },
-        { label: "New Temporary Window", accelerator: "CmdOrCtrl+Shift+N", click: actions.onNewTempWindow },
+        { label: t("新建标签页", "New Tab"), accelerator: "CmdOrCtrl+T", click: actions.onNewTab },
+        { label: t("新建窗口", "New Window"), accelerator: "CmdOrCtrl+N", click: actions.onNewWindow },
+        { label: t("新建临时窗口", "New Temporary Window"), accelerator: "CmdOrCtrl+Shift+N", click: actions.onNewTempWindow },
         { type: "separator" },
-        { label: "Open Location…", accelerator: "CmdOrCtrl+L", click: actions.onFocusAddressBar },
+        { label: t("打开位置…", "Open Location…"), accelerator: "CmdOrCtrl+L", click: actions.onFocusAddressBar },
         { type: "separator" },
-        { label: "Print…", accelerator: "CmdOrCtrl+P", click: actions.onPrint },
+        { label: t("打印…", "Print…"), accelerator: "CmdOrCtrl+P", click: actions.onPrint },
         { type: "separator" },
-        { label: "Close Tab", accelerator: "CmdOrCtrl+W", click: actions.onCloseTab },
-        { label: "Close Window", accelerator: "CmdOrCtrl+Shift+W", click: actions.onCloseWindow },
+        { label: t("关闭标签页", "Close Tab"), accelerator: "CmdOrCtrl+W", click: actions.onCloseTab },
+        { label: t("关闭窗口", "Close Window"), accelerator: "CmdOrCtrl+Shift+W", click: actions.onCloseWindow },
         ...(isMac ? [] : [{ type: "separator" as const }, { role: "quit" as const }]),
       ],
     },
     {
-      label: "Edit",
+      label: t("编辑", "Edit"),
       submenu: [
         { role: "undo" },
         { role: "redo" },
@@ -99,67 +101,67 @@ export function buildAppMenu(actions: MenuActions): Menu {
         { role: "selectAll" },
         { type: "separator" },
         {
-          label: "Find",
+          label: t("查找", "Find"),
           submenu: [
-            { label: "Find…", accelerator: "CmdOrCtrl+F", click: actions.onFind },
-            { label: "Find Next", accelerator: "CmdOrCtrl+G", click: actions.onFindNext },
-            { label: "Find Previous", accelerator: "CmdOrCtrl+Shift+G", click: actions.onFindPrevious },
+            { label: t("查找…", "Find…"), accelerator: "CmdOrCtrl+F", click: actions.onFind },
+            { label: t("查找下一个", "Find Next"), accelerator: "CmdOrCtrl+G", click: actions.onFindNext },
+            { label: t("查找上一个", "Find Previous"), accelerator: "CmdOrCtrl+Shift+G", click: actions.onFindPrevious },
           ],
         },
       ],
     },
     {
-      label: "View",
+      label: t("查看", "View"),
       submenu: [
-        { label: "Reload", accelerator: "CmdOrCtrl+R", click: actions.onReload },
-        { label: "Hard Reload", accelerator: "CmdOrCtrl+Shift+R", click: actions.onHardReload },
-        { label: "Stop", accelerator: "CmdOrCtrl+.", click: actions.onStop },
+        { label: t("重新加载", "Reload"), accelerator: "CmdOrCtrl+R", click: actions.onReload },
+        { label: t("强制重新加载", "Hard Reload"), accelerator: "CmdOrCtrl+Shift+R", click: actions.onHardReload },
+        { label: t("停止", "Stop"), accelerator: "CmdOrCtrl+.", click: actions.onStop },
         { type: "separator" },
-        { label: "Zoom In", accelerator: "CmdOrCtrl+Plus", click: actions.onZoomIn },
-        { label: "Zoom In", accelerator: "CmdOrCtrl+=", visible: false, click: actions.onZoomIn },
-        { label: "Zoom Out", accelerator: "CmdOrCtrl+-", click: actions.onZoomOut },
-        { label: "Actual Size", accelerator: "CmdOrCtrl+0", click: actions.onZoomReset },
+        { label: t("放大", "Zoom In"), accelerator: "CmdOrCtrl+Plus", click: actions.onZoomIn },
+        { label: t("放大", "Zoom In"), accelerator: "CmdOrCtrl+=", visible: false, click: actions.onZoomIn },
+        { label: t("缩小", "Zoom Out"), accelerator: "CmdOrCtrl+-", click: actions.onZoomOut },
+        { label: t("实际大小", "Actual Size"), accelerator: "CmdOrCtrl+0", click: actions.onZoomReset },
         { type: "separator" },
         // Chrome 158 exposes vertical tabs from the tab strip's context menu; a View checkbox keeps
         // the choice discoverable and lets us default to the horizontal Chrome-like strip.
-        { label: "Show Vertical Tabs", type: "checkbox", checked: actions.verticalTabs, click: actions.onToggleVerticalTabs },
-        { label: "Collapse Tab Rail", accelerator: "CmdOrCtrl+Shift+L", enabled: actions.verticalTabs, click: actions.onToggleRail },
-        { label: "Toggle Agent Panel", accelerator: "CmdOrCtrl+\\", click: actions.onTogglePanel },
-        { label: "Show Next Tab", accelerator: "Alt+CmdOrCtrl+Right", click: actions.onNextTab },
-        { label: "Show Previous Tab", accelerator: "Alt+CmdOrCtrl+Left", click: actions.onPreviousTab },
+        { label: t("显示垂直标签页", "Show Vertical Tabs"), type: "checkbox", checked: actions.verticalTabs, click: actions.onToggleVerticalTabs },
+        { label: t("折叠标签栏", "Collapse Tab Rail"), accelerator: "CmdOrCtrl+Shift+L", enabled: actions.verticalTabs, click: actions.onToggleRail },
+        { label: t("切换代理面板", "Toggle Agent Panel"), accelerator: "CmdOrCtrl+\\", click: actions.onTogglePanel },
+        { label: t("显示下一个标签页", "Show Next Tab"), accelerator: "Alt+CmdOrCtrl+Right", click: actions.onNextTab },
+        { label: t("显示上一个标签页", "Show Previous Tab"), accelerator: "Alt+CmdOrCtrl+Left", click: actions.onPreviousTab },
         { type: "separator" },
-        { label: "Always Show Full URLs", type: "checkbox", checked: actions.showFullUrls, click: actions.onToggleShowFullUrls },
+        { label: t("始终显示完整网址", "Always Show Full URLs"), type: "checkbox", checked: actions.showFullUrls, click: actions.onToggleShowFullUrls },
         { type: "separator" },
-        { label: "Toggle Developer Tools", accelerator: "Alt+CmdOrCtrl+I", click: actions.onDevTools },
+        { label: t("切换开发者工具", "Toggle Developer Tools"), accelerator: "Alt+CmdOrCtrl+I", click: actions.onDevTools },
       ],
     },
     {
-      label: "History",
+      label: t("历史记录", "History"),
       submenu: [
-        { label: "Back", accelerator: "CmdOrCtrl+[", click: actions.onBack },
-        { label: "Forward", accelerator: "CmdOrCtrl+]", click: actions.onForward },
-        { label: "Back", accelerator: "CmdOrCtrl+Left", visible: false, click: actions.onBack },
-        { label: "Forward", accelerator: "CmdOrCtrl+Right", visible: false, click: actions.onForward },
+        { label: t("后退", "Back"), accelerator: "CmdOrCtrl+[", click: actions.onBack },
+        { label: t("前进", "Forward"), accelerator: "CmdOrCtrl+]", click: actions.onForward },
+        { label: t("后退", "Back"), accelerator: "CmdOrCtrl+Left", visible: false, click: actions.onBack },
+        { label: t("前进", "Forward"), accelerator: "CmdOrCtrl+Right", visible: false, click: actions.onForward },
         { type: "separator" },
-        { label: "Reopen Closed Tab", accelerator: "CmdOrCtrl+Shift+T", click: actions.onReopenTab },
+        { label: t("重新打开已关闭的标签页", "Reopen Closed Tab"), accelerator: "CmdOrCtrl+Shift+T", click: actions.onReopenTab },
         { type: "separator" },
-        { label: "Show Full History", accelerator: "CmdOrCtrl+Y", click: actions.onOpenHistory },
-        { label: "Downloads", accelerator: "CmdOrCtrl+Shift+J", click: actions.onOpenDownloads },
+        { label: t("显示完整历史记录", "Show Full History"), accelerator: "CmdOrCtrl+Y", click: actions.onOpenHistory },
+        { label: t("下载内容", "Downloads"), accelerator: "CmdOrCtrl+Shift+J", click: actions.onOpenDownloads },
       ],
     },
     {
-      label: "Bookmarks",
+      label: t("书签", "Bookmarks"),
       submenu: [
-        { label: "Bookmark This Page", accelerator: "CmdOrCtrl+D", click: actions.onToggleBookmark },
-        { label: "Show Bookmarks Bar", type: "checkbox", checked: actions.showBookmarksBar, accelerator: "CmdOrCtrl+Shift+B", click: actions.onToggleBookmarksBar },
+        { label: t("为此页面添加书签", "Bookmark This Page"), accelerator: "CmdOrCtrl+D", click: actions.onToggleBookmark },
+        { label: t("显示书签栏", "Show Bookmarks Bar"), type: "checkbox", checked: actions.showBookmarksBar, accelerator: "CmdOrCtrl+Shift+B", click: actions.onToggleBookmarksBar },
       ],
     },
     {
-      label: "Window",
+      label: t("窗口", "Window"),
       role: "windowMenu",
     },
   ];
-  if (actions.pluginItems.length) items.push({ label: "插件", submenu: actions.pluginItems });
-  items.push({ label: "Help", role: "help" });
+  if (actions.pluginItems.length) items.push({ label: t("插件", "Plugins"), submenu: actions.pluginItems });
+  items.push({ label: t("帮助", "Help"), role: "help" });
   return Menu.buildFromTemplate(items);
 }

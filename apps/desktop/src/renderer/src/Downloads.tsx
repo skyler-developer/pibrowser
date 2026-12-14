@@ -1,3 +1,4 @@
+import { t } from "./ui-text";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { isActiveDownload, type DownloadAction, type DownloadEntry } from "../../shared/ipc";
 
@@ -49,9 +50,9 @@ function DownloadIcon({ name }: { name: IconName }) {
 export function DownloadsIndicator({ active, onOpen }: { active: boolean; onOpen(): void }) {
   const { rows } = useDownloadState();
   const count = rows.filter((row) => isActiveDownload(row.state)).length;
-  const label = count ? `下载记录，${count} 个未完成` : "下载记录";
+  const label = count ? t(`下载记录，${count} 个未完成`, `Downloads, ${count} in progress`) : t("下载记录", "Downloads");
   return (
-    <button type="button" className={`nav downloads-indicator ${active ? "on" : ""}`} onClick={onOpen} aria-label={label} title={`${label}（⇧⌘J）`}>
+    <button type="button" className={`nav downloads-indicator ${active ? "on" : ""}`} onClick={onOpen} aria-label={label} title={`${label} (⇧⌘J)`}>
       <DownloadIcon name="download" />
       {count ? <span aria-hidden="true" className="downloads-badge">{count > 9 ? "9+" : count}</span> : null}
     </button>
@@ -71,7 +72,7 @@ function groupByDay(rows: DownloadEntry[]) {
     const known = days.get(key);
     if (known) known.rows.push(row);
     else days.set(key, {
-      label: key === now.toDateString() ? "今天" : key === yesterday.toDateString() ? "昨天" : dateFormatter.format(date),
+      label: key === now.toDateString() ? t("今天", "Today") : key === yesterday.toDateString() ? t("昨天", "Yesterday") : dateFormatter.format(date),
       rows: [row],
     });
   }
@@ -100,9 +101,9 @@ export function DownloadsPage({ tabId, visible }: { tabId: string; visible: bool
     try {
       await action();
       options?.onSuccess?.();
-      if (!options?.silentSuccess) setNotice({ text: `${label}：已完成`, error: false });
+      if (!options?.silentSuccess) setNotice({ text: t(`${label}：已完成`, `${label}: completed`), error: false });
     } catch {
-      setNotice({ text: `${label}失败，请重试。`, error: true });
+      setNotice({ text: t(`${label}失败，请重试。`, `${label} failed. Try again.`), error: true });
     } finally {
       lock.delete(key);
       setPending(new Set(lock));
@@ -122,34 +123,34 @@ export function DownloadsPage({ tabId, visible }: { tabId: string; visible: bool
   return (
     <main className="downloads-page" hidden={!visible} aria-labelledby="downloads-title">
       <header className="downloads-header">
-        <h1 id="downloads-title"><DownloadIcon name="download" />下载记录</h1>
+        <h1 id="downloads-title"><DownloadIcon name="download" />{t("下载记录", "Downloads")}</h1>
         <label className="downloads-search">
           <DownloadIcon name="search" />
-          <input ref={search} type="search" aria-label="搜索下载记录" placeholder="搜索下载记录" value={query} onChange={(event) => changeQuery(event.target.value)} />
+          <input ref={search} type="search" aria-label={t("搜索下载记录", "Search downloads")} placeholder={t("搜索下载记录", "Search downloads")} value={query} onChange={(event) => changeQuery(event.target.value)} />
         </label>
-        {canClear ? <button type="button" className="downloads-clear" aria-disabled={pending.has("clear")} title="清除已结束的下载记录，不会删除文件"
+        {canClear ? <button type="button" className="downloads-clear" aria-disabled={pending.has("clear")} title={t("清除已结束的下载记录，不会删除文件", "Clear finished downloads from the list; files are kept")}
           onClick={(event) => {
             const trigger = event.currentTarget;
-            void run("clear", "清除下载记录", window.piBrowser.downloads.clearFinished, { onSuccess: () => restoreSearch(trigger) });
-          }}>全部清除</button> : null}
+            void run("clear", t("清除下载记录", "Clear download list"), window.piBrowser.downloads.clearFinished, { onSuccess: () => restoreSearch(trigger) });
+          }}>{t("全部清除", "Clear all")}</button> : null}
       </header>
       <div className="downloads-scroll" ref={list}>
         <div className="downloads-list">
           <div className="downloads-folder"><button type="button" className="downloads-link" aria-disabled={pending.has("folder")}
-            onClick={() => void run("folder", "打开下载文件夹", window.piBrowser.downloads.openFolder, { silentSuccess: true })}><DownloadIcon name="folder" /><span>打开下载文件夹</span></button></div>
+            onClick={() => void run("folder", t("打开下载文件夹", "Open downloads folder"), window.piBrowser.downloads.openFolder, { silentSuccess: true })}><DownloadIcon name="folder" /><span>{t("打开下载文件夹", "Open downloads folder")}</span></button></div>
           {notice ? <p className={`downloads-notice${notice.error ? " error" : ""}`} role={notice.error ? "alert" : "status"}>{notice.text}</p> : null}
-          {loading ? <div className="surface-state" role="status"><p className="surface-state-title">正在加载下载记录…</p></div> : null}
-          {error ? <div className="surface-state" role="alert"><p className="surface-state-title">下载记录加载失败</p><p>已有下载不受影响。</p><button type="button" className="surface-state-action" onClick={() => void loadRows()}>重新加载</button></div> : null}
+          {loading ? <div className="surface-state" role="status"><p className="surface-state-title">{t("正在加载下载记录…", "Loading downloads…")}</p></div> : null}
+          {error ? <div className="surface-state" role="alert"><p className="surface-state-title">{t("下载记录加载失败", "Downloads could not be loaded")}</p><p>{t("已有下载不受影响。", "Existing downloads are not affected.")}</p><button type="button" className="surface-state-action" onClick={() => void loadRows()}>{t("重新加载", "Reload")}</button></div> : null}
           {!loading && !error && groups.size === 0 ? <div className="surface-state downloads-empty" role="status"><DownloadIcon name="download" />
-            <p className="surface-state-title">{term ? "未找到匹配的下载记录" : "暂无下载记录"}</p>
-            <p>{term ? "试试其他文件名或下载链接。" : "从网页下载的文件会显示在这里。"}</p>
+            <p className="surface-state-title">{term ? t("未找到匹配的下载记录", "No matching downloads") : t("暂无下载记录", "No downloads yet")}</p>
+            <p>{term ? t("试试其他文件名或下载链接。", "Try another file name or download link.") : t("从网页下载的文件会显示在这里。", "Files downloaded from web pages appear here.")}</p>
           </div> : null}
           {[...groups].map(([day, group]) => (
             <section className="downloads-group" key={day}>
               <h2>{group.label}</h2>
               <ul>
                 {group.rows.map((row) => <DownloadRow key={row.id} row={row} busy={pending.has(row.id)} act={(action, label, trigger) => {
-                  void run(row.id, `${label}「${row.filename}」`, () => window.piBrowser.downloads.action(row.id, action),
+                  void run(row.id, t(`${label}「${row.filename}」`, `${label} “${row.filename}”`), () => window.piBrowser.downloads.action(row.id, action),
                     {
                       silentSuccess: action === "show" || action === "open",
                       onSuccess: action === "remove" && trigger ? () => restoreSearch(trigger) : undefined,
@@ -172,29 +173,29 @@ function DownloadRow({ row, busy, act }: {
   const active = isActiveDownload(row.state);
   const complete = row.state === "completed";
   const actionButton = (action: DownloadAction, label: string, icon?: IconName) => (
-    <button type="button" className="downloads-row-action" title={label} aria-label={`${label}：${row.filename}`} aria-disabled={busy}
+    <button type="button" className="downloads-row-action" title={label} aria-label={t(`${label}：${row.filename}`, `${label}: ${row.filename}`)} aria-disabled={busy}
       onClick={(event) => act(action, label, event.currentTarget)}>{icon ? <DownloadIcon name={icon} /> : label}</button>
   );
   return (
     <li className="downloads-row" aria-busy={busy}>
       <span className="downloads-file-icon"><DownloadIcon name="file" /></span>
       <div className="downloads-file">
-        {complete ? <button type="button" className="downloads-link downloads-filename" title={row.savePath || row.filename} aria-disabled={busy} onClick={() => act("open", "打开文件")}>{row.filename}</button>
+        {complete ? <button type="button" className="downloads-link downloads-filename" title={row.savePath || row.filename} aria-disabled={busy} onClick={() => act("open", t("打开文件", "Open file"))}>{row.filename}</button>
           : <span className="downloads-filename" title={row.filename}>{row.filename}</span>}
         {active ? <>
-          <span className="downloads-detail">{row.state === "paused" ? "已暂停" : "下载中"} · {formatBytes(row.receivedBytes)}{row.totalBytes > 0 ? ` / ${formatBytes(row.totalBytes)}` : ""}</span>
-          {row.totalBytes > 0 ? <progress aria-label={`${row.filename} 下载进度`} value={row.receivedBytes} max={row.totalBytes} /> : null}
+          <span className="downloads-detail">{row.state === "paused" ? t("已暂停", "Paused") : t("下载中", "Downloading")} · {formatBytes(row.receivedBytes)}{row.totalBytes > 0 ? ` / ${formatBytes(row.totalBytes)}` : ""}</span>
+          {row.totalBytes > 0 ? <progress aria-label={t(`${row.filename} 下载进度`, `${row.filename} download progress`)} value={row.receivedBytes} max={row.totalBytes} /> : null}
         </> : null}
-        {row.state === "cancelled" ? <span className="downloads-detail">已取消</span> : null}
-        {row.state === "interrupted" ? <span className="downloads-detail">下载中断，请从原网页重试</span> : null}
+        {row.state === "cancelled" ? <span className="downloads-detail">{t("已取消", "Cancelled")}</span> : null}
+        {row.state === "interrupted" ? <span className="downloads-detail">{t("下载中断，请从原网页重试", "Download interrupted; try again from the original page")}</span> : null}
       </div>
       <div className="downloads-row-actions">
-        {row.state === "progressing" ? actionButton("pause", "暂停") : null}
-        {row.state === "paused" ? actionButton("resume", "继续") : null}
-        {active ? actionButton("cancel", "取消下载", "close") : null}
-        {!active && /^https?:\/\//i.test(row.url) ? actionButton("copyLink", "复制下载链接", "link") : null}
-        {complete ? actionButton("show", "在文件夹中显示", "folder") : null}
-        {!active ? actionButton("remove", "从记录中移除", "close") : null}
+        {row.state === "progressing" ? actionButton("pause", t("暂停", "Pause")) : null}
+        {row.state === "paused" ? actionButton("resume", t("继续", "Resume")) : null}
+        {active ? actionButton("cancel", t("取消下载", "Cancel download"), "close") : null}
+        {!active && /^https?:\/\//i.test(row.url) ? actionButton("copyLink", t("复制下载链接", "Copy download link"), "link") : null}
+        {complete ? actionButton("show", t("在文件夹中显示", "Show in folder"), "folder") : null}
+        {!active ? actionButton("remove", t("从记录中移除", "Remove from list"), "close") : null}
       </div>
     </li>
   );

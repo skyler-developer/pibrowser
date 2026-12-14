@@ -1,3 +1,4 @@
+import { t } from "./ui-text";
 // The Agent composer's quick model switcher (ExecPlan 模型供应商目录 §5.1): a SearchableSelect
 // restyled as a quiet panel control, without the search field — the menu only lists models the
 // user can actually run (built-in providers with a stored key plus custom endpoints, whose key is
@@ -60,14 +61,14 @@ export function ModelSwitcher({ id, view, onOpenSettings, onSave, onError }: {
     }
     // Custom endpoints run without a key; their configured models are always listed.
     for (const provider of view.customProviders) {
-      for (const model of provider.models) push(provider.id, provider.name, model.id, model.name || model.id, "自定义");
+      for (const model of provider.models) push(provider.id, provider.name, model.id, model.name || model.id, t("自定义", "Custom"));
     }
     // The current default stays pickable even without a key, so the selection is never a mystery.
     const { providerId, modelId } = view.selectedModel;
     if (!seen.has(optionValue(providerId, modelId))) {
       const provider = catalog.providers.find((entry) => entry.id === providerId);
       const model = provider?.models.find((entry) => entry.id === modelId);
-      if (provider && model) push(providerId, provider.name, modelId, model.name, "未设置 Key");
+      if (provider && model) push(providerId, provider.name, modelId, model.name, t("未设置 Key", "No key set"));
     }
     return list;
   }, [view, catalog.providers]);
@@ -88,11 +89,11 @@ export function ModelSwitcher({ id, view, onOpenSettings, onSave, onError }: {
     }, () => {
       // The saved selection never changed, so the old model stays on the trigger; retry = pick again.
       reportedError.current = true;
-      onError("模型切换保存失败，当前模型未变更，请重试。");
+      onError(t("模型切换保存失败，当前模型未变更，请重试。", "The model switch could not be saved; the current model is unchanged. Try again."));
     });
   };
 
-  const selectedLabel = view ? resolveModelName(catalog.providers, view.customProviders, view.selectedModel) || "选择模型" : "选择模型";
+  const selectedLabel = view ? resolveModelName(catalog.providers, view.customProviders, view.selectedModel) || t("选择模型", "Choose a model") : t("选择模型", "Choose a model");
   // A catalog failure still leaves custom endpoints pickable; only a missing settings view blocks.
   const status = !view ? "loading" : catalog.status === "error" && view.customProviders.length > 0 ? "ready" : catalog.status;
 
@@ -102,17 +103,17 @@ export function ModelSwitcher({ id, view, onOpenSettings, onSave, onError }: {
       className="model-switcher"
       forceUp
       searchable={false}
-      listLabel="可选模型"
+      listLabel={t("可选模型", "Available models")}
       value={view ? optionValue(view.selectedModel.providerId, view.selectedModel.modelId) : ""}
       selectedLabel={selectedLabel}
       options={options}
       onChange={choose}
       status={status}
       onRetry={catalog.retry}
-      emptyText="还没有可选模型，可先在设置中配置供应商 Key 或添加自定义端点"
-      loadingText="正在读取模型…"
-      note="用于之后发送的消息"
-      footerLabel="管理供应商与 Key…"
+      emptyText={t("还没有可选模型，可先在设置中配置供应商 Key 或添加自定义端点", "No models to choose from yet. Set a provider key or add a custom endpoint in settings first.")}
+      loadingText={t("正在读取模型…", "Reading models…")}
+      note={t("用于之后发送的消息", "Used for messages you send from now on")}
+      footerLabel={t("管理供应商与 Key…", "Manage providers and keys…")}
       onFooterSelect={onOpenSettings}
     />
   );

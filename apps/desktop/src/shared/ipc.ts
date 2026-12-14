@@ -919,6 +919,8 @@ export const IPC = {
   SHELL_DISMISS_SITE_INFO: "shell:dismiss-site-info",
   SHELL_SITE_INFO_CHANGED: "shell:site-info-changed",
   SITE_INFO_CLOSE: "site-info:close",
+  /** Sync: the renderer asks once for the UI language the main process shows menus in. */
+  UI_LANGUAGE: "ui:language",
   SHELL_SET_OMNIBOX_POPUP: "shell:set-omnibox-popup",
   SHELL_RESOLVE_OMNIBOX_BLUR: "shell:resolve-omnibox-blur",
   SHELL_OMNIBOX_POPUP_DISMISS: "shell:omnibox-popup-dismiss",

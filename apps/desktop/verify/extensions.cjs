@@ -114,6 +114,8 @@ async function runStage(stage, profile, baseUrl, knownId) {
         if (details.sourceUrl?.startsWith("chrome-extension:") && /Uncaught/.test(details.message)) workerErrors.push(details.message);
       });
     }
+    // The UI language is pinned, so menu and dialog labels can be looked up by name on any machine.
+    app.getLocale = () => "zh-CN";
     await import("../out/main/index.js");
     await until("browser shell", () => BrowserWindow.getAllWindows().some((win) => win.webContents.getURL().includes("/renderer/")));
     shellWindow = BrowserWindow.getAllWindows().find((win) => win.webContents.getURL().includes("/renderer/"));

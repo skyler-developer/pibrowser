@@ -1,3 +1,4 @@
+import { t } from "./ui-text";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FindResult } from "../../shared/ipc";
 
@@ -20,7 +21,7 @@ export function FindBar({ top, onClose }: { top: number; onClose(): void }) {
     void operation.catch(() => {
       if (current === request.current) {
         setResult(null);
-        setError(value ? "查找失败，请按 Enter 重试。" : "清除查找失败，请重试或关闭查找栏。");
+        setError(value ? t("查找失败，请按 Enter 重试。", "Find failed. Press Enter to try again.") : t("清除查找失败，请重试或关闭查找栏。", "Find could not be cleared. Try again or close the find bar."));
       }
     });
   }, []);
@@ -49,7 +50,7 @@ export function FindBar({ top, onClose }: { top: number; onClose(): void }) {
       className="findbar"
       style={{ top }}
       role="search"
-      aria-label="页内查找"
+      aria-label={t("页内查找", "Find in page")}
       onKeyDown={(event) => {
         if (composing.current || event.nativeEvent.isComposing || event.keyCode === 229) return;
         if (event.key === "Escape") {
@@ -62,9 +63,9 @@ export function FindBar({ top, onClose }: { top: number; onClose(): void }) {
       <input
         ref={input}
         value={text}
-        aria-label="页内查找"
+        aria-label={t("页内查找", "Find in page")}
         aria-describedby="findbar-status"
-        placeholder="页内查找"
+        placeholder={t("页内查找", "Find in page")}
         spellCheck={false}
         onCompositionStart={() => {
           composing.current = true;
@@ -97,15 +98,15 @@ export function FindBar({ top, onClose }: { top: number; onClose(): void }) {
         }}
       />
       <span id="findbar-status" className="findbar-count" role="status" aria-live="polite" aria-atomic="true">
-        {error || (text ? result ? result.matches === 0 ? "无匹配" : `${result.activeMatch}/${result.matches}` : "查找中…" : "输入要查找的文字")}
+        {error || (text ? result ? result.matches === 0 ? t("无匹配", "No matches") : `${result.activeMatch}/${result.matches}` : t("查找中…", "Finding…") : t("输入要查找的文字", "Enter text to find"))}
       </span>
-      <button className="nav" aria-label="Previous match" title="上一个匹配（Shift+Enter / ⇧⌘G）" onClick={() => step(false)} disabled={!text}>
+      <button className="nav" aria-label={t("上一个匹配", "Previous match")} title={t("上一个匹配（Shift+Enter / ⇧⌘G）", "Previous match (Shift+Enter / ⇧⌘G)")} onClick={() => step(false)} disabled={!text}>
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="m6 14 6-6 6 6" /></svg>
       </button>
-      <button className="nav" aria-label="Next match" title="下一个匹配（Enter / ⌘G）" onClick={() => step(true)} disabled={!text}>
+      <button className="nav" aria-label={t("下一个匹配", "Next match")} title={t("下一个匹配（Enter / ⌘G）", "Next match (Enter / ⌘G)")} onClick={() => step(true)} disabled={!text}>
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="m6 10 6 6 6-6" /></svg>
       </button>
-      <button className="nav" aria-label="Close find" title="关闭查找（Esc）" onClick={onClose}>
+      <button className="nav" aria-label={t("关闭查找", "Close find")} title={t("关闭查找（Esc）", "Close find (Esc)")} onClick={onClose}>
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
       </button>
     </div>

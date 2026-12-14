@@ -1178,7 +1178,7 @@ async function verifyProjectSelection(window, js, profile) {
 async function verifyNewTabWindow(window, js) {
   await js(() => window.piBrowser.tabs.create());
   await until("a new tab starts a fresh full-page conversation", () => js(() => Boolean(document.querySelector(".agent-panel.new-tab.empty"))));
-  const vertical = Menu.getApplicationMenu().items.find((item) => item.label === "View").submenu.items.find((item) => item.label === "Show Vertical Tabs");
+  const vertical = Menu.getApplicationMenu().items.find((item) => item.label === "查看").submenu.items.find((item) => item.label === "显示垂直标签页");
   if (vertical.checked) vertical.click();
   nativeTheme.themeSource = "dark";
   window.setContentSize(1280, 800);
@@ -1466,8 +1466,8 @@ async function verifyLastTabClosesWindow(window, js) {
   let windowAllClosed = false;
   app.once("window-all-closed", () => { windowAllClosed = true; });
   // Closing the last tab destroys the renderer; use the native action so no IPC reply is needed.
-  const closeTab = Menu.getApplicationMenu().items.find((item) => item.label === "File")
-    .submenu.items.find((item) => item.label === "Close Tab");
+  const closeTab = Menu.getApplicationMenu().items.find((item) => item.label === "文件")
+    .submenu.items.find((item) => item.label === "关闭标签页");
   closeTab.click();
   await until("closing the last tab follows Electron's normal application shutdown path", () =>
     windowAllClosed && window.isDestroyed() && BrowserWindow.getAllWindows().length === 0);
@@ -1719,7 +1719,7 @@ async function verifyTabInteractions(window, js) {
     const other = await js(() => window.piBrowser.tabs.create("https://tabs.example/other"));
     await js((id) => window.piBrowser.tabs.activate(id), first.id);
     assert.equal(window.getTitle(), "first", "the title follows the active tab");
-    menuItem("File", "New Tab");
+    menuItem("文件", "新建标签页");
     await until("Cmd-T opens a tab after the active one", async () => {
       const list = await tabs();
       return list.length >= 4 && list[list.findIndex((tab) => tab.id === first.id) + 1]?.active && list[list.findIndex((tab) => tab.id === first.id) + 2]?.id === other.id;
@@ -1734,7 +1734,7 @@ async function verifyTabInteractions(window, js) {
     await until("Escape stops loading", () => !viewOf(first).webContents.isLoading());
     await js(() => window.piBrowser.tabs.navigate("https://tabs.example/second"));
     await until("second page loaded", () => viewOf(first).webContents.executeJavaScript("document.title === 'second'"));
-    menuItem("History", "Back");
+    menuItem("历史记录", "后退");
     await until("Cmd-Left goes back", () => viewOf(first).webContents.getURL() === "https://tabs.example/first");
 
     // Enter variants: a background tab next to the active one, a foreground tab, a new window.
@@ -1798,11 +1798,11 @@ async function verifyTabInteractions(window, js) {
     assert(await viewOf(await active()).webContents.isFocused(), "Paste and Go hands the keyboard to the page");
 
     // Cmd-Option-ArrowRight selects the neighbouring tab and stays at the end.
-    menuItem("View", "Show Next Tab");
+    menuItem("查看", "显示下一个标签页");
     await until("Show Next Tab selects the next tab", async () => (await active()).id !== first.id);
-    for (let step = 0; step < 12; step++) menuItem("View", "Show Next Tab");
+    for (let step = 0; step < 12; step++) menuItem("查看", "显示下一个标签页");
     const atEnd = await active();
-    menuItem("View", "Show Next Tab");
+    menuItem("查看", "显示下一个标签页");
     assert.equal((await active()).id, atEnd.id, "the last tab stays selected");
 
     // Closing a tab returns to the tab that opened it; otherwise to its right-hand neighbour.
@@ -2038,17 +2038,17 @@ const verticalTabsSlot = '[data-product-region="window.verticalTabs"][data-produ
 const topTabsSlot = '[data-product-region="window.topTabs"]';
 
 async function verifyBundledVerticalTabs(js) {
-  const viewAction = (label) => Menu.getApplicationMenu().items.find((item) => item.label === "View").submenu.items.find((item) => item.label === label);
+  const viewAction = (label) => Menu.getApplicationMenu().items.find((item) => item.label === "查看").submenu.items.find((item) => item.label === label);
   const rail = `${verticalTabsSlot} .rail`;
   const click = (selector) => js((selector) => document.querySelector(selector).click(), selector);
   const activeTab = () => js(async () => (await window.piBrowser.tabs.list()).find((tab) => tab.active)?.id);
   const count = (length) => js((rail, length) => document.querySelectorAll(`${rail} .rail-tab`).length === length, rail, length);
   const original = await activeTab();
-  viewAction("Show Vertical Tabs").click();
+  viewAction("显示垂直标签页").click();
   await until("bundled vertical tabs mount without the top strip", () => js((rail, top) =>
     !document.querySelector(top) && Boolean(document.querySelector(`${rail} [role=tablist][aria-orientation=vertical] .rail-tab.active`)), rail, topTabsSlot));
   const expandedWidth = await js((rail) => document.querySelector(rail).getBoundingClientRect().width, rail);
-  viewAction("Collapse Tab Rail").click();
+  viewAction("折叠标签栏").click();
   await until("vertical tabs collapse without losing the active tab", () => js((rail, expandedWidth) => {
     const nav = document.querySelector(rail);
     return nav.hasAttribute("data-collapsed") && nav.getBoundingClientRect().width < expandedWidth &&
@@ -2057,7 +2057,7 @@ async function verifyBundledVerticalTabs(js) {
   }, rail, expandedWidth));
   await click(`${rail} .new.icon-only`);
   await until("collapsed rail creates and activates a tab", async () => await count(3) && (await activeTab()) !== original);
-  viewAction("Collapse Tab Rail").click();
+  viewAction("折叠标签栏").click();
   await until("vertical tabs expand and restore labels", () => js((rail) => {
     const nav = document.querySelector(rail);
     return !nav.hasAttribute("data-collapsed") && Boolean(nav.querySelector(".rail-tab.active .title"));
@@ -2072,7 +2072,7 @@ async function verifyBundledVerticalTabs(js) {
   await until("vertical plugin activates the focused tab", async () => (await activeTab()) === original);
   await click(`${rail} .rail-tab:last-child .close`);
   await until("vertical plugin closes the requested tab", async () => await count(2) && (await activeTab()) === original);
-  viewAction("Show Vertical Tabs").click();
+  viewAction("显示垂直标签页").click();
   await until("switching back unmounts the vertical plugin", () => js((rail, top) =>
     !document.querySelector(rail) && Boolean(document.querySelector(`${top} .strip-tab.active`)), rail, topTabsSlot));
 }
@@ -2091,7 +2091,7 @@ async function verifyShellUi(window, js) {
   }, selector, value);
 
   assert(await js(() => document.querySelector(".omnibox input").value === "" &&
-    !document.querySelector('button[aria-label="Site information"], .site-panel')),
+    !document.querySelector('button[aria-label="网站信息"], .site-panel')),
   "a blank new tab does not show a site information button or dialog");
   assert(await js(() => document.querySelectorAll('.agent-panel.new-tab.empty [role="textbox"][aria-label="输入任务"]').length === 1 &&
     document.querySelectorAll('[role="textbox"][aria-label="输入任务"]').length === 1 &&
@@ -2219,7 +2219,7 @@ async function verifyShellUi(window, js) {
   await Promise.all(views.map((view) => view.webContents.loadFile(join(__dirname, "pages", "tab-a.html"))));
   await until("active native view", () => views.some((view) => view.getVisible()));
   const page = views.find((view) => view.getVisible());
-  const site = '.omnibox button[aria-label="Site information"]';
+  const site = '.omnibox button[aria-label="网站信息"]';
   const protocol = page.webContents.session.protocol;
   protocol.handle("https", () => new Response("<!doctype html><title>Site information test</title>", { headers: { "Content-Type": "text/html" } }));
   try {
@@ -2338,8 +2338,8 @@ async function verifyShellUi(window, js) {
   await verifyNavigationError(page, js);
   await verifyPendingAddress(page, js);
   const settings = 'button[title="设置"]';
-  const verticalTabs = () => appItems("View").find((item) => item.label === "Show Vertical Tabs");
-  const bookmarksBar = () => appItems("Bookmarks").find((item) => item.label === "Show Bookmarks Bar");
+  const verticalTabs = () => appItems("查看").find((item) => item.label === "显示垂直标签页");
+  const bookmarksBar = () => appItems("书签").find((item) => item.label === "显示书签栏");
   // The strip is only rendered once a bookmark exists; the preference alone must not leave a blank band.
   if (!bookmarksBar().checked) bookmarksBar().click();
   // The native page view follows the same rule: flush with the header while the bar is not drawn.
@@ -2512,7 +2512,7 @@ async function verifyShellUi(window, js) {
     Number(getComputedStyle(document.querySelector(".chat-toggle .toolbar-icon")).opacity) === 1));
   await focus(".downloads-indicator");
 
-  appItems("Edit").find((item) => item.label === "Find").submenu.items.find((item) => item.label === "Find…").click();
+  appItems("编辑").find((item) => item.label === "查找").submenu.items.find((item) => item.label === "查找…").click();
   await until("find is focused", () => focused(".findbar input"));
   assert(await js((y) => document.querySelector(".findbar").getBoundingClientRect().bottom <= y, page.getBounds().y), "find bar stays outside the native view");
   await key("Escape", { isComposing: true });
@@ -2743,7 +2743,7 @@ async function verifyNavigationError(page, js) {
     await until("Forward returns directly to the failure without a synthetic history entry", async () => !page.getVisible() && await errorVisible());
 
     const beforeReload = attempts;
-    await js(() => document.querySelector('button[aria-label="Reload"]').click());
+    await js(() => document.querySelector('button[aria-label="重新加载"]').click());
     await until("toolbar Reload retries the failed URL", async () => attempts > beforeReload && await errorVisible());
     available = true;
     await js(() => document.querySelector(".navigation-error button").click());

@@ -68,6 +68,8 @@ async function runStage(stage, profile, baseUrl) {
   app.on("before-quit", (event) => event.preventDefault());
   app.setPath("userData", profile);
   try {
+    // The UI language is pinned, so menu and dialog labels can be looked up by name on any machine.
+    app.getLocale = () => "zh-CN";
     await import("../out/main/index.js");
     await until("browser shell", () => BrowserWindow.getAllWindows().some((win) => win.webContents.getURL().includes("/renderer/")));
     const shellWindow = BrowserWindow.getAllWindows().find((win) => win.webContents.getURL().includes("/renderer/"));

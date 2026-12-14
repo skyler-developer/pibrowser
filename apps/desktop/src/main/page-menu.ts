@@ -1,10 +1,12 @@
 // Chrome's page context menu (matrix E1): the items for each click context, in Chrome's order and
 // groups. Building the list touches neither the page nor a window, so the variants are checked without
-// a native menu; the shell supplies what each item does.
+// a native menu; the shell supplies what each item does and the UI language. Labels are Chrome's own in English and
+// Simplified Chinese.
 
 import type { MenuItemConstructorOptions } from "electron";
 import { ENGINE_LABEL } from "../shared/address";
 import type { SearchEngine } from "../shared/ipc";
+import { uiText, type UiLanguage } from "../shared/ui-language";
 
 /** The click context, from Electron's 'context-menu' params. */
 export interface PageMenuContext {
@@ -24,6 +26,8 @@ export interface PageMenuContext {
 
 /** What the shell does for each item. `openInNewTab` places the tab beside the page's, as in Chrome. */
 export interface PageMenuTarget {
+  /** The language the items are written in. */
+  language: UiLanguage;
   engine: SearchEngine;
   canGoBack: boolean;
   canGoForward: boolean;
@@ -74,6 +78,7 @@ type Item = MenuItemConstructorOptions;
  * sits, and only for a plain page (no link, no image); the editable variant above never gets one. */
 export function pageMenuItems(context: PageMenuContext, target: PageMenuTarget, translation?: PageTranslateItem): Item[] {
   const items: Item[] = [];
+  const t = (zh: string, en: string) => uiText(target.language, zh, en);
   const group = (...entries: Item[]) => {
     if (items.length) items.push({ type: "separator" });
     items.push(...entries);
@@ -81,14 +86,14 @@ export function pageMenuItems(context: PageMenuContext, target: PageMenuTarget, 
   // A text field gets the editing items only: Chrome adds no page items to them.
   if (context.isEditable) {
     group(
-      { label: "Undo", enabled: context.canUndo, click: () => target.undo() },
-      { label: "Redo", enabled: context.canRedo, click: () => target.redo() },
+      { label: t("撤销", "Undo"), enabled: context.canUndo, click: () => target.undo() },
+      { label: t("重做", "Redo"), enabled: context.canRedo, click: () => target.redo() },
     );
     group(
-      { label: "Cut", enabled: context.canCut, click: () => target.cut() },
-      { label: "Copy", enabled: context.canCopy, click: () => target.copy() },
-      { label: "Paste", enabled: context.canPaste, click: () => target.paste() },
-      { label: "Select All", click: () => target.selectAll() },
+      { label: t("剪切", "Cut"), enabled: context.canCut, click: () => target.cut() },
+      { label: t("复制", "Copy"), enabled: context.canCopy, click: () => target.copy() },
+      { label: t("粘贴", "Paste"), enabled: context.canPaste, click: () => target.paste() },
+      { label: t("全选", "Select All"), click: () => target.selectAll() },
     );
     return items;
   }
@@ -100,44 +105,44 @@ export function pageMenuItems(context: PageMenuContext, target: PageMenuTarget, 
   if (selected) {
     const quote = truncate(selection);
     group(
-      { label: "Copy", click: () => target.copy() },
-      { label: `Search ${ENGINE_LABEL[target.engine]} for "${quote}"`, click: () => target.search(selection) },
+      { label: t("复制", "Copy"), click: () => target.copy() },
+      { label: t(`使用 ${ENGINE_LABEL[target.engine]} 搜索“${quote}”`, `Search ${ENGINE_LABEL[target.engine]} for "${quote}"`), click: () => target.search(selection) },
     );
   }
   const link = context.linkURL;
   if (link) {
     group(
-      { label: "Open Link in New Tab", click: () => target.openInNewTab(link) },
-      { label: "Open Link in New Window", click: () => target.openInNewWindow(link) },
+      { label: t("在新标签页中打开链接", "Open Link in New Tab"), click: () => target.openInNewTab(link) },
+      { label: t("在新窗口中打开链接", "Open Link in New Window"), click: () => target.openInNewWindow(link) },
     );
     group(
-      { label: "Save Link As…", enabled: isWebUrl(link), click: () => target.saveUrlAs(link) },
-      { label: "Copy Link Address", click: () => target.copyText(link) },
-      { label: "Copy Link Text", enabled: context.linkText.trim() !== "", click: () => target.copyText(context.linkText) },
+      { label: t("链接另存为…", "Save Link As…"), enabled: isWebUrl(link), click: () => target.saveUrlAs(link) },
+      { label: t("复制链接地址", "Copy Link Address"), click: () => target.copyText(link) },
+      { label: t("复制链接文字", "Copy Link Text"), enabled: context.linkText.trim() !== "", click: () => target.copyText(context.linkText) },
     );
   }
   const image = context.mediaType === "image" ? context.srcURL : "";
   if (image) {
     group(
-      { label: "Open Image in New Tab", click: () => target.openInNewTab(image) },
-      { label: "Save Image As…", click: () => target.saveUrlAs(image) },
-      { label: "Copy Image", click: () => target.copyImage() },
-      { label: "Copy Image Address", click: () => target.copyText(image) },
-      { label: "Search Image with Google Lens", enabled: isWebUrl(image), click: () => target.searchImage(image) },
+      { label: t("在新标签页中打开图片", "Open Image in New Tab"), click: () => target.openInNewTab(image) },
+      { label: t("图片另存为…", "Save Image As…"), click: () => target.saveUrlAs(image) },
+      { label: t("复制图片", "Copy Image"), click: () => target.copyImage() },
+      { label: t("复制图片地址", "Copy Image Address"), click: () => target.copyText(image) },
+      { label: t("使用 Google Lens 搜索图片", "Search Image with Google Lens"), enabled: isWebUrl(image), click: () => target.searchImage(image) },
     );
   }
   group(
-    { label: "Back", enabled: target.canGoBack, click: () => target.back() },
-    { label: "Forward", enabled: target.canGoForward, click: () => target.forward() },
-    { label: "Reload", click: () => target.reload() },
+    { label: t("后退", "Back"), enabled: target.canGoBack, click: () => target.back() },
+    { label: t("前进", "Forward"), enabled: target.canGoForward, click: () => target.forward() },
+    { label: t("重新加载", "Reload"), click: () => target.reload() },
   );
   if (translation && !link && !image) {
     group({ label: translation.label, enabled: translation.enabled, click: () => translation.click() });
   }
-  group({ label: "Save As…", click: () => target.savePage() }, { label: "Print…", click: () => target.print() });
+  group({ label: t("网页另存为…", "Save As…"), click: () => target.savePage() }, { label: t("打印…", "Print…"), click: () => target.print() });
   group(
-    { label: "View Page Source", enabled: target.canViewSource, click: () => target.viewSource() },
-    { label: "Inspect", click: () => target.inspect() },
+    { label: t("查看网页源代码", "View Page Source"), enabled: target.canViewSource, click: () => target.viewSource() },
+    { label: t("检查", "Inspect"), click: () => target.inspect() },
   );
   return items;
 }

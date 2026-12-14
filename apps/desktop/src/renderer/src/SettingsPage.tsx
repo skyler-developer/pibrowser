@@ -1,3 +1,4 @@
+import { t } from "./ui-text";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 import type { AppSettingsUpdate, AppSettingsView, ThemePreference } from "../../shared/ipc";
@@ -17,50 +18,50 @@ type Notice = { scope: "directory" | "privacy"; tone: "success" | "error"; text:
 type SearchItem = { target: string; section: Section; title: string; detail: string; keywords: string };
 
 const SECTIONS: Array<{ id: Section; label: string; description: string; icon: string }> = [
-  { id: "ai", label: "AI 与 Agent", description: "配置模型、API Key 和 Agent 的默认行为。", icon: "sparkles" },
-  { id: "appearance", label: "外观与行为", description: "调整浏览器外观、标签布局和搜索方式。", icon: "appearance" },
-  { id: "privacy", label: "隐私与安全", description: "管理 Agent 的网站访问范围和本机浏览数据。", icon: "shield" },
-  { id: "import", label: "从 Chrome 导入", description: "把 Chrome 的书签、历史记录、扩展和登录状态带到 PI 浏览器。", icon: "import" },
-  { id: "shortcuts", label: "快捷键与手势", description: "查找浏览器和 Agent 面板的键盘快捷键。", icon: "keyboard" },
-  { id: "plugins", label: "插件", description: "管理内置功能开关与本地开发者插件。", icon: "puzzle" },
+  { id: "ai", label: t("AI 与 Agent", "AI and agent"), description: t("配置模型、API Key 和 Agent 的默认行为。", "Configure models, API keys and the agent's defaults."), icon: "sparkles" },
+  { id: "appearance", label: t("外观与行为", "Appearance and behavior"), description: t("调整浏览器外观、标签布局和搜索方式。", "Adjust the browser's appearance, tab layout and search."), icon: "appearance" },
+  { id: "privacy", label: t("隐私与安全", "Privacy and security"), description: t("管理 Agent 的网站访问范围和本机浏览数据。", "Manage which sites the agent may use and this Mac's browsing data."), icon: "shield" },
+  { id: "import", label: t("从 Chrome 导入", "Import from Chrome"), description: t("把 Chrome 的书签、历史记录、扩展和登录状态带到 PI 浏览器。", "Bring Chrome's bookmarks, history, extensions and logins to PI Browser."), icon: "import" },
+  { id: "shortcuts", label: t("快捷键与手势", "Shortcuts and gestures"), description: t("查找浏览器和 Agent 面板的键盘快捷键。", "Look up the keyboard shortcuts of the browser and the agent panel."), icon: "keyboard" },
+  { id: "plugins", label: t("插件", "Plugins"), description: t("管理内置功能开关与本地开发者插件。", "Manage built-in feature switches and local developer plugins."), icon: "puzzle" },
 ];
 
 /** Read-only shortcut reference (matrix S1); the source of truth is the app menu + matrix C9/D3/E2. */
 const SHORTCUTS: Array<[string, string]> = [
-  ["⌘T / ⌘W", "新建标签 / 关闭标签"],
-  ["⇧⌘T", "恢复最近关闭的标签"],
-  ["⌘1–⌘8 / ⌘9", "选择第 n 个标签 / 最后一个标签"],
-  ["⌃⇥ / ⌃⇧⇥", "切换到下一个 / 上一个标签"],
-  ["⌘L", "聚焦地址栏"],
-  ["⌘,", "打开设置"],
-  ["⌘⇧L", "折叠标签栏（垂直布局）"],
-  ["⌘\\", "显示 / 隐藏 Agent 面板"],
-  ["⌘F / ⌘G", "页内查找 / 下一个匹配"],
-  ["⌘D / ⇧⌘B", "收藏当前页 / 显示书签栏"],
-  ["⌘Y / ⌘⇧J", "历史记录 / 下载内容"],
-  ["⌘P", "打印"],
-  ["⌘R / ⇧⌘R", "刷新 / 硬刷新"],
-  ["⌘[ / ⌘]", "后退 / 前进"],
-  ["⌘+ / ⌘- / ⌘0", "放大 / 缩小 / 实际大小"],
+  ["⌘T / ⌘W", t("新建标签 / 关闭标签", "New tab / close tab")],
+  ["⇧⌘T", t("恢复最近关闭的标签", "Reopen the last closed tab")],
+  ["⌘1–⌘8 / ⌘9", t("选择第 n 个标签 / 最后一个标签", "Select the nth tab / the last tab")],
+  ["⌃⇥ / ⌃⇧⇥", t("切换到下一个 / 上一个标签", "Switch to the next / previous tab")],
+  ["⌘L", t("聚焦地址栏", "Focus the address bar")],
+  ["⌘,", t("打开设置", "Open settings")],
+  ["⌘⇧L", t("折叠标签栏（垂直布局）", "Collapse the tab rail (vertical layout)")],
+  ["⌘\\", t("显示 / 隐藏 Agent 面板", "Show / hide the agent panel")],
+  ["⌘F / ⌘G", t("页内查找 / 下一个匹配", "Find in page / next match")],
+  ["⌘D / ⇧⌘B", t("收藏当前页 / 显示书签栏", "Bookmark this page / show the bookmarks bar")],
+  ["⌘Y / ⌘⇧J", t("历史记录 / 下载内容", "History / downloads")],
+  ["⌘P", t("打印", "Print")],
+  ["⌘R / ⇧⌘R", t("刷新 / 硬刷新", "Reload / hard reload")],
+  ["⌘[ / ⌘]", t("后退 / 前进", "Back / forward")],
+  ["⌘+ / ⌘- / ⌘0", t("放大 / 缩小 / 实际大小", "Zoom in / zoom out / actual size")],
 ];
 
 const SEARCH_ITEMS: SearchItem[] = [
-  { target: "settings-provider", section: "ai", title: "模型与供应商", detail: "从内置目录选择或添加自定义端点", keywords: "provider 模型 供应商 deepseek openai anthropic google groq 目录" },
-  { target: "settings-model", section: "ai", title: "模型", detail: "搜索并选择对话使用的模型", keywords: "model 模型 上下文 推理 图像 搜索" },
-  { target: "settings-api-key", section: "ai", title: "API Key", detail: "按供应商加密保存密钥", keywords: "key 密钥 钥匙串 api token 密码" },
-  { target: "settings-custom-providers", section: "ai", title: "自定义供应商", detail: "添加 OpenAI / Anthropic 兼容端点", keywords: "custom baseUrl base url 端点 endpoint openai anthropic 兼容 自定义 添加 删除 编辑" },
-  { target: "settings-default-mode", section: "ai", title: "Agent 默认模式", detail: "对话（只读）或本机模式", keywords: "agent mode 对话 本机 权限" },
-  { target: "settings-workspace", section: "ai", title: "交付目录", detail: "选择任务产物的保存位置", keywords: "workspace 文件夹 路径 下载 交付" },
-  { target: "settings-theme", section: "appearance", title: "主题", detail: "跟随系统、浅色或深色", keywords: "theme dark light 深色 浅色 外观" },
-  { target: "settings-tab-layout", section: "appearance", title: "标签页布局", detail: "水平标签栏或垂直标签栏", keywords: "tabs 水平 垂直 标签" },
-  { target: "settings-search-engine", section: "appearance", title: "默认搜索引擎", detail: "Google、DuckDuckGo 或 Bing", keywords: "search google bing 搜索" },
-  { target: "settings-full-urls", section: "appearance", title: "显示完整 URL", detail: "在地址栏中始终显示完整网址", keywords: "url 地址栏 网址" },
-  { target: "settings-warn-quit", section: "appearance", title: "退出前确认", detail: "按 ⌘Q 退出时显示确认", keywords: "quit 关闭 退出 确认" },
-  { target: "settings-blocked-sites", section: "privacy", title: "AI 不可访问的网站", detail: "按域名禁止 Agent 打开或读取网站", keywords: "blocked 域名 网站 权限 隐私 安全" },
-  { target: "settings-clear-data", section: "privacy", title: "清除浏览数据", detail: "清除网站登录状态、存储与缓存", keywords: "cookie cache 登录 缓存 删除 清除" },
-  { target: "settings-chrome-import-profile", section: "import", title: "从 Chrome 导入", detail: "导入书签、历史记录、扩展和登录状态", keywords: "chrome import 导入 书签 历史 扩展 迁移 bookmarks history" },
-  { target: "settings-plugins", section: "plugins", title: "插件管理", detail: "内置可选插件与本地开发者插件", keywords: "plugin extension 插件 扩展" },
-  { target: "settings-chrome-extensions", section: "plugins", title: "Chrome 扩展", detail: "安装、启用、停用或移除 Chrome 扩展", keywords: "chrome extension 扩展 商店 广告 翻译" },
+  { target: "settings-provider", section: "ai", title: t("模型与供应商", "Models and providers"), detail: t("从内置目录选择或添加自定义端点", "Choose from the built-in catalog or add a custom endpoint"), keywords: "provider 模型 供应商 deepseek openai anthropic google groq 目录" },
+  { target: "settings-model", section: "ai", title: t("模型", "Model"), detail: t("搜索并选择对话使用的模型", "Search for and choose the model used for chats"), keywords: "model 模型 上下文 推理 图像 搜索" },
+  { target: "settings-api-key", section: "ai", title: "API Key", detail: t("按供应商加密保存密钥", "Keys are encrypted and saved per provider"), keywords: "key 密钥 钥匙串 api token 密码" },
+  { target: "settings-custom-providers", section: "ai", title: t("自定义供应商", "Custom providers"), detail: t("添加 OpenAI / Anthropic 兼容端点", "Add an OpenAI / Anthropic compatible endpoint"), keywords: "custom baseUrl base url 端点 endpoint openai anthropic 兼容 自定义 添加 删除 编辑" },
+  { target: "settings-default-mode", section: "ai", title: t("Agent 默认模式", "Default agent mode"), detail: t("对话（只读）或本机模式", "Chat (read-only) or local mode"), keywords: "agent mode 对话 本机 权限" },
+  { target: "settings-workspace", section: "ai", title: t("交付目录", "Deliverables folder"), detail: t("选择任务产物的保存位置", "Choose where task deliverables are saved"), keywords: "workspace 文件夹 路径 下载 交付" },
+  { target: "settings-theme", section: "appearance", title: t("主题", "Theme"), detail: t("跟随系统、浅色或深色", "System, light or dark"), keywords: "theme dark light 深色 浅色 外观" },
+  { target: "settings-tab-layout", section: "appearance", title: t("标签页布局", "Tab layout"), detail: t("水平标签栏或垂直标签栏", "Horizontal or vertical tabs"), keywords: "tabs 水平 垂直 标签" },
+  { target: "settings-search-engine", section: "appearance", title: t("默认搜索引擎", "Default search engine"), detail: t("Google、DuckDuckGo 或 Bing", "Google, DuckDuckGo or Bing"), keywords: "search google bing 搜索" },
+  { target: "settings-full-urls", section: "appearance", title: t("显示完整 URL", "Show full URLs"), detail: t("在地址栏中始终显示完整网址", "Always show full addresses in the address bar"), keywords: "url 地址栏 网址" },
+  { target: "settings-warn-quit", section: "appearance", title: t("退出前确认", "Warn before quitting"), detail: t("按 ⌘Q 退出时显示确认", "Ask for confirmation when quitting with ⌘Q"), keywords: "quit 关闭 退出 确认" },
+  { target: "settings-blocked-sites", section: "privacy", title: t("AI 不可访问的网站", "Sites the AI cannot access"), detail: t("按域名禁止 Agent 打开或读取网站", "Block the agent from opening or reading sites by domain"), keywords: "blocked 域名 网站 权限 隐私 安全" },
+  { target: "settings-clear-data", section: "privacy", title: t("清除浏览数据", "Clear browsing data"), detail: t("清除网站登录状态、存储与缓存", "Clear site logins, storage and cache"), keywords: "cookie cache 登录 缓存 删除 清除" },
+  { target: "settings-chrome-import-profile", section: "import", title: t("从 Chrome 导入", "Import from Chrome"), detail: t("导入书签、历史记录、扩展和登录状态", "Import bookmarks, history, extensions and logins"), keywords: "chrome import 导入 书签 历史 扩展 迁移 bookmarks history" },
+  { target: "settings-plugins", section: "plugins", title: t("插件管理", "Manage plugins"), detail: t("内置可选插件与本地开发者插件", "Optional built-in plugins and local developer plugins"), keywords: "plugin extension 插件 扩展" },
+  { target: "settings-chrome-extensions", section: "plugins", title: t("Chrome 扩展", "Chrome extensions"), detail: t("安装、启用、停用或移除 Chrome 扩展", "Install, enable, disable or remove Chrome extensions"), keywords: "chrome extension 扩展 商店 广告 翻译" },
 ];
 
 function editableSettings(view: AppSettingsView): ModelSettingsDraft {
@@ -79,11 +80,11 @@ function editableSettings(view: AppSettingsView): ModelSettingsDraft {
 }
 
 function validationMessage(settings: ModelSettingsDraft): string {
-  if (!settings.selectedModel.providerId.trim() || !settings.selectedModel.modelId.trim()) return "请先选择供应商和模型。";
+  if (!settings.selectedModel.providerId.trim() || !settings.selectedModel.modelId.trim()) return t("请先选择供应商和模型。", "Choose a provider and a model first.");
   if (settings.selectedModel.providerId.startsWith("custom") && !settings.customProviders.some((provider) => provider.id === settings.selectedModel.providerId)) {
-    return "所选自定义供应商不存在，请重新选择供应商。";
+    return t("所选自定义供应商不存在，请重新选择供应商。", "The chosen custom provider no longer exists. Choose a provider again.");
   }
-  if (!settings.workspaceDir.trim()) return "交付目录不能为空。";
+  if (!settings.workspaceDir.trim()) return t("交付目录不能为空。", "The deliverables folder cannot be empty.");
   return "";
 }
 
@@ -194,7 +195,7 @@ export function SettingsPage({ tabId, visible, productPluginOptions, sectionRequ
       setSaveState("saved");
       setSaveError("");
     }).catch(() => {
-      if (active) setLoadError("设置加载失败，请重试。插件和快捷键仍可查看。");
+      if (active) setLoadError(t("设置加载失败，请重试。插件和快捷键仍可查看。", "Settings could not be loaded. Try again; plugins and shortcuts can still be viewed."));
     });
     return () => {
       active = false;
@@ -304,7 +305,7 @@ export function SettingsPage({ tabId, visible, productPluginOptions, sectionRequ
         } catch {
           if (mounted.current) {
             setSaveState("error");
-            setSaveError("设置保存失败，修改仍保留在当前页面。请重试。");
+            setSaveError(t("设置保存失败，修改仍保留在当前页面。请重试。", "Settings could not be saved; your changes are kept on this page. Try again."));
           }
           return false;
         }
@@ -364,7 +365,7 @@ export function SettingsPage({ tabId, visible, productPluginOptions, sectionRequ
     try {
       await action();
     } catch {
-      setNotice({ scope, tone: "error", text: `${label}失败，请重试。输入和现有设置已保留。` });
+      setNotice({ scope, tone: "error", text: t(`${label}失败，请重试。输入和现有设置已保留。`, `${label} failed. Try again; your input and existing settings are kept.`) });
     } finally {
       actionPending.current = false;
       setBusy("");
@@ -374,12 +375,12 @@ export function SettingsPage({ tabId, visible, productPluginOptions, sectionRequ
   const changeTheme = async (theme: ThemePreference) => {
     const request = ++themeRequest.current;
     setPendingTheme(theme);
-    setThemeStatus("正在保存主题…");
+    setThemeStatus(t("正在保存主题…", "Saving theme…"));
     try {
       await window.piBrowser.settings.setTheme(theme);
-      if (request === themeRequest.current) setThemeStatus("主题已保存到本机。");
+      if (request === themeRequest.current) setThemeStatus(t("主题已保存到本机。", "Theme saved on this Mac."));
     } catch {
-      if (request === themeRequest.current) setThemeStatus("主题切换失败，请重新选择。");
+      if (request === themeRequest.current) setThemeStatus(t("主题切换失败，请重新选择。", "The theme could not be changed. Choose it again."));
     } finally {
       if (request === themeRequest.current) setPendingTheme(null);
     }
@@ -390,16 +391,16 @@ export function SettingsPage({ tabId, visible, productPluginOptions, sectionRequ
     setView((current) => current ? { ...current, ...patch } : current);
   }, []);
 
-  const pickDirectory = () => runAction("directory", "选择交付目录", async () => {
+  const pickDirectory = () => runAction("directory", t("选择交付目录", "Choose the deliverables folder"), async () => {
     const originalDir = draftRef.current?.workspaceDir;
     const directory = await window.piBrowser.settings.pickDirectory();
     if (directory && draftRef.current?.workspaceDir === originalDir) updateDraft({ workspaceDir: directory }, true);
   });
 
-  const clearBrowsingData = () => runAction("privacy", "清除浏览数据", async () => {
+  const clearBrowsingData = () => runAction("privacy", t("清除浏览数据", "Clear browsing data"), async () => {
     await window.piBrowser.settings.clearBrowsingData();
     setConfirmClear(false);
-    setNotice({ scope: "privacy", tone: "success", text: "浏览数据已清除，网站登录状态已移除。" });
+    setNotice({ scope: "privacy", tone: "success", text: t("浏览数据已清除，网站登录状态已移除。", "Browsing data was cleared and site logins were removed.") });
     requestAnimationFrame(() => clearTriggerRef.current?.focus({ preventScroll: true }));
   });
 
@@ -410,7 +411,7 @@ export function SettingsPage({ tabId, visible, productPluginOptions, sectionRequ
       section: "shortcuts",
       title,
       detail: keys,
-      keywords: `${keys} 快捷键 keyboard shortcut`,
+      keywords: `${keys} 快捷键 keyboard shortcut`, // not-ui-text: search keywords in both languages
     })),
   ], []);
   const normalizedQuery = query.trim().toLocaleLowerCase();
@@ -464,12 +465,12 @@ export function SettingsPage({ tabId, visible, productPluginOptions, sectionRequ
   };
 
   const currentSection = SECTIONS.find((item) => item.id === section) ?? SECTIONS[0]!;
-  const saveText = saveState === "saving" ? "正在保存…" : saveState === "dirty" ? "有未保存的更改" : saveState === "error" ? "设置未保存" : "所有更改已保存";
+  const saveText = saveState === "saving" ? t("正在保存…", "Saving…") : saveState === "dirty" ? t("有未保存的更改", "Unsaved changes") : saveState === "error" ? t("设置未保存", "Settings not saved") : t("所有更改已保存", "All changes saved");
 
   return (
     <div className="settings" hidden={!visible} onKeyDown={onSurfaceKeyDown}>
       <header className="settings-head">
-        <h1 id="settings-title">设置</h1>
+        <h1 id="settings-title">{t("设置", "Settings")}</h1>
         <span className={`settings-save-state ${saveState}`} role="status" aria-live="polite">{saveText}</span>
       </header>
       <div className="settings-layout">
@@ -481,8 +482,8 @@ export function SettingsPage({ tabId, visible, productPluginOptions, sectionRequ
                 ref={searchRef}
                 type="text"
                 value={query}
-                placeholder="搜索设置"
-                aria-label="搜索设置"
+                placeholder={t("搜索设置", "Search settings")}
+                aria-label={t("搜索设置", "Search settings")}
                 role="combobox"
                 aria-autocomplete="list"
                 aria-expanded={Boolean(query)}
@@ -491,10 +492,10 @@ export function SettingsPage({ tabId, visible, productPluginOptions, sectionRequ
                 onChange={(event) => { setQuery(event.target.value); setActiveResult(0); }}
                 onKeyDown={onSearchKeyDown}
               />
-              {query ? <button className="settings-search-clear" aria-label="清除设置搜索" onClick={() => { setQuery(""); searchRef.current?.focus(); }}><SettingsIcon name="close" /></button> : null}
+              {query ? <button className="settings-search-clear" aria-label={t("清除设置搜索", "Clear settings search")} onClick={() => { setQuery(""); searchRef.current?.focus(); }}><SettingsIcon name="close" /></button> : null}
             </div>
             {query ? (
-              <div className="settings-search-results" id="settings-search-results" role="listbox" aria-label="设置搜索结果">
+              <div className="settings-search-results" id="settings-search-results" role="listbox" aria-label={t("设置搜索结果", "Settings search results")}>
                 {results.length ? results.map((item, index) => (
                   <button
                     id={`settings-result-${index}`}
@@ -509,11 +510,11 @@ export function SettingsPage({ tabId, visible, productPluginOptions, sectionRequ
                     <strong>{item.title}</strong>
                     <span>{SECTIONS.find((entry) => entry.id === item.section)?.label} · {item.detail}</span>
                   </button>
-                )) : <p className="settings-search-empty">未找到与“{query}”匹配的设置</p>}
+                )) : <p className="settings-search-empty">{t(`未找到与“${query}”匹配的设置`, `No settings match “${query}”`)}</p>}
               </div>
             ) : null}
           </div>
-          <nav className="settings-nav" aria-label="设置分组">
+          <nav className="settings-nav" aria-label={t("设置分组", "Settings sections")}>
             {SECTIONS.map((item) => (
               <button key={item.id} className={section === item.id ? "on" : ""} aria-current={section === item.id ? "page" : undefined} onClick={() => selectSection(item.id)}>
                 <SettingsIcon name={item.icon} />
@@ -532,14 +533,14 @@ export function SettingsPage({ tabId, visible, productPluginOptions, sectionRequ
             {saveState === "error" ? (
               <div className="settings-save-error" role="alert">
                 <span>{saveError}</span>
-                <button className="settings-button" onClick={() => void persist(true)}>重试保存</button>
+                <button className="settings-button" onClick={() => void persist(true)}>{t("重试保存", "Retry saving")}</button>
               </div>
             ) : null}
 
             {!view && section !== "plugins" && section !== "shortcuts" && section !== "import" ? (
               <div className="surface-state" role={loadError ? "alert" : "status"} aria-busy={!loadError}>
-                <p className="surface-state-title">{loadError ? "设置加载失败" : "正在加载设置…"}</p>
-                {loadError ? <><p>{loadError}</p><button className="surface-state-action" onClick={() => { setLoadError(""); setLoadAttempt((attempt) => attempt + 1); }}>重新加载设置</button></> : null}
+                <p className="surface-state-title">{loadError ? t("设置加载失败", "Settings could not be loaded") : t("正在加载设置…", "Loading settings…")}</p>
+                {loadError ? <><p>{loadError}</p><button className="surface-state-action" onClick={() => { setLoadError(""); setLoadAttempt((attempt) => attempt + 1); }}>{t("重新加载设置", "Reload settings")}</button></> : null}
               </div>
             ) : null}
 
@@ -548,23 +549,23 @@ export function SettingsPage({ tabId, visible, productPluginOptions, sectionRequ
                 <ModelSettings view={view} draft={draft} updateDraft={updateDraft} onViewPatch={patchView} />
 
                 <section className="settings-group" aria-labelledby="settings-agent-group">
-                  <div className="settings-group-heading"><h4 id="settings-agent-group">Agent</h4><p>这些默认值用于新任务，不会改变正在运行的任务。</p></div>
-                  <SettingRow id="settings-default-mode" title="默认模式" description="对话模式只读；本机模式仍保留登录、支付和破坏性操作等终点动作限制。">
+                  <div className="settings-group-heading"><h4 id="settings-agent-group">Agent</h4><p>{t("这些默认值用于新任务，不会改变正在运行的任务。", "These defaults apply to new tasks; running tasks are not changed.")}</p></div>
+                  <SettingRow id="settings-default-mode" title={t("默认模式", "Default mode")} description={t("对话模式只读；本机模式仍保留登录、支付和破坏性操作等终点动作限制。", "Chat mode is read-only; local mode still stops at sign-in, payment and destructive actions.")}>
                     <SettingsSelect
                       id="settings-default-mode"
                       describedBy="settings-default-mode-description"
                       value={draft.defaultMode}
                       options={[
-                        { value: "chat", label: "对话（只读）", description: "问答与搜索，只读浏览网页" },
-                        { value: "local", label: "本机", description: "可操作本机文件与浏览器，终点动作仍会拦截" },
+                        { value: "chat", label: t("对话（只读）", "Chat (read-only)"), description: t("问答与搜索，只读浏览网页", "Questions and search; browses pages read-only") },
+                        { value: "local", label: t("本机", "Local"), description: t("可操作本机文件与浏览器，终点动作仍会拦截", "Can use local files and the browser; end actions are still stopped") },
                       ]}
                       onChange={(defaultMode) => updateDraft({ defaultMode }, true)}
                     />
                   </SettingRow>
-                  <SettingRow id="settings-workspace" title="交付目录" description="Agent 生成的文件保存在这里。任务发起时，此目录路径会作为工作目录信息提供给所选模型。" stacked>
+                  <SettingRow id="settings-workspace" title={t("交付目录", "Deliverables folder")} description={t("Agent 生成的文件保存在这里。任务发起时，此目录路径会作为工作目录信息提供给所选模型。", "Files the agent produces are saved here. When a task starts, this folder is given to the chosen model as the working directory.")} stacked>
                     <div className="settings-directory-editor">
                       <input id="settings-workspace" aria-describedby="settings-workspace-description" value={draft.workspaceDir} spellCheck={false} onChange={(event) => updateDraft({ workspaceDir: event.target.value })} onBlur={() => void persist(true)} onKeyDown={commitOnEnter} />
-                      <button className="settings-button" onClick={() => void pickDirectory()} disabled={!!busy}>{busy === "选择交付目录" ? "正在选择…" : "选择目录…"}</button>
+                      <button className="settings-button" onClick={() => void pickDirectory()} disabled={!!busy}>{busy === t("选择交付目录", "Choose the deliverables folder") ? t("正在选择…", "Choosing…") : t("选择目录…", "Choose folder…")}</button>
                     </div>
                     <NoticeText notice={notice} scope="directory" />
                   </SettingRow>
@@ -575,16 +576,16 @@ export function SettingsPage({ tabId, visible, productPluginOptions, sectionRequ
             {view && draft && section === "appearance" ? (
               <>
                 <section className="settings-group" aria-labelledby="settings-appearance-group">
-                  <div className="settings-group-heading"><h4 id="settings-appearance-group">外观</h4></div>
-                  <SettingRow id="settings-theme" title="主题" description="主题选择会立即生效，并保存到本机。">
+                  <div className="settings-group-heading"><h4 id="settings-appearance-group">{t("外观", "Appearance")}</h4></div>
+                  <SettingRow id="settings-theme" title={t("主题", "Theme")} description={t("主题选择会立即生效，并保存到本机。", "The theme takes effect at once and is saved on this Mac.")}>
                     <SettingsSelect
                       id="settings-theme"
                       describedBy="settings-theme-description"
                       value={pendingTheme ?? view.theme}
                       options={[
-                        { value: "system", label: "跟随系统" },
-                        { value: "light", label: "浅色" },
-                        { value: "dark", label: "深色" },
+                        { value: "system", label: t("跟随系统", "System") },
+                        { value: "light", label: t("浅色", "Light") },
+                        { value: "dark", label: t("深色", "Dark") },
                       ]}
                       onChange={(theme) => void changeTheme(theme)}
                     />
@@ -592,20 +593,20 @@ export function SettingsPage({ tabId, visible, productPluginOptions, sectionRequ
                   <p className="settings-inline-status" id="settings-theme-status" role="status">{themeStatus}</p>
                 </section>
                 <section className="settings-group" aria-labelledby="settings-browser-group">
-                  <div className="settings-group-heading"><h4 id="settings-browser-group">浏览器</h4></div>
-                  <SettingRow id="settings-tab-layout" title="标签页布局" description="垂直布局下可按 ⌘⇧L 折叠为图标栏。">
+                  <div className="settings-group-heading"><h4 id="settings-browser-group">{t("浏览器", "Browser")}</h4></div>
+                  <SettingRow id="settings-tab-layout" title={t("标签页布局", "Tab layout")} description={t("垂直布局下可按 ⌘⇧L 折叠为图标栏。", "In the vertical layout, ⌘⇧L collapses it to an icon rail.")}>
                     <SettingsSelect
                       id="settings-tab-layout"
                       describedBy="settings-tab-layout-description"
                       value={draft.tabLayout}
                       options={[
-                        { value: "horizontal", label: "水平标签栏" },
-                        { value: "vertical", label: "垂直标签栏" },
+                        { value: "horizontal", label: t("水平标签栏", "Horizontal tab strip") },
+                        { value: "vertical", label: t("垂直标签栏", "Vertical tab rail") },
                       ]}
                       onChange={(tabLayout) => updateDraft({ tabLayout }, true)}
                     />
                   </SettingRow>
-                  <SettingRow id="settings-search-engine" title="默认搜索引擎" description="用于地址栏输入和新标签页的搜索。">
+                  <SettingRow id="settings-search-engine" title={t("默认搜索引擎", "Default search engine")} description={t("用于地址栏输入和新标签页的搜索。", "Used for searches from the address bar and the new tab page.")}>
                     <SettingsSelect
                       id="settings-search-engine"
                       describedBy="settings-search-engine-description"
@@ -618,10 +619,10 @@ export function SettingsPage({ tabId, visible, productPluginOptions, sectionRequ
                       onChange={(searchEngine) => updateDraft({ searchEngine }, true)}
                     />
                   </SettingRow>
-                  <SettingRow id="settings-full-urls" title="始终显示完整 URL" description="在地址栏中显示协议等完整网址，与「显示」菜单同步。">
+                  <SettingRow id="settings-full-urls" title={t("始终显示完整 URL", "Always show full URLs")} description={t("在地址栏中显示协议等完整网址，与「显示」菜单同步。", "Shows full addresses, including the scheme, in the address bar; in sync with the View menu.")}>
                     <SettingToggle id="settings-full-urls" checked={draft.alwaysShowFullUrls} onChange={(alwaysShowFullUrls) => updateDraft({ alwaysShowFullUrls }, true)} />
                   </SettingRow>
-                  <SettingRow id="settings-warn-quit" title="退出前确认" description="按 ⌘Q 时显示确认框，与「显示」菜单中的选项同步。">
+                  <SettingRow id="settings-warn-quit" title={t("退出前确认", "Warn before quitting")} description={t("按 ⌘Q 时显示确认框，与「显示」菜单中的选项同步。", "Asks for confirmation on ⌘Q; in sync with the option in the View menu.")}>
                     <SettingToggle id="settings-warn-quit" checked={draft.warnBeforeQuit} onChange={(warnBeforeQuit) => updateDraft({ warnBeforeQuit }, true)} />
                   </SettingRow>
                 </section>
@@ -631,8 +632,8 @@ export function SettingsPage({ tabId, visible, productPluginOptions, sectionRequ
             {view && draft && section === "privacy" ? (
               <>
                 <section className="settings-group" aria-labelledby="settings-privacy-ai-group">
-                  <div className="settings-group-heading"><h4 id="settings-privacy-ai-group">AI 不可访问的网站</h4><p>名单在对话和本机模式下都会生效。</p></div>
-                  <SettingRow id="settings-blocked-sites" title="域名名单" description="每行一个域名，包含其子域名。Agent 不会打开或读取这些网站。" stacked>
+                  <div className="settings-group-heading"><h4 id="settings-privacy-ai-group">{t("AI 不可访问的网站", "Sites the AI cannot access")}</h4><p>{t("名单在对话和本机模式下都会生效。", "The list applies in both chat and local mode.")}</p></div>
+                  <SettingRow id="settings-blocked-sites" title={t("域名名单", "Domain list")} description={t("每行一个域名，包含其子域名。Agent 不会打开或读取这些网站。", "One domain per line, subdomains included. The agent will not open or read these sites.")} stacked>
                     <textarea id="settings-blocked-sites" className="settings-textarea" aria-describedby="settings-blocked-sites-description" value={blockedText} onChange={(event) => {
                       const text = event.target.value;
                       setBlockedText(text);
@@ -641,16 +642,16 @@ export function SettingsPage({ tabId, visible, productPluginOptions, sectionRequ
                   </SettingRow>
                 </section>
                 <section className="settings-group" aria-labelledby="settings-data-group">
-                  <div className="settings-group-heading"><h4 id="settings-data-group">浏览数据</h4></div>
-                  <SettingRow id="settings-clear-data" title="清除浏览数据" description="清除 Cookie、网站存储和缓存，所有网站将退出登录。任务历史与浏览历史会保留。">
-                    <button ref={clearTriggerRef} id="settings-clear-data" aria-describedby="settings-clear-data-description" className="settings-button danger" onClick={() => setConfirmClear(true)} disabled={!!busy}>{busy === "清除浏览数据" ? "正在清除…" : "清除浏览数据"}</button>
+                  <div className="settings-group-heading"><h4 id="settings-data-group">{t("浏览数据", "Browsing data")}</h4></div>
+                  <SettingRow id="settings-clear-data" title={t("清除浏览数据", "Clear browsing data")} description={t("清除 Cookie、网站存储和缓存，所有网站将退出登录。任务历史与浏览历史会保留。", "Clears cookies, site storage and cache; all sites are signed out. Task history and browsing history are kept.")}>
+                    <button ref={clearTriggerRef} id="settings-clear-data" aria-describedby="settings-clear-data-description" className="settings-button danger" onClick={() => setConfirmClear(true)} disabled={!!busy}>{busy === t("清除浏览数据", "Clear browsing data") ? t("正在清除…", "Clearing…") : t("清除浏览数据", "Clear browsing data")}</button>
                   </SettingRow>
                   {confirmClear ? (
                     <div className="settings-confirm" role="group" aria-labelledby="settings-clear-confirm-title">
-                      <p id="settings-clear-confirm-title"><strong>确定清除浏览数据？</strong><br />此操作无法撤销，所有网站都会退出登录。</p>
+                      <p id="settings-clear-confirm-title"><strong>{t("确定清除浏览数据？", "Clear browsing data?")}</strong><br />{t("此操作无法撤销，所有网站都会退出登录。", "This cannot be undone; all sites are signed out.")}</p>
                       <div className="settings-confirm-actions">
-                        <button ref={cancelClearRef} className="settings-button" onClick={() => { setConfirmClear(false); clearTriggerRef.current?.focus({ preventScroll: true }); }}>取消</button>
-                        <button className="settings-button danger-filled" onClick={() => void clearBrowsingData()} disabled={!!busy}>{busy === "清除浏览数据" ? "正在清除…" : "确认清除"}</button>
+                        <button ref={cancelClearRef} className="settings-button" onClick={() => { setConfirmClear(false); clearTriggerRef.current?.focus({ preventScroll: true }); }}>{t("取消", "Cancel")}</button>
+                        <button className="settings-button danger-filled" onClick={() => void clearBrowsingData()} disabled={!!busy}>{busy === t("清除浏览数据", "Clear browsing data") ? t("正在清除…", "Clearing…") : t("确认清除", "Clear")}</button>
                       </div>
                     </div>
                   ) : null}
@@ -666,7 +667,7 @@ export function SettingsPage({ tabId, visible, productPluginOptions, sectionRequ
                 <ChromeExtensionSettings />
                 {productPluginOptions.length > 0 ? (
                   <section className="settings-group" aria-labelledby="settings-plugins-heading">
-                    <div className="settings-group-heading"><h4 id="settings-plugins-heading">内置可选插件</h4><p>开关仅影响当前窗口，不改变标签和任务数据。</p></div>
+                    <div className="settings-group-heading"><h4 id="settings-plugins-heading">{t("内置可选插件", "Optional built-in plugins")}</h4><p>{t("开关仅影响当前窗口，不改变标签和任务数据。", "Switches affect only this window; tabs and task data are not changed.")}</p></div>
                     {productPluginOptions.map(({ id, label, description, enabled, toggle }) => (
                       <SettingRow key={id} id={`settings-plugin-${id}`} title={label} description={description}>
                         <SettingToggle id={`settings-plugin-${id}`} checked={enabled} onChange={toggle} />
@@ -680,8 +681,8 @@ export function SettingsPage({ tabId, visible, productPluginOptions, sectionRequ
 
             {section === "shortcuts" ? (
               <section className="settings-group shortcuts-group" aria-labelledby="settings-shortcuts-group">
-                <div className="settings-group-heading"><h4 id="settings-shortcuts-group">键盘快捷键</h4><p>使用设置搜索可按操作名称快速定位。</p></div>
-                <table className="shortcut-table" aria-label="浏览器快捷键参考">
+                <div className="settings-group-heading"><h4 id="settings-shortcuts-group">{t("键盘快捷键", "Keyboard shortcuts")}</h4><p>{t("使用设置搜索可按操作名称快速定位。", "Use settings search to find an action by name.")}</p></div>
+                <table className="shortcut-table" aria-label={t("浏览器快捷键参考", "Browser shortcut reference")}>
                   <tbody>
                     {SHORTCUTS.map(([keys, description], index) => (
                       <tr key={keys} id={`settings-shortcut-${index}`} tabIndex={-1}>

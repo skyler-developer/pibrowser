@@ -5,6 +5,7 @@ import { register } from "node:module";
 register("./ts-resolve.mjs", import.meta.url);
 
 const { pageMenuItems, IMAGE_SEARCH_URL } = await import("../apps/desktop/src/main/page-menu.ts");
+const { uiLanguageOf } = await import("../apps/desktop/src/shared/ui-language.ts");
 
 /** A click context; the tests change what the click landed on. */
 function context(overrides = {}) {
@@ -21,7 +22,7 @@ function target(overrides = {}) {
   const record = (name) => (...args) => calls.push([name, ...args]);
   return {
     calls,
-    engine: "google", canGoBack: false, canGoForward: true, canViewSource: true,
+    language: "en", engine: "google", canGoBack: false, canGoForward: true, canViewSource: true,
     undo: record("undo"), redo: record("redo"), cut: record("cut"), copy: record("copy"), paste: record("paste"),
     selectAll: record("selectAll"), search: record("search"), openInNewTab: record("openInNewTab"),
     openInNewWindow: record("openInNewWindow"), copyText: record("copyText"), copyImage: record("copyImage"),
@@ -135,4 +136,20 @@ test("an image that is not a web address cannot be searched with Google Lens", (
 
 test("View Page Source is disabled where Chromium has no page source", () => {
   assert.equal(item(pageMenuItems(context(), target({ canViewSource: false })), "View Page Source").enabled, false);
+});
+test("in Chinese the items are Chrome's own Simplified Chinese labels, in the same order", () => {
+  const t = target({ language: "zh" });
+  const plain = pageMenuItems(context(), t);
+  assert.equal(outline(plain), "后退 / 前进 / 重新加载 / | / 网页另存为… / 打印… / | / 查看网页源代码 / 检查");
+  const all = pageMenuItems(context({ linkURL: "https://example.com/a", linkText: "a link", selectionText: "read me", mediaType: "image", srcURL: "https://img.example/a.png" }), t);
+  assert.equal(
+    outline(all),
+    "复制 / 使用 Google 搜索“read me” / | / 在新标签页中打开链接 / 在新窗口中打开链接 / | / 链接另存为… / 复制链接地址 / 复制链接文字 / | / 在新标签页中打开图片 / 图片另存为… / 复制图片 / 复制图片地址 / 使用 Google Lens 搜索图片 / | / 后退 / 前进 / 重新加载 / | / 网页另存为… / 打印… / | / 查看网页源代码 / 检查",
+  );
+  assert.equal(outline(pageMenuItems(context({ isEditable: true }), t)), "撤销 / 重做 / | / 剪切 / 复制 / 粘贴 / 全选");
+});
+
+test("every Chinese locale shows Chinese and any other locale shows English", () => {
+  for (const locale of ["zh-CN", "zh_TW", "zh-Hans-CN", "ZH", "yue-Hant-HK"]) assert.equal(uiLanguageOf(locale), "zh", locale);
+  for (const locale of ["en-US", "en_GB", "ja", "fr", ""]) assert.equal(uiLanguageOf(locale), "en", locale);
 });

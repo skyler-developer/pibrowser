@@ -1,3 +1,4 @@
+import { t } from "./ui-text";
 // Lightweight Markdown renderer for agent/user messages (panel UI v1 spec §5).
 // Supported subset, deliberately small: headings h1–h3, paragraphs, unordered/ordered/task lists,
 // fenced code blocks, blockquotes, horizontal rules and simple tables; inline code, bold, italic,
@@ -94,7 +95,7 @@ function MdBlock({ block, onExpandTable }: { block: Block; onExpandTable: (block
           <li key={index}>{parseInline(item.text)}</li>
         ) : (
           <li key={index} className="md-task">
-            <span className={`md-task-box${item.checked ? " done" : ""}`} role="img" aria-label={item.checked ? "已完成" : "未完成"}>
+            <span className={`md-task-box${item.checked ? " done" : ""}`} role="img" aria-label={item.checked ? t("已完成", "Completed") : t("未完成", "Unfinished")}>
               {item.checked ? <PanelIcon name="check" /> : null}
             </span>
             <span>{parseInline(item.text)}</span>
@@ -158,22 +159,21 @@ function MdCode({ lang, code }: { lang: string; code: string }) {
         <div className="md-code-actions">
           <button
             className="md-code-action"
-            title="下载代码"
-            aria-label="下载代码"
+            title={t("下载代码", "Download code")}
+            aria-label={t("下载代码", "Download code")}
             onClick={() => downloadText(codeFileName(lang), code)}
           >
             <PanelIcon name="download" />
-            下载
-          </button>
-          <button className="md-code-action" title="复制代码" aria-label="复制代码" onClick={copy}>
+            {t("下载", "Download")}</button>
+          <button className="md-code-action" title={t("复制代码", "Copy code")} aria-label={t("复制代码", "Copy code")} onClick={copy}>
             <PanelIcon name={copied ? "check" : "copy"} />
-            {copied ? "已复制" : "复制"}
+            {copied ? t("已复制", "Copied") : t("复制", "Copy")}
           </button>
           {foldable ? (
             <button
               className="md-code-action"
-              title={collapsed ? "展开代码" : "收起代码"}
-              aria-label={collapsed ? "展开代码" : "收起代码"}
+              title={collapsed ? t("展开代码", "Expand code") : t("收起代码", "Collapse code")}
+              aria-label={collapsed ? t("展开代码", "Expand code") : t("收起代码", "Collapse code")}
               aria-expanded={!collapsed}
               onClick={() => setCollapsed((value) => !value)}
             >
@@ -207,14 +207,14 @@ function MdTable({ block, onExpand }: { block: TableBlock; onExpand: (block: Tab
   };
   return (
     <div className="md-table-box">
-      <div className="md-table-actions" role="toolbar" aria-label="表格操作">
-        <button className="md-table-action" title="展开表格" aria-label="展开表格" onClick={(event) => onExpand(block, event.currentTarget)}>
+      <div className="md-table-actions" role="toolbar" aria-label={t("表格操作", "Table actions")}>
+        <button className="md-table-action" title={t("展开表格", "Expand table")} aria-label={t("展开表格", "Expand table")} onClick={(event) => onExpand(block, event.currentTarget)}>
           <PanelIcon name="expand" />
         </button>
-        <button className="md-table-action" title="下载表格为 CSV" aria-label="下载表格为 CSV" onClick={() => downloadText("table.csv", tableCsv(block))}>
+        <button className="md-table-action" title={t("下载表格为 CSV", "Download table as CSV")} aria-label={t("下载表格为 CSV", "Download table as CSV")} onClick={() => downloadText("table.csv", tableCsv(block))}>
           <PanelIcon name="download" />
         </button>
-        <button className="md-table-action" title="复制表格" aria-label="复制表格" onClick={copy}>
+        <button className="md-table-action" title={t("复制表格", "Copy table")} aria-label={t("复制表格", "Copy table")} onClick={copy}>
           <PanelIcon name={copied ? "check" : "copy"} />
         </button>
       </div>
@@ -279,20 +279,19 @@ function MdTableDialog({ block, onClose }: { block: TableBlock; onClose: () => v
     });
   };
   return (
-    <div ref={dialog} className="md-table-dialog" role="dialog" aria-modal="true" aria-label="展开表格" onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+    <div ref={dialog} className="md-table-dialog" role="dialog" aria-modal="true" aria-label={t("展开表格", "Expand table")} onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
       <div className="md-table-dialog-body">
         <div className="md-table-dialog-head">
-          <span className="md-table-dialog-title">展开表格</span>
+          <span className="md-table-dialog-title">{t("展开表格", "Expand table")}</span>
           <div className="md-code-actions">
-            <button className="md-code-action" title="下载表格为 CSV" aria-label="下载表格为 CSV" onClick={() => downloadText("table.csv", tableCsv(block))}>
+            <button className="md-code-action" title={t("下载表格为 CSV", "Download table as CSV")} aria-label={t("下载表格为 CSV", "Download table as CSV")} onClick={() => downloadText("table.csv", tableCsv(block))}>
               <PanelIcon name="download" />
-              下载
-            </button>
-            <button className="md-code-action" title="复制表格" aria-label="复制表格" onClick={copy}>
+              {t("下载", "Download")}</button>
+            <button className="md-code-action" title={t("复制表格", "Copy table")} aria-label={t("复制表格", "Copy table")} onClick={copy}>
               <PanelIcon name={copied ? "check" : "copy"} />
-              {copied ? "已复制" : "复制表格"}
+              {copied ? t("已复制", "Copied") : t("复制表格", "Copy table")}
             </button>
-            <button ref={closeButton} className="md-code-action" title="关闭" aria-label="关闭" onClick={onClose}>
+            <button ref={closeButton} className="md-code-action" title={t("关闭", "Close")} aria-label={t("关闭", "Close")} onClick={onClose}>
               <PanelIcon name="close" />
             </button>
           </div>

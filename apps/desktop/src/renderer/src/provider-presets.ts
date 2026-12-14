@@ -1,3 +1,4 @@
+import { t } from "./ui-text";
 import type { CustomApi, CustomAuthStyle } from "../../shared/ipc";
 
 /** Template for the "add provider" dialog: selecting one prefills the form; every field stays editable.
@@ -31,7 +32,7 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
   },
   {
     id: "gemini-openai",
-    name: "Google Gemini（OpenAI 兼容）",
+    name: t("Google Gemini（OpenAI 兼容）", "Google Gemini (OpenAI compatible)"),
     api: "openai-completions",
     baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
     models: ["gemini-2.5-pro", "gemini-2.5-flash"],
@@ -52,21 +53,21 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
   },
   {
     id: "zhipu",
-    name: "智谱 GLM",
+    name: t("智谱 GLM", "Zhipu GLM"),
     api: "openai-completions",
     baseUrl: "https://open.bigmodel.cn/api/paas/v4",
     models: ["glm-4-plus", "glm-4-flash"],
   },
   {
     id: "dashscope",
-    name: "阿里云百炼（Qwen 兼容模式）",
+    name: t("阿里云百炼（Qwen 兼容模式）", "Alibaba Cloud Bailian (Qwen compatible mode)"),
     api: "openai-completions",
     baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1",
     models: ["qwen-max", "qwen-plus", "qwen-turbo"],
   },
   {
     id: "volcengine-ark",
-    name: "火山方舟（豆包）",
+    name: t("火山方舟（豆包）", "Volcengine Ark (Doubao)"),
     api: "openai-completions",
     baseUrl: "https://ark.cn-beijing.volces.com/api/v3",
     models: ["doubao-seed-1-6", "doubao-pro-32k"],
@@ -80,7 +81,7 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
   },
   {
     id: "siliconflow",
-    name: "SiliconFlow 硅基流动",
+    name: t("SiliconFlow 硅基流动", "SiliconFlow"),
     api: "openai-completions",
     baseUrl: "https://api.siliconflow.cn/v1",
     models: ["deepseek-ai/DeepSeek-V3.1", "Qwen/Qwen3-235B-A22B"],
@@ -122,14 +123,14 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
   },
   {
     id: "ollama",
-    name: "Ollama（本机）",
+    name: t("Ollama（本机）", "Ollama (local)"),
     api: "openai-completions",
     baseUrl: "http://127.0.0.1:11434/v1",
     models: ["qwen3:8b", "llama3.1:8b"],
   },
   {
     id: "lmstudio",
-    name: "LM Studio（本机）",
+    name: t("LM Studio（本机）", "LM Studio (local)"),
     api: "openai-completions",
     baseUrl: "http://127.0.0.1:1234/v1",
     models: [],

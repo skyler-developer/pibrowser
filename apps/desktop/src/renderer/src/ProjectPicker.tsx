@@ -1,3 +1,4 @@
+import { t } from "./ui-text";
 // Project selection for the Agent composer. Main owns directories and persistence; this component
 // only chooses ids and binds the returned project to an empty or new conversation.
 
@@ -54,7 +55,7 @@ export function ProjectPicker({ project, disabled, onSelected, onPendingChange, 
       setStatus("error");
       // A registry failure must not block unrelated chat; the explicit fallback remains retryable.
       conversations.setDefaultProject(null);
-      onError("项目列表读取失败，请打开项目菜单重试。");
+      onError(t("项目列表读取失败，请打开项目菜单重试。", "The project list could not be read. Open the project menu to try again."));
     });
     return () => {
       cancelled = true;
@@ -66,13 +67,13 @@ export function ProjectPicker({ project, disabled, onSelected, onPendingChange, 
   }, [onError, onPendingChange]);
 
   const options = useMemo<SearchableOption[]>(() => [
-    { value: NO_PROJECT, label: "不关联项目", description: "使用默认工作目录与交付目录" },
+    { value: NO_PROJECT, label: t("不关联项目", "No project"), description: t("使用默认工作目录与交付目录", "Use the default working folder and deliverables folder") },
     ...(view?.projects ?? []).map((entry) => ({
       value: entry.id,
       label: entry.name,
       description: entry.path,
       keywords: entry.path,
-      section: "最近项目",
+      section: t("最近项目", "Recent projects"),
     })),
   ], [view]);
 
@@ -106,7 +107,7 @@ export function ProjectPicker({ project, disabled, onSelected, onPendingChange, 
   const choose = (value: string) => {
     const nextId = value === NO_PROJECT ? null : value;
     if (nextId === (project?.id ?? null)) return;
-    run(() => window.piBrowser.projects.select(nextId), "项目切换失败，目录可能已被移除。请重试或选择其他项目。");
+    run(() => window.piBrowser.projects.select(nextId), t("项目切换失败，目录可能已被移除。请重试或选择其他项目。", "The project could not be switched; its folder may have been removed. Try again or choose another project."));
   };
 
   const retry = () => {
@@ -121,7 +122,7 @@ export function ProjectPicker({ project, disabled, onSelected, onPendingChange, 
     }, () => {
       if (!mounted.current || seq !== operation.current) return;
       setStatus("error");
-      onError("项目列表读取失败，请重试。");
+      onError(t("项目列表读取失败，请重试。", "The project list could not be read. Try again."));
     });
   };
 
@@ -137,25 +138,25 @@ export function ProjectPicker({ project, disabled, onSelected, onPendingChange, 
         forceUp
         leading={<PanelIcon name="folder" />}
         value={project?.id ?? TRIGGER_EMPTY}
-        selectedLabel={pending ? "正在选择项目…" : project?.name ?? "选择项目"}
+        selectedLabel={pending ? t("正在选择项目…", "Choosing a project…") : project?.name ?? t("选择项目", "Choose a project")}
         options={options}
         onChange={choose}
         disabled={disabled || pending}
         status={pending ? "loading" : status}
         onRetry={retry}
-        searchPlaceholder="搜索项目或路径"
-        emptyText="没有匹配的项目"
-        loadingText="正在读取项目…"
-        note={project ? "此目录固定到当前对话，交付物也写入这里" : "选择项目会用于之后的新对话"}
-        footerLabel="打开文件夹…"
-        onFooterSelect={() => run(() => window.piBrowser.projects.pick(), "无法打开项目文件夹，请重试。当前对话未变更。")}
+        searchPlaceholder={t("搜索项目或路径", "Search projects or paths")}
+        emptyText={t("没有匹配的项目", "No matching projects")}
+        loadingText={t("正在读取项目…", "Reading projects…")}
+        note={project ? t("此目录固定到当前对话，交付物也写入这里", "This folder is pinned to the current chat, and deliverables are written here") : t("选择项目会用于之后的新对话", "The chosen project is used for new chats from now on")}
+        footerLabel={t("打开文件夹…", "Open folder…")}
+        onFooterSelect={() => run(() => window.piBrowser.projects.pick(), t("无法打开项目文件夹，请重试。当前对话未变更。", "The project folder could not be opened. Try again; the current chat is unchanged."))}
       />
       {project ? (
         <button
           type="button"
           className="composer-project-clear"
-          title="取消关联项目"
-          aria-label={`取消关联项目 ${project.name}`}
+          title={t("取消关联项目", "Unlink project")}
+          aria-label={t(`取消关联项目 ${project.name}`, `Unlink project ${project.name}`)}
           tabIndex={-1}
           disabled={disabled || pending}
           onClick={() => choose(NO_PROJECT)}

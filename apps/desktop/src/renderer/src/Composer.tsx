@@ -1,3 +1,4 @@
+import { t } from "./ui-text";
 // The composer: a plain-text editor (Lexical) that holds selection quotes, tab references and pasted
 // images as inline chips, the way Tabbit's input does (B-003: a pasted image is a mention chip in the
 // text flow, not a card above it). A chip is an atomic inline node: the caret steps over it, Backspace
@@ -336,10 +337,10 @@ function QuoteChip({ node }: { node: QuoteChipNode }) {
   };
   const clipped = quote.text.length > 120 ? `${quote.text.slice(0, 120)}…` : quote.text;
   return (
-    <span className="quote-chip" title={`选自 ${quote.origin}：\n${quote.text.slice(0, 600)}`}>
+    <span className="quote-chip" title={t(`选自 ${quote.origin}：\n${quote.text.slice(0, 600)}`, `From ${quote.origin}:\n${quote.text.slice(0, 600)}`)}>
       <span className="quote-chip-origin">{quote.origin}</span>
       <span className="quote-chip-text">“{clipped}”</span>
-      <button type="button" className="quote-chip-remove" aria-label={`移除来自 ${quote.origin} 的选文引用`} onClick={remove}>×</button>
+      <button type="button" className="quote-chip-remove" aria-label={t(`移除来自 ${quote.origin} 的选文引用`, `Remove the quote from ${quote.origin}`)} onClick={remove}>×</button>
     </span>
   );
 }
@@ -383,12 +384,12 @@ function ReferenceChip({ node }: { node: ReferenceChipNode }) {
   return (
     <span className="composer-chip composer-chip-reference" title={`${label}\n${reference.url}`}>
       <PanelIcon name="page" />
-      <span className="composer-chip-label" role="img" aria-label={`引用页面 ${label}`}>{label}</span>
+      <span className="composer-chip-label" role="img" aria-label={t(`引用页面 ${label}`, `Quote page ${label}`)}>{label}</span>
       <button
         type="button"
         className="composer-chip-remove"
-        aria-label={`移除对 ${label} 的引用`}
-        title={`移除对 ${label} 的引用`}
+        aria-label={t(`移除对 ${label} 的引用`, `Remove the reference to ${label}`)}
+        title={t(`移除对 ${label} 的引用`, `Remove the reference to ${label}`)}
         onMouseDown={(event) => event.preventDefault()}
         onClick={remove}
       >
@@ -402,7 +403,8 @@ function ReferenceChip({ node }: { node: ReferenceChipNode }) {
  * and each image or tab reference chip as its `@name` at the place it stands. The shell keeps it
  * with the task so a replay can put the chips back among the words. */
 export function segmentsMarkup(segments: ComposerSegment[]): string {
-  return segments.map((segment) => (segment.type === "text" ? segment.text : segment.type === "linebreak" ? "\n" : segment.type === "image" ? `@${segment.image.name}` : segment.type === "reference" ? `@${segment.reference.title || segment.reference.url}` : `“${segment.quote.text}”（选自 ${segment.quote.origin}）`)).join("");
+  const quote = (segment: Extract<ComposerSegment, { type: "quote" }>) => `“${segment.quote.text}”（选自 ${segment.quote.origin}）`; // not-ui-text: sent to the model and stored with the task
+  return segments.map((segment) => (segment.type === "text" ? segment.text : segment.type === "linebreak" ? "\n" : segment.type === "image" ? `@${segment.image.name}` : segment.type === "reference" ? `@${segment.reference.title || segment.reference.url}` : quote(segment))).join("");
 }
 
 const escapeHtml = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -745,7 +747,7 @@ function Editor({ props, handleRef }: { props: ComposerProps; handleRef: Ref<Com
   return (
     <>
       <PlainTextPlugin
-        contentEditable={<ContentEditable className="composer-editor" aria-label="输入任务" aria-keyshortcuts={props.ariaKeyshortcuts} aria-multiline="true" spellCheck={false} />}
+        contentEditable={<ContentEditable className="composer-editor" aria-label={t("输入任务", "Enter a task")} aria-keyshortcuts={props.ariaKeyshortcuts} aria-multiline="true" spellCheck={false} />}
         ErrorBoundary={ComposerErrorBoundary}
       />
       <HistoryPlugin />

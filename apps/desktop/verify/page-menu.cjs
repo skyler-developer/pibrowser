@@ -45,6 +45,7 @@ async function main() {
   let popup;
   let saveTarget = "";
   let offeredName = "";
+  const originalGetLocale = app.getLocale;
   try {
     app.setPath("userData", profile);
     const workspaceDir = join(profile, "workspace");
@@ -88,34 +89,42 @@ async function main() {
       item.click();
     };
 
-    // A plain page and a selection carry the page translation entry (Chrome's Translate position);
-    // a link or an image context does not. The label mirrors the main process's own locale mapping
-    // (computed here because app.getLocale() is only settled after ready).
-    const locale = app.getLocale().toLowerCase();
-    const translateTarget = locale.startsWith("zh") ? "中文" : locale.startsWith("en") ? "English" : (() => {
-      const base = /^[a-z]{2,3}/.exec(locale)?.[0];
-      try {
-        return (base && new Intl.DisplayNames(["en"], { type: "language" }).of(base)) || locale;
-      } catch {
-        return locale;
-      }
-    })();
-    const translateItem = `翻译为${translateTarget}`;
-    const pageItems = `Back / Forward / Reload / | / ${translateItem} / | / Save As… / Print… / | / View Page Source / Inspect`;
-    const pageItemsWithoutTranslate = "Back / Forward / Reload / | / Save As… / Print… / | / View Page Source / Inspect";
-    assert.equal((await rightClick(500, 400, "")).outline, pageItems, "plain page");
-    await contents.executeJavaScript("getSelection().selectAllChildren(document.getElementById('text'))");
-    assert.equal((await rightClick(100, 85, "text")).outline, `Copy / Search Google for "selected words here" / | / ${pageItems}`, "selected text");
-    await contents.executeJavaScript("getSelection().removeAllRanges()");
-    assert.equal((await rightClick(40, 148, "link")).outline, `Open Link in New Tab / Open Link in New Window / | / Save Link As… / Copy Link Address / Copy Link Text / | / ${pageItemsWithoutTranslate}`, "link");
-    assert.equal(
-      (await rightClick(50, 260, "pic")).outline,
-      `Open Image in New Tab / Save Image As… / Copy Image / Copy Image Address / Search Image with Google Lens / | / ${pageItemsWithoutTranslate}`,
-      "image",
-    );
-    assert.equal((await rightClick(100, 25, "field")).outline, "Undo / Redo / | / Cut / Copy / Paste / Select All", "text field");
-
-    // What the items do.
+    // A plain page and a selection carry the page translation entry (Chrome's Translate position); a link or
+    // an image context does not.
+    // The items in both UI languages: the browser's locale decides which one is shown.
+        // The application menu is built once, at launch, in the locale the browser runs in.
+    const launchLabels = Menu.getApplicationMenu().items.map((item) => item.label);
+    const launchZh = originalGetLocale.call(app).toLowerCase().startsWith("zh");
+    for (const name of launchZh ? ["文件", "编辑", "查看", "历史记录", "书签", "窗口"] : ["File", "Edit", "View", "History", "Bookmarks", "Window"]) {
+      assert(launchLabels.includes(name), `the application menu follows the browser locale`);
+    }
+    for (const language of [
+      {
+        locale: "en-US", translateItem: "Translate to English",
+        plain: "Back / Forward / Reload", save: "Save As… / Print…", source: "View Page Source / Inspect",
+        copy: "Copy", search: 'Search Google for "selected words here"', link: "Open Link in New Tab / Open Link in New Window / | / Save Link As… / Copy Link Address / Copy Link Text",
+        image: "Open Image in New Tab / Save Image As… / Copy Image / Copy Image Address / Search Image with Google Lens", field: "Undo / Redo / | / Cut / Copy / Paste / Select All",
+      },
+      {
+        locale: "zh-CN", translateItem: "翻译为中文",
+        plain: "后退 / 前进 / 重新加载", save: "网页另存为… / 打印…", source: "查看网页源代码 / 检查",
+        copy: "复制", search: "使用 Google 搜索“selected words here”", link: "在新标签页中打开链接 / 在新窗口中打开链接 / | / 链接另存为… / 复制链接地址 / 复制链接文字",
+        image: "在新标签页中打开图片 / 图片另存为… / 复制图片 / 复制图片地址 / 使用 Google Lens 搜索图片", field: "撤销 / 重做 / | / 剪切 / 复制 / 粘贴 / 全选",
+      },
+    ]) {
+      app.getLocale = () => language.locale;
+      const tail = `| / ${language.save} / | / ${language.source}`;
+      const pageItems = `${language.plain} / | / ${language.translateItem} / ${tail}`;
+      assert.equal((await rightClick(500, 400, "")).outline, pageItems, `plain page in ${language.locale}`);
+      await contents.executeJavaScript("getSelection().selectAllChildren(document.getElementById('text'))");
+      assert.equal((await rightClick(100, 85, "text")).outline, `${language.copy} / ${language.search} / | / ${pageItems}`, `selected text in ${language.locale}`);
+      await contents.executeJavaScript("getSelection().removeAllRanges()");
+      assert.equal((await rightClick(40, 148, "link")).outline, `${language.link} / | / ${language.plain} / ${tail}`, `link in ${language.locale}`);
+      assert.equal((await rightClick(50, 260, "pic")).outline, `${language.image} / | / ${language.plain} / ${tail}`, `image in ${language.locale}`);
+      assert.equal((await rightClick(100, 25, "field")).outline, language.field, `text field in ${language.locale}`);
+    }
+    // What the items do, in English so the items can be looked up by label.
+    app.getLocale = () => "en-US";
     click((await rightClick(50, 260, "pic")).menu, "Copy Image");
     await until("the image is on the clipboard", () => clipboard.has("image/png"));
     clipboard.clear();
@@ -148,6 +157,7 @@ async function main() {
     contents.closeDevTools();
     console.log("page menu verification passed");
   } finally {
+    app.getLocale = originalGetLocale;
     Menu.prototype.popup = originalPopup;
     dialog.showSaveDialog = originalSaveDialog;
     server.close();

@@ -26,6 +26,8 @@ async function main() {
     const workspaceDir = join(profile, "workspace");
     await mkdir(workspaceDir);
     await writeFile(join(profile, "settings.json"), JSON.stringify({ workspaceDir }));
+    // The UI language is pinned, so menu and dialog labels can be looked up by name on any machine.
+    app.getLocale = () => "zh-CN";
     await import("../out/main/index.js");
     await until("browser shell", () => BrowserWindow.getAllWindows().length === 1);
     const window = BrowserWindow.getAllWindows()[0];
@@ -102,7 +104,7 @@ async function main() {
     await until("two inline groups", () => js(() => document.querySelectorAll(".grouped-heading").length === 2));
     paths.push(await capture("groups-horizontal-light"));
 
-    const vertical = () => Menu.getApplicationMenu().items.find((item) => item.label === "View").submenu.items.find((item) => item.label === "Show Vertical Tabs");
+    const vertical = () => Menu.getApplicationMenu().items.find((item) => item.label === "查看").submenu.items.find((item) => item.label === "显示垂直标签页");
     vertical().click();
     await until("grouped vertical tabs", () => js(() => Boolean(document.querySelector('.grouped-tabs[data-orientation="vertical"]'))));
     paths.push(await capture("groups-vertical-light"));

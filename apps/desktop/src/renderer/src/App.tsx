@@ -1,3 +1,4 @@
+import { t } from "./ui-text";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { clampPanelWidth, LAYOUT, maxPanelWidth } from "../../shared/ipc";
 import { safeDecodeURIComponent } from "../../shared/address";
@@ -99,7 +100,7 @@ export function App({ productPlugins }: { productPlugins: readonly ProductUiPlug
       if (!result.ok) setPluginError(result.error);
       return result.ok;
     } catch {
-      setPluginError("无法运行插件命令");
+      setPluginError(t("无法运行插件命令", "The plugin command could not run"));
       return false;
     }
   };
@@ -156,14 +157,14 @@ export function App({ productPlugins }: { productPlugins: readonly ProductUiPlug
     setFindOpen(false);
     void window.piBrowser.settings.open().then((tabId) => {
       if (section) setSectionRequest((request) => ({ tabId, section, sequence: (request?.sequence ?? 0) + 1 }));
-    }).catch(() => setPluginError("无法打开设置，请重试"));
+    }).catch(() => setPluginError(t("无法打开设置，请重试", "Settings could not be opened. Try again")));
   }, [closeOverlay]);
   const openDownloads = useCallback(() => {
     closeOverlay(false);
     setFindOpen(false);
-    void window.piBrowser.downloads.openTab().catch(() => setPluginError("无法打开下载记录，请重试"));
+    void window.piBrowser.downloads.openTab().catch(() => setPluginError(t("无法打开下载记录，请重试", "Downloads could not be opened. Try again")));
   }, [closeOverlay]);
-  const active = tabs.find((t) => t.active);
+  const active = tabs.find((tab) => tab.active);
   const settingsActive = active?.internalPage === "settings";
   const downloadsActive = active?.internalPage === "downloads";
   // The task-group home carries its conversation id in the URL path (encoded session file); it is
@@ -484,7 +485,7 @@ export function App({ productPlugins }: { productPlugins: readonly ProductUiPlug
         <span className="strip-actions">
           {chromeExtensionsAvailable ? <ChromeExtensionActions tabId={active?.webContentsId ?? -1} /> : null}
           {chromeExtensionsAvailable ? (
-            <button type="button" className="nav" title="管理 Chrome 扩展" aria-label="管理 Chrome 扩展"
+            <button type="button" className="nav" title={t("管理 Chrome 扩展", "Manage Chrome extensions")} aria-label={t("管理 Chrome 扩展", "Manage Chrome extensions")}
                 onClick={() => openSettings("plugins")}>
               <ToolbarIcon kind="puzzle" />
             </button>
@@ -494,21 +495,21 @@ export function App({ productPlugins }: { productPlugins: readonly ProductUiPlug
               disabled={needsTab && !active}
               onClick={() => void runPlugin({ pluginId, command }, needsTab && active ? { tabId: active.id } : undefined)}>{label}</button>
           ))}
-          {pluginError && <button type="button" className="nav plugin-error" title={pluginError} aria-label={`插件：${pluginError}，点击关闭`}
+          {pluginError && <button type="button" className="nav plugin-error" title={pluginError} aria-label={t(`插件：${pluginError}，点击关闭`, `Plugins: ${pluginError}. Click to dismiss`)}
             onClick={() => setPluginError("")}><span role="alert">{pluginError}</span><ToolbarIcon kind="close" /></button>}
-          <button type="button" className="nav" title="新临时窗口（关闭后不保留登录状态）" aria-label="新建临时窗口，关闭后不保留登录状态" onClick={() => void window.piBrowser.shell.newTemporaryWindow()}>
+          <button type="button" className="nav" title={t("新临时窗口（关闭后不保留登录状态）", "New temporary window (logins are not kept after it closes)")} aria-label={t("新建临时窗口，关闭后不保留登录状态", "Open a new temporary window; logins are not kept after it closes")} onClick={() => void window.piBrowser.shell.newTemporaryWindow()}>
             <ToolbarIcon kind="window" />
           </button>
           <DownloadsIndicator active={downloadsVisible} onOpen={openDownloads} />
-          <button ref={settingsTrigger} type="button" className="nav" title="设置" aria-label="设置" onClick={() => openSettings()}>
+          <button ref={settingsTrigger} type="button" className="nav" title={t("设置", "Settings")} aria-label={t("设置", "Settings")} onClick={() => openSettings()}>
             <ToolbarIcon kind="settings" />
           </button>
           {!newTabSurface && !internalActive ? <button
             ref={chatTrigger}
             type="button"
             className={`chat-toggle ${panelVisible ? "on" : ""}`}
-            title="显示 / 隐藏 AI 助手（⌘\\）"
-            aria-label="对话：显示或隐藏 AI 助手"
+            title={t("显示 / 隐藏 AI 助手（⌘\\\\）", "Show / hide AI assistant (⌘\\\\)")}
+            aria-label={t("对话：显示或隐藏 AI 助手", "Chat: show or hide the AI assistant")}
             aria-controls="agent-sidebar"
             aria-pressed={panelVisible}
             onClick={() => void window.piBrowser.shell.togglePanel(!window.matchMedia("(prefers-reduced-motion: reduce)").matches)}
@@ -519,7 +520,7 @@ export function App({ productPlugins }: { productPlugins: readonly ProductUiPlug
               <img className="chat-toggle-logo" src={productLogo} alt="" width="16" height="16" />
               <ToolbarIcon kind="chat" />
             </span>
-            <span>对话</span>
+            <span>{t("对话", "Chat")}</span>
           </button> : null}
         </span>
       </div>
@@ -529,14 +530,14 @@ export function App({ productPlugins }: { productPlugins: readonly ProductUiPlug
             className={`panel-resizer ${panelDragging ? "dragging" : ""}`}
             role="separator"
             tabIndex={0}
-            aria-label="调整 AI 助手宽度"
+            aria-label={t("调整 AI 助手宽度", "Resize the AI assistant")}
             aria-orientation="vertical"
             aria-controls="agent-sidebar"
             aria-valuemin={panelMinWidth}
             aria-valuemax={panelMaxWidth}
             aria-valuenow={panelWidth}
-            aria-valuetext={`${panelWidth} 像素`}
-            title="调整 AI 助手宽度：左右方向键，Home 最窄，End 最宽"
+            aria-valuetext={t(`${panelWidth} 像素`, `${panelWidth} px`)}
+            title={t("调整 AI 助手宽度：左右方向键，Home 最窄，End 最宽", "Resize the AI assistant: Left and Right arrows, Home for narrowest, End for widest")}
             style={{ right: sidebarWidth - PANEL_RESIZER_WIDTH, touchAction: "none" }}
             onKeyDown={(event) => {
               if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) return;
@@ -583,7 +584,7 @@ export function App({ productPlugins }: { productPlugins: readonly ProductUiPlug
           />
       ) : null}
       {/* Keep the task subscription alive even when the user collapses the panel. */}
-      <aside id="agent-sidebar" className={`sidebar ${newTabSurface ? "new-tab-surface" : ""}`} hidden={sidebarWidth <= 0 && !newTabSurface} aria-label="AI 助手" style={newTabSurface ? { "--history-column-width": `${historyColumnWidth}px` } as CSSProperties : { width: sidebarWidth }}>
+      <aside id="agent-sidebar" className={`sidebar ${newTabSurface ? "new-tab-surface" : ""}`} hidden={sidebarWidth <= 0 && !newTabSurface} aria-label={t("AI 助手", "AI assistant")} style={newTabSurface ? { "--history-column-width": `${historyColumnWidth}px` } as CSSProperties : { width: sidebarWidth }}>
         <AgentPanel ref={panel} variant={newTabSurface ? "newTab" : "sidebar"} inert={(!sidebarVisible && !newTabSurface) || (overlay === "taskHistory" && !newTabSurface)} modelView={modelView} onModelSave={saveModelSelection} onOpenSettings={() => openSettings()} activeTab={internalActive ? undefined : active} panelWidth={sidebarWidth || panelWidth} panelMaxWidth={panelMaxWidth} onPanelWidthChange={(width) => { const next = clampPanelWidth(width, panelMaxWidth); setPanelWidth(next); void window.piBrowser.shell.setPanelWidth(next); }} historyOpen={overlay === "taskHistory"} onToggleHistory={(trigger) => { if (overlayRef.current === "taskHistory") closeOverlay(); else openOverlay("taskHistory", trigger); }} onPromptSent={() => { if (overlayRef.current === "taskHistory" && !newTabSurface) closeOverlay(false); }} />
         {(sidebarVisible || newTabSurface) && (overlay === "taskHistory" || historyLeaving) ? (
           <HistoryDrawer
@@ -597,10 +598,10 @@ export function App({ productPlugins }: { productPlugins: readonly ProductUiPlug
             actions={newTabSurface ? (
               // The session surface has no page header, so the conversation's own actions live here.
               <>
-                <button className="nav" title="新对话" aria-label="新对话" onClick={() => { panel.current?.newConversation(); closeOverlay(false); }}>
+                <button className="nav" title={t("新对话", "New chat")} aria-label={t("新对话", "New chat")} onClick={() => { panel.current?.newConversation(); closeOverlay(false); }}>
                   <PanelIcon name="new" />
                 </button>
-                <button className="nav" title="搜索对话" aria-label="搜索对话" onClick={() => { panel.current?.openSearch(); closeOverlay(false); }}>
+                <button className="nav" title={t("搜索对话", "Search chats")} aria-label={t("搜索对话", "Search chats")} onClick={() => { panel.current?.openSearch(); closeOverlay(false); }}>
                   <PanelIcon name="search" />
                 </button>
               </>
@@ -630,11 +631,11 @@ export function App({ productPlugins }: { productPlugins: readonly ProductUiPlug
             <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <path d="M5 3h9l5 5v13H5zM14 3v5h5M9 16a4 4 0 0 1 6 0M9 11h.01M15 11h.01" />
             </svg>
-            <h1 id="navigation-error-title">无法访问此网站</h1>
+            <h1 id="navigation-error-title">{t("无法访问此网站", "This site can't be reached")}</h1>
             <p>{active.navigationError.detail}</p>
             <p><code>{active.navigationError.code}</code></p>
             <button type="button" className="surface-state-action" disabled={active.loading} onClick={() => void window.piBrowser.tabs.reload()}>
-              {active.loading ? "正在重新加载…" : "重新加载"}
+              {active.loading ? t("正在重新加载…", "Reloading…") : t("重新加载", "Reload")}
             </button>
           </div>
         </main>

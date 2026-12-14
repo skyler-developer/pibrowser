@@ -1,3 +1,4 @@
+import { t } from "./ui-text";
 import { useLayoutEffect, useRef, useState } from "react";
 import type { BookmarkEntry } from "../../shared/ipc";
 
@@ -53,12 +54,12 @@ export function BookmarksBar({ bookmarks, railWidth, top }: { bookmarks: Bookmar
   };
 
   return (
-    <div className="bookmarks-bar" ref={barRef} style={{ left: railWidth, top }} role="toolbar" aria-label="书签栏">
+    <div className="bookmarks-bar" ref={barRef} style={{ left: railWidth, top }} role="toolbar" aria-label={t("书签栏", "Bookmarks bar")}>
       {shown.map((entry) => (
         <button
           key={entry.id}
           className={`bookmark${entry.kind === "folder" ? " bookmark-folder" : ""}`}
-          title={entry.kind === "bookmark" ? entry.title || entry.url : `${entry.title}（文件夹）`}
+          title={entry.kind === "bookmark" ? entry.title || entry.url : t(`${entry.title}（文件夹）`, `${entry.title} (folder)`)}
           aria-haspopup={entry.kind === "folder" ? "menu" : undefined}
           onClick={(event) => {
             if (entry.kind === "folder") popupBelow(event, entry.id);
@@ -67,11 +68,11 @@ export function BookmarksBar({ bookmarks, railWidth, top }: { bookmarks: Bookmar
           onContextMenu={(event) => popupContextMenu(event, entry.id)}
         >
           {entry.kind === "folder" ? <FolderIcon /> : <BookmarkIcon bookmark={entry} />}
-          <span className="bookmark-title">{entry.title || (entry.kind === "bookmark" ? entry.url : "文件夹")}</span>
+          <span className="bookmark-title">{entry.title || (entry.kind === "bookmark" ? entry.url : t("文件夹", "Folder"))}</span>
         </button>
       ))}
       {overflow.length ? (
-        <button className="bookmark bookmark-overflow" title="更多书签" aria-label={`更多书签，共 ${overflow.length} 项`} aria-haspopup="menu"
+        <button className="bookmark bookmark-overflow" title={t("更多书签", "More bookmarks")} aria-label={t(`更多书签，共 ${overflow.length} 项`, `More bookmarks, ${overflow.length} items`)} aria-haspopup="menu"
           onClick={(event) => popupBelow(event, null, overflow.map((entry) => entry.id))}>
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
         </button>

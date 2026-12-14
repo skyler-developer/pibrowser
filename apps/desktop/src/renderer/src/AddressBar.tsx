@@ -1,3 +1,4 @@
+import { t } from "./ui-text";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { internalPageForUrl, type NavigateDisposition, type OmniboxPopupState, type OmniboxSuggestion, type TabSummary } from "../../shared/ipc";
 
@@ -351,16 +352,16 @@ export function AddressBar({ active, showFullUrls, bookmarked, onToggleBookmark,
 
   return (
     <div className="address">
-      <button className="nav arrow" aria-label="Back" title="后退（⌘[）" disabled={!active?.canGoBack} onClick={() => void window.piBrowser.tabs.back()}>
+      <button className="nav arrow" aria-label={t("后退", "Back")} title={t("后退（⌘[）", "Back (⌘[)")} disabled={!active?.canGoBack} onClick={() => void window.piBrowser.tabs.back()}>
         <Chevron dir="back" />
       </button>
-      <button className="nav arrow" aria-label="Forward" title="前进（⌘]）" disabled={!active?.canGoForward} onClick={() => void window.piBrowser.tabs.forward()}>
+      <button className="nav arrow" aria-label={t("前进", "Forward")} title={t("前进（⌘]）", "Forward (⌘])")} disabled={!active?.canGoForward} onClick={() => void window.piBrowser.tabs.forward()}>
         <Chevron dir="forward" />
       </button>
       <button
         className="nav"
-        aria-label="Reload"
-        title="重新加载（右键或长按：普通/硬刷新/清缓存硬刷新）"
+        aria-label={t("重新加载", "Reload")}
+        title={t("重新加载（右键或长按：普通/硬刷新/清缓存硬刷新）", "Reload (right-click or long-press: normal, hard, or empty-cache hard reload)")}
         onClick={() => void window.piBrowser.tabs.reload()}
         onContextMenu={(event) => {
           event.preventDefault();
@@ -383,7 +384,7 @@ export function AddressBar({ active, showFullUrls, bookmarked, onToggleBookmark,
         {host ? (
           <button
             className={`nav site-trigger ${siteOpen ? "on" : ""}`}
-            title={secure ? "连接安全" : "连接不安全"}
+            title={secure ? t("连接安全", "Connection is secure") : t("连接不安全", "Connection is not secure")}
             ref={siteTrigger}
             onClick={() => {
               const bounds = input.current?.getBoundingClientRect();
@@ -391,7 +392,7 @@ export function AddressBar({ active, showFullUrls, bookmarked, onToggleBookmark,
               setZoomContext(null);
               void window.piBrowser.shell.toggleSiteInfo(active.id, url, bounds.left, bounds.bottom + 4).catch(() => undefined);
             }}
-            aria-label="Site information"
+            aria-label={t("网站信息", "Site information")}
             aria-haspopup="dialog"
             aria-expanded={siteOpen}
           >
@@ -403,7 +404,7 @@ export function AddressBar({ active, showFullUrls, bookmarked, onToggleBookmark,
           className="input"
           value={value}
           role="combobox"
-          aria-label="搜索或输入网址"
+          aria-label={t("搜索或输入网址", "Search or enter address")}
           aria-autocomplete="both"
           aria-expanded={open}
           autoComplete="off"
@@ -450,13 +451,13 @@ export function AddressBar({ active, showFullUrls, bookmarked, onToggleBookmark,
             event.preventDefault();
             void window.piBrowser.shell.popupOmniboxMenu();
           }}
-          placeholder="搜索或输入网址"
+          placeholder={t("搜索或输入网址", "Search or enter address")}
           spellCheck={false}
         />
         <button
           className={`nav star ${bookmarked ? "on" : ""}`}
-          title={bookmarked ? "取消收藏（⌘D）" : "收藏此页（⌘D）"}
-          aria-label="Bookmark this page"
+          title={bookmarked ? t("取消收藏（⌘D）", "Remove bookmark (⌘D)") : t("收藏此页（⌘D）", "Bookmark this page (⌘D)")}
+          aria-label={t("收藏此页", "Bookmark this page")}
           aria-pressed={bookmarked}
           disabled={url.startsWith("about:") || !url || Boolean(internalPageForUrl(url))}
           onClick={onToggleBookmark}
@@ -465,16 +466,16 @@ export function AddressBar({ active, showFullUrls, bookmarked, onToggleBookmark,
         </button>
       </div>
       {zoom !== 100 || zoomOpen || zoomFocused ? (
-        <button ref={zoomTrigger} onFocus={() => setZoomFocused(true)} onBlur={() => setZoomFocused(false)} className={`nav zoom-chip ${zoomOpen ? "on" : ""}`} onClick={() => setZoomContext(zoomOpen ? null : context)} title="缩放"
-          aria-label={`缩放：${zoom}%`} aria-haspopup="dialog" aria-expanded={zoomOpen} aria-controls={zoomOpen ? `${ids}-zoom` : undefined}>
+        <button ref={zoomTrigger} onFocus={() => setZoomFocused(true)} onBlur={() => setZoomFocused(false)} className={`nav zoom-chip ${zoomOpen ? "on" : ""}`} onClick={() => setZoomContext(zoomOpen ? null : context)} title={t("缩放", "Zoom")}
+          aria-label={t(`缩放：${zoom}%`, `Zoom: ${zoom}%`)} aria-haspopup="dialog" aria-expanded={zoomOpen} aria-controls={zoomOpen ? `${ids}-zoom` : undefined}>
           {zoom}%
         </button>
       ) : null}
       {zoomOpen ? (
-        <div className="zoom-panel" role="dialog" aria-modal="false" aria-label="页面缩放" id={`${ids}-zoom`} ref={zoomPanel}>
-          <button onClick={() => void window.piBrowser.tabs.zoomOut()} aria-label="Zoom out"><Icon name="minus" /></button>
-          <button onClick={() => void window.piBrowser.tabs.zoomReset()} aria-label={`重置缩放（当前 ${zoom}%）`}>{zoom}%</button>
-          <button onClick={() => void window.piBrowser.tabs.zoomIn()} aria-label="Zoom in"><Icon name="plus" /></button>
+        <div className="zoom-panel" role="dialog" aria-modal="false" aria-label={t("页面缩放", "Page zoom")} id={`${ids}-zoom`} ref={zoomPanel}>
+          <button onClick={() => void window.piBrowser.tabs.zoomOut()} aria-label={t("缩小", "Zoom out")}><Icon name="minus" /></button>
+          <button onClick={() => void window.piBrowser.tabs.zoomReset()} aria-label={t(`重置缩放（当前 ${zoom}%）`, `Reset zoom (now ${zoom}%)`)}>{zoom}%</button>
+          <button onClick={() => void window.piBrowser.tabs.zoomIn()} aria-label={t("放大", "Zoom in")}><Icon name="plus" /></button>
         </div>
       ) : null}
     </div>
@@ -501,12 +502,12 @@ export function SiteInfoPanel({ host, secure, onClose }: { host: string; secure:
     >
       <header>
         <strong id="site-info-host" title={host}>{host}</strong>
-        <button type="button" className="nav" aria-label="关闭站点信息" onClick={() => onClose()}><Icon name="close" /></button>
+        <button type="button" className="nav" aria-label={t("关闭站点信息", "Close site info")} onClick={() => onClose()}><Icon name="close" /></button>
       </header>
-      <p className={secure ? "ok" : "warn"}>{secure ? "连接安全" : "此页面不安全（不是 HTTPS）"}</p>
+      <p className={secure ? "ok" : "warn"}>{secure ? t("连接安全", "Connection is secure") : t("此页面不安全（不是 HTTPS）", "This page is not secure (not HTTPS)")}</p>
       <hr />
-      <button type="button" disabled title="随书签批次提供">网站设置</button>
-      <button type="button" disabled title="随权限批次提供">Cookie 与网站数据</button>
+      <button type="button" disabled title={t("随书签批次提供", "Provided with the bookmarks batch")}>{t("网站设置", "Site settings")}</button>
+      <button type="button" disabled title={t("随权限批次提供", "Provided with the permissions batch")}>{t("Cookie 与网站数据", "Cookies and site data")}</button>
     </section>
   );
 }
@@ -529,7 +530,7 @@ export function OmniboxSuggestions() {
   }, [selectedId]);
   if (!state) return null;
   return (
-    <div className="suggestions" role="listbox" aria-label="地址与搜索建议">
+    <div className="suggestions" role="listbox" aria-label={t("地址与搜索建议", "Address and search suggestions")}>
       {state.rows.map((row, index) => (
         <div
           key={index}
@@ -546,8 +547,8 @@ export function OmniboxSuggestions() {
           {row.kind === "history" ? (
             <button
               className="suggest-remove"
-              aria-label="Remove from history"
-              title="从历史记录移除（Shift+Backspace）"
+              aria-label={t("从历史记录移除", "Remove from history")}
+              title={t("从历史记录移除（Shift+Backspace）", "Remove from history (Shift+Backspace)")}
               tabIndex={-1}
               onMouseDown={(event) => event.preventDefault()}
               onClick={(event) => {

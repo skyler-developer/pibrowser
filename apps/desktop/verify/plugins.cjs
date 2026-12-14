@@ -39,6 +39,8 @@ async function main() {
     }]));
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [selected] });
     Menu.prototype.popup = function (options) { popup = this; popupOptions = options; };
+    // The UI language is pinned, so menu and dialog labels can be looked up by name on any machine.
+    app.getLocale = () => "zh-CN";
     await import("../out/main/index.js");
     await until("browser shell", () => BrowserWindow.getAllWindows().length === 1);
     const window = BrowserWindow.getAllWindows()[0];
@@ -165,7 +167,7 @@ async function main() {
       return order[0] === ids[0] && order[1] === ids[1] && order[2] === ids[2] &&
         await js((grouped) => document.querySelectorAll(`${grouped} .grouped-members .grouped-tab`).length === 2, grouped);
     });
-    appItems("View").find((item) => item.label === "Show Vertical Tabs").click();
+    appItems("查看").find((item) => item.label === "显示垂直标签页").click();
     await until("same group and color in vertical region", () => exists(`${grouped}[data-product-region="window.verticalTabs"] .grouped-section[data-color="green"] .grouped-heading`));
     await chooseGroupAction("Collapse Group");
     await until("vertical group collapses inline", () => groupCount(1));
