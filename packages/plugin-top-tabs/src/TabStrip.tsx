@@ -224,9 +224,11 @@ function TabIcon({ name }: { name: "page" | "audio" | "muted" | "close" | "plus"
   </svg>;
 }
 
-/** The in-shell new-tab page has no document title; Chrome labels its tab "New Tab". */
+/** The in-shell new-tab page has no document title; Chrome labels its tab "New Tab". A session
+ * names its tab after its conversation (matrix N7), so the summary title — the conversation's
+ * or the shell's New Tab label — wins on the new-tab page. */
 function tabLabel(tab: ProductTabs["items"][number]): string {
-  if (tab.url === "about:blank" || tab.url === "") return "新标签页";
+  if (tab.url === "about:blank" || tab.url === "") return tab.title || "新标签页";
   return tab.title || tab.url;
 }
 

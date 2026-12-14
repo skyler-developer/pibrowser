@@ -15,9 +15,10 @@ const { COMPOSER, composerInstall, composerSet } = require("./composer.cjs");
 let diagState = async () => "";
 
 /** The window's page views: every native view that is neither the shell nor one of the shell's own attached
- * views (the status bubble, named by its URL query; the omnibox suggestions, which show the shell's document). */
+ * views (each attachment loaded with a view= query — the status and translate bubbles; the omnibox
+ * suggestions show the shell's document and fall out through the URL-equality clause). */
 const isPageView = (window) => (view) => Boolean(view.webContents) && view.webContents !== window.webContents &&
-  view.webContents.getURL() !== window.webContents.getURL() && !view.webContents.getURL().includes("view=status-bubble");
+  view.webContents.getURL() !== window.webContents.getURL() && !view.webContents.getURL().includes("view=");
 
 async function until(label, predicate) {
   const end = Date.now() + 5000;
@@ -1310,6 +1311,12 @@ async function verifyNewTabComposerActions(window, js) {
     await until("the tab takes the conversation's title", () => js(async (query) => {
       const active = (await window.piBrowser.tabs.list()).find((tab) => tab.active);
       return active?.title === query;
+    }, query));
+    // The strip's visible label follows the same title (not a hard-coded New Tab label) on the
+    // new-tab page; the tooltip keeps carrying it too.
+    await until("the visible strip label takes the conversation's title", () => js(async (query) => {
+      const label = document.querySelector(".strip-tab.active .title");
+      return label?.textContent === query;
     }, query));
 
     for (const [draft, useShortcut] of [[query, false], ["https://example.com/path?x=1&y=2", true]]) {

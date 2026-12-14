@@ -103,7 +103,10 @@
 }
 
 .strip-group-chip {
-  flex: none;
+  /* Shrinkable like a member tab: a narrow strip truncates the group name inside the pill instead
+   * of the flex:none chip overflowing the group's bounds onto the next tab. */
+  flex: 0 1 auto;
+  min-width: 0;
   display: flex;
   align-items: center;
   max-width: 180px;

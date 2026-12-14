@@ -1135,6 +1135,11 @@ export class TabManager {
     // fail-soft: an undecodable id simply leaves the group name to fall back below.
     const taskGroupId = page === "task-group" ? safeDecodeURIComponent(url.split("/").pop() ?? "") ?? undefined : undefined;
     const internalTitle = page === "task-group" && taskGroupId ? this.options.taskGroupName?.(taskGroupId) ?? INTERNAL_PAGES["task-group"].title : internal?.title;
+    // The in-shell new-tab page has no document title (about:blank); report the shell's New Tab
+    // label so the summary title never leaks the raw blank URL, and a session's override stays the
+    // only title a fresh tab can carry. A page-opened popup on about:blank shows its own title, and
+    // a pending navigation is already leaving the page (setSessionTitle guards the same race).
+    const newTabTitle = !tab.navigationError && !tab.fromPage && !tab.pendingUrl && !internal && isNewTabPage(webContents.getURL()) ? "新标签页" : undefined;
     return {
       id: tab.id,
       webContentsId: webContents.id,
@@ -1142,7 +1147,7 @@ export class TabManager {
       // home, whose id segment is load-bearing.
       url: internal && !tab.pendingUrl && page !== "task-group" ? internal.url : url,
       ...(page ? { internalPage: page } : {}),
-      title: tab.titleOverride ?? (internalTitle ?? (tab.navigationError ? hostOf(tab.navigationError.url) || "无法访问此网站" : webContents.getTitle())),
+      title: tab.titleOverride ?? (internalTitle ?? (newTabTitle ?? (tab.navigationError ? hostOf(tab.navigationError.url) || "无法访问此网站" : webContents.getTitle()))),
       active: tab.id === this.activeId,
       canGoBack: history.canGoBack(),
       canGoForward: history.canGoForward(),
