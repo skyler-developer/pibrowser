@@ -4,16 +4,16 @@
 
 ## 用户能力
 
-- 从 Chrome 应用商店安装 Manifest V3 扩展，或选择包含 `manifest.json` 的本地 unpacked 目录。本地目录会复制到 OAB 的受管目录，不依赖原始路径继续存在。
+- 从 Chrome 应用商店安装 Manifest V3 扩展，或选择包含 `manifest.json` 的本地 unpacked 目录。本地目录会复制到 PI 浏览器的受管目录，不依赖原始路径继续存在。
 - 在「设置 → 插件 → Chrome 扩展」查看名称、版本、来源和权限，执行启用、停用、打开选项页与确认卸载。
-- 工具栏展示扩展 action，支持 badge 与原生弹窗。扩展的 `tabs/windows` 调用映射到真实 OAB 标签和窗口，扩展右键菜单并入网页菜单。
+- 工具栏展示扩展 action，支持 badge 与原生弹窗。扩展的 `tabs/windows` 调用映射到真实 PI 浏览器标签和窗口，扩展右键菜单并入网页菜单。
 - 本地与商店安装均按实际待安装包的清单显示命名和权限；可选权限请求与卸载也显示原生确认，默认选择取消/拒绝。商店页面与设置页使用同一卸载流程。
 - 安装、启停和卸载串行执行，状态原子写入本机注册表。重启只恢复注册表中已启用且路径匹配的版本，不扫描加载磁盘上的其他版本。暂不自动更新商店扩展；如需新版本，需卸载后重新安装。
 
 ## 隔离与存储
 
 - Chrome 扩展仅进入 `persist:pibrowser-main`，临时窗口不加载扩展、不注入 action 组件，也不能查询或管理主窗口的扩展。商店管理只接受该会话下官方商店顶层页面发起的操作。
-- 扩展页面不进入 Agent 标签列表；Agent 浏览器工具拒绝直接导航到扩展文档，并在目标页、导航结果和显式目标子 frame 上检查扩展协议。Chrome 扩展与 OAB 产品插件不共享权限或执行模型。
+- 扩展页面不进入 Agent 标签列表；Agent 浏览器工具拒绝直接导航到扩展文档，并在目标页、导航结果和显式目标子 frame 上检查扩展协议。Chrome 扩展与 PI 浏览器产品插件不共享权限或执行模型。
 - 文件位于 Electron `userData/Extensions/`，清单为 `userData/chrome-extensions.json`。清除浏览数据不会隐式卸载扩展；卸载需要单独确认。
 - `src/preload/extension-compat.ts` 将 Electron 不完整的 `browser.*` 命名空间对齐到兼容层增强后的 `chrome.*`。这不等于额外实现所有 Firefox WebExtension API。
 

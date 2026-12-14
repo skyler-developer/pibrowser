@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { clampPanelWidth, LAYOUT, maxPanelWidth } from "../../shared/ipc";
+import { safeDecodeURIComponent } from "../../shared/address";
 import { useSyncExternalStore, type CSSProperties } from "react";
 import { conversations } from "./conversations";
 import productLogo from "./assets/product-logo.png";
@@ -167,7 +168,8 @@ export function App({ productPlugins }: { productPlugins: readonly ProductUiPlug
   const downloadsActive = active?.internalPage === "downloads";
   // The task-group home carries its conversation id in the URL path (encoded session file); it is
   // a full internal page like Settings and Downloads, so the Agent panel stays hidden on it.
-  const taskGroupId = active?.internalPage === "task-group" ? decodeURIComponent(active.url.split("/").pop() ?? "") : undefined;
+  // Fail-soft decode: a malformed id segment (e.g. a stray `%`) must not blank the whole shell.
+  const taskGroupId = active?.internalPage === "task-group" ? safeDecodeURIComponent(active.url.split("/").pop() ?? "") ?? undefined : undefined;
   const internalActive = settingsActive || downloadsActive || taskGroupId !== undefined;
   const pageHidden = overlay === "browserHistory";
   const settingsVisible = settingsActive && !pageHidden;

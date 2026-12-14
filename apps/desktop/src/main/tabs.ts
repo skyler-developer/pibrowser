@@ -4,7 +4,7 @@
 import { dialog, WebContentsView, type Rectangle, type View, type WebContents } from "electron";
 import type { TabInfo } from "@pibrowser/agent-core";
 import { internalPageForUrl, INTERNAL_PAGES, type InternalPage, type FindResult, type NavigationError, type SearchEngine, type TabSummary, type TaskPageRole } from "../shared/ipc";
-import { externalProtocolOf, resolveInput } from "./address";
+import { externalProtocolOf, resolveInput, safeDecodeURIComponent } from "./address";
 import { describeNavigationError } from "./error-page";
 import type { NetworkLog, TabNetworkLog } from "./network-log";
 import type { ConsoleLog, TabConsoleLog } from "./console-log";
@@ -1122,7 +1122,9 @@ export class TabManager {
     const host = hostOf(url);
     // The task group home's path segment is the conversation id: the tab title is the group's
     // name, and the summary keeps the full URL so the renderer can read the id back out.
-    const taskGroupId = page === "task-group" ? decodeURIComponent(url.split("/").pop() ?? "") : undefined;
+    // A malformed id segment (e.g. a stray `%`) must not reject the whole snapshot, so the decode is
+    // fail-soft: an undecodable id simply leaves the group name to fall back below.
+    const taskGroupId = page === "task-group" ? safeDecodeURIComponent(url.split("/").pop() ?? "") ?? undefined : undefined;
     const internalTitle = page === "task-group" && taskGroupId ? this.options.taskGroupName?.(taskGroupId) ?? INTERNAL_PAGES["task-group"].title : internal?.title;
     return {
       id: tab.id,

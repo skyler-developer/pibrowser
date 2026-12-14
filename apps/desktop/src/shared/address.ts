@@ -59,6 +59,15 @@ export function externalProtocolOf(url: string): string | null {
   return scheme && !PAGE_SCHEMES.has(scheme) ? scheme : null;
 }
 
+/** decodeURIComponent that returns null instead of throwing on malformed sequences (e.g. a lone `%`). */
+export function safeDecodeURIComponent(value: string): string | null {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return null;
+  }
+}
+
 /** True for host[/path][:port] inputs Chrome treats as URLs (not searches). */
 function looksLikeHost(text: string): boolean {
   // A path or query means the user meant a URL even for otherwise ambiguous hosts.

@@ -161,12 +161,16 @@ async function ask(page, text, timeout = timeoutMs) {
     // c29's popup manipulation, 2026-12-12) wedges the shell main process. Stop the session and
     // settle before the caller decides on a rerun.
     console.log("      ask timeout; stopping the running session");
-    const stop = page.locator('[aria-label="停止当前任务"]');
-    for (let attempt = 0; attempt < 2 && (await stop.count()) > 0; attempt++) {
-      await stop.click({ timeout: 5_000 }).catch(() => {});
-      await page.waitForFunction(() => !document.querySelector('[aria-label="停止当前任务"]'), undefined, { timeout: 10_000 }).catch(() => {});
+    // The stop button's aria-label flips to「正在停止，等待确认」while the stop is pending
+    // (AgentPanel.tsx), so the session counts as stopped only when both labels are gone; matching
+    // the idle label alone made the wait pass while the session was still running (2026-12-14).
+    const stopLabel = '[aria-label="停止当前任务"]';
+    const stoppingLabel = '[aria-label="正在停止，等待确认"]';
+    for (let attempt = 0; attempt < 2 && (await page.locator(stopLabel).count()) > 0; attempt++) {
+      await page.locator(stopLabel).click({ timeout: 5_000 }).catch(() => {});
+      await page.waitForFunction(([idle, pending]) => !document.querySelector(idle) && !document.querySelector(pending), [stopLabel, stoppingLabel], { timeout: 10_000 }).catch(() => {});
     }
-    if ((await stop.count()) > 0) {
+    if ((await page.locator(`${stopLabel}, ${stoppingLabel}`).count()) > 0) {
       // A session that never stopped would finish later and its late .entry.result would satisfy
       // the next case's waitForFunction and poison its reply read (c1 rep2, 2026-12-13).
       console.log("      session did not stop after two attempts; aborting the run");
