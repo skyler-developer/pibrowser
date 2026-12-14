@@ -531,7 +531,7 @@ async function main() {
   // host entry (the strip chip toggles the group instead, Tabbit parity 2026-12-14).
   const workGroupId = resultTab.taskGroup?.id;
   assert.ok(workGroupId, "the result tab carries its conversation id");
-  const chipSel = (part) => `.strip-group-chip[data-group-id="${workGroupId}"] ${part}, .rail-group-chip[data-group-id="${workGroupId}"] ${part}`;
+  const chipSel = (part) => `.strip-group[data-group-id="${workGroupId}"] ${part}, .rail-group-chip[data-group-id="${workGroupId}"] ${part}`;
   // Tabbit's upgraded strip toggles the group from the chip itself: member tabs leave the strip
   // until the next click and no page opens. The chevron keeps the same toggle.
   const memberSelector = `[data-tab-id="${resultTab.id}"]`;

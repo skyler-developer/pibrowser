@@ -1,4 +1,4 @@
-import { Fragment, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { draggedAddress, TAB_DRAG_TYPE, TAB_TEAR_OFF_DISTANCE, type ProductTab, type ProductTabs, type ProductUiRegions } from "@pibrowser/plugin-sdk";
 
 // The horizontal tab strip (Chrome's default placement, and what Tabbit shows): favicon or
@@ -52,7 +52,10 @@ export function TopTabs({ tabs }: ProductUiRegions["window.topTabs"]) {
           void tabs.activate(tab.id);
         } else if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) {
           event.preventDefault();
-          const visible = Array.from(event.currentTarget.parentElement?.querySelectorAll<HTMLElement>(".strip-tab") ?? []);
+          // Grouped tabs live inside a .strip-group container, so the sibling set spans the whole
+          // tablist, not just this tab's container.
+          const list = event.currentTarget.closest('[role="tablist"]') ?? event.currentTarget.parentElement;
+          const visible = Array.from(list?.querySelectorAll<HTMLElement>(".strip-tab") ?? []);
           const position = visible.indexOf(event.currentTarget);
           const next = event.key === "Home" ? 0 : event.key === "End" ? visible.length - 1 : (position + (event.key === "ArrowRight" ? 1 : -1) + visible.length) % visible.length;
           visible[next]?.focus();
@@ -166,12 +169,12 @@ export function TopTabs({ tabs }: ProductUiRegions["window.topTabs"]) {
     >
       {stripEntries(tabs.items).map((entry) =>
         "group" in entry ? (
-          <Fragment key={entry.group.id}>
-            <span className="strip-group-chip" data-group-id={entry.group.id} title={`${entry.group.name}（${entry.tabs.length} 个标签页）`}>
-              <button
-                type="button"
-                className="chip-name"
-                aria-expanded={!collapsedGroups.has(entry.group.id)}
+          // Tabbit's upgraded strip keeps the chip and its members inside one pill region; the
+          // container is the group's visual block and collapses to just the chip. It is a
+          // presentational wrapper so the role=tab children still read as the tablist's own.
+          <span key={entry.group.id} className="strip-group" data-group-id={entry.group.id} role="presentation">
+            <span className="strip-group-chip" title={`${entry.group.name}（${entry.tabs.length} 个标签页）`}>
+              <button type="button" className="chip-name" aria-expanded={!collapsedGroups.has(entry.group.id)}
                 title={`${collapsedGroups.has(entry.group.id) ? "展开" : "折叠"} ${entry.group.name}`}
                 onClick={() => toggleGroup(entry.group.id)}
               >
@@ -189,7 +192,7 @@ export function TopTabs({ tabs }: ProductUiRegions["window.topTabs"]) {
               </button>
             </span>
             {collapsedGroups.has(entry.group.id) ? null : entry.tabs.map((item) => renderTab(item.tab, item.index))}
-          </Fragment>
+          </span>
         ) : renderTab(entry.tab, entry.index)
       )}
       <button className="tab-new" aria-label="New tab" title="新标签页（⌘T）" onClick={() => void tabs.create()}>
