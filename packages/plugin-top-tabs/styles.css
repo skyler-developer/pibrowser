@@ -187,6 +187,13 @@
   .strip-tab.active .favicon, .strip-tab.active .spinner { display: none; }
 }
 
+/* The narrow branch hides the active tab's favicon so only its close button shows — right for a
+   free tab that trades the icon for its title, wrong for a pill member, whose active state is
+   already signaled by the lit background: clicking a member must not make its icon vanish
+   (user-reported 2026-12-14). */
+.strip-group .strip-tab.active .favicon,
+.strip-group .strip-tab.active .spinner { display: flex; }
+
 .strip-tab .close:hover {
   opacity: 1;
   background: var(--tab-control-hover);
