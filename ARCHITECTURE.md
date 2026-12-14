@@ -36,6 +36,9 @@ apps/desktop/            Electron shell
     keychain.ts          OS-keychain adapter SettingsStore uses to encrypt provider keys
     discovery-request.ts hardened model-discovery requests (keeps a stored key from being redirected to another endpoint)
     status-bubble.ts     link status bubble: Chrome-style docked view at the page area's bottom-left
+    translate.ts         page model translation orchestrator: per-tab state machine, batching, progress, cancel/restore/retry
+    translate-page-script.js  in-page pipeline loaded as raw source: extract paragraphs, insert bilingual blocks, restore
+    translate-bubble.ts  translation bubble: docked view at the page area's bottom-right (progress / restore / retry)
     task-store.ts        task records (task.json + task.jsonl, newest 500; pasted images stored beside them)
     prompt-references.ts trust-boundary validation of the page-reference payloads a prompt IPC carries
     prompt-images.ts     validation of the images a prompt IPC carries, and their task-directory file names
@@ -45,9 +48,10 @@ apps/desktop/            Electron shell
     console-log.ts       per-tab console log (ADR 0025): webContents console-message -> index.jsonl + <seq>.json, same lifecycle
   src/preload/           Sandboxed preload exposing window.piBrowser.{tabs,omnibox,agent,history,browserHistory,
                          bookmarks,downloads,permissions,auth,settings,projects,shell,plugins,chromeExtensions};
-                         three standalone globals (window.piBrowserSiteInfo, window.piBrowserOmniboxPopup,
-                         window.piBrowserStatusBubble) feed the site-info panel, omnibox suggestions and the
-                         status bubble; extension-compat.ts aligns browser.* with the enhanced chrome.* APIs
+                         four standalone globals (window.piBrowserSiteInfo, window.piBrowserOmniboxPopup,
+                         window.piBrowserStatusBubble, window.piBrowserTranslateBubble) feed the site-info panel,
+                         omnibox suggestions, the status bubble and the translation bubble; extension-compat.ts
+                         aligns browser.* with the enhanced chrome.* APIs
   src/renderer/src/      React shell and UI composition
     main.tsx, App.tsx     app assembly, window snapshot, slot geometry and capability injection
     AgentPanel.tsx       conversation, task events, shared session-bar toolbar (reference, mode pills, project, model); mirrors the composer draft and sends it; Markdown.tsx renders safe Markdown
@@ -90,7 +94,9 @@ packages/agent-core/     Agent core on the pi SDK. No Electron, no Playwright.
   src/protocol.ts        MessagePort message shapes between shell and agent (types only)
   src/model-catalog.ts   Offline pi provider/chat-model catalog and single-key eligibility rules
   src/model-discovery.ts Explicit OpenAI/Anthropic custom-endpoint model discovery
-  src/worker.ts          Utility-process entry: hosts the BrowserAdapter and one pi session per conversation
+  src/worker.ts          Utility-process entry: hosts the BrowserAdapter and one pi session per conversation;
+                         also dispatches stateless `translate.batch` / `translate.cancel` requests (page
+                         translation for the shell; no session, nothing persisted)
   src/working-directory.ts Resolves one conversation's validated project cwd or legacy mode fallback
   verify/                Phase 1 script, the network-log session check, the daily replay-check / scroll-check gates,
                          the pi integration check (pi-integration.mjs) and the capability benchmark driver (bench.mjs)
@@ -280,6 +286,7 @@ Run from the repository root with Node 24 (`.nvmrc`) and the pnpm version pinned
 | `pnpm verify:chrome-import` | Built shell with a disposable profile and a synthetic Chrome directory named by `PI_BROWSER_CHROME_USER_DATA_DIR` and a cookie key named by `PI_BROWSER_CHROME_COOKIE_KEY` (never the user's own): the first-launch import offer and its focus trap, the settings section's preview and report, a second import adding nothing, the bookmarks bar's folder, overflow and context menus, and cookies written into the session |
 | `pnpm verify:plugins` | Production Electron checks for Chrome-style bundled tab groups, native menu validation, default-view fallback and sandboxed command plugins |
 | `pnpm verify:page-menu` | Built shell with a disposable profile and a loopback fixture page: real right-clicks open Chrome's page menu variants (page, selection, link, image, text field), and Save As…, Save Image As…, Copy Image, Copy Link Text, Open Link in New Tab, View Page Source and Inspect do what they say |
+| `pnpm verify:translate` | Built shell with a disposable profile, a loopback fixture page and a stubbed `translate.batch`: right-click Translate streams bilingual blocks with progress, failure retry, cancel-keeps-partial and restore-to-original all hold |
 | `pnpm verify:cdp` | Phase 2 check: Playwright over CDP from a utility process (opens a window briefly) |
 | `pnpm verify:task-browser` | Real shell, utility, pi and scoped REPL with loopback fixtures: HTTP/API/navigation issues, auth handoff, content review, async receipts, deadline/Stop recovery, roles, tab inventory, claiming other tabs, reuse of kept result pages, settling a duplicate onto the original tab, idempotency and chat parity |
 | `pnpm verify:extensions` | Real Electron check of the bundled/local MV3 extension lifecycle: install, disable/enable restore across process boundaries, one disposable profile; `PI_BROWSER_VERIFY_EXTENSION_DIR` opts into an unpacked third-party smoke, `PI_BROWSER_VERIFY_EXTENSION_DNR=1` adds modifyHeaders |
@@ -345,7 +352,7 @@ Each prompt ends with an outcome summary in the panel, alongside elapsed time an
 
 `packages/agent-core/src/protocol.ts`. The main process forks `@pibrowser/agent-core/worker` (resolved by path, never imported), hands it a `MessagePort`, and then:
 
-- shell -> agent: `init` (debugging port, agent settings — selected provider/model/key, `workspaceDir`, `blockedSites` —, agent directory, the window's network log directory and console log directory, plus the receipt directories of orphaned REPL journals to settle at boot), `settings` (on every change; releases idle conversations and retires stale running ones after completion), `tabs`, `prompt` (mode, optional conversation file, main-validated `projectPath`, optional `taskDir` and `sourcePage` for local runs, optional `sourceDetached` to revoke the implicit source-page grant (取消引用，B-020), `images` as base64 of the pasted originals, page `references` and structured `htmlContent`, optional `continued` marker for history continuations, optional `provider`/`apiKey` override for regenerate-with-another-model), `reset`, `release` (dispose one idle conversation before the shell deletes its session file), `cancel`, `fork` (copy a saved session file whole or up to a user turn, request-ID based), request-ID-based `modelCatalog.list` / `modelCatalog.discover`, and `task.browser.response` / `task.browser.targets` / `task.browser.sourceResult` answering the transport requests below
+- shell -> agent: `init` (debugging port, agent settings — selected provider/model/key, `workspaceDir`, `blockedSites` —, agent directory, the window's network log directory and console log directory, plus the receipt directories of orphaned REPL journals to settle at boot), `settings` (on every change; releases idle conversations and retires stale running ones after completion), `tabs`, `prompt` (mode, optional conversation file, main-validated `projectPath`, optional `taskDir` and `sourcePage` for local runs, optional `sourceDetached` to revoke the implicit source-page grant (取消引用，B-020), `images` as base64 of the pasted originals, page `references` and structured `htmlContent`, optional `continued` marker for history continuations, optional `provider`/`apiKey` override for regenerate-with-another-model), `reset`, `release` (dispose one idle conversation before the shell deletes its session file), `cancel`, `fork` (copy a saved session file whole or up to a user turn, request-ID based), request-ID-based `modelCatalog.list` / `modelCatalog.discover`, string-request-ID `translate.batch` / `translate.cancel` (stateless page-translation completions answered as `translate.batch.result`), and `task.browser.response` / `task.browser.targets` / `task.browser.sourceResult` answering the transport requests below
 - agent -> shell: `ready`, `tabs.request`, `task.browser.command` / `task.browser.readSource` / `task.browser.close` / `task.browser.finish` (the local-mode transport the REPL thread drives through the shell's `TaskBrowser`), `conversations.released` (session files whose one-window claim the worker dropped, so the shell can refresh its conversation state), `fork.result` (turn counts so the shell can refuse a misaligned fork) / `fork.failure`, catalog/discovery responses, and `event` carrying one `AgentEvent` tagged with the owning prompt id (`null` only outside any prompt): `model` (the prompt's provider/model snapshot), `tool` (raw name, arguments and a scrubbed result summary), assistant `message`, transient `text_delta` streaming, transient `thinking_delta` and its persisted settling `thinking` (reasoning models only; emitted before the `message`, and the node also closes on `done`/`cancelled`/`error` when no final event arrives), `usage`, `handoff`, `blocked`, `file`, `session`, `done`, `cancelled`, `error`, plus shell-synthetic `queued` / `queued-dropped` (never sent by the worker). The model event is task metadata, not a chat message; `browser-receipt` events carry the receipt snapshots described under Browser tools.
 
 Stop is two-step: `cancel` asks the session to abort; if it has not finished within 2 s the shell kills the process — a last resort for a stuck worker that also ends every other conversation running in it (ADR 0020's parallel sessions die with it, each recorded as failed). The next prompt starts a fresh one. Verified manually with the process frozen (not script-checked): the panel reports `失败 · agent process stopped` about 4 s after Stop and the next prompt works.

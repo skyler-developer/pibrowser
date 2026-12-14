@@ -35,7 +35,7 @@ import { AgentProcess } from "./agent";
 import { ConversationClaims } from "./conversation-claims";
 import { blockedTaskHost, isTaskPageUrl } from "./task-browser";
 import { engineSearchUrl, resolveInput } from "./address";
-import { IMAGE_SEARCH_URL, isWebUrl, pageMenuItems, type PageMenuTarget } from "./page-menu";
+import { IMAGE_SEARCH_URL, isWebUrl, pageMenuItems, type PageMenuTarget, type PageTranslateItem } from "./page-menu";
 import { BookmarkStore } from "./bookmarks";
 import { ChromeExtensionHost } from "./chrome-extensions";
 import { chromeUserDataDir, sweepHistoryCopies } from "./chrome-import";
@@ -50,6 +50,8 @@ import { SettingsStore, isThemePreference, legacyProviderView, loadDevEnv, resol
 import { clampHistoryColumnWidth } from "../shared/history-column";
 import { HOME_URL, TabManager, type PageContextMenu } from "./tabs";
 import { StatusBubble } from "./status-bubble";
+import { TranslateBubble } from "./translate-bubble";
+import { pageMatchesTarget, targetLanguageFor, TranslateManager } from "./translate";
 import { TaskStore } from "./task-store";
 import { buildAppMenu } from "./menu";
 import { NetworkLog } from "./network-log";
@@ -146,6 +148,10 @@ interface Shell {
   backgroundOpen?: { tabId: string; bounced: boolean };
   /** The link-under-pointer bubble (main/status-bubble.ts), one per window, shown above the page views. */
   statusBubble?: StatusBubble;
+  /** The page-translation bubble (main/translate-bubble.ts), one per window, shown above the page views. */
+  translateBubble?: TranslateBubble;
+  /** Page translation state machine (main/translate.ts): one entry per tab, driven by the page menu. */
+  translate?: TranslateManager;
 }
 
 export class ShellApp {
@@ -624,6 +630,24 @@ export class ShellApp {
       },
     });
     shellRecord.statusBubble.load();
+    shellRecord.translateBubble = new TranslateBubble({
+      win,
+      contentView: win.contentView,
+      preload: join(import.meta.dirname, "../preload/index.js"),
+      contentBounds: () => this.contentBounds(shellRecord),
+      load: (contents) => {
+        const query = { view: "translate-bubble" };
+        const rendererUrl = process.env.ELECTRON_RENDERER_URL;
+        if (rendererUrl) {
+          const target = new URL(rendererUrl);
+          for (const [key, value] of Object.entries(query)) target.searchParams.set(key, value);
+          return contents.loadURL(target.href);
+        }
+        return contents.loadFile(join(import.meta.dirname, "../renderer/index.html"), { query });
+      },
+      onAction: (kind) => shellRecord.translate?.bubbleAction(kind),
+    });
+    shellRecord.translateBubble.load();
     let previousActiveId: string | undefined;
     const tabs = new TabManager({
       contentView: win.contentView,
@@ -634,7 +658,10 @@ export class ShellApp {
         return title ? `任务：${title}` : undefined;
       },
       bounds: () => this.contentBounds(shellRecord),
-      onLayout: () => shellRecord.statusBubble?.layout(),
+      onLayout: () => {
+        shellRecord.statusBubble?.layout();
+        shellRecord.translateBubble?.layout();
+      },
       engine: () => this.settings.searchEngine,
       onVisit: (url, title) => this.history.record(url, title),
       onContextMenu: (tabId, payload) => this.showPageContextMenu(shellRecord, tabId, payload),
@@ -655,6 +682,9 @@ export class ShellApp {
       requestAuth: (webContentsId, server, realm, answer) => this.requestAuth(webContentsId, server, realm, answer),
       cancelAuth: (webContentsId) => this.cancelAuth(webContentsId),
       onTargetUrl: (url) => shellRecord.statusBubble?.setUrl(url),
+      onMainFrameNavigated: (tabId) => shellRecord.translate?.navigated(tabId),
+      onDocumentReady: (tabId) => shellRecord.translate?.noteDocumentReady(tabId),
+      onTabClosed: (tabId) => shellRecord.translate?.closed(tabId),
       onNavigationError: () => {
         if (!shellRecord.win.isDestroyed()) shellRecord.win.webContents.focus();
       },
@@ -748,11 +778,18 @@ export class ShellApp {
     });
     agent.setMode(this.settings.defaultMode);
     shellRecord.agent = agent;
+    shellRecord.translate = new TranslateManager({
+      agent,
+      tabs,
+      locale: () => app.getLocale(),
+      publish: (state) => shellRecord.translateBubble?.setState(state),
+    });
     this.shells.set(windowId, shellRecord);
     win.on("focus", () => this.rebuildMenu());
     win.on("closed", () => {
       shellRecord.siteInfo?.close();
       shellRecord.statusBubble?.destroy();
+      shellRecord.translateBubble?.destroy();
       this.destroyOmniboxPopup(shellRecord);
       agent.kill();
       this.shells.delete(windowId);
@@ -1171,13 +1208,40 @@ export class ShellApp {
       viewSource: () => void shell.tabs.create(`view-source:${url}`, { atIndex: beside }),
       inspect: () => wc.inspectElement(payload.x, payload.y),
     };
-    const menu = Menu.buildFromTemplate(pageMenuItems(payload, target));
+    const menu = Menu.buildFromTemplate(pageMenuItems(payload, target, this.translateMenuEntry(shell, tabId)));
     const extensionItems = this.chromeExtensions?.contextMenuItems(wc, payload.raw) ?? [];
     if (extensionItems.length) {
       menu.append(new MenuItem({ type: "separator" }));
       for (const item of extensionItems) menu.append(item);
     }
     menu.popup({ window: shell.win });
+  }
+
+  /** The page menu's translation entry for a tab: 翻译为… when idle, the state's action while a
+   * translation runs or has settled, and nothing for pages that cannot be translated (internal
+   * pages, devtools, view-source). The page's own language tag comes from TranslateManager's
+   * dom-ready cache, so building the menu never waits on the page's main thread. */
+  private translateMenuEntry(shell: Shell, tabId: string): PageTranslateItem | undefined {
+    const translate = shell.translate;
+    if (!translate) return undefined;
+    const tab = shell.tabs.tab(tabId);
+    if (!tab) return undefined;
+    const wc = tab.view.webContents;
+    if (!isWebUrl(wc.getURL())) return undefined;
+    const state = translate.stateOf(tabId);
+    if (state && state.phase !== "failed") {
+      // Translating or settled: the state's own action. An extraction (0 done) or a just-started
+      // run cancels without a count to show.
+      return state.phase === "translated"
+        ? { label: "显示原文", enabled: true, click: () => translate.restore(tabId) }
+        : { label: state.done > 0 ? `取消翻译（已翻译 ${state.done} 段）` : "取消翻译", enabled: true, click: () => translate.cancel(tabId) };
+    }
+    if (state) return { label: "翻译失败，重试", enabled: true, click: () => void translate.retry(tabId) };
+    const locale = app.getLocale();
+    if (pageMatchesTarget(translate.pageLangOf(tabId), locale)) {
+      return { label: `页面已是${targetLanguageFor(locale)}`, enabled: false, click: () => {} };
+    }
+    return { label: `翻译为${targetLanguageFor(locale)}`, enabled: true, click: () => void translate.start(tabId) };
   }
 
   /** Save Link As… / Save Image As…: ask where first, as Chrome does, then download to the chosen file. */
@@ -1742,6 +1806,7 @@ export class ShellApp {
       }
       s.tabs.setHidden(Boolean(hidden));
       s.statusBubble?.setOverlayHidden(Boolean(hidden));
+      s.translateBubble?.setOverlayHidden(Boolean(hidden));
     }));
     ipcMain.handle(IPC.SHELL_SET_TAB_TITLE, perWindow((s, title) => {
       s.tabs.setSessionTitle(typeof title === "string" && title.trim() ? title : null);

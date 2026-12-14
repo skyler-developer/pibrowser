@@ -5,6 +5,8 @@ import type {
   AgentEvent,
   AgentMode,
   AgentSettings,
+  AgentTranslateBatch,
+  AgentTranslateBatchResult,
   CustomApi,
   CustomAuthStyle,
   CustomModelConfig,
@@ -218,6 +220,42 @@ export interface StatusBubbleApi {
   hidden(): void;
   /** The pointer entered the view itself at this position (view coordinates): the bubble slides away. */
   pointer(x: number, y: number): void;
+}
+
+/** Page translation (ExecPlan 2026-12-14 P1): the state of one tab's translation, published by
+ * the main process's TranslateManager. `idle` is the absence of an entry. */
+export interface TranslateState {
+  phase: "extracting" | "translating" | "translated" | "failed";
+  /** Paragraphs whose translation is inserted / the page's translatable paragraph count. */
+  done: number;
+  total: number;
+  /** Why a translation failed (user-readable; set only when `phase` is "failed"). */
+  error?: string;
+}
+
+/** One answered translate batch, the shell-facing form of the wire result: either the translations
+ * (one per input, by index) or a user-readable error (`error` contains "cancelled" when the batch
+ * was cancelled). */
+export type TranslateBatchOutcome = { ok: true; translations: string[] } | { ok: false; error: string };
+
+/** The shell -> agent translate.batch message; the wire definition lives in agent-core (`AgentTranslateBatch`)
+ * and is aliased here for the shell-facing name used across main/preload. Without `providerId`/`modelId`
+ * the request runs on the settings' default model. */
+export type TranslateBatchRequest = AgentTranslateBatch;
+
+/** The agent -> shell translate.batch.result message, aliased from agent-core's `AgentTranslateBatchResult`. */
+export type TranslateBatchResult = AgentTranslateBatchResult;
+
+/** The translate bubble view's bridge: the main process sends the active tab's translation state
+ * (null hides the bubble); the view measures its card and reports the size the view needs, and
+ * forwards the card's actions. The bubble takes focus for its buttons and nothing else. */
+export interface TranslateBubbleApi {
+  /** Asks for the current state once subscribed, since it may have arrived before that. */
+  ready(): void;
+  onState(listener: (state: TranslateState | null) => void): () => void;
+  /** Sets the view to this size (CSS px) so it covers only what the card paints. */
+  resize(width: number, height: number): void;
+  action(kind: "cancel" | "restore" | "retry"): void;
 }
 
 /** A browser-history row (H2 history page). */
@@ -899,6 +937,10 @@ export const IPC = {
   STATUS_BUBBLE_RESIZE: "status-bubble:resize",
   STATUS_BUBBLE_HIDDEN: "status-bubble:hidden",
   STATUS_BUBBLE_POINTER: "status-bubble:pointer",
+  TRANSLATE_BUBBLE_READY: "translate-bubble:ready",
+  TRANSLATE_BUBBLE_STATE: "translate-bubble:state",
+  TRANSLATE_BUBBLE_RESIZE: "translate-bubble:resize",
+  TRANSLATE_BUBBLE_ACTION: "translate-bubble:action",
   OMNIBOX_SUGGEST: "omnibox:suggest",
   OMNIBOX_SEARCH_SUGGEST: "omnibox:search-suggest",
   OMNIBOX_REMOVE_HISTORY: "omnibox:remove-history",

@@ -30,7 +30,8 @@ import { BROWSER_JS_TOOL, createBrowserJsTool } from "./browser-js-tool.js";
 import { BrowserRepl, settleOrphanedJournal } from "./browser-repl.js";
 import { forkSessionFile, sessionDirFor } from "./fork-session.js";
 import { renderReferences, resolveReferences } from "./references.js";
-import type { AgentEvent, AgentMode, AgentSettings, AgentToHost, DiscoverModelsRequest, HostToAgent, ModelProviderSettings } from "./protocol.js";
+import { translateBatch } from "./translate.js";
+import type { AgentEvent, AgentMode, AgentSettings, AgentToHost, AgentTranslateBatch, DiscoverModelsRequest, HostToAgent, ModelProviderSettings } from "./protocol.js";
 
 /** The subset of Electron's MessagePortMain / parentPort that this worker relies on, declared structurally. */
 export interface PortLike {
@@ -104,6 +105,8 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
   let configVersion = 0;
   // Catalog/discover requests are answered independently of prompts; a new discover aborts the previous one.
   const pendingDiscovers = new Map<number, AbortController>();
+  // Translation batches are stateless; each one only owns its abort controller, dropped once answered.
+  const pendingTranslations = new Map<string, AbortController>();
 
   // The shell pushes the tab registry on every change; a tool that needs it can also ask for a fresh copy.
   let tabsArrived: (() => void) | null = null;
@@ -381,6 +384,10 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
         .catch((error) => send({ type: "modelCatalog.failure", requestId: msg.requestId, message: String((error as Error)?.message ?? error) }));
     } else if (msg.type === "modelCatalog.discover") {
       answerDiscover(msg.requestId, msg.request);
+    } else if (msg.type === "translate.batch") {
+      answerTranslate(msg);
+    } else if (msg.type === "translate.cancel") {
+      pendingTranslations.get(msg.requestId)?.abort();
     } else if (msg.type === "prompt") {
       const cancelSignal = new AbortController();
       cancelSignals.set(msg.id, cancelSignal);
@@ -464,6 +471,21 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
       .then((result) => send({ type: "modelCatalog.discoverResult", requestId, result }))
       .catch((error) => send({ type: "modelCatalog.discoverResult", requestId, result: { status: "network", message: String((error as Error)?.message ?? error) } }))
       .finally(() => pendingDiscovers.delete(requestId));
+  }
+
+  /** Answers one translation batch on the current settings. A request id that is still running is
+   *  refused rather than answered twice; the controller goes when the result is posted, so a cancel
+   *  that arrives afterwards finds nothing to abort. */
+  function answerTranslate(request: AgentTranslateBatch): void {
+    if (pendingTranslations.has(request.requestId)) {
+      send({ type: "translate.batch.result", requestId: request.requestId, ok: false, error: "该翻译请求正在处理中" });
+      return;
+    }
+    const controller = new AbortController();
+    pendingTranslations.set(request.requestId, controller);
+    void translateBatch(request, { settings, signal: controller.signal })
+      .then(send)
+      .finally(() => pendingTranslations.delete(request.requestId));
   }
 }
 

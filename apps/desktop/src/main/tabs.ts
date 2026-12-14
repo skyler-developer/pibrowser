@@ -128,6 +128,13 @@ export interface TabManagerOptions {
   /** The active tab's main-frame navigation failed and the shell now draws the error page: the
    * keyboard belongs to that surface. */
   onNavigationError: () => void;
+  /** A tab's main frame started navigating to a new document (not an in-page navigation): what the
+   * page carried is gone; the shell resets per-page state (page translation). */
+  onMainFrameNavigated?: (tabId: string) => void;
+  /** A document became ready in the tab: the shell refreshes its per-page caches (page language). */
+  onDocumentReady?: (tabId: string) => void;
+  /** A tab's page was destroyed (closed): the shell drops its per-tab state and cancels its work. */
+  onTabClosed?: (tabId: string) => void;
 }
 
 /** The webContents 'context-menu' fields the shell needs to build Chrome's page menu variants. */
@@ -440,6 +447,10 @@ export class TabManager {
       // The new document shows its own title (a session tab navigating away is no longer a session).
       delete tab.titleOverride;
       this.notify();
+      this.options.onMainFrameNavigated?.(id);
+    });
+    view.webContents.on("dom-ready", () => {
+      this.options.onDocumentReady?.(id);
     });
     view.webContents.on("did-stop-loading", () => {
       tab.loading = false;
@@ -494,6 +505,7 @@ export class TabManager {
       this.order = this.order.filter((tabId) => tabId !== id);
       if (this.activeId === id) this.activateReplacementOf(tab, index);
       this.notify();
+      this.options.onTabClosed?.(id);
       if (this.order.length === 0) this.options.onEmpty();
     });
     // E1: hand the click context to the shell, which owns the native menu and the open-in-tab policy.

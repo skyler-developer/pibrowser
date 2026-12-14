@@ -216,6 +216,37 @@ export interface AgentCancel {
   id: number;
 }
 
+/** Stateless page translation: one model completion translates a batch of paragraphs (no session, no
+ * tools, nothing persisted). Without `providerId`/`modelId` the request runs on the settings' default
+ * model, the one conversations use. */
+export interface AgentTranslateBatch {
+  type: "translate.batch";
+  requestId: string;
+  providerId?: string;
+  modelId?: string;
+  targetLanguage: string;
+  /** The page the paragraphs come from; context for the model only. */
+  page: { title: string; url: string };
+  /** Paragraphs in document order. The result has exactly this many entries. */
+  items: string[];
+}
+
+/** Aborts the translation batch with this request id. Cancelling an already answered batch is a no-op. */
+export interface AgentTranslateCancel {
+  type: "translate.cancel";
+  requestId: string;
+}
+
+/** Answers one `translate.batch`. `translations` lines up with `items` by index; `error` is user-
+ * readable and never contains a key, a header or a request body. */
+export interface AgentTranslateBatchResult {
+  type: "translate.batch.result";
+  requestId: string;
+  ok: boolean;
+  translations?: string[];
+  error?: string;
+}
+
 /** Asks the worker for the offline built-in catalog. The response is cached by the main process. */
 export interface AgentCatalogList {
   type: "modelCatalog.list";
@@ -237,6 +268,8 @@ export type HostToAgent =
   | AgentReset
   | AgentRelease
   | AgentCancel
+  | AgentTranslateBatch
+  | AgentTranslateCancel
   | AgentFork
   | AgentCatalogList
   | AgentCatalogDiscover
@@ -317,6 +350,7 @@ export type AgentToHost =
   | { type: "modelCatalog.result"; requestId: number; providers: ModelCatalogProvider[] }
   | { type: "modelCatalog.failure"; requestId: number; message: string }
   | { type: "modelCatalog.discoverResult"; requestId: number; result: DiscoverModelsResult }
+  | AgentTranslateBatchResult
   | AgentConversationsReleased
   /** `id` is the prompt the event belongs to (ADR 0020); null only outside any prompt. */
   | { type: "event"; id: number | null; event: AgentEvent };

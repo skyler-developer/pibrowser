@@ -58,10 +58,21 @@ export const IMAGE_SEARCH_URL = "https://lens.google.com/uploadbyurl?url=";
 /** True for an http(s) address, the only links Chrome offers to save and the only pages with a source view. */
 export const isWebUrl = (url: string) => /^https?:/i.test(url);
 
+/** The shell-supplied page translation entry, placed where Chrome's Translate item sits. The shell
+ * decides the label, whether it is enabled and what it does (it owns the translation state); when
+ * it is absent the menu is exactly the Chrome set below. */
+export interface PageTranslateItem {
+  label: string;
+  enabled: boolean;
+  click(): void;
+}
+
 type Item = MenuItemConstructorOptions;
 
-/** The menu for one right-click: Chrome's groups, separated by single separators. */
-export function pageMenuItems(context: PageMenuContext, target: PageMenuTarget): Item[] {
+/** The menu for one right-click: Chrome's groups, separated by single separators. The optional
+ * `translation` entry rides between the navigation and save groups, where Chrome's Translate item
+ * sits, and only for a plain page (no link, no image); the editable variant above never gets one. */
+export function pageMenuItems(context: PageMenuContext, target: PageMenuTarget, translation?: PageTranslateItem): Item[] {
   const items: Item[] = [];
   const group = (...entries: Item[]) => {
     if (items.length) items.push({ type: "separator" });
@@ -120,6 +131,9 @@ export function pageMenuItems(context: PageMenuContext, target: PageMenuTarget):
     { label: "Forward", enabled: target.canGoForward, click: () => target.forward() },
     { label: "Reload", click: () => target.reload() },
   );
+  if (translation && !link && !image) {
+    group({ label: translation.label, enabled: translation.enabled, click: () => translation.click() });
+  }
   group({ label: "Save As…", click: () => target.savePage() }, { label: "Print…", click: () => target.print() });
   group(
     { label: "View Page Source", enabled: target.canViewSource, click: () => target.viewSource() },

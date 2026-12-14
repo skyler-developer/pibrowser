@@ -2,7 +2,7 @@
 
 import { contextBridge, ipcRenderer } from "electron";
 import { injectBrowserAction } from "electron-chrome-extensions/browser-action";
-import { IPC, type AgentApi, type AgentEvent, type AgentMode, type AgentState, type BookmarksApi, type BrowserHistoryApi, type ChromeExtensionsApi, type ChromeImportApi, type DownloadsApi, type HistoryApi, type OmniboxApi, type OmniboxPopupApi, type AuthApi, type PermissionsApi, type ProjectsApi, type SettingsApi, type ShellApi, type StatusBubbleApi, type TabsApi } from "../shared/ipc";
+import { IPC, type AgentApi, type AgentEvent, type AgentMode, type AgentState, type BookmarksApi, type BrowserHistoryApi, type ChromeExtensionsApi, type ChromeImportApi, type DownloadsApi, type HistoryApi, type OmniboxApi, type OmniboxPopupApi, type AuthApi, type PermissionsApi, type ProjectsApi, type SettingsApi, type ShellApi, type StatusBubbleApi, type TabsApi, type TranslateBubbleApi } from "../shared/ipc";
 
 import type { PluginsApi } from "../shared/plugins";
 
@@ -234,6 +234,16 @@ if (process.argv.includes("--pibrowser-site-info")) {
     pointer: (x, y) => ipcRenderer.send(IPC.STATUS_BUBBLE_POINTER, x, y),
   };
   contextBridge.exposeInMainWorld("piBrowserStatusBubble", statusBubble);
+} else if (process.argv.includes("--pibrowser-translate-bubble")) {
+  // The translate bubble view only receives the active tab's translation state and reports its card
+  // and the card's buttons; the actions belong to the shell's TranslateManager.
+  const translateBubble: TranslateBubbleApi = {
+    ready: () => ipcRenderer.send(IPC.TRANSLATE_BUBBLE_READY),
+    onState: (listener) => on(IPC.TRANSLATE_BUBBLE_STATE, listener),
+    resize: (width, height) => ipcRenderer.send(IPC.TRANSLATE_BUBBLE_RESIZE, width, height),
+    action: (kind) => ipcRenderer.send(IPC.TRANSLATE_BUBBLE_ACTION, kind),
+  };
+  contextBridge.exposeInMainWorld("piBrowserTranslateBubble", translateBubble);
 } else {
   if (process.argv.includes("--pibrowser-extension-actions")) injectBrowserAction();
   contextBridge.exposeInMainWorld("piBrowser", { tabs, omnibox, agent, history, browserHistory, bookmarks, downloads, permissions, auth, settings, projects, shell, plugins, chromeExtensions, chromeImport });

@@ -47,6 +47,9 @@ export type {
   AgentRelease,
   AgentSettings,
   AgentToHost,
+  AgentTranslateBatch,
+  AgentTranslateBatchResult,
+  AgentTranslateCancel,
   CustomApi,
   CustomAuthStyle,
   CustomModelConfig,
@@ -132,21 +135,33 @@ function registerCustomProvider(modelRuntime: Awaited<ReturnType<typeof ModelRun
  * providers never get it: an unset key must stay a configuration error there. */
 const KEYLESS_PLACEHOLDER = "unused";
 
-/** Creates a pi agent session with every coding-agent default switched off. */
-export async function createBrowserAgentSession(options: BrowserAgentSessionOptions): Promise<AgentSession> {
-  const { provider } = options;
-  const apiKey = options.apiKey || (provider.custom ? KEYLESS_PLACEHOLDER : "");
+/** A model runtime built from the host's provider settings, plus the resolved model to call. Shared by
+ * the conversation session and the stateless completions (translation); the credential store is
+ * in-memory and pi's own state on disk is never read. */
+export interface ResolvedModelRuntime {
+  modelRuntime: Awaited<ReturnType<typeof ModelRuntime.create>>;
+  model: NonNullable<ReturnType<Awaited<ReturnType<typeof ModelRuntime.create>>["getModel"]>>;
+}
+
+/** Resolves provider settings and key into a callable model. Strict on the model id: pi otherwise
+ * substitutes the provider's default model for an unknown id, and the user picked this one explicitly. */
+export async function resolveModelRuntime(provider: ModelProviderSettings, apiKey: string): Promise<ResolvedModelRuntime> {
+  const key = apiKey || (provider.custom ? KEYLESS_PLACEHOLDER : "");
   const modelRuntime = await ModelRuntime.create({
-    credentials: memoryCredentials(provider.id, apiKey),
+    credentials: memoryCredentials(provider.id, key),
     modelsPath: null,
     refreshOnCreate: false,
     allowModelNetwork: false,
   });
-  if (provider.custom) registerCustomProvider(modelRuntime, provider.id, provider.name, provider.custom, options.apiKey);
-  // Strict: pi otherwise substitutes the provider's default model for an unknown id, and the user
-  // picked this one explicitly.
+  if (provider.custom) registerCustomProvider(modelRuntime, provider.id, provider.name, provider.custom, apiKey);
   const model = modelRuntime.getModel(provider.id, provider.model);
   if (!model) throw new Error(`模型 ${provider.model} 不在提供商 ${provider.id} 的模型列表中`);
+  return { modelRuntime, model };
+}
+
+/** Creates a pi agent session with every coding-agent default switched off. */
+export async function createBrowserAgentSession(options: BrowserAgentSessionOptions): Promise<AgentSession> {
+  const { modelRuntime, model } = await resolveModelRuntime(options.provider, options.apiKey);
 
   const settingsManager = SettingsManager.inMemory();
   const resourceLoader = new DefaultResourceLoader({

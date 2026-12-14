@@ -88,15 +88,29 @@ async function main() {
       item.click();
     };
 
-    const pageItems = "Back / Forward / Reload / | / Save As… / Print… / | / View Page Source / Inspect";
+    // A plain page and a selection carry the page translation entry (Chrome's Translate position);
+    // a link or an image context does not. The label mirrors the main process's own locale mapping
+    // (computed here because app.getLocale() is only settled after ready).
+    const locale = app.getLocale().toLowerCase();
+    const translateTarget = locale.startsWith("zh") ? "中文" : locale.startsWith("en") ? "English" : (() => {
+      const base = /^[a-z]{2,3}/.exec(locale)?.[0];
+      try {
+        return (base && new Intl.DisplayNames(["en"], { type: "language" }).of(base)) || locale;
+      } catch {
+        return locale;
+      }
+    })();
+    const translateItem = `翻译为${translateTarget}`;
+    const pageItems = `Back / Forward / Reload / | / ${translateItem} / | / Save As… / Print… / | / View Page Source / Inspect`;
+    const pageItemsWithoutTranslate = "Back / Forward / Reload / | / Save As… / Print… / | / View Page Source / Inspect";
     assert.equal((await rightClick(500, 400, "")).outline, pageItems, "plain page");
     await contents.executeJavaScript("getSelection().selectAllChildren(document.getElementById('text'))");
     assert.equal((await rightClick(100, 85, "text")).outline, `Copy / Search Google for "selected words here" / | / ${pageItems}`, "selected text");
     await contents.executeJavaScript("getSelection().removeAllRanges()");
-    assert.equal((await rightClick(40, 148, "link")).outline, `Open Link in New Tab / Open Link in New Window / | / Save Link As… / Copy Link Address / Copy Link Text / | / ${pageItems}`, "link");
+    assert.equal((await rightClick(40, 148, "link")).outline, `Open Link in New Tab / Open Link in New Window / | / Save Link As… / Copy Link Address / Copy Link Text / | / ${pageItemsWithoutTranslate}`, "link");
     assert.equal(
       (await rightClick(50, 260, "pic")).outline,
-      `Open Image in New Tab / Save Image As… / Copy Image / Copy Image Address / Search Image with Google Lens / | / ${pageItems}`,
+      `Open Image in New Tab / Save Image As… / Copy Image / Copy Image Address / Search Image with Google Lens / | / ${pageItemsWithoutTranslate}`,
       "image",
     );
     assert.equal((await rightClick(100, 25, "field")).outline, "Undo / Redo / | / Cut / Copy / Paste / Select All", "text field");

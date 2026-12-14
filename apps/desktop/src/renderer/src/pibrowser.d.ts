@@ -1,4 +1,4 @@
-import type { TabsApi, AgentApi, AuthApi, BookmarksApi, BrowserHistoryApi, ChromeExtensionsApi, ChromeImportApi, DownloadsApi, HistoryApi, OmniboxApi, OmniboxPopupApi, PermissionsApi, ProjectsApi, SettingsApi, ShellApi, StatusBubbleApi } from "../../shared/ipc";
+import type { TabsApi, AgentApi, AuthApi, BookmarksApi, BrowserHistoryApi, ChromeExtensionsApi, ChromeImportApi, DownloadsApi, HistoryApi, OmniboxApi, OmniboxPopupApi, PermissionsApi, ProjectsApi, SettingsApi, ShellApi, StatusBubbleApi, TranslateBubbleApi } from "../../shared/ipc";
 
 import type { PluginsApi } from "../../shared/plugins";
 
@@ -7,6 +7,7 @@ declare global {
     piBrowserSiteInfo?: { close(focusAddress?: boolean): void };
     piBrowserOmniboxPopup?: OmniboxPopupApi;
     piBrowserStatusBubble?: StatusBubbleApi;
+    piBrowserTranslateBubble?: TranslateBubbleApi;
     piBrowser: {
       tabs: TabsApi;
       omnibox: OmniboxApi;

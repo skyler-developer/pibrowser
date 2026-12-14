@@ -864,6 +864,76 @@ body.status-bubble-view #root {
   }
 }
 
+/* ---- translate bubble: the page-translation card, in its own native view over the page ---- */
+body.translate-bubble-view,
+html:has(body.translate-bubble-view),
+body.translate-bubble-view #root {
+  background: transparent;
+}
+
+/* A small card docked at the bottom-right of the page: one status line, one button. Like the shell's
+   other floating surfaces it uses the panel surface, its ring and the pop shadow, and appears with
+   the pop-in motion (skipped for reduced motion below). */
+.translate-bubble {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 264px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--bg);
+  box-shadow: var(--shadow-pop);
+  font-size: 13px;
+  color: var(--fg);
+  animation: pop-in var(--motion-pop) var(--ease-enter);
+}
+
+.translate-bubble p {
+  margin: 0;
+}
+
+.translate-bubble .row {
+  display: flex;
+  justify-content: flex-end;
+}
+
+/* The card's one action: secondary (取消) while a translation runs, primary (显示原文/重试) for the
+   settle actions, on the small control scale the shell's popovers use. */
+.translate-bubble button {
+  height: 26px;
+  padding: 0 12px;
+  border-radius: 6px;
+  border: none;
+  font-size: 12px;
+  color: var(--muted);
+  background: transparent;
+}
+
+.translate-bubble button:hover {
+  background: var(--hover);
+}
+
+.translate-bubble button.primary {
+  color: var(--on-accent);
+  background: var(--accent);
+}
+
+.translate-bubble button.primary:hover {
+  background: var(--accent-ink);
+}
+
+.translate-bubble button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .translate-bubble {
+    animation: none;
+  }
+}
+
 .permission-pop p {
   margin: 0;
   font-size: 13px;

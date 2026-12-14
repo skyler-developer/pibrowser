@@ -6,7 +6,7 @@
 import { MessageChannelMain, utilityProcess, type MessagePortMain, type UtilityProcess, type WebContents } from "electron";
 import { createRequire } from "node:module";
 import { type AgentEvent, type AgentFork, type AgentMode, type AgentSettings, type AgentToHost, type DiscoverModelsRequest, type DiscoverModelsResult, type ModelCatalogProvider, type ModelProviderSettings, type TaskCompletion } from "@pibrowser/agent-core";
-import type { AgentState, ProjectRef, PromptImage, PromptReference, TaskOutcome } from "../shared/ipc";
+import type { AgentState, ProjectRef, PromptImage, PromptReference, TaskOutcome, TranslateBatchOutcome, TranslateBatchRequest, TranslateBatchResult } from "../shared/ipc";
 import type { TabManager } from "./tabs";
 import type { TaskStore } from "./task-store";
 import { blockedTaskHost, TaskBrowser, type SourceTab } from "./task-browser";
@@ -24,6 +24,9 @@ const CATALOG_TIMEOUT_MS = 30_000;
 const DISCOVER_TIMEOUT_MS = 15_000;
 /** Upper bound for a session-file fork; it is local file I/O, so anything longer is a stuck worker. */
 const FORK_TIMEOUT_MS = 10_000;
+/** Upper bound for one page-translation batch on the shell side, above the worker's own 60 s limit;
+ * the host reports a timeout only when the worker is stuck past its own bound. */
+const TRANSLATE_TIMEOUT_MS = 70_000;
 
 export interface AgentProcessOptions {
   debuggingPort: number;
@@ -97,6 +100,18 @@ export class AgentProcess {
   /** Receipt directories of tasks whose previous process died with their REPL journal open; the
    * next start hands them to the new worker, which settles the entries at boot. */
   private readonly orphanReceiptDirs = new Set<string>();
+  /** Pending translate batches by requestId, settled by the worker's translate.batch.result or a
+   * process exit. Keyed by the request's own string id, unlike the numeric ids above. */
+  private readonly pendingTranslates = new Map<string, { settle: (result: TranslateBatchResult) => void }>();
+  /** verify:translate seam (PI_BROWSER_VERIFY_TRANSLATE_STUB=1): batches are answered locally — the
+   * stub marker plus the reversed text — instead of the agent process, so the harness needs no model
+   * or key. The first batch can be scripted to fail (PI_BROWSER_VERIFY_TRANSLATE_FAIL_ONCE=1) and
+   * each batch delayed (PI_BROWSER_VERIFY_TRANSLATE_DELAY ms) so the cancel path is reachable. */
+  private readonly translateStub = process.env.PI_BROWSER_VERIFY_TRANSLATE_STUB === "1";
+  private readonly translateStubFailOnce = process.env.PI_BROWSER_VERIFY_TRANSLATE_FAIL_ONCE === "1";
+  private readonly translateStubDelayMs = Number(process.env.PI_BROWSER_VERIFY_TRANSLATE_DELAY) || 0;
+  private translateStubFailed = false;
+  private readonly translateStubs = new Map<string, () => void>();
 
   constructor(private readonly options: AgentProcessOptions) {
     options.tabs.onChange(() => this.pushTabs());
@@ -403,7 +418,72 @@ export class AgentProcess {
     this.options.onMode(mode);
   }
 
+  /** Translates one page-translation batch (no session, nothing persisted) on the settings' default
+   * model unless the request names another. Never throws: a failed batch resolves as
+   * `{ ok: false, error }`, and a cancelled one's error contains "cancelled". */
+  async translateBatch(request: TranslateBatchRequest): Promise<TranslateBatchOutcome> {
+    if (this.translateStub) return this.stubTranslateBatch(request);
+    await this.start();
+    const port = this.port;
+    if (!port) return { ok: false, error: "agent process unavailable" };
+    const requestId = request.requestId;
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        this.pendingTranslates.delete(requestId);
+        resolve({ ok: false, error: `翻译请求超时（${TRANSLATE_TIMEOUT_MS / 1000} 秒）` });
+      }, TRANSLATE_TIMEOUT_MS);
+      timer.unref();
+      this.pendingTranslates.set(requestId, {
+        settle: (message) => {
+          clearTimeout(timer);
+          if (message.ok && message.translations) resolve({ ok: true, translations: message.translations });
+          else resolve({ ok: false, error: message.error ?? "翻译失败" });
+        },
+      });
+      port.postMessage(request);
+    });
+  }
+
+  /** Aborts the translate batch with this request id; a batch that already answered is a no-op. */
+  translateCancel(requestId: string): void {
+    if (this.translateStub) {
+      this.translateStubs.get(requestId)?.();
+      return;
+    }
+    this.port?.postMessage({ type: "translate.cancel", requestId });
+  }
+
+  /** The verify stub behind translateBatch: one delayed answer per batch, cancellable mid-flight. */
+  private stubTranslateBatch(request: TranslateBatchRequest): Promise<TranslateBatchOutcome> {
+    return new Promise((resolve) => {
+      const answer = (outcome: TranslateBatchOutcome) => {
+        this.translateStubs.delete(request.requestId);
+        resolve(outcome);
+      };
+      this.translateStubs.set(request.requestId, () => answer({ ok: false, error: "cancelled" }));
+      setTimeout(() => {
+        if (this.translateStubFailOnce && !this.translateStubFailed) {
+          this.translateStubFailed = true;
+          answer({ ok: false, error: "stub: 模型调用失败" });
+          return;
+        }
+        answer({ ok: true, translations: request.items.map((item) => `[stub] ${item.split("").reverse().join("")}`) });
+      }, this.translateStubDelayMs);
+    });
+  }
+
   private handleMessage(message: unknown): void {
+    // translate.batch.result answers the shell-initiated batches and is settled before the
+    // AgentToHost traffic below (the wire is the trust boundary here, so the fields are checked).
+    const translate = message as Partial<TranslateBatchResult> | null;
+    if (translate?.type === "translate.batch.result" && typeof translate.requestId === "string") {
+      const pending = this.pendingTranslates.get(translate.requestId);
+      if (pending) {
+        this.pendingTranslates.delete(translate.requestId);
+        pending.settle(translate as TranslateBatchResult);
+      }
+      return;
+    }
     const msg = message as AgentToHost;
     if (msg.type === "tabs.request") this.pushTabs();
     else if (msg.type === "task.browser.command") {
@@ -570,6 +650,10 @@ export class AgentProcess {
     this.child = null;
     this.port = null;
     this.catalogCache = null;
+    for (const pending of this.pendingTranslates.values()) {
+      pending.settle({ type: "translate.batch.result", requestId: "", ok: false, error: "agent process stopped" });
+    }
+    this.pendingTranslates.clear();
     for (const browser of this.taskBrowsers.values()) browser.finish();
     this.taskBrowsers.clear();
     for (const pending of this.pendingRequests.values()) {
