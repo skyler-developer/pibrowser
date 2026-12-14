@@ -28,7 +28,9 @@ export interface ProductTabs {
    * there; on another window it joins that window. */
   dragEnd(id: string, screenX: number, screenY: number): Promise<void>;
   activate(id: string): Promise<void>;
-  /** Opens (or focuses) the home page of the task group `id` (Tabbit's group home, B-034). */
+  /** Opens (or focuses) the home page of the task group `id` (Tabbit's group home, B-034). The
+   * strip chip no longer links it — its click toggles the group like Tabbit's upgraded strip —
+   * so hosts surface this through their tab menu instead. */
   openGroup(id: string): Promise<void>;
   close(id: string): Promise<void>;
   move(id: string, toIndex: number): Promise<void>;

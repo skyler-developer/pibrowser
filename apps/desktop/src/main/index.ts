@@ -1096,6 +1096,8 @@ export class ShellApp {
     const muted = shell.tabs.isSiteMuted(host);
     const index = shell.tabs.indexOf(id);
     const last = index === shell.tabs.count() - 1;
+    // A narrow-ahead const: the click closure below runs after the narrowing is gone.
+    const taskGroupConversationId = tab.taskGroupId;
     const additions = this.productMenuTemplate(contributedItems, (itemId) => { selected = itemId; });
     const template: Electron.MenuItemConstructorOptions[] = [
       { label: "New Tab to the Right", accelerator: "CmdOrCtrl+T", click: () => void shell.tabs.create(HOME_URL, { atIndex: index + 1 }) },
@@ -1109,6 +1111,9 @@ export class ShellApp {
       { label: "Move Tab to New Window", click: () => void this.moveTabToNewWindow(shell, id) },
       { type: "separator" },
       { label: "Copy Link", enabled: url.startsWith("http"), click: () => clipboard.writeText(url) },
+      // Tabbit's upgraded strip toggles the group from the chip, so the group home (B-034) lost its
+      // strip entry; the host menu keeps the page reachable for a conversation's own tabs.
+      ...(taskGroupConversationId ? [{ type: "separator" } as Electron.MenuItemConstructorOptions, { label: "Open Task Group Home", click: () => void shell.tabs.openTaskGroupPage(taskGroupConversationId) }] : []),
       { type: "separator" },
       { label: "Close Tab", accelerator: "CmdOrCtrl+W", click: () => shell.tabs.close(id) },
       { label: "Close Other Tabs", enabled: shell.tabs.count() > 1, click: () => shell.tabs.closeOthers(id) },

@@ -527,27 +527,37 @@ async function main() {
   assert.equal(await js((id) => document.querySelector(`[data-tab-id="${id}"]`)?.getAttribute("aria-label")?.includes("任务："), resultTab.id), true, "the member tab names its task group");
   assert.ok((await list()).some((tab) => tab.id === original.id && tab.taskRole === "user-original"));
 
-  // The group home (B-034): the chip's name opens it, member cards render, and clicking the chip
-  // again focuses the same page instead of stacking copies. The selector is scoped to this
-  // conversation's chip — earlier sections leave other conversations' groups in the strip.
+  // The group home (B-034) keeps its open-or-focus contract, now triggered through the tab menu's
+  // host entry (the strip chip toggles the group instead, Tabbit parity 2026-12-14).
   const workGroupId = resultTab.taskGroup?.id;
   assert.ok(workGroupId, "the result tab carries its conversation id");
   const chipSel = (part) => `.strip-group-chip[data-group-id="${workGroupId}"] ${part}, .rail-group-chip[data-group-id="${workGroupId}"] ${part}`;
+  // Tabbit's upgraded strip toggles the group from the chip itself: member tabs leave the strip
+  // until the next click and no page opens. The chevron keeps the same toggle.
+  const memberSelector = `[data-tab-id="${resultTab.id}"]`;
+  // A toggle opens no page: the tab count around each chip click must not change.
+  const tabCount = async () => (await list()).length;
+  const countBeforeCollapse = await tabCount();
   await clickAt(chipSel(".chip-name"));
+  await waitFor("chip click collapses the group", () => js((sel) => !document.querySelector(sel), memberSelector));
+  assert.equal(await tabCount(), countBeforeCollapse, "a chip click opens no page");
+  await clickAt(chipSel(".chip-name"));
+  await waitFor("chip click expands the group again", () => js((sel) => Boolean(document.querySelector(sel)), memberSelector));
+  assert.equal(await tabCount(), countBeforeCollapse, "the expanding chip click opens no page either");
+  await js((id) => window.piBrowser.tabs.openTaskGroupPage(id), workGroupId);
   await waitFor("task group home", () => js(() => document.querySelector(".task-group-page")?.querySelectorAll(".task-group-card").length >= 1));
   assert.equal(await js(() => document.querySelector(".task-group-head h1")?.textContent?.startsWith("任务：") ?? false), true, "the home shows the group's 任务：<title> name");
-  // A second click while another tab is active must focus the existing home, not stack a copy.
+  // A second open while another tab is active must focus the existing home, not stack copies.
   await js((id) => window.piBrowser.tabs.activate(id), original.id);
-  await clickAt(chipSel(".chip-name"));
+  await js((id) => window.piBrowser.tabs.openTaskGroupPage(id), workGroupId);
   const refocused = await waitFor("group home refocused", async () => {
     const homes = (await list()).filter((tab) => tab.internalPage === "task-group");
     return homes.length === 1 && homes[0].active ? homes[0] : null;
   });
-  assert.ok(refocused, "a second chip click reuses and focuses the open group home");
+  assert.ok(refocused, "a second open reuses and focuses the open group home");
   const groupHomeId = (await list()).find((tab) => tab.internalPage === "task-group")?.id;
   if (groupHomeId) await js((id) => window.piBrowser.tabs.close(id), groupHomeId);
   // The chevron collapses the group: member tabs leave the strip until it is expanded again.
-  const memberSelector = `[data-tab-id="${resultTab.id}"]`;
   await clickAt(chipSel(".chevron"));
   await waitFor("group collapsed", () => js((sel) => !document.querySelector(sel), memberSelector));
   await clickAt(chipSel(".chevron"));

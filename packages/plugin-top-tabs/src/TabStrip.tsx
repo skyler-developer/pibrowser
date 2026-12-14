@@ -5,8 +5,10 @@ import { draggedAddress, TAB_DRAG_TYPE, TAB_TEAR_OFF_DISTANCE, type ProductTab, 
 // loading spinner, title, audio indicator and close button per tab; pinned tabs collapse to
 // favicon width; drag to reorder; middle-click closes; right-click opens the native tab menu;
 // trailing "+" opens a new tab. Task tabs render under a collapsible group chip named after
-// their conversation (Tabbit parity, B-034) instead of per-tab badges. The strip itself is a
-// window drag region, the tabs are not.
+// their conversation (Tabbit parity, B-034) instead of per-tab badges. Clicking the chip —
+// name or chevron — toggles the group in place like Tabbit's switch_tab (2026-12-14 CDP/AX
+// forensics): member tabs leave the strip until the next click, no page opens. The group home
+// keeps its entry in the host tab menu. The strip itself is a window drag region, the tabs are not.
 export function TopTabs({ tabs }: ProductUiRegions["window.topTabs"]) {
   const [dragId, setDragId] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<number | null>(null);
@@ -166,7 +168,13 @@ export function TopTabs({ tabs }: ProductUiRegions["window.topTabs"]) {
         "group" in entry ? (
           <Fragment key={entry.group.id}>
             <span className="strip-group-chip" data-group-id={entry.group.id} title={`${entry.group.name}（${entry.tabs.length} 个标签页）`}>
-              <button type="button" className="chip-name" onClick={() => void tabs.openGroup(entry.group.id)}>
+              <button
+                type="button"
+                className="chip-name"
+                aria-expanded={!collapsedGroups.has(entry.group.id)}
+                title={`${collapsedGroups.has(entry.group.id) ? "展开" : "折叠"} ${entry.group.name}`}
+                onClick={() => toggleGroup(entry.group.id)}
+              >
                 <span className="dot" aria-hidden />
                 <span className="name">{entry.group.name}</span>
               </button>
@@ -174,7 +182,7 @@ export function TopTabs({ tabs }: ProductUiRegions["window.topTabs"]) {
                 type="button"
                 className="chevron"
                 aria-expanded={!collapsedGroups.has(entry.group.id)}
-                aria-label={`折叠或展开 ${entry.group.name}`}
+                aria-label={`${collapsedGroups.has(entry.group.id) ? "展开" : "折叠"} ${entry.group.name}`}
                 onClick={() => toggleGroup(entry.group.id)}
               >
                 <TabIcon name={collapsedGroups.has(entry.group.id) ? "chevron-right" : "chevron-left"} />

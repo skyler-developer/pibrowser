@@ -5,7 +5,7 @@ import { draggedAddress, TAB_DRAG_TYPE, TAB_TEAR_OFF_DISTANCE, type ProductTab, 
 // pinned tabs as a top block, right-click for Chrome's native tab menu, middle-click to close,
 // drag to reorder. Collapse (Shift-Cmd-L) shrinks it to a favicon column. Task tabs render
 // under a collapsible group chip named after their conversation (Tabbit parity, B-034) instead
-// of per-tab badges.
+// of per-tab badges; clicking the chip toggles the group in place like Tabbit's switch_tab.
 export function TabRail({ tabs, collapsed }: ProductUiRegions["window.verticalTabs"]) {
   const [dragId, setDragId] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<number | null>(null);
@@ -163,7 +163,13 @@ export function TabRail({ tabs, collapsed }: ProductUiRegions["window.verticalTa
           "group" in entry ? (
             <Fragment key={entry.group.id}>
               <span className="rail-group-chip" data-group-id={entry.group.id} title={`${entry.group.name}（${entry.tabs.length} 个标签页）`}>
-                <button type="button" className="chip-name" onClick={() => void tabs.openGroup(entry.group.id)}>
+                <button
+                  type="button"
+                  className="chip-name"
+                  aria-expanded={!collapsedGroups.has(entry.group.id)}
+                  title={`${collapsedGroups.has(entry.group.id) ? "展开" : "折叠"} ${entry.group.name}`}
+                  onClick={() => toggleGroup(entry.group.id)}
+                >
                   <span className="dot" aria-hidden />
                   <span className="name">{entry.group.name}</span>
                 </button>
@@ -171,7 +177,7 @@ export function TabRail({ tabs, collapsed }: ProductUiRegions["window.verticalTa
                   type="button"
                   className="chevron"
                   aria-expanded={!collapsedGroups.has(entry.group.id)}
-                  aria-label={`折叠或展开 ${entry.group.name}`}
+                  aria-label={`${collapsedGroups.has(entry.group.id) ? "展开" : "折叠"} ${entry.group.name}`}
                   onClick={() => toggleGroup(entry.group.id)}
                 >
                   <TabIcon name={collapsedGroups.has(entry.group.id) ? "chevron-right" : "chevron-left"} />
