@@ -11,7 +11,7 @@ const NEVER = { allowTypeImports: false };
 const TYPES_ONLY = { allowTypeImports: true };
 
 export default tseslint.config(
-  { ignores: ["**/node_modules/**", "**/dist/**", "**/out/**", "**/verify/**", "references/**", "**/.pydeps/**", "evaluation/cases/**", "evaluation/evidence/**", "evaluation/harness/run-tabbit.mjs", "evaluation/harness/wire-probe.mjs", "docs/research/**"] },
+  { ignores: ["**/node_modules/**", "**/dist/**", "**/out/**", "**/verify/**", "references/**", "**/.pydeps/**", "evaluation/cases/**", "evaluation/evidence/**", "evaluation/harness/run-tabbit.mjs", "evaluation/harness/wire-probe.mjs", "evaluation/harness/panel-probe.mjs", "docs/research/**"] },
   tseslint.configs.recommended,
   {
     files: ["apps/desktop/src/renderer/**/*.{ts,tsx}", "packages/plugin-*/src/**/*.{ts,tsx}"],
