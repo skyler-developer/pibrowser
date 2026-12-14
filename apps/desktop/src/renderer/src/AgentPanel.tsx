@@ -4,7 +4,7 @@ import { resolveInput } from "../../shared/address";
 import { copyText, Markdown } from "./Markdown";
 import { Composer, segmentsHtml, segmentsMarkup, type ComposerHandle, type ComposerImage, type ComposerKeyContext, type ComposerValue } from "./Composer";
 import { conversations } from "./conversations";
-import { browserPhaseLabel, formatClock, formatDuration, formatTokens, IMAGE_ONLY_TEXT, MODE_LABEL, OUTCOME_LABEL, recentOutput, runLabel, runsOf, sourceLineMap, STAGE_LABEL, stageStatusLabel, stepKind, toolCommand, toolStatusLabel, type Entry, type StepKind } from "./agent-entries";
+import { browserPhaseLabel, formatClock, formatDuration, formatTokens, IMAGE_ONLY_TEXT, MODE_LABEL, OUTCOME_LABEL, recentOutput, runLabel, runsOf, STAGE_LABEL, stageStatusLabel, stepKind, toolCommand, toolStatusLabel, type Entry, type StepKind } from "./agent-entries";
 import { modelAcceptsImages, resolveModelName, useModelCatalog } from "./ModelCatalogClient";
 import { ModelSwitcher, type ModelSelectionView } from "./ModelSwitcher";
 import { PanelIcon, type PanelIconName } from "./PanelIcon";
@@ -14,6 +14,10 @@ import productLogo from "./assets/product-logo.png";
 
 const SEARCH_MODIFIER = navigator.platform.startsWith("Mac") ? "Meta" : "Control";
 const SEARCH_SUGGEST_DELAY_MS = 250;
+const CHAT_SUGGESTIONS = [
+  { label: "总结", icon: "summary", prompt: "请阅读当前网页内容，扮演一位高效的信息分析师进行总结。请输出：1. 核心主旨；2. 关键要点；3. 结论与行动建议。" },
+  { label: "解释", icon: "explain", prompt: "请用通俗易懂、简单直白的语言解释当前选中的内容；如果未选中文本，则解释当前网页。" },
+] as const;
 
 type Block = { kind: "single"; entry: Entry } | { kind: "tools"; key: number; entries: Entry[] };
 
@@ -464,8 +468,6 @@ export const AgentPanel = forwardRef<
   const showStatus = stopPending || actionPending !== null || running || state === null || !modeReady || !active.projectReady || projectPending;
   const needle = query.trim().toLowerCase();
   const visible = useMemo(() => (needle ? entries.filter((entry) => entry.text.toLowerCase().includes(needle)) : entries), [entries, needle]);
-  // A turn's browser receipts become the reply's source row (B-018, Tabbit 2.0.47 citation row).
-  const turnSources = useMemo(() => sourceLineMap(entries), [entries]);
 
   useEffect(() => {
     if (!suggests || !tabId) return;
@@ -1029,7 +1031,8 @@ export const AgentPanel = forwardRef<
           <div key={entry.key} className={`entry agent ${entry.error ? "error" : ""} ${entry.streaming ? "streaming" : ""}`} aria-busy={entry.streaming || undefined}>
             <Markdown text={entry.text} />
             {(() => {
-              const sources = turnSources.get(entry.key);
+              // Citation row (B-018/B-036): the pages this turn explicitly referenced.
+              const sources = entry.sources;
               if (!sources?.length) return null;
               return (
                 <div className="source-row" aria-label="来源">
@@ -1154,7 +1157,7 @@ export const AgentPanel = forwardRef<
         );
       case "result":
         return (
-          <div key={entry.key} className={`entry result ${entry.error ? "error" : ""} ${entry.warn ? "warn" : ""}`}>
+          <div key={entry.key} className={`entry result ${entry.error ? "error" : ""}`}>
             <span className="result-dot" aria-hidden />
             <span>{entry.text}</span>
           </div>
@@ -1309,19 +1312,23 @@ export const AgentPanel = forwardRef<
               <button className="chip" onClick={() => { setQuery(""); searchInputRef.current?.focus(); }}>清除搜索</button>
             </div>
           ) : null}
-          {entries.length === 0 && !needle && variant === "sidebar" ? (
-            <div className="agent-empty">
-              <p>{mode === "local" ? "描述一个任务，Agent 可以操作浏览器、文件和命令。" : "问点什么，或让它打开链接查一查。"}</p>
-              <div className="agent-chips">
-                <button className="chip" onClick={() => { setDraftText("总结当前页面，并列出关键结论。"); composerRef.current?.focus(); }}>
-                  <PanelIcon name="page" />
-                  总结当前页
+          {entries.length === 0 && !needle && variant === "sidebar" && promptModeNow === "chat" ? (
+            <div className="agent-suggestions" aria-label="页面操作建议">
+              {CHAT_SUGGESTIONS.map((suggestion) => (
+                <button
+                  key={suggestion.label}
+                  type="button"
+                  className="agent-suggestion"
+                  aria-label={suggestion.label}
+                  title={suggestion.prompt}
+                  onClick={() => { setDraftText(suggestion.prompt); composerRef.current?.focus(); }}
+                >
+                  <PanelIcon name={suggestion.icon} />
+                  <span className="agent-suggestion-label">{suggestion.label}</span>
+                  <span className="agent-suggestion-prompt">{suggestion.prompt}</span>
+                  <span className="agent-suggestion-badge" aria-hidden="true">荐</span>
                 </button>
-                <button className="chip" onClick={() => { setDraftText("解释我在页面上选中的内容。"); composerRef.current?.focus(); }}>
-                  <PanelIcon name="chat" />
-                  解释选中内容
-                </button>
-              </div>
+              ))}
             </div>
           ) : null}
           {groupEntries(visible).map((block) => {
@@ -1346,7 +1353,10 @@ export const AgentPanel = forwardRef<
                     {stages.map((stage) => {
                       const kind = stage.bucket as StepKind;
                       const stageOpen = stageOverrides.get(stage.key) ?? stage.entries.some((entry) => entry.running);
-                      const runs = runsOf(stage.entries, (entry) => entry.kind === "browser" ? "browser" : entry.tool ?? "");
+                      // Tabbit's step tree has no receipt row (2026-12-14 CDP, B-038): the request's
+                      // state lives on the stage head, so receipt entries feed stageStatusLabel but
+                      // render no row. A stray receipt outside any group still renders its row.
+                      const runs = runsOf(stage.entries.filter((entry) => entry.kind !== "browser"), (entry) => entry.tool ?? "");
                       return (
                         <div key={`stage-${stage.key}`} className="tool-stage">
                           <button type="button" className="tool-toggle tool-stage-head" onClick={() => flip(setStageOverrides, stage.key, stageOpen)} aria-expanded={stageOpen} title="展开/收起阶段">

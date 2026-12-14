@@ -205,11 +205,18 @@ async function verify() {
     await pageTitle.waitFor({ state: "detached" });
     await ui.evaluate((id) => window.piBrowser.tabs.activate(id), fixtureTab.id);
     await pageTitle.waitFor();
-    await ui.getByRole("button", { name: "总结当前页", exact: true }).click();
-    assert.equal(await draftText(), "总结当前页面，并列出关键结论。");
+    // Tabbit's chat panel offers summary and explanation above the composer; neither auto-sends.
+    const chatSuggestions = ui.locator(".agent-suggestions");
+    const messages = ui.locator(".agent-log .entry");
+    await chatSuggestions.waitFor();
+    assert.equal(await chatSuggestions.locator(".agent-suggestion").count(), 2);
+    await ui.getByRole("button", { name: "总结", exact: true }).click();
+    assert.equal(await draftText(), "请阅读当前网页内容，扮演一位高效的信息分析师进行总结。请输出：1. 核心主旨；2. 关键要点；3. 结论与行动建议。");
+    assert.equal(await composer.evaluate((editor) => editor === document.activeElement), true, "choosing a suggestion focuses the composer");
+    assert.equal(await messages.count(), 0, "choosing a suggestion does not send it");
     await composer.fill("");
-    await ui.getByRole("button", { name: "解释选中内容", exact: true }).click();
-    assert.equal(await draftText(), "解释我在页面上选中的内容。");
+    await ui.getByRole("button", { name: "解释", exact: true }).click();
+    assert.equal(await draftText(), "请用通俗易懂、简单直白的语言解释当前选中的内容；如果未选中文本，则解释当前网页。");
     await composer.fill("");
     await referenceButton.click();
     await picker.waitFor();
@@ -223,17 +230,18 @@ async function verify() {
     assert.equal(await composer.evaluate((editor) => editor === document.activeElement), true, "removing a reference preserves composer focus");
 
     assert.equal(await modeGroup.getAttribute("data-mode"), "chat");
-    const messages = ui.locator(".agent-log .entry");
     await selectMode("local");
     assert.equal(await modeButton("local").getAttribute("aria-pressed"), "true");
     assert.equal(await ui.evaluate(() => window.piBrowser.agent.mode()), "local");
     assert.equal(await messages.count(), 0, "switching to local mode leaves the conversation empty");
+    assert.equal(await chatSuggestions.count(), 0, "local mode has no empty-state suggestions");
     // In local mode the chip grows its unbind button (B-020): one button reading 取消引用 while attached.
     assert.equal(await ui.locator(".agent-page").getByRole("button", { name: "取消引用" }).count(), 1);
     await selectMode("chat");
     assert.equal(await modeButton("chat").getAttribute("aria-pressed"), "true");
     assert.equal(await ui.evaluate(() => window.piBrowser.agent.mode()), "chat");
     assert.equal(await messages.count(), 0, "switching back to chat mode leaves the conversation empty");
+    await chatSuggestions.waitFor();
 
     // The two mode pills use the native button keyboard path. Choosing one returns to the composer,
     // matching Tabbit and avoiding the old menu trigger's focus loss while the preference saves.
@@ -254,6 +262,7 @@ async function verify() {
       await ui.waitForFunction((expected) => document.querySelector(".sidebar").clientWidth === expected - 1, width);
       assert.equal(await ui.locator(".agent-input").evaluate((card) => card.scrollWidth <= card.clientWidth), true);
       assert.equal(await ui.locator(".agent-page").evaluate((row) => row.scrollWidth <= row.clientWidth), true);
+      assert.equal(await chatSuggestions.locator(".agent-suggestion").evaluateAll((rows) => rows.every((row) => row.scrollWidth <= row.clientWidth)), true);
       await capture(`04-empty-${colorScheme}-${width}`);
     }
     await ui.emulateMedia({ colorScheme: null });

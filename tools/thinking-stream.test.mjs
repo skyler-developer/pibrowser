@@ -40,7 +40,7 @@ test("thinking deltas accumulate into one entry the final thinking event replace
   assert.equal(thinkingEntry.text, "先看看页面，再数一下条目。");
   assert.equal(agentEntry.kind, "agent");
   assert.equal(agentEntry.text, "共 三 条。");
-  assert.match(resultEntry.text, /^完成 · .* · 0 次工具调用$/);
+  assert.match(resultEntry.text, /^完成 · (<1s|\d+s)$/);
 });
 
 test("a thinking event without prior deltas starts its node standalone", () => {
@@ -80,7 +80,7 @@ test("a fresh prompt opens a fresh thinking node instead of appending to the pre
 
 test("entry mapping: a thinking event yields a thinking entry, a thinking delta yields none", () => {
   const key = { current: 0 };
-  const task = { startedAt: 0, tools: 0, files: 0 };
+  const task = { startedAt: 0 };
   assert.deepEqual(entriesFor({ kind: "thinking", text: "思考" }, key, task).map((entry) => entry.kind), ["thinking"]);
   assert.deepEqual(entriesFor({ kind: "thinking_delta", delta: "…" }, key, task), []);
 });

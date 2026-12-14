@@ -214,19 +214,42 @@ test("history replay restores the model from turn metadata and shows it on the t
   assert.equal(legacy.model, null);
 });
 
-test("history replay folds browser receipts and preserves warning outcomes", () => {
+test("history replay folds browser receipts and keeps warning outcomes distinct", () => {
   const detail = {
     sessionFile: "receipt-session.jsonl",
     turns: [{
       id: "receipt-turn", startedAt: "2026-12-08T01:00:00.000Z", text: "异常任务", mode: "local", outcome: "done-warnings",
-      events: [receipt("historic", "queued"), receipt("historic", "running"), receipt("historic", "ok")],
+      events: [receipt("historic", "queued"), receipt("historic", "running"), receipt("historic", "ok"), { kind: "done", completion: "done-warnings" }],
     }],
   };
   const replayed = replayEntries(detail);
   const browsers = replayed.entries.filter((entry) => entry.kind === "browser");
   assert.equal(browsers.length, 1);
   assert.equal(browsers[0].receiptStatus, "ok");
-  assert.ok(replayed.entries.some((entry) => entry.kind === "mode" && entry.text.includes("完成但有警告")));
+  const mode = replayed.entries.find((entry) => entry.kind === "mode");
+  assert.ok(mode?.text.includes("完成但有警告"), "the turn line keeps the full six-outcome label (PRD §10 49)");
+  assert.ok(!replayed.entries.some((entry) => entry.kind === "result"),
+    "replay drops result rows and closes the turn with the mode line; the live result row folds warnings into 完成");
+});
+
+test("a failed model request shows no citation row, live and replay agree", () => {
+  const SOURCES = [{ title: "引用页", url: "https://example.com/page" }];
+  // Live: the sources event arrives before the error; the error turn must not surface them.
+  const store = new ConversationStore();
+  const id = store.beginPrompt("会失败的任务");
+  store.attach(id, "task-9");
+  emit("task-9", { kind: "sources", sources: SOURCES });
+  emit("task-9", { kind: "error", message: "model request failed" });
+  assert.ok(!store.get(id).entries.some((entry) => entry.sources?.length), "live drops the sources on error");
+  // Replay: the same turn read back from history matches the live rendering.
+  const replayed = replayEntries({
+    sessionFile: "failed-session.jsonl",
+    turns: [{
+      id: "failed-turn", startedAt: "2026-12-14T01:00:00.000Z", text: "会失败的任务", mode: "chat", outcome: "failed",
+      events: [{ kind: "sources", sources: SOURCES }, { kind: "error", message: "model request failed" }],
+    }],
+  });
+  assert.ok(!replayed.entries.some((entry) => entry.sources?.length), "replay attaches no sources to the error entry");
 });
 
 test("dropSession removes every snapshot of a deleted conversation and falls back to a fresh draft", () => {

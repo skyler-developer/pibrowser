@@ -8,16 +8,15 @@ import {
   emptyBrowserEvidence,
   type BrowserCancellationSource,
   type BrowserEvidence,
-  type BrowserSource,
   type BrowserTargetSnapshot,
 } from "./browser-evidence.js";
 
-export type ReplResult = BrowserEvidence & { sources?: BrowserSource[] } & (
+export type ReplResult = BrowserEvidence & (
   | { status: "ok"; value?: string; image?: { data: string; mimeType: "image/png" | "image/jpeg" } }
   | { status: "error" | "uncertain"; message: string }
 );
 
-export type ReplReceipt = BrowserEvidence & { request_id: string; sources?: BrowserSource[] } & (
+export type ReplReceipt = BrowserEvidence & { request_id: string } & (
   | { status: "ok"; value?: string; image?: { data: string; mimeType: "image/png" | "image/jpeg" } }
   | { status: "error" | "uncertain"; message: string }
   | { status: "queued" | "running" }

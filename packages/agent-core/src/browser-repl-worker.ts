@@ -10,12 +10,8 @@ import type { ReplResult } from "./browser-repl.js";
 import {
   BrowserReceiptCollector,
   emptyBrowserEvidence,
-  safeBrowserText,
-  safeBrowserUrl,
-  type BrowserEvidence,
   type BrowserIssueCode,
   type BrowserPageRole,
-  type BrowserSource,
 } from "./browser-evidence.js";
 import { tabTitle } from "./tab-title.js";
 import { PageIdentity, type WireMessage } from "./page-identity.js";
@@ -252,37 +248,7 @@ async function evaluate({ code, tabs, activeTabId, source: original, inventory }
     result = { status: "error", message: message.slice(0, 4000) };
   }
   const evidence = mark && collector ? collector.finish(mark, repl?.context.page as Page | undefined) : emptyBrowserEvidence();
-  const sources = repl ? await collectSources(evidence, repl.context.pages() as Page[]) : [];
-  return { ...result, ...evidence, sources } as ReplResult;
-}
-
-/** Collects the answer's source row (B-018, Tabbit 2.0.47 citation row): one entry per distinct page
- * this call navigated to or opened, with its live title while the page is still open and the
- * hostname once it closed. Titles run through tabTitle's deadline so a busy page cannot stall the
- * receipt that carries them. */
-async function collectSources(evidence: BrowserEvidence, pages: Page[]): Promise<BrowserSource[]> {
-  const urls = [
-    ...(evidence.outcome.urlChanged && evidence.outcome.url ? [evidence.outcome.url] : []),
-    ...evidence.outcome.openedPages,
-  ];
-  // Collected in parallel: each tabTitle can wait up to its deadline, and this runs before the
-  // result posts, inside the call's own deadline (the 93.8s serial-collection lesson, tab-title.ts).
-  return Promise.all([...new Set(urls)].slice(0, 20).map(async (url): Promise<BrowserSource> => {
-    const open = pages.find((page) => !page.isClosed() && safeBrowserUrl(page.url()) === url);
-    // A still-loading or untitled page reports its own address, query included ("Loading
-    // http://host/path?secret=…"), as the title; redact titles like other browser-originated text
-    // so a query never becomes durable evidence.
-    const title = safeBrowserText((open ? await tabTitle(open) : "") || hostnameOf(url)).slice(0, 200);
-    return { url, title };
-  }));
-}
-
-function hostnameOf(url: string): string {
-  try {
-    return new URL(url).hostname;
-  } catch {
-    return url;
-  }
+  return { ...result, ...evidence } as ReplResult;
 }
 
 port.on("message", (message: RunMessage | { type: "cdp"; message: object }) => {

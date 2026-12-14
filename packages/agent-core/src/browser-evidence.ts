@@ -41,9 +41,9 @@ export interface BrowserPageRoleEntry {
   role: BrowserPageRole;
 }
 
-/** A page the task navigated to or opened, as the answer's source row shows it (B-018). The URL is
- * sanitized like all durable browser evidence; the title is redacted like other browser-originated
- * text and degrades to the hostname when unavailable. */
+/** A page the prompt explicitly referenced, as the reply's citation row shows it (B-018/B-036). The
+ * URL is sanitized like all durable browser evidence; the title is redacted like other
+ * browser-originated text. */
 export interface BrowserSource {
   url: string;
   title: string;

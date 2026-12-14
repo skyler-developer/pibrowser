@@ -38,14 +38,12 @@ export interface Entry {
   streaming?: boolean;
   /** Agent rows: model that produced this reply, retained when a later turn switches models. */
   model?: TaskModelInfo;
-  /** Result rows: the turn ended with warnings or something awaiting the user (hand-off, review). */
-  warn?: boolean;
   /** Browser rows: the request id this row tracks; browser-receipt events update the row in place. */
   requestId?: string;
   /** Browser rows: the receipt's status; queued/running keep the row's live dot spinning. */
   receiptStatus?: BrowserReceiptStatus;
-  /** Browser rows: pages this call navigated to or opened; the turn's reply shows them as its
-   *  source row (B-018). Only terminal receipts carry them. */
+  /** Agent rows: pages this turn explicitly referenced, inlined into the model context; rendered
+   *  as the reply's citation row (B-018/B-036, citation-driven). */
   sources?: BrowserSource[];
 }
 
@@ -235,10 +233,10 @@ export function formatTokens(count: number): string {
   return String(count);
 }
 
-export interface TaskCounters {
+/** The wall clock of the turn a result row closes; `startedAt` stays 0 for prompts sent outside the
+ * panel (e.g. straight through the agent API). */
+export interface TaskClock {
   startedAt: number;
-  tools: number;
-  files: number;
 }
 
 /** The model one task actually ran with (the `model` event / turn metadata; never a key). */
@@ -249,18 +247,38 @@ export interface TaskModelInfo {
   modelName: string;
 }
 
-/** One summary line per task: outcome, elapsed time (when known), tool calls, files produced.
- * `startedAt` stays 0 for prompts sent outside the panel (e.g. straight through the agent API). */
-export function outcomeLine(outcome: TaskOutcome, task: TaskCounters): string {
-  const parts: string[] = [];
-  if (task.startedAt > 0) parts.push(`${((Date.now() - task.startedAt) / 1000).toFixed(1)}s`);
-  parts.push(`${task.tools} 次工具调用`);
-  if (task.files) parts.push(`${task.files} 个文件`);
-  return `${OUTCOME_LABEL[outcome]} · ${parts.join(" · ")}`;
+/** The label of a result row: 完成 (also for a turn that ended with warnings), 已暂停生成 or 失败.
+ * A turn that ended waiting for the user (hand-off, review) gets no result row; the hand-off row and
+ * the stage state carry it. */
+export function resultLabel(outcome: TaskOutcome): string | null {
+  switch (outcome) {
+    case "done":
+    case "done-warnings":
+      return OUTCOME_LABEL.done;
+    case "cancelled":
+    case "failed":
+      return OUTCOME_LABEL[outcome];
+    case "needs-handoff":
+    case "needs-review":
+      return null;
+  }
 }
 
-/** Turns an agent event into panel entries and updates the task counters. */
-export function entriesFor(event: AgentEvent, key: { current: number }, task: TaskCounters): Entry[] {
+/** Wall-clock elapsed time as the result row writes it: <1s, 13s, 6m 05s. */
+export function formatElapsed(ms: number): string {
+  if (ms < 1000) return "<1s";
+  const seconds = Math.round(ms / 1000);
+  const minutes = Math.floor(seconds / 60);
+  return minutes > 0 ? `${minutes}m ${String(seconds - minutes * 60).padStart(2, "0")}s` : `${seconds}s`;
+}
+
+/** One line per task: its state word and elapsed time (when known), e.g. `完成 · 13s`. */
+export function outcomeLine(label: string, task: TaskClock): string {
+  return task.startedAt > 0 ? `${label} · ${formatElapsed(Date.now() - task.startedAt)}` : label;
+}
+
+/** Turns an agent event into panel entries. */
+export function entriesFor(event: AgentEvent, key: { current: number }, task: TaskClock): Entry[] {
   switch (event.kind) {
     case "handoff": {
       const tabs = event.tabIds?.length ? `（涉及 ${event.tabIds.length} 个标签页）` : "";
@@ -269,13 +287,11 @@ export function entriesFor(event: AgentEvent, key: { current: number }, task: Ta
     case "blocked":
       return [{ key: ++key.current, kind: "blocked", text: `${event.host} 在「AI 不可访问的网站」名单里，已拒绝。` }];
     case "file":
-      task.files += 1;
       return [{ key: ++key.current, kind: "file", text: event.path.split("/").pop() ?? event.path, path: event.path }];
     case "tool": {
       // The row keeps a friendly summary; the raw tool call lives in the always-present detail node
       // (CSS-hidden when collapsed) so the row stays verifiable and the expansion has real content.
       if (event.phase === "start") {
-        task.tools += 1;
         return [{ key: ++key.current, kind: "tool", text: TOOL_LABEL[event.tool] ?? event.tool, running: true, tool: event.tool, input: event.input, startedAt: Date.now() }];
       }
       return [
@@ -300,7 +316,7 @@ export function entriesFor(event: AgentEvent, key: { current: number }, task: Ta
     case "error":
       return [
         { key: ++key.current, kind: "agent", text: event.message, error: true, at: Date.now() },
-        { key: ++key.current, kind: "result", text: outcomeLine("failed", task), error: true },
+        { key: ++key.current, kind: "result", text: outcomeLine(OUTCOME_LABEL.failed, task), error: true },
       ];
     case "browser-receipt": {
       return [{
@@ -311,25 +327,20 @@ export function entriesFor(event: AgentEvent, key: { current: number }, task: Ta
         receiptStatus: event.status,
         running: event.status === "queued" || event.status === "running",
         error: event.status === "error",
-        ...(event.sources?.length ? { sources: event.sources } : {}),
       }];
     }
     case "done": {
-      const outcome = event.completion ?? "done";
-      return [{
-        key: ++key.current,
-        kind: "result",
-        text: outcomeLine(outcome, task),
-        warn: outcome === "done-warnings" || outcome === "needs-handoff" || outcome === "needs-review",
-      }];
+      const label = resultLabel(event.completion ?? "done");
+      return label ? [{ key: ++key.current, kind: "result", text: outcomeLine(label, task) }] : [];
     }
     case "cancelled":
-      return [{ key: ++key.current, kind: "result", text: outcomeLine("cancelled", task) }];
+      return [{ key: ++key.current, kind: "result", text: outcomeLine(OUTCOME_LABEL.cancelled, task) }];
     case "text_delta":
     case "thinking_delta":
     case "usage":
     case "session":
     case "model":
+    case "sources":
     case "queued":
     case "queued-dropped":
       return [];
@@ -341,7 +352,7 @@ export function entriesFor(event: AgentEvent, key: { current: number }, task: Ta
  * The live store and the history replay both go through here, so a row is one line per request. */
 export function applyBrowserReceipt(entries: readonly Entry[], event: BrowserReceiptEvent, key: { current: number }): Entry[] {
   const index = entries.findIndex((entry) => entry.kind === "browser" && entry.requestId === event.requestId);
-  const fresh = entriesFor(event, key, { startedAt: 0, tools: 0, files: 0 })[0]!;
+  const fresh = entriesFor(event, key, { startedAt: 0 })[0]!;
   if (index === -1) return [...entries, fresh];
   const previous = entries[index]!;
   const updated: Entry = {
@@ -350,34 +361,8 @@ export function applyBrowserReceipt(entries: readonly Entry[], event: BrowserRec
     running: fresh.running,
     error: fresh.error,
     receiptStatus: fresh.receiptStatus,
-    ...(fresh.sources ? { sources: fresh.sources } : previous.sources ? { sources: previous.sources } : {}),
   };
   return entries.map((entry, position) => position === index ? updated : entry);
-}
-
-/** Groups a turn's browser sources onto the agent reply they belong to: the source row renders at
- * the end of the answer, like the reference product's citation row (B-018). Sources from a turn's
- * receipt rows merge by URL; a new user prompt starts a fresh turn. Both the live store and history
- * replay derive this from the same entries, so the row is reconstructable from the session log. */
-export function sourceLineMap(entries: readonly Entry[]): Map<number, BrowserSource[]> {
-  const map = new Map<number, BrowserSource[]>();
-  let pending: BrowserSource[] = [];
-  for (const entry of entries) {
-    if (entry.kind === "browser" && entry.sources?.length) {
-      for (const source of entry.sources) {
-        if (!pending.some((existing) => existing.url === source.url)) pending.push(source);
-      }
-      continue;
-    }
-    if (entry.kind === "agent") {
-      if (!pending.length) continue;
-      map.set(entry.key, pending);
-      pending = [];
-      continue;
-    }
-    if (entry.kind === "user") pending = [];
-  }
-  return map;
 }
 
 /** Replay retained turns in order. Each turn already shows its outcome, so omit closing result rows.
@@ -388,8 +373,10 @@ export function replayEntries(conversation: ConversationDetail) {
   let entries: Entry[] = [];
   let model: TaskModelInfo | null = null;
   for (const turn of conversation.turns) {
-    const counters: TaskCounters = { startedAt: 0, tools: 0, files: 0 };
+    const clock: TaskClock = { startedAt: 0 };
     const inputs = new Map<string, string | undefined>();
+    // The turn's citation row (B-018/B-036): the sources event precedes the reply it annotates.
+    let sources: BrowserSource[] = [];
     const turnModel: TaskModelInfo | null = turn.modelId ? {
       providerId: turn.providerId ?? "",
       providerName: turn.providerName ?? turn.providerId ?? "",
@@ -409,17 +396,25 @@ export function replayEntries(conversation: ConversationDetail) {
         entries = applyBrowserReceipt(entries, event, key);
         continue;
       }
+      if (event.kind === "sources") {
+        sources = event.sources;
+        continue;
+      }
       if (event.kind === "tool") {
         if (event.phase === "start") {
           inputs.set(event.callId, event.input);
         } else {
-          entries.push(...entriesFor(event, key, counters).map((entry) => ({ ...entry, input: inputs.get(event.callId) })));
+          entries.push(...entriesFor(event, key, clock).map((entry) => ({ ...entry, input: inputs.get(event.callId) })));
         }
         continue;
       }
-      entries.push(...entriesFor(event, key, counters)
+      const produced = entriesFor(event, key, clock)
         .filter((entry) => entry.kind !== "result")
-        .map((entry) => ({ ...entry, at: Date.parse(turn.startedAt), ...(entry.kind === "agent" && turnModel ? { model: turnModel } : {}) })));
+        .map((entry) => ({ ...entry, at: Date.parse(turn.startedAt), ...(entry.kind === "agent" && turnModel ? { model: turnModel } : {}), ...(entry.kind === "agent" && !entry.error && sources.length ? { sources } : {}) }));
+      entries.push(...produced);
+      // The live store attaches the citation row to the turn's first agent entry and clears it when
+      // the message closes; an error turn clears it without a reply, so replay skips error entries too.
+      if (sources.length && produced.some((entry) => entry.kind === "agent" && !entry.error)) sources = [];
     }
     // The turn's mode, model, outcome and time close the turn, below everything it produced, as the
     // live result line does; showing them above the reply read as a caption on the user's message.

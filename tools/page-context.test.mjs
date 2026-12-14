@@ -10,7 +10,7 @@ import { register } from "node:module";
 // agent-core/desktop sources use .js specifiers for their .ts files; plain Node needs the hook.
 register("./ts-resolve.mjs", import.meta.url);
 
-const { resolveReferences, renderReferences } = await import("../packages/agent-core/src/references.ts");
+const { resolveReferences, renderReferences, referenceSources } = await import("../packages/agent-core/src/references.ts");
 const { formatBilibili, siteRecipeFor, SITE_RECIPES, extractPageContext, domToMarkdown } = await import("../packages/browser-adapter/src/page-context.ts");
 const { parsePromptReferences, parsePromptHtmlContent, MAX_PROMPT_REFERENCES } = await import("../apps/desktop/src/main/prompt-references.ts");
 
@@ -54,9 +54,18 @@ test("a selection reference sends the selected text and then the page it came fr
     { type: "selection", tabId: "a", title: "example.com", url: "https://example.com/page", text: "selected words" },
   ]);
   assert.deepEqual(resolved, [
-    { kind: "selection", title: "example.com", url: "https://example.com/page", text: "selected words" },
+    { kind: "selection", title: "example.com", url: "https://example.com/video/BV1/", text: "selected words" },
     { kind: "page", title: "Example", url: "https://example.com/video/BV1/", markdown: "page text" },
   ]);
+});
+
+test("a selection cites the URL the page actually resolved to when the chip's URL went stale", async () => {
+  const page = pageAnswering({ markdown: "page text", url: "https://example.com/navigated" });
+  const resolved = await resolveReferences(adapterWithPages(new Map([["a", page]])), [
+    { type: "selection", tabId: "a", title: "example.com", url: "https://example.com/stale", text: "selected words" },
+  ]);
+  assert.deepEqual(resolved.map((r) => r.url), ["https://example.com/navigated", "https://example.com/navigated"],
+    "selection and page entries agree on the resolved address, so the citation row lists one source");
 });
 
 test("a tab referenced both as a selection and on its own is read once", async () => {
@@ -67,6 +76,31 @@ test("a tab referenced both as a selection and on its own is read once", async (
   ]);
   assert.deepEqual(resolved.map((r) => r.kind), ["selection", "page"]);
   assert.deepEqual(page.calls, ["domToMarkdown"]);
+});
+
+test("a selection and a webpage of one tab with a stale chip URL resolve to one current source", async () => {
+  const page = pageAnswering({ markdown: "page text", url: "https://example.com/navigated" });
+  const resolved = await resolveReferences(adapterWithPages(new Map([["a", page]])), [
+    { type: "selection", tabId: "a", title: "example.com", url: "https://example.com/stale", text: "selected words" },
+    { type: "webpage", tabId: "a", title: "example.com", url: "https://example.com/stale" },
+  ]);
+  // The selection reuses the webpage read's resolved URL instead of the stale chip URL, so the
+  // citation row lists one source and it points at the page the model actually received.
+  assert.deepEqual(resolved.map((r) => r.url), ["https://example.com/navigated", "https://example.com/navigated"]);
+  assert.deepEqual(referenceSources(resolved), [{ url: "https://example.com/navigated", title: "example.com" }], "one source: the selection entry comes first, so its chip title wins the dedup");
+  assert.deepEqual(page.calls, ["domToMarkdown"], "the tab is read once for both references");
+});
+
+test("a webpage before a selection of one tab still yields one page and current sources", async () => {
+  const page = pageAnswering({ markdown: "page text", url: "https://example.com/navigated" });
+  const resolved = await resolveReferences(adapterWithPages(new Map([["a", page]])), [
+    { type: "webpage", tabId: "a", title: "example.com", url: "https://example.com/stale" },
+    { type: "selection", tabId: "a", title: "example.com", url: "https://example.com/stale", text: "selected words" },
+  ]);
+  assert.deepEqual(resolved.map((r) => r.kind), ["page", "selection"], "the page is pushed once, before its selection");
+  assert.deepEqual(resolved.map((r) => r.url), ["https://example.com/navigated", "https://example.com/navigated"]);
+  assert.deepEqual(referenceSources(resolved), [{ url: "https://example.com/navigated", title: "Example" }], "the webpage entry comes first, so the page read's own title wins the dedup");
+  assert.deepEqual(page.calls, ["domToMarkdown"], "the tab is read once for both references");
 });
 
 test("a closed tab and a blocklisted site resolve to an unavailable note, not an error", async () => {

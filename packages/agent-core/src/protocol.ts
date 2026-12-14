@@ -292,7 +292,12 @@ export type AgentEvent =
     /** Process exit code, end events only, for tools that report one (pi's shell tools). */
     exitCode?: number;
   }
-  | ({ kind: "browser-receipt"; requestId: string; status: "queued" | "running" | "ok" | "error" | "uncertain"; sources?: BrowserSource[] } & BrowserEvidence)
+  | ({ kind: "browser-receipt"; requestId: string; status: "queued" | "running" | "ok" | "error" | "uncertain" } & BrowserEvidence)
+  /** The pages this prompt explicitly referenced, resolved and inlined into the model context
+   *  before the prompt ran (citation-driven source row, B-018/B-036). Emitted once per prompt; the
+   *  turn's reply renders them as its citation row. Pages the task merely navigated never appear
+   *  here — they live in the receipt rows. */
+  | { kind: "sources"; sources: BrowserSource[] }
   | { kind: "message"; text: string }
   /** The assistant turn's thinking (reasoning) text, extracted after the message completed and
    *  emitted before `message`; Tabbit-shaped, it renders as one 思考过程 disclosure node. It is

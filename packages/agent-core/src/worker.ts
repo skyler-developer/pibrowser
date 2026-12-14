@@ -29,7 +29,7 @@ import { assertConversationProject, conversationCwd } from "./working-directory.
 import { BROWSER_JS_TOOL, createBrowserJsTool } from "./browser-js-tool.js";
 import { BrowserRepl, settleOrphanedJournal } from "./browser-repl.js";
 import { forkSessionFile, sessionDirFor } from "./fork-session.js";
-import { renderReferences, resolveReferences } from "./references.js";
+import { renderReferences, resolveReferences, referenceSources } from "./references.js";
 import { translateBatch } from "./translate.js";
 import type { AgentEvent, AgentMode, AgentSettings, AgentToHost, AgentTranslateBatch, DiscoverModelsRequest, HostToAgent, ModelProviderSettings } from "./protocol.js";
 
@@ -142,7 +142,7 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
         const readSignal = taskSignal && signal ? AbortSignal.any([taskSignal, signal]) : taskSignal ?? signal;
         return readOriginal(id, readSignal);
       }, (receipt) => {
-        emit({ kind: "browser-receipt", requestId: receipt.request_id, status: receipt.status, issues: receipt.issues, outcome: receipt.outcome, recovery: receipt.recovery, ...(receipt.sources?.length ? { sources: receipt.sources } : {}) });
+        emit({ kind: "browser-receipt", requestId: receipt.request_id, status: receipt.status, issues: receipt.issues, outcome: receipt.outcome, recovery: receipt.recovery });
       }),
       createDeliverableTools({ workspaceDir: cwd, onFile: (path) => emit({ kind: "file", path }) }),
       createTerminalActionGate({ onHandoff: (info) => emit({ kind: "handoff", callId: "", ...info }) }),
@@ -415,6 +415,8 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
           } else {
             const referenceBlock = renderReferences(references);
             const sourceBlock = msg.sourcePage ? `Original tab for this turn (metadata only): ${JSON.stringify({ title: msg.sourcePage.title, url: msg.sourcePage.url })}` : "";
+            // The citation row rides its own logged event, ahead of the reply it annotates.
+            event({ kind: "sources", sources: referenceSources(references) }, msg.id);
             const fullText = [promptText, sourceBlock, referenceBlock].filter(Boolean).join("\n\n");
             // pi converts unsupported formats, downscales oversized images and appends the size note to the text.
             const images = msg.images?.map((image) => ({ type: "image" as const, data: image.data, mimeType: image.mimeType }));

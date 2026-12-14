@@ -4,7 +4,8 @@
 // Each tab shows its own conversation (ADR 0020): switching tabs swaps the conversation on screen,
 // and a tab that never sent one starts on a fresh draft instead of another tab's conversation.
 import type { AgentEvent, AgentMode, ConversationDetail, ProjectRef, TaskOutcome } from "../../shared/ipc";
-import { applyBrowserReceipt, entriesFor, replayEntries, type BrowserReceiptStatus, type Entry, type TaskCounters, type TaskModelInfo } from "./agent-entries";
+import type { BrowserSource } from "@pibrowser/agent-core";
+import { applyBrowserReceipt, entriesFor, replayEntries, type BrowserReceiptStatus, type Entry, type TaskClock, type TaskModelInfo } from "./agent-entries";
 
 export type Outcome = TaskOutcome;
 
@@ -20,7 +21,10 @@ export interface Snapshot {
   thinkingKey: number | null;
   /** Browser request phases for this prompt only; reset before every new user task. */
   browserReceipts: Map<string, BrowserReceiptStatus>;
-  task: TaskCounters;
+  /** The prompt's citation sources (the `sources` event), attached to the turn's reply when it
+   *  arrives; reset before every new user task so a reply-less turn cannot leak them forward. */
+  pendingSources: BrowserSource[];
+  task: TaskClock;
   usage: { input: number; output: number };
   sessionFile: string | null;
   taskId: string | null;
@@ -55,7 +59,8 @@ const fresh = (project: ProjectRef | null = null, projectReady = false, projectE
   streamingKey: null,
   thinkingKey: null,
   browserReceipts: new Map(),
-  task: { startedAt: 0, tools: 0, files: 0 },
+  pendingSources: [],
+  task: { startedAt: 0 },
   usage: { input: 0, output: 0 },
   sessionFile: null,
   taskId: null,
@@ -93,6 +98,7 @@ function reduce(current: Snapshot, event: AgentEvent): Snapshot {
           streaming: true,
           at: Date.now(),
           ...(snapshot.model ? { model: snapshot.model } : {}),
+          ...(snapshot.pendingSources.length ? { sources: snapshot.pendingSources } : {}),
         }];
       } else {
         snapshot.entries = snapshot.entries.map((entry) => entry.key === openKey ? { ...entry, text: entry.text + event.delta } : entry);
@@ -125,15 +131,21 @@ function reduce(current: Snapshot, event: AgentEvent): Snapshot {
       snapshot.streamingKey = null;
       if (openKey !== null) {
         // A streamed reply keeps the time it started at; a message that never streamed gets one here.
-        snapshot.entries = snapshot.entries.map((entry) => entry.key === openKey ? { ...entry, text: event.text.trim(), streaming: false, at: entry.at ?? Date.now() } : entry);
+        snapshot.entries = snapshot.entries.map((entry) => entry.key === openKey ? { ...entry, text: event.text.trim(), streaming: false, at: entry.at ?? Date.now(), ...(snapshot.pendingSources.length && !entry.sources?.length ? { sources: snapshot.pendingSources } : {}) } : entry);
+        snapshot.pendingSources = [];
         break;
       }
       snapshot.entries = [
         ...snapshot.entries,
-        ...entriesFor(event, key, snapshot.task).map((entry) => entry.kind === "agent" && snapshot.model ? { ...entry, model: snapshot.model } : entry),
+        ...entriesFor(event, key, snapshot.task).map((entry) => entry.kind === "agent" ? { ...entry, ...(snapshot.model ? { model: snapshot.model } : {}), ...(snapshot.pendingSources.length ? { sources: snapshot.pendingSources } : {}) } : entry),
       ];
+      snapshot.pendingSources = [];
       break;
     }
+    case "sources":
+      // Each turn's references replace the previous ones; the turn's reply consumes them.
+      snapshot.pendingSources = event.sources;
+      break;
     case "usage":
       snapshot.usage = { input: snapshot.usage.input + event.input, output: snapshot.usage.output + event.output };
       break;
@@ -152,7 +164,7 @@ function reduce(current: Snapshot, event: AgentEvent): Snapshot {
         snapshot.pendingStarts.delete(event.callId);
         if (startKey !== undefined) {
           // Replace the "running" row in place so each call is one line; keep the start's detail.
-          const ended = entriesFor(event, { current: 0 }, { startedAt: 0, tools: 0, files: 0 })[0]!;
+          const ended = entriesFor(event, { current: 0 }, { startedAt: 0 })[0]!;
           snapshot.entries = snapshot.entries.map((entry) => entry.key === startKey ? { ...entry, text: ended.text, running: false, error: ended.error, output: ended.output, durationMs: ended.durationMs, exitCode: ended.exitCode } : entry);
           break;
         }
@@ -173,6 +185,7 @@ function reduce(current: Snapshot, event: AgentEvent): Snapshot {
       snapshot.running = false;
       snapshot.taskId = null;
       snapshot.pendingStarts.clear();
+      snapshot.pendingSources = [];
       snapshot.streamingKey = null;
       snapshot.thinkingKey = null;
       snapshot.entries = [
@@ -401,11 +414,12 @@ export class ConversationStore {
       ...(images.length ? { images: images.map((image) => image.src), imageNames: images.map((image) => image.name), ...(markup ? { markup } : {}) } : {}),
     }];
     snapshot.title ||= text;
-    snapshot.task = { startedAt: Date.now(), tools: 0, files: 0 };
+    snapshot.task = { startedAt: Date.now() };
     snapshot.pendingStarts.clear();
     snapshot.streamingKey = null;
     snapshot.thinkingKey = null;
     snapshot.browserReceipts.clear();
+    snapshot.pendingSources = [];
     snapshot.outcome = null;
     snapshot.running = true;
     snapshot.taskId = runningTaskId;

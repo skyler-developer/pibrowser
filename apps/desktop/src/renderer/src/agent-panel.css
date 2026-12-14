@@ -18,6 +18,10 @@
   --agent-bubble: light-dark(#e8eefc, #2c3350);
   --agent-tool: light-dark(#e3ebfd, #262e4a);
   --agent-tool-ink: light-dark(#1d4ed8, #d5dcf3);
+  /* Step pills carry Tabbit's warm brand tint at 12%, not the accent: dark-side measured
+     color(srgb 1 0.843 0.718 / 0.12) = #ffd7b7 @ 12% (2026-12-14 CDP); the light side reuses the
+     warm dot color --tab-task-dot already keeps for Tabbit's peach (B-034). Overridable. */
+  --agent-step-tint: light-dark(color-mix(in srgb, #b28f67 12%, transparent), color-mix(in srgb, #ffd7b7 12%, transparent));
   --agent-code: light-dark(#efefec, #292929);
   container-type: inline-size;
   container-name: panel;
@@ -222,6 +226,14 @@
 .agent-log > .entry, .agent-log > .entry-row { flex-shrink: 0; min-width: 0; overflow-wrap: anywhere; }
 /* Every block of the conversation shares the same 8px row inset. */
 .agent-log > * { padding-inline: 8px; }
+/* A turn is one Tabbit assistant message (2026-12-14 CDP): its node wrappers carry my-2 margins
+   that collapse to an 8px visual gap, while the message stream itself keeps 16px. The log keeps
+   the 16px message gap; turn-internal nodes pull back to 8px, and user rows plus the tail spacer
+   opt out so turn boundaries stay at 16px. */
+.agent-log > * + *:not(.entry-row):not(.agent-tail) { margin-top: -8px; }
+/* The node that opens the turn follows the user's message: that seam is a message gap, not a node gap.
+   The :not keeps the specificity above the negative rule so the tie resolves in reset's favor. */
+.agent-log > .entry-row + *:not(.entry-row) { margin-top: 0; }
 /* The user row is a column pushed to the right edge of the conversation column. */
 .entry-row { display: flex; justify-content: flex-end; }
 .entry.user { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; max-width: 100%; margin: 0; padding: 0; background: none; }
@@ -243,7 +255,6 @@
 .entry.agent.error, .entry.result.error, .entry.tool.error .tool-block, .entry.tool.error .tool-toggle, .entry.tool.error .tool-toggle .tool-state, .entry.tool.error .tool-toggle .tool-time { color: var(--danger); }
 .entry.mode { align-self: stretch; padding: 0 8px; color: var(--muted); font-size: 12px; line-height: 16px; text-align: left; }
 .entry.result { display: flex; align-items: center; justify-content: flex-start; gap: 7px; padding: 0 8px; color: var(--muted); font-size: 12px; line-height: 16px; font-variant-numeric: tabular-nums; }
-.entry.result.warn { color: var(--warning); }
 .result-dot { flex: none; width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
 .entry.handoff, .entry.blocked { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; margin: 0 8px; padding: 8px 12px; border-left: 2px solid var(--warning); border-radius: 12px; background: var(--agent-inset); color: var(--warning); font-size: 12px; line-height: 18px; }
 .entry-tag { flex: none; font-weight: 600; }
@@ -359,7 +370,7 @@
 .agent-tail { flex: none; height: 16px; }
 
 /* Execution steps are lightweight disclosure rows, not another stack of cards. */
-.tool-group { flex: none; min-width: 0; margin-bottom: 8px; }
+.tool-group { flex: none; min-width: 0; }
 .tool-block { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; padding: 4px 0; border-radius: 8px; color: var(--muted); font-size: 13px; line-height: 20px; text-align: left; }
 .tool-block:hover { color: var(--fg); }
 .tool-group-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); }
@@ -387,6 +398,9 @@
    The command wraps in full; the return opens on its recent tail and stays capped, scrolling inside
    its cap, whether it shows the tail or the whole output. */
 .entry.tool.node { min-width: 0; margin-bottom: 4px; }
+/* A lone step rendered straight under the log follows the same turn-internal 8px rhythm as grouped
+   ones; the negative log rule already sets its top gap, so its own bottom margin must not add. */
+.agent-log > .entry.tool.node { margin-bottom: 0; }
 .tool-toggle { display: inline-flex; align-items: center; gap: 2px; max-width: 100%; min-height: 28px; margin-left: -8px; padding: 0 4px 0 8px; border-radius: 999px; color: var(--muted); font-size: 14px; line-height: 16px; text-align: left; }
 .tool-toggle:hover, .tool-toggle:focus-visible { background: var(--agent-hover); }
 .tool-toggle:focus-visible { outline: 2px solid var(--agent-accent); outline-offset: 1px; }
@@ -397,17 +411,13 @@
 .tool-time { font-variant-numeric: tabular-nums; }
 .tool-toggle > .panel-icon { transition: transform 200ms ease-out; }
 .tool-toggle[aria-expanded="true"] > .panel-icon { transform: rotate(180deg); }
-/* Step rows inside an expanded stage (B-014, Tabbit 2.0.47 CDP 2026-12-12): 26px warm pills at
-   11px — the row itself carries the accent tint, so the left rail is gone. The receipt row keeps
-   its status colours below. */
+/* Step rows inside an expanded stage (B-014, re-measured 2026-12-14): 26px warm pills at 11px.
+   Tabbit's action pills carry a warm 12% tint with no hover change, so the tint is static; focus
+   keeps its outline. The stray-receipt row keeps its status colours below. */
 .tool-stage-body .tool-toggle, .tool-run-body .tool-toggle {
   min-height: 26px; margin-left: 0; padding: 0 8px 0 6px; border-radius: 60px;
-  background: color-mix(in srgb, var(--agent-accent) 12%, transparent);
+  background: var(--agent-step-tint);
   font-size: 11px; line-height: 16px;
-}
-.tool-stage-body .tool-toggle:hover, .tool-stage-body .tool-toggle:focus-visible,
-.tool-run-body .tool-toggle:hover, .tool-run-body .tool-toggle:focus-visible {
-  background: color-mix(in srgb, var(--agent-accent) 20%, transparent);
 }
 .tool-stage-body .tool-title, .tool-run-body .tool-title { color: var(--muted); }
 /* Error rows keep the failed step's title red like its state and time, not the pill's muted gray. */
@@ -565,9 +575,15 @@ where typing goes, and the check mark alone marks the current model. */
 .project-switcher .settings-select-option-copy small { overflow-wrap: anywhere; }
 .agent-panel.new-tab .model-switcher .settings-select-trigger { font-size: 12px; }
 .jump-bottom { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); display: grid; place-items: center; width: 36px; height: 36px; padding: 0; border: 1px solid var(--agent-line); border-radius: 50%; background: var(--agent-surface); color: var(--fg); box-shadow: var(--shadow-pop); z-index: 2; }
-.agent-empty { display: flex; flex-direction: column; gap: 12px; margin-top: auto; padding: 20px 0 10px; }
-.agent-empty p { margin: 0; color: var(--muted); font-size: 13px; line-height: 21px; }
-.agent-chips { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+/* Empty chat offers the same two page actions as the reference side panel. Local tasks stay clear. */
+.agent-suggestions { display: grid; gap: 6px; margin-top: auto; padding-top: 20px; padding-bottom: 10px; }
+.agent-suggestion { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; min-height: 40px; padding: 8px 10px; border: 0; border-radius: 10px; background: var(--agent-inset); color: var(--fg); text-align: left; }
+.agent-suggestion:hover { background: color-mix(in srgb, var(--agent-inset) 92%, var(--fg)); }
+.agent-suggestion:focus-visible { outline: 2px solid var(--agent-accent); outline-offset: 1px; }
+.agent-suggestion > .panel-icon { width: 16px; height: 16px; color: var(--agent-accent); }
+.agent-suggestion-label { flex: none; font-size: 13px; line-height: 20px; font-weight: 600; }
+.agent-suggestion-prompt { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 12px; line-height: 18px; }
+.agent-suggestion-badge { flex: none; padding: 1px 4px; border-radius: 4px; background: var(--agent-accent-soft); color: var(--agent-accent); font-size: 10px; line-height: 14px; }
 .chip { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 38px; padding: 7px 10px; border: 1px solid var(--agent-control-line); border-radius: 12px; background: transparent; color: var(--fg); font-size: 12px; line-height: 18px; }
 .chip .panel-icon { width: 15px; height: 15px; color: var(--agent-accent); }
 .chip:not([aria-disabled="true"]):hover { background: var(--agent-hover); }

@@ -62,6 +62,8 @@ async function launchShell(profile) {
   });
   const handle = ipcMain.handle.bind(ipcMain);
   ipcMain.handle = (channel, listener) => handle(channel, channel === "settings:model-catalog" ? catalogHandler : listener);
+  // The UI language is pinned, so menu and dialog labels can be looked up by name on any machine.
+  app.getLocale = () => "zh-CN";
   await import("../out/main/index.js");
   await until("browser shell", () => BrowserWindow.getAllWindows().length > 0);
   const window = BrowserWindow.getAllWindows()[0];
@@ -258,7 +260,7 @@ async function verifyDownloadsTab(window, js, profile) {
     await js((id) => window.piBrowser.tabs.activate(id), page.id);
     await until('switching to the source restores the native page', () => native.getVisible());
     assert.equal(await native.webContents.executeJavaScript('document.querySelector("#source").value'), 'retained');
-    menuItem('History', 'Downloads').click();
+    menuItem('历史记录', '下载内容').click();
     await until('the Downloads menu reuses the tab and keeps its search', async () => (await tabs()).find((tab) => tab.active)?.id === download.id &&
       await js((selector) => document.querySelector(selector)?.value === 'REPORT-ONE', search));
     await js(() => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })));
@@ -275,7 +277,7 @@ async function verifyDownloadsTab(window, js, profile) {
       await until(`downloads adopt ${theme} theme`, () => js((theme) => matchMedia(`(prefers-color-scheme: ${theme})`).matches, theme));
       await writeWindowCapture(join(tmpdir(), `pibrowser-downloads-${theme}.png`), window);
     }
-    menuItem('View', 'Show Vertical Tabs').click();
+    menuItem('查看', '显示垂直标签页').click();
     window.setContentSize(730, 650);
     await until('downloads fit beside the rail at a narrow width', () => js(() => {
       const rail = document.querySelector('.rail-slot-fixed');
@@ -284,7 +286,7 @@ async function verifyDownloadsTab(window, js, profile) {
       return rail && surface.left === rail.getBoundingClientRect().right && surface.right === innerWidth && list.scrollWidth === list.clientWidth;
     }));
     await writeWindowCapture(join(tmpdir(), 'pibrowser-downloads-narrow-dark.png'), window);
-    menuItem('View', 'Show Vertical Tabs').click();
+    menuItem('查看', '显示垂直标签页').click();
     await js(() => document.querySelector('.downloads-clear').click());
     await until('clear all skips downloads still in progress', async () => {
       const rows = await records();
@@ -295,7 +297,7 @@ async function verifyDownloadsTab(window, js, profile) {
     await until('live download can still be cancelled', async () => (await records())[0]?.state === 'cancelled');
     await js(() => document.querySelector('.downloads-clear').click());
     await until('empty download history is shown', () => js(() => document.querySelector('.downloads-empty')?.textContent.includes('暂无下载记录')));
-    menuItem('File', 'Close Tab').click();
+    menuItem('文件', '关闭标签页').click();
     await until('closing the tab returns to the source', async () => (await tabs()).length === priorCount && native.getVisible());
     await js(() => window.piBrowser.tabs.navigate('chrome://downloads/'));
     await until('Chrome address alias opens the internal page in place', async () => await visible() && (await tabs()).find((tab) => tab.active)?.url === 'pibrowser://downloads');
@@ -305,7 +307,7 @@ async function verifyDownloadsTab(window, js, profile) {
     await until('Forward restores the internal page', async () => await visible() && !native.getVisible());
     console.log('PASS: downloads tab opens from toolbar, menu and address; reuses tabs, restores native page, groups and filters downloads, copies and removes records without deleting files, and fits both tab layouts');
   } finally {
-    if (await js(() => Boolean(document.querySelector('.rail-slot-fixed')))) menuItem('View', 'Show Vertical Tabs').click();
+    if (await js(() => Boolean(document.querySelector('.rail-slot-fixed')))) menuItem('查看', '显示垂直标签页').click();
     window.setContentSize(...oldSize);
     await js((theme) => window.piBrowser.settings.setTheme(theme), oldTheme);
     await clipboard.writeText(oldClipboard);
@@ -367,7 +369,7 @@ async function verifySettingsTab(window, js) {
   await until("navigation in settings uses normal tab history", async () => !await settingsVisible() && (await tabs()).find((tab) => tab.id === reopened.id)?.canGoBack);
   await js(() => window.piBrowser.tabs.back());
   await until("back restores the settings surface", settingsVisible);
-  Menu.getApplicationMenu().items.find((item) => item.label === "File").submenu.items.find((item) => item.label === "Close Tab").click();
+  Menu.getApplicationMenu().items.find((item) => item.label === "文件").submenu.items.find((item) => item.label === "关闭标签页").click();
   await until("the Close Tab command (Cmd-W) also closes settings", async () => (await tabs()).length === initialCount);
   await js(async (pageId, originalId) => {
     await window.piBrowser.tabs.activate(originalId);
@@ -841,28 +843,41 @@ async function verifyModelSwitcher(window, js, settingsFile) {
     for (const head of document.querySelectorAll('.tool-stage-head[aria-expanded="false"], .tool-run-head[aria-expanded="false"]')) head.click();
     const log = document.querySelector(".agent-log");
     const result = [...document.querySelectorAll(".entry.result")].at(-1);
-    return log?.textContent.includes("浏览器任务 · 完成") && log.textContent.includes("涉及 1 个标签页") &&
-      result?.textContent.includes("需要接管") && !log.textContent.includes("NAVIGATION_HTTP_ERROR") &&
+    // Receipts no longer render a tree row (B-038, Tabbit alignment): their state lives on the stage head.
+    // A hand-off turn gets no result row: the hand-off row carries it, and the last result row stays the previous turn's.
+    return log?.textContent.includes("浏览了网页") && log.textContent.includes("已完成") && log.textContent.includes("涉及 1 个标签页") &&
+      log.textContent.includes("需你接手") && log.textContent.includes("需要登录后继续。") && !result?.textContent.includes("需要接管") &&
+      !log.textContent.includes("NAVIGATION_HTTP_ERROR") &&
+      !log.textContent.includes("浏览器任务 · 完成") &&
       !log.textContent.includes("保留 1 个标签") && !log.textContent.includes("[object Object]");
   }));
+  // Open every collapsed group one at a time — a lone receipt after the handoff forms its own
+  // group, and its stage head only exists once that group's body renders.
+  for (let opened = true; opened;) {
+    opened = await js(() => {
+      const head = document.querySelector('.tool-group-head[aria-expanded="false"]');
+      head?.click();
+      return Boolean(head);
+    });
+  }
   const receiptState = await js(() => {
-    // Each receipt may land in its own group, so open every level before counting.
-    document.querySelector('.tool-group-head[aria-expanded="false"]')?.click();
     for (const head of document.querySelectorAll('.tool-stage-head[aria-expanded="false"], .tool-run-head[aria-expanded="false"]')) head.click();
+    // Receipts render no tree row (B-038): the states surface on stage heads instead.
     const steps = [...document.querySelectorAll(".browser-step")];
     const groups = [...document.querySelectorAll(".tool-group")];
-    const uncertain = groups.find((group) => group.querySelector('.browser-step[data-receipt-status="uncertain"]'));
+    const stages = [...document.querySelectorAll(".tool-stage-head")];
+    const uncertain = groups.find((group) => group.querySelector('.tool-stage-head')?.textContent.includes("结果未确认"));
     return {
       steps: steps.length,
       uncertainGroup: uncertain?.querySelector(".tool-group-head .tool-state")?.textContent ?? null,
       uncertainStage: uncertain?.querySelector(".tool-stage-head .tool-state")?.textContent ?? null,
       stray: document.querySelectorAll(".agent-log > .entry.browser").length,
-      unfinished: steps.filter((step) => step.textContent.includes("已结束") && step.querySelector(".dot.review")).length,
+      unfinishedStage: stages.some((head) => head.textContent.includes("结果未记录")),
     };
   });
-  assert(receiptState.steps === 3 && receiptState.uncertainGroup === "结果未确认" && receiptState.uncertainStage === "结果未确认" &&
-    receiptState.stray === 0 && receiptState.unfinished === 1,
-  `browser receipts join the quiet step tree, and an unfinished one says so: ${JSON.stringify(receiptState)}`);
+  assert(receiptState.steps === 0 && receiptState.uncertainGroup === "结果未确认" && receiptState.uncertainStage === "结果未确认" &&
+    receiptState.stray === 0 && receiptState.unfinishedStage,
+  `browser receipts stay out of the tree but their states surface on stage heads: ${JSON.stringify(receiptState)}`);
 
   const revealHandler = ipcMain._invokeHandlers.get("agent:reveal");
   const revealed = [];
