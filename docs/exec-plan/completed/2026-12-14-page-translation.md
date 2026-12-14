@@ -1,6 +1,6 @@
 # 页面模型翻译（P1 MVP）
 
-- 状态：进行中
+- 状态：待验收（2026-12-14 归档；实现、自动化回归与 CR 均完成，仅剩真实模型端到端验收与退出噪音归因确认）
 - 创建：2026-12-14
 - 对应里程碑：MVP 迭代；调研依据见 [LLM 网页翻译调研](../../research/llm-translation.md)
 
@@ -65,10 +65,11 @@
 
 ## 8. 进展（Progress）
 
-- 已完成：调研（llm-translation v1.2）；架构勘察与路径修正（宿主侧 P1）；阶段 A–E 实现（agent-core `translate.batch`、页面脚本、main 编排器、菜单入口、右下角气泡、verify 脚本）；集成收口（协议类型改为 type import）；门禁 build/typecheck/lint/test 209/209/verify:translate/verify:page-menu 全过；ARCHITECTURE.md 回写
-- 当前状态：提交前 CR 评审中
-- 下一步：CR 修复 → 提交；真实模型端到端走查（需 key）留给人工验收
-- 备注：page-menu 并行任务已于 5867d34 提交，集成冲突消解；verify 收尾时 `settings:model-catalog` 的 “agent process stopped” 为既有退出噪音，非本任务引入
+- 已完成：调研（llm-translation v1.2）；架构勘察与路径修正（宿主侧 P1）；阶段 A–E 实现；集成收口；门禁 build/typecheck/lint/test 209/209/verify:translate/verify:page-menu 全过；CR（无阻塞，8 非阻塞全处理）；提交 `e8de2f4`（25 文件）；ARCHITECTURE.md 回写
+- 当前状态：待验收。代码完成，剩余验收项见下
+- 剩余验收：①真实模型端到端走查（真实 key：英文页右键→流式双语→进度→还原，顺带确认 §7 的 UnhandledPromiseRejectionWarning 归因与 ModelRuntime 每批新建的开销是否可感知）；②用户走查气泡视觉与交互是否符合预期
+- 解除条件：验收结论回写本节后状态改「已完成」
+- 备注：page-menu 并行任务已于 5867d34 提交，集成冲突消解；worker.ts/protocol.ts 与 source-row 并行任务混合，提交已按 hunk 隔离，对方改动完整保留在工作区
 
 ## 9. 决策记录（Decision Log）
 
