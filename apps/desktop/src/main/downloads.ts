@@ -3,59 +3,98 @@
 
 import { app, type Session } from "electron";
 import { existsSync, mkdirSync } from "node:fs";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { isActiveDownload, type DownloadEntry, type DownloadState } from "../shared/ipc";
 
 const MAX_ROWS = 50;
+/** How long a chosen save waits for its download before it is dropped. */
+const CHOSEN_SAVE_TTL = 60_000;
 
 export class DownloadManager {
   private readonly rows = new Map<number, DownloadEntry>();
   private readonly items = new Map<number, Electron.DownloadItem>();
   private nextId = 1;
   private readonly listeners = new Set<() => void>();
+  /** Per page, the download a Save Link As… / Save Image As… item started: the user has already chosen
+   * `path` in a dialog. Dropped when consumed, when the page goes, or after CHOSEN_SAVE_TTL. */
+  private readonly chosenSaves = new Map<number, { url: string; path: string; at: number }>();
 
   /** Attaches to a session; call for every session the app creates (main and temporary windows). */
   attach(session: Session): void {
-    session.on("will-download", (_event, item: Electron.DownloadItem) => {
-      const id = this.nextId++;
-      const row: DownloadEntry = {
-        id,
-        filename: item.getFilename(),
-        url: item.getURL(),
-        state: "progressing",
-        receivedBytes: 0,
-        totalBytes: item.getTotalBytes(),
-        savePath: "",
-        startedAt: new Date().toISOString(),
-      };
+    session.on("will-download", (_event, item: Electron.DownloadItem, contents: Electron.WebContents) => {
+      const chosen = this.chosenSaves.get(contents.id);
+      if (chosen && Date.now() - chosen.at >= CHOSEN_SAVE_TTL) this.chosenSaves.delete(contents.id);
+      // getURL is the final address after redirects; the chain starts with the requested one.
+      if (chosen && Date.now() - chosen.at < CHOSEN_SAVE_TTL && item.getURLChain().includes(chosen.url)) {
+        this.chosenSaves.delete(contents.id);
+        mkdirSync(dirname(chosen.path), { recursive: true });
+        this.startTracking(item, chosen.path);
+        return;
+      }
+      // Another download from the page goes to Downloads and leaves the chosen save for its own.
       // The system Downloads folder, like Chrome's default. getPath follows the OS redirect (OneDrive,
       // localised folder names) instead of assuming ~/Downloads exists.
-      const downloadDir = app.getPath("downloads");
-      mkdirSync(downloadDir, { recursive: true });
-      // Avoid clobbering: a file already in the folder makes the new one "name (n).ext", extension kept.
-      let target = join(downloadDir, row.filename);
-      for (let n = 1; existsSync(target); n++) target = join(downloadDir, row.filename.replace(/(\.[^.]*)?$/, ` (${n})$1`));
-      item.setSavePath(target);
-      row.savePath = target;
-      this.rows.set(id, row);
-      this.items.set(id, item);
-      const update = () => {
-        row.receivedBytes = item.getReceivedBytes();
-        row.totalBytes = item.getTotalBytes();
-        row.state = stateOf(item);
-        this.notify();
-      };
-      item.on("updated", update);
-      item.once("done", (_e, state) => {
-        row.state = state === "completed" ? "completed" : state === "cancelled" ? "cancelled" : "interrupted";
-        row.savePath = item.getSavePath();
-        this.items.delete(id);
-        this.trim();
-        this.notify();
-      });
+      this.startTracking(item, unusedPath(join(app.getPath("downloads"), item.getFilename())));
+    });
+  }
+
+  /** The next download of `url` from `contents` (started by the caller right after) goes to `path`, where
+   * the user chose to save in a dialog shown before the download. The save path is set synchronously in
+   * will-download: an item left without one makes Electron show its own save dialog. */
+  saveTo(url: string, contents: Electron.WebContents, path: string): void {
+    if (!this.chosenSaves.has(contents.id)) {
+      contents.once("destroyed", () => this.chosenSaves.delete(contents.id));
+    }
+    this.chosenSaves.set(contents.id, { url, path, at: Date.now() });
+  }
+
+  /** The name a save dialog offers for a web address: its last path segment, or "download". */
+  static fileNameOf(url: string): string {
+    let name = "";
+    if (/^https?:/i.test(url)) {
+      try {
+        name = decodeURIComponent(new URL(url).pathname.split("/").pop() ?? "");
+      } catch {
+        // An invalid percent escape: the raw last segment is used.
+        name = (url.split(/[?#]/)[0] ?? "").split("/").pop() ?? "";
+      }
+    }
+    return name.replace(/[/\\:*?"<>|]/g, "-") || "download";
+  }
+
+  private startTracking(item: Electron.DownloadItem, target: string): void {
+    const id = this.nextId++;
+    const row: DownloadEntry = {
+      id,
+      filename: item.getFilename(),
+      url: item.getURL(),
+      state: "progressing",
+      receivedBytes: 0,
+      totalBytes: item.getTotalBytes(),
+      savePath: "",
+      startedAt: new Date().toISOString(),
+    };
+    mkdirSync(dirname(target), { recursive: true });
+    item.setSavePath(target);
+    row.savePath = target;
+    this.rows.set(id, row);
+    this.items.set(id, item);
+    const update = () => {
+      row.receivedBytes = item.getReceivedBytes();
+      row.totalBytes = item.getTotalBytes();
+      row.state = stateOf(item);
+      this.notify();
+    };
+    item.on("updated", update);
+    item.once("done", (_e, state) => {
+      row.state = state === "completed" ? "completed" : state === "cancelled" ? "cancelled" : "interrupted";
+      row.savePath = item.getSavePath();
+      this.items.delete(id);
       this.trim();
       this.notify();
     });
+    this.trim();
+    this.notify();
   }
 
   list(): DownloadEntry[] {
@@ -107,4 +146,10 @@ export class DownloadManager {
 function stateOf(item: Electron.DownloadItem): DownloadState {
   if (item.isPaused()) return "paused";
   return "progressing";
+}
+
+/** A file already in the folder makes the new one "name (n).ext", extension kept. */
+function unusedPath(target: string): string {
+  for (let n = 1; existsSync(target); n++) target = join(dirname(target), basename(target).replace(/(\.[^.]*)?$/, ` (${n})$1`));
+  return target;
 }

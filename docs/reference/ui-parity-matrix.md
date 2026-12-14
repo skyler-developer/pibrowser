@@ -69,7 +69,7 @@
 
 | # | 特性 | 目标行为 | 来源 | 优先级 | 验收标准 |
 |---|---|---|---|---|---|
-| E1 | 页面右键菜单 | 按 `'context-menu'` params 分变体对齐 C§3.1：链接上 / 图片上 / 选中文本上 / 空白处，逐项 Title Case（Open Link in New Tab、Copy Link Address、Open Image in New Tab、Save Image to Downloads、Search Google for "…" 等）；文本框上带 Cut/Copy/Paste | C§3.1、E§3.2 | P0 | 五类上下文逐变体对照 Chrome 实机 |
+| E1 | 页面右键菜单 | 按 `context-menu` params 分变体对齐 C§3.1，逐项 Title Case。空白处：Back / Forward / Reload，Save As…（另存为对话框）/ Print…，View Page Source / Inspect；选中文本：Copy / Search <默认引擎> for "…"（搜索结果在新标签页打开），后接空白处各项（点击链接时 Chromium 把链接文字报成选区，不当作选中）；链接：Open Link in New Tab / Open Link in New Window，Save Link As…（仅 http(s)）/ Copy Link Address / Copy Link Text；图片：Open Image in New Tab / Save Image As…（另存为对话框）/ Copy Image / Copy Image Address / Search Image with Google Lens；链接同时是图片时链接组在前；文本框：Undo / Redo、Cut / Copy / Paste / Select All，不带页面项。`page-menu.ts` 只拼菜单项，动作为壳注入 | C§3.1、E§3.2 | P0 | `node --test tools/page-menu.test.mjs` 覆盖五类上下文与分组；`verify:page-menu` 在真实窗口逐变体对照并执行 Save As…、Save Image As…、Copy Image、Copy Link Text、Open Link in New Tab、View Page Source、Inspect；仍需对照 Chrome 实机确认项序 |
 | E2 | 页内查找 ⌘F | `findInPage` + 自建 UI：匹配计数 x/y、⌘G/⌘⇧G、Esc 关闭、逐条高亮；注意 `findNext` 首次 true/后续 false 语义 | C§3.2、E§3.1 | P0 | 计数正确、循环查找、关闭后清除高亮 |
 | E3 | 缩放 | ⌘+ / ⌘- / ⌘0；**每站点记忆**（`setZoomMode('isolated')` 防同域传播）；omnibox 指示见 D9 | C§3.3、E§3 | P1 | 同站重开记忆保留；他站不受影响 |
 | E4 | 权限提示 | 自建 UI 挂 `setPermissionRequestHandler`：位置/通知/摄像头/麦克风；按钮组按 C§6.1 分档（位置等三按钮 Allow this time / Allow on every visit / Never allow；通知两按钮），位置请求带 Precise/Approximate 选择 | C§6.1、E§7 | P0 | 各权限类型实弹请求；选择结果持久生效 |
@@ -188,6 +188,7 @@
 - A7：空态 chip 仅填充提示词，不自动提交
 - D6：清缓存硬刷新是**会话级**清缓存（Electron 无按 origin 清缓存）
 - D7：站点面板的站点设置与 Cookie 行置灰
+- E1：Cast…、Translate…、Open Link in Incognito Window 依赖尚未实现的能力，不提供；View Page Source 在 Chrome 中的位置随其菜单简化开关变化，这里固定在 Inspect 之前，且只对 http(s) 页面提供（`file://` 页面置灰）；Save As… 用 Electron 的 HTMLComplete 存为单个 HTML 文件，与 Chrome「网页，全部」的目录结构不同；macOS 系统菜单项（Look Up、拼写建议等）未合并
 - G6：跨窗口移动标签不保留页面状态（页面视图换窗口时会被 Chromium 回收，现按地址重开）
 
 **未验证 / 需人工**

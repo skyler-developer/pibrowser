@@ -5,6 +5,7 @@ import { dialog, WebContentsView, type Rectangle, type View, type WebContents } 
 import type { TabInfo } from "@pibrowser/agent-core";
 import { internalPageForUrl, INTERNAL_PAGES, type InternalPage, type FindResult, type NavigationError, type SearchEngine, type TabSummary, type TaskPageRole } from "../shared/ipc";
 import { externalProtocolOf, resolveInput, safeDecodeURIComponent } from "./address";
+import type { PageMenuContext } from "./page-menu";
 import { describeNavigationError } from "./error-page";
 import type { NetworkLog, TabNetworkLog } from "./network-log";
 import type { ConsoleLog, TabConsoleLog } from "./console-log";
@@ -129,19 +130,12 @@ export interface TabManagerOptions {
   onNavigationError: () => void;
 }
 
-/** The webContents 'context-menu' fields the shell needs to build Chrome's four menu variants. */
-export interface PageContextMenu {
+/** The webContents 'context-menu' fields the shell needs to build Chrome's page menu variants. */
+export interface PageContextMenu extends PageMenuContext {
   raw: Electron.ContextMenuParams;
-  linkURL: string;
-  srcURL: string;
-  mediaType: string;
-  selectionText: string;
-  isEditable: boolean;
-  canUndo: boolean;
-  canRedo: boolean;
-  canCut: boolean;
-  canCopy: boolean;
-  canPaste: boolean;
+  /** Where the click landed, in the page's CSS pixels (Inspect, Copy Image). */
+  x: number;
+  y: number;
 }
 
 export class TabManager {
@@ -511,6 +505,7 @@ export class TabManager {
       this.options.onContextMenu(id, {
         raw: params,
         linkURL: params.linkURL,
+        linkText: params.linkText,
         srcURL: params.srcURL,
         mediaType: params.mediaType,
         selectionText: params.selectionText,
@@ -520,6 +515,8 @@ export class TabManager {
         canCut: params.editFlags.canCut,
         canCopy: params.editFlags.canCopy,
         canPaste: params.editFlags.canPaste,
+        x: params.x,
+        y: params.y,
       });
     });
     view.webContents.on("found-in-page", (_e, result) => {

@@ -34,7 +34,8 @@ import {
 import { AgentProcess } from "./agent";
 import { ConversationClaims } from "./conversation-claims";
 import { blockedTaskHost, isTaskPageUrl } from "./task-browser";
-import { ENGINE_LABEL, engineSearchUrl, resolveInput } from "./address";
+import { engineSearchUrl, resolveInput } from "./address";
+import { IMAGE_SEARCH_URL, isWebUrl, pageMenuItems, type PageMenuTarget } from "./page-menu";
 import { BookmarkStore } from "./bookmarks";
 import { ChromeExtensionHost } from "./chrome-extensions";
 import { chromeUserDataDir, sweepHistoryCopies } from "./chrome-import";
@@ -1136,69 +1137,69 @@ export class ShellApp {
     shell.tabs.detach(id);
   }
 
-  /** E1: Chrome's page context menu variants from the click context. */
+  /** E1: Chrome's page context menu from the click context; page-menu.ts owns the items. */
   private showPageContextMenu(shell: Shell, tabId: string, payload: PageContextMenu): void {
     const tab = shell.tabs.tab(tabId);
     if (!tab) return;
     const wc = tab.view.webContents;
+    const beside = shell.tabs.indexOf(tabId) + 1;
     const engine = this.settings.searchEngine;
-    const isImage = payload.mediaType === "image" && payload.srcURL.length > 0;
-    const hasLink = payload.linkURL.length > 0;
-    const hasSelection = payload.selectionText.trim().length > 0;
-    const items: Electron.MenuItemConstructorOptions[] = [];
-
-    if (payload.isEditable) {
-      items.push(
-        { label: "Undo", enabled: payload.canUndo, click: () => wc.undo() },
-        { label: "Redo", enabled: payload.canRedo, click: () => wc.redo() },
-        { type: "separator" },
-        { label: "Cut", enabled: payload.canCut, click: () => wc.cut() },
-        { label: "Copy", enabled: payload.canCopy, click: () => wc.copy() },
-        { label: "Paste", enabled: payload.canPaste, click: () => wc.paste() },
-        { label: "Select All", click: () => wc.selectAll() },
-        { type: "separator" },
-      );
-    } else if (hasSelection) {
-      items.push(
-        { label: "Copy", click: () => wc.copy() },
-        { label: `Search ${ENGINE_LABEL[engine]} for "${truncate(payload.selectionText)}"`, click: () => void wc.loadURL(engineSearchUrl(engine, payload.selectionText)) },
-        { type: "separator" },
-      );
-    }
-
-    if (hasLink) {
-      items.push(
-        { label: "Open Link in New Tab", click: () => void shell.tabs.create(payload.linkURL, { atIndex: shell.tabs.indexOf(tabId) + 1 }) },
-        { label: "Open Link in New Window", click: () => void this.openWindowWithUrl(payload.linkURL) },
-        { label: "Copy Link Address", click: () => void clipboard.writeText(payload.linkURL) },
-        { type: "separator" },
-      );
-    }
-
-    if (isImage) {
-      items.push(
-        { label: "Open Image in New Tab", click: () => void shell.tabs.create(payload.srcURL, { atIndex: shell.tabs.indexOf(tabId) + 1 }) },
-        { label: "Save Image to Downloads", click: () => wc.downloadURL(payload.srcURL) },
-        { label: "Copy Image", click: () => wc.copyImageAt(0, 0) },
-        { label: "Copy Image Address", click: () => void clipboard.writeText(payload.srcURL) },
-        { type: "separator" },
-      );
-    }
-
-    items.push(
-      { label: "Back", enabled: wc.navigationHistory.canGoBack(), click: () => wc.navigationHistory.goBack() },
-      { label: "Forward", enabled: wc.navigationHistory.canGoForward(), click: () => wc.navigationHistory.goForward() },
-      { label: "Reload", click: () => wc.reload() },
-      { type: "separator" },
-      { label: "Print…", click: () => wc.print({}) },
-    );
-    const menu = Menu.buildFromTemplate(items);
+    const url = wc.getURL();
+    const target: PageMenuTarget = {
+      engine,
+      canGoBack: wc.navigationHistory.canGoBack(),
+      canGoForward: wc.navigationHistory.canGoForward(),
+      canViewSource: isWebUrl(url),
+      undo: () => wc.undo(),
+      redo: () => wc.redo(),
+      cut: () => wc.cut(),
+      copy: () => wc.copy(),
+      paste: () => wc.paste(),
+      selectAll: () => wc.selectAll(),
+      search: (text) => void shell.tabs.create(engineSearchUrl(engine, text), { atIndex: beside }),
+      openInNewTab: (link) => void shell.tabs.create(link, { atIndex: beside }),
+      openInNewWindow: (link) => void this.openWindowWithUrl(link),
+      copyText: (text) => void clipboard.writeText(text),
+      copyImage: () => wc.copyImageAt(payload.x, payload.y),
+      saveUrlAs: (address) => void this.saveUrlAs(shell, wc, address),
+      searchImage: (image) => void shell.tabs.create(`${IMAGE_SEARCH_URL}${encodeURIComponent(image)}`, { atIndex: beside }),
+      back: () => wc.navigationHistory.goBack(),
+      forward: () => wc.navigationHistory.goForward(),
+      reload: () => wc.reload(),
+      savePage: () => void this.savePageAs(shell, wc),
+      print: () => wc.print({}),
+      viewSource: () => void shell.tabs.create(`view-source:${url}`, { atIndex: beside }),
+      inspect: () => wc.inspectElement(payload.x, payload.y),
+    };
+    const menu = Menu.buildFromTemplate(pageMenuItems(payload, target));
     const extensionItems = this.chromeExtensions?.contextMenuItems(wc, payload.raw) ?? [];
     if (extensionItems.length) {
       menu.append(new MenuItem({ type: "separator" }));
       for (const item of extensionItems) menu.append(item);
     }
     menu.popup({ window: shell.win });
+  }
+
+  /** Save Link As… / Save Image As…: ask where first, as Chrome does, then download to the chosen file. */
+  private async saveUrlAs(shell: Shell, wc: WebContents, address: string): Promise<void> {
+    const options = { defaultPath: join(app.getPath("downloads"), DownloadManager.fileNameOf(address)) };
+    const { canceled, filePath } = await dialog.showSaveDialog(shell.win, options);
+    if (canceled || !filePath || wc.isDestroyed()) return;
+    this.downloads.saveTo(address, wc, filePath);
+    wc.downloadURL(address);
+  }
+
+  /** Save As…: the page as one HTML file where the user chooses (Chromium's complete-page save). */
+  private async savePageAs(shell: Shell, wc: WebContents): Promise<void> {
+    const name = `${wc.getTitle().replace(/[/\\:*?"<>|]/g, "-") || "page"}.html`;
+    const { canceled, filePath } = await dialog.showSaveDialog(shell.win, { defaultPath: join(app.getPath("downloads"), name) });
+    if (canceled || !filePath || wc.isDestroyed()) return;
+    try {
+      await wc.savePage(filePath, "HTMLComplete");
+    } catch (error) {
+      if (shell.win.isDestroyed()) return;
+      void dialog.showMessageBox(shell.win, { type: "error", message: "无法保存页面", detail: error instanceof Error ? error.message : String(error) });
+    }
   }
 
   /** A tab strip drag that ends off every window gives the tab a window of its own there, as in
@@ -2127,11 +2128,6 @@ function originOf(url: string): string {
   } catch {
     return url;
   }
-}
-
-function truncate(text: string, max = 32): string {
-  const single = text.replace(/\s+/g, " ").trim();
-  return single.length > max ? `${single.slice(0, max)}…` : single;
 }
 
 function parseProductMenu(value: unknown): ProductMenuRequest {
