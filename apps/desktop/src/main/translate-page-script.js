@@ -34,6 +34,19 @@
   const MIN_TEXT = 10;
   const MAX_PARAGRAPHS = 300;
 
+  // Whether the element has a layout box. display:contents generates none, but its children are
+  // very much rendered — it is a transparent shell, not hidden content, so it gets its own check.
+  function transparent(el) {
+    return getComputedStyle(el).display === "contents";
+  }
+
+  function visible(el) {
+    if (transparent(el)) return true;
+    if (el.getClientRects().length === 0) return false;
+    // Screen-reader-only text sits in a 1px clipped box; it is not content to show a translation of.
+    return el.offsetWidth > 1 && el.offsetHeight > 1;
+  }
+
   function textOf(el) {
     return (el.innerText || "").trim();
   }
@@ -57,7 +70,7 @@
       let count = 0;
       for (const child of node.children) {
         if (child.classList.contains(BLOCK)) continue;
-        if (child.closest(SKIP_SELECTOR) || child.getClientRects().length === 0) continue;
+        if (child.closest(SKIP_SELECTOR) || !visible(child)) continue;
         if (textOf(child).length > 0) {
           count += 1;
           carrier = child;
@@ -79,23 +92,33 @@
     return found;
   }
 
+  // Whether the element holds a block that qualifies as a paragraph. Non-block wrappers
+  // (display:contents shells, inline containers) are transparent: the search goes through them,
+  // because a page that wraps its whole content in one is still a page of paragraphs, not one
+  // giant leaf. A block child always carries any qualifying descendant's text in its own
+  // innerText, so only the non-block path needs the recursion.
+  function hasContentBlock(el) {
+    for (const child of el.children) {
+      if (child.classList.contains(BLOCK)) continue;
+      if (child.closest(SKIP_SELECTOR) || !visible(child)) continue;
+      if (!isBlockElement(child)) {
+        if (hasContentBlock(child)) return true;
+        continue;
+      }
+      if (textOf(child).length >= MIN_TEXT) return true;
+    }
+    return false;
+  }
+
   function collect(el, out) {
     // Never walk a block we inserted: it would enter the enumeration and shift every later index.
     if (el.classList.contains(BLOCK)) return;
     if (el.closest(SKIP_SELECTOR)) return;
-    // No layout box: display:none and never-rendered content, whose subtree is hidden too.
-    if (el.getClientRects().length === 0) return;
+    // No layout box means display:none and never-rendered content, whose subtree is hidden too —
+    // except display:contents, which has no box of its own but renders its children.
+    if (!visible(el)) return;
     if (isBlockElement(el)) {
-      let container = false;
-      for (const child of el.children) {
-        if (child.classList.contains(BLOCK)) continue;
-        if (child.closest(SKIP_SELECTOR) || child.getClientRects().length === 0) continue;
-        if (isBlockElement(child) && textOf(child).length >= MIN_TEXT) {
-          container = true;
-          break;
-        }
-      }
-      if (container) {
+      if (hasContentBlock(el)) {
         for (const child of el.children) collect(child, out);
         return;
       }

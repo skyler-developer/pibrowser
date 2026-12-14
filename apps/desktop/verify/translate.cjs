@@ -43,7 +43,8 @@ const paragraphs = Array.from({ length: 24 }, (_unused, n) => {
 const page = `<!doctype html><title>Translate fixture</title><body style="margin:0;font:16px sans-serif">
 <nav><p id="nav">${interference}</p></nav>
 <div id="hero" style="display:flex;flex-direction:column"><span id="heroTitle">What can I help with today?</span><form><input id="heroInput" placeholder="Ask anything"></form></div>
-<div id="card"><span id="cardTitle">A card heading that is long enough to translate</span></div>
+<div style="display:contents"><div id="card"><span id="cardTitle">A card heading that is long enough to translate</span></div></div>
+<span id="sr" style="position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)">screen reader text that is long enough</span>
 ${paragraphs}
 <p id="duplicate">${paragraphText(23)}</p>
 <p id="hidden" style="display:none">${interference}</p>
@@ -173,7 +174,7 @@ async function main() {
     })()`);
     assert.equal(wrongBlocks, 0, "every block is the stub translation of the paragraph that contains it");
     const interferenceBlocks = await tab.contents.executeJavaScript(`(() => {
-      const ids = ["nav", "duplicate", "hidden", "short", "notranslate", "foot"];
+      const ids = ["nav", "duplicate", "hidden", "short", "notranslate", "foot", "sr"];
       return ids.filter((id) => {
         const node = document.getElementById(id);
         const inside = Boolean(node.querySelector(".pibrowser-translation-block"));
@@ -181,7 +182,7 @@ async function main() {
         return inside || after;
       }).length;
     })()`);
-    assert.equal(interferenceBlocks, 0, "nav, footer, duplicate, hidden, short and translate=no stay untranslated");
+    assert.equal(interferenceBlocks, 0, "nav, footer, duplicate, hidden, short, translate=no and sr-only stay untranslated");
     // The computed-display path: the flex hero's span title is a paragraph, and its block lands
     // right under the title text, inside the title itself; the form inside is untouched.
     const heroBlocks = await tab.contents.executeJavaScript(`(() => {
