@@ -12,10 +12,12 @@
 //     enumeration below, so "insert" can find the same element again; the enumeration is recomputed,
 //     so insert re-checks the node's text against the extracted source and skips a paragraph the
 //     page restructured in between, rather than mistranslating it).
-//   op "insert": payload { results: [{ i, text, source }] } adds one translation block after each
-//     paragraph (textContent only; never innerHTML), skipping indices that no longer resolve, whose
-//     node no longer holds the source text (the page changed), or that already have their block
-//     (idempotent).
+//   op "insert": payload { results: [{ i, text, source }] } adds one translation block at the end
+//     of each paragraph, as its last child (textContent only; never innerHTML), skipping indices
+//     that no longer resolve, whose node no longer holds the source text (the page changed), or
+//     that already have their block (idempotent). Child insertion, not sibling insertion: a new
+//     sibling in a grid or flex row is placed by the layout (auto-placed at the end of a grid),
+//     which is how translations once all landed at the bottom of the page.
 //   op "restore": removes every translation block the page holds.
 // The whole file is that one expression: the main process wraps it as (script)(op, payload), which
 // is why it is never invoked here. (eslint-disable-next-line applies to the expression line below.)
@@ -129,8 +131,8 @@
       // Reconcile: a page that restructured between extract and insert must not get a translation
       // under a paragraph it no longer matches (the indices alone cannot prove identity).
       if (typeof result.source !== "string" || (node.innerText || "").trim() !== result.source) continue;
-      // Idempotent: the block this paragraph already got sits right after it.
-      const existing = node.nextElementSibling;
+      // Idempotent: the block this paragraph already got is its last child.
+      const existing = node.lastElementChild;
       if (existing && existing.classList.contains(BLOCK) && existing.getAttribute("data-pibrowser-source") === String(result.i)) continue;
       const block = document.createElement("div");
       block.className = BLOCK;
@@ -140,7 +142,9 @@
       // Inline styles so the page's own rules do not restyle the block: slightly smaller, lighter
       // (the page's own colour, faded), not bold even when the source paragraph is a heading.
       block.style.cssText = "font-size:0.9em;font-weight:400;color:inherit;opacity:0.72;margin:0.3em 0 0.8em";
-      node.parentNode.insertBefore(block, node.nextSibling);
+      // Append inside the source: the block follows its paragraph into any grid/flex placement.
+      // DOM appendChild never reparses, so a div inside a p stays put (the p does not split).
+      node.appendChild(block);
       inserted++;
     }
     return inserted;

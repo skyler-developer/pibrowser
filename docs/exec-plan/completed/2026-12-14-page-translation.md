@@ -82,4 +82,5 @@
 | 2026-12-14 | 进度/失败用右下角气泡（新 view，status-bubble 模式） | Tabbit popup 语义的壳层等价物；React 无法覆盖页面 view | 状态气泡（底部左，link 专用，语义不合） |
 | 2026-12-14 | 右键菜单的翻译项用中文，与 Chrome parity 的英文菜单混排 | 产品 UI 语言为中文（气泡、任务前缀等均中文）；Chrome 本身的 Translate 项也随 UI 语言本地化，parity 方向不冲突 | 翻译项也英文（与产品 UI 语言策略割裂） |
 | 2026-12-14 | 提取放宽为「计算样式块级 + 叶子块」（用户真实走查 openai.com 后拍板方向 1） | 营销页标题/hero 文案多为 flex/grid 容器内的 span，标签白名单收不到；deepestCarrier 下钻到唯一全文承载子节点，译文块紧跟标题而非整个容器；译文块自身排除出枚举防索引错位 | 收 [role=heading]（覆盖面太窄）；维持白名单（用户不接受骨架残留） |
+| 2026-12-14 | 译文块改为追加为源节点最后子节点（放弃兄弟插入） | 用户二次走查：grid 布局站点（openai.com）把无 grid 定位的新兄弟自动排到页面底部；DOM appendChild 不触发 HTML 解析器的 p 自动关闭，子插入在所有布局下都跟随源内容（immersive-translate 同思路） | 兄弟插入 + 拷贝 grid-area（脆弱、跨场景不可控） |
 | 2026-12-14 | 页面语言在 dom-ready 时缓存，菜单构建同步读取 | CR 发现菜单 popup 等一次页面主线程的 executeJavaScript，长任务页面二次排队 | 菜单构建时现读（时延不可控） |

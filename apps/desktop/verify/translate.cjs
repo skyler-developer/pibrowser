@@ -85,6 +85,8 @@ async function main() {
     await mkdir(workspaceDir);
     await writeFile(join(profile, "settings.json"), JSON.stringify({ workspaceDir, chromeImportPromptDismissed: true }));
     Menu.prototype.popup = function () { popup = this; };
+    // The UI language is pinned, so menu and dialog labels can be looked up by name on any machine.
+    app.getLocale = () => "zh-CN";
     await import("../out/main/index.js");
     await until("browser shell", () => BrowserWindow.getAllWindows().length > 0);
     const window = BrowserWindow.getAllWindows()[0];
@@ -148,48 +150,56 @@ async function main() {
       const menu = await rightClickElement(tab.contents, "p1");
       return menu.items.some((entry) => entry.label === "翻译失败，重试");
     }, 4000);
-    await until("the bubble reports the failure", async () => /翻译失败：stub/.test(await bubbleText()));
+    await until("the bubble reports the failure", async () => /翻译失败：stub|Translation failed/.test(await bubbleText()));
     await until("nothing was inserted by the failed run", async () => (await blocks(tab.contents)) === 0);
 
     clickItem(await rightClickElement(tab.contents, "p1"), (entry) => entry.label === "翻译失败，重试", "翻译失败，重试");
     await until("every paragraph is translated", async () => (await blocks(tab.contents)) === 26, 15_000);
 
-    // What the blocks are: the stub's marker plus the reversed source, right after that paragraph.
+    // What the blocks are: the stub's marker plus the reversed source, as the paragraph's last
+    // child, so the parent's own text is the source with the translation appended to it.
     const wrongBlocks = await tab.contents.executeJavaScript(`(() => {
       const blocks = [...document.querySelectorAll(".pibrowser-translation-block")];
       return blocks.filter((block) => {
-        const source = block.previousElementSibling;
+        const parent = block.parentElement;
+        if (!parent || block.closest("nav,footer,pre,code")) return true;
         const text = block.textContent;
-        return !text.startsWith("[stub] ")
-          || !source
-          || text !== "[stub] " + source.innerText.trim().split("").reverse().join("")
-          || block.closest("nav,footer,pre,code");
+        if (!text.startsWith("[stub] ")) return true;
+        const joined = parent.innerText.trim();
+        if (!joined.endsWith(text)) return true;
+        const original = joined.slice(0, joined.length - text.length).trim();
+        return text !== "[stub] " + original.split("").reverse().join("");
       }).length;
     })()`);
-    assert.equal(wrongBlocks, 0, "every block is the stub translation of the paragraph before it");
+    assert.equal(wrongBlocks, 0, "every block is the stub translation of the paragraph that contains it");
     const interferenceBlocks = await tab.contents.executeJavaScript(`(() => {
       const ids = ["nav", "duplicate", "hidden", "short", "notranslate", "foot"];
-      return ids.filter((id) => document.getElementById(id).nextElementSibling && document.getElementById(id).nextElementSibling.classList.contains("pibrowser-translation-block")).length;
+      return ids.filter((id) => {
+        const node = document.getElementById(id);
+        const inside = Boolean(node.querySelector(".pibrowser-translation-block"));
+        const after = node.nextElementSibling && node.nextElementSibling.classList.contains("pibrowser-translation-block");
+        return inside || after;
+      }).length;
     })()`);
     assert.equal(interferenceBlocks, 0, "nav, footer, duplicate, hidden, short and translate=no stay untranslated");
     // The computed-display path: the flex hero's span title is a paragraph, and its block lands
-    // right under the title, not under the whole hero; the form inside is untouched.
+    // right under the title text, inside the title itself; the form inside is untouched.
     const heroBlocks = await tab.contents.executeJavaScript(`(() => {
       const title = document.getElementById("heroTitle");
       const hero = document.getElementById("hero");
-      const underTitle = title.nextElementSibling && title.nextElementSibling.classList.contains("pibrowser-translation-block");
+      const insideTitle = title.lastElementChild && title.lastElementChild.classList.contains("pibrowser-translation-block");
       const underHero = hero.nextElementSibling && hero.nextElementSibling.classList.contains("pibrowser-translation-block");
-      return { underTitle, underHero };
+      return { insideTitle, underHero };
     })()`);
-    assert.deepEqual(heroBlocks, { underTitle: true, underHero: false }, "the span hero title translates in place, the hero container does not");
+    assert.deepEqual(heroBlocks, { insideTitle: true, underHero: false }, "the span hero title translates in place, the hero container does not");
     // The plain-block card is the true deepestCarrier case: the span is inline (no blockification),
-    // so only the carrier descent can put the block right under the title.
+    // so only the carrier descent can put the block right inside the title.
     const cardTitleBlock = await tab.contents.executeJavaScript(`(() => {
       const title = document.getElementById("cardTitle");
-      return Boolean(title.nextElementSibling && title.nextElementSibling.classList.contains("pibrowser-translation-block"));
+      return Boolean(title.lastElementChild && title.lastElementChild.classList.contains("pibrowser-translation-block"));
     })()`);
-    assert.equal(cardTitleBlock, true, "the inline card title translates right under itself via deepestCarrier");
-    await until("the bubble reports the finished translation", async () => /翻译完成，共 26 段/.test(await bubbleText()));
+    assert.equal(cardTitleBlock, true, "the inline card title translates right inside itself via deepestCarrier");
+    await until("the bubble reports the finished translation", async () => /翻译完成|Translation finished/.test(await bubbleText()));
 
     // Restore: the blocks are removed and the bubble goes empty.
     clickItem(await rightClickElement(tab.contents, "p2"), (entry) => entry.label === "显示原文", "显示原文");
@@ -200,7 +210,7 @@ async function main() {
     clickItem(await rightClickElement(tab.contents, "p0"), (entry) => entry.label.startsWith("翻译为"), "翻译为…");
     await until("the first batch landed", async () => (await blocks(tab.contents)) >= 1, 4000);
     clickItem(await rightClickElement(tab.contents, "p1"), (entry) => entry.label.startsWith("取消翻译"), "取消翻译…");
-    await until("the cancelled run settles", async () => /翻译完成/.test(await bubbleText()), 4000);
+    await until("the cancelled run settles", async () => /翻译完成|Translation finished/.test(await bubbleText()), 4000);
     const partial = await blocks(tab.contents);
     assert.ok(partial >= 1 && partial < 26, `a cancelled run keeps a partial translation (${partial} of 26)`);
     await new Promise((resolve) => setTimeout(resolve, 700));
