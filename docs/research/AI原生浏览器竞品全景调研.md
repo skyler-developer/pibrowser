@@ -1,7 +1,7 @@
 # AI 原生浏览器竞品全景调研（Tabbit 之外）
 
 - 调研时间：2026-11-30
-- 版本：v1.0
+- 版本：v1.2（2026-12-14 协议口径注记，见文末更新记录；正文为 2026-11-30 时点快照）
 - 调研方式：外部公开资料（web_search），未使用内部资料
 - 用途：验证 OpenAgentBrowser 的差异化定位（独立 Electron 浏览器 + 纯 BYOK + 纯本地交付 + AGPL-3.0 开源）是否仍成立，为产品与架构决策提供参照
 - 关系：Tabbit 本身的拆解见[Tabbit 调研（模块化）](tabbit/README.md)系列，本文不重复；本文覆盖 Tabbit 之外的整个赛道
@@ -133,3 +133,4 @@
 |---|---|---|
 | 2026-11-30 | v1.0 | 首次发布：Tabbit 之外的 AI 原生浏览器全景调研（Atlas/Comet/Dia/Opera Neon/Fellou/夸克/360/Kimi WebBridge/BrowserOS/ego lite/框架类），及对 OpenAgentBrowser 定位的六条启示 |
 | 2026-11-30 | v1.1 | 物种修正：新增「AI 原生浏览器 vs 面向 Agent 的浏览器」判别标准；BrowserOS 重分类为 B 类（控制面为主、内置 AI 薄）；新增 browser4agent 条目；启示 1 结论相应加强 |
+| 2026-12-14 | v1.2 | 口径注记（不改历史正文）：项目已更名 PI 浏览器（ADR 0023），开源许可证已由 AGPL-3.0 改为 Apache-2.0（ADR 0027）；正文的旧代号与 AGPL 定位描述为 2026-11-30 调研时点原貌，「AGPL 开源防闭源套壳」这条差异轴不再成立 |

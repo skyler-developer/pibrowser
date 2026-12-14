@@ -1,6 +1,7 @@
 {
   "name": "@pibrowser/browser-adapter",
   "private": true,
+  "license": "Apache-2.0",
   "version": "0.0.0",
   "type": "module",
   "description": "Browser access layer: the abstraction the agent core calls, implemented with Playwright (CDP fallback).",

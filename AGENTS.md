@@ -8,7 +8,7 @@
 **PI 浏览器**（仓库与代码标识 `pibrowser`）：开源的 AI 原生主浏览器（对标 Tabbit）。你描述目标，它带着你的登录态完成跨网页与本地文件的任务，并交付可下载的结果。
 
 - 命名约定：对外产品名是 **PI 浏览器**（安装包、Dock、应用菜单、窗口标题与对外文案）。代码与仓库统一用词干 `pibrowser`：包作用域 `@pibrowser/*`，JS 标识符 `piBrowser`（如 `window.piBrowser`），环境变量与常量 `PI_BROWSER_` 前缀，内部协议 `pibrowser://`，应用 ID `com.pibrowser.*`。旧代号 OpenAgentBrowser / `oab` 已退役，新代码不再使用；只在迁移旧用户数据和识别历史证据时保留（见 ADR 0023，`docs/adr/0023-unified-pibrowser-identifier.md`）。
-- 形态：Electron 独立浏览器，纯 BYOK，纯本地交付，AGPL-3.0，macOS 先行
+- 形态：Electron 独立浏览器，纯 BYOK，纯本地交付，Apache-2.0，macOS 先行
 - 当前阶段：M0 与 3 个基准任务已完成，已进入 MVP 迭代；功能现状见 [`ARCHITECTURE.md`](ARCHITECTURE.md) 与 PRD，进行中事项见 `docs/exec-plan/active/`
 
 ## 开始前先读（按顺序）

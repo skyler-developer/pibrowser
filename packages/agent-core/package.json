@@ -1,6 +1,7 @@
 {
   "name": "@pibrowser/agent-core",
   "private": true,
+  "license": "Apache-2.0",
   "version": "0.0.0",
   "type": "module",
   "description": "Agent core built on the pi SDK; no Electron, no Playwright imports.",

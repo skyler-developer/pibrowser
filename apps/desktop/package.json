@@ -1,6 +1,7 @@
 {
   "name": "@pibrowser/desktop",
   "private": true,
+  "license": "Apache-2.0",
   "version": "0.0.0",
   "type": "module",
   "description": "Electron shell: windows, tabs, local services. Does not depend on Playwright.",
