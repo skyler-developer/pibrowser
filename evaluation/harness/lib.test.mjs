@@ -76,6 +76,21 @@ test("wireWindowMetrics counts function_call items and flags contamination in th
   rmSync(dir, { recursive: true, force: true });
 });
 
+test("wireWindowMetrics counts one streaming function_call once across added/done events", () => {
+  const dir = tempDir();
+  const wire = join(dir, "mitm.jsonl");
+  const sse = [
+    'data: {"type":"response.output_item.added","item":{"type":"function_call","call_id":"call_a","name":"exec_command"}}',
+    'data: {"type":"response.output_item.done","item":{"type":"function_call","call_id":"call_a","name":"exec_command"}}',
+    'data: {"type":"response.output_item.added","item":{"type":"function_call","call_id":"call_b","name":"exec_command"}}',
+    'data: {"type":"response.output_item.done","item":{"type":"function_call","call_id":"call_b","name":"exec_command"}}',
+  ].join("\n");
+  writeFileSync(wire, JSON.stringify({ at: 1000, kind: "resp", url: "https://x/responses", body: sse }) + "\n");
+  const metrics = wireWindowMetrics({ fromSec: 990, toSec: 1010, wireFile: wire });
+  assert.equal(metrics.functionCalls, 2);
+  rmSync(dir, { recursive: true, force: true });
+});
+
 test("loadResume returns records and ids, ignoring a truncated last line", () => {
   const dir = tempDir();
   const file = join(dir, "run.jsonl");

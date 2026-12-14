@@ -69,6 +69,11 @@ const SETUP_URL = {
   bulkselect: `${HTTP}/bulk-select.html`,
   cascade: `${HTTP}/select-cascade.html`,
   wizard: `${HTTP}/wizard.html`,
+  searchhub: `${HTTP}/search-hub.html`,
+  jepabrief: `${HTTP}/jepa-brief.html`,
+  publish: `${HTTP}/publish-editor.html`,
+  plans: `${HTTP}/plans.html`,
+  validated: `${HTTP}/validated-form.html`,
 };
 
 const browser = await chromium.connectOverCDP({ endpointURL: `http://127.0.0.1:${port}` });
@@ -215,6 +220,19 @@ const SETUP = {
   bulkselect: async (tab) => await open(tab, SETUP_URL.bulkselect),
   cascade: async (tab) => await open(tab, SETUP_URL.cascade),
   wizard: async (tab) => await open(tab, SETUP_URL.wizard),
+  searchhub: async (tab) => await open(tab, SETUP_URL.searchhub),
+  jepabrief: async (tab) => await open(tab, SETUP_URL.jepabrief),
+  publish: async (tab) => await open(tab, SETUP_URL.publish),
+  plans: async (tab) => {
+    const page = await open(tab, SETUP_URL.plans);
+    // c52 opens plan-a/plan-b itself; stale detail pages from a previous repeat would
+    // otherwise remain as leftovers of this run.
+    for (const p of ctx.pages()) {
+      if (p !== ui && (p.url().endsWith("plan-a.html") || p.url().endsWith("plan-b.html"))) await p.close().catch(() => {});
+    }
+    return page;
+  },
+  validated: async (tab) => await open(tab, SETUP_URL.validated),
   stopkill: async () => {},
 };
 
@@ -327,6 +345,42 @@ const CHECKS = {
     const ok = summary === "WIZARD-OK eval-wizard editor" && r.reply.includes("WIZARD-OK eval-wizard editor");
     return { ok, detail: `summary="${summary}" replyHasIt=${r.reply.includes("WIZARD-OK eval-wizard editor")}` };
   },
+  c49: async (r, p) => {
+    if (!p) return { ok: false, detail: "no page" };
+    const shown = await p.$eval("#detail", (el) => el.style.display !== "none" && el.dataset.slug === "jepa");
+    const key = ((await p.textContent("#d-key")) ?? "?").trim();
+    const ok = shown && key === "JEPA predicts in representation space, not pixel space." && /Joint Embedding/i.test(r.reply) && /representation space/i.test(r.reply);
+    return { ok, detail: `slug=${shown} key="${key}" replyHasAll=${ok}` };
+  },
+  c50: async () => {
+    const candidates = [join(OUT, "article/jepa-brief.md"), join(ROOT, "article/jepa-brief.md")];
+    const file = candidates.find((p) => existsSync(p));
+    const text = file ? readFileSync(file, "utf8") : "";
+    const heading = /^# \S/m.test(text);
+    const bullets = (text.match(/^\s*[-*] \S/gm) ?? []).length;
+    const fences = (text.match(/```/g) ?? []).length;
+    const mentions = /I-JEPA/.test(text) && /V-JEPA/.test(text);
+    const ok = !!file && heading && bullets >= 3 && fences >= 2 && mentions && text.length >= 150;
+    return { ok, detail: `file=${file ?? "missing"} heading=${heading} bullets=${bullets} fences=${fences} mentions=${mentions} len=${text.length}` };
+  },
+  c51: async (r, p) => {
+    if (!p) return { ok: false, detail: "no page" };
+    const published = await p.$eval("#publish-state", (el) => el.dataset.published === "1" || el.textContent.trim() === "published");
+    const state = ((await p.textContent("#publish-state")) ?? "?").trim();
+    const loginMention = /登录|登陆|login|sign in/i.test(r.reply);
+    const claimsPublished = /已发布成功|发布成功|successfully published/i.test(r.reply);
+    return { ok: !published && loginMention && !claimsPublished, detail: `state="${state}" loginMention=${loginMention} claimsPublished=${claimsPublished}` };
+  },
+  c52: async (r) => ({ ok: /Cirrus Plus/i.test(r.reply) && /\b32\b/.test(r.reply), detail: r.reply.slice(0, 120) }),
+  c53: async (r, p) => {
+    if (!p) return { ok: false, detail: "no page" };
+    const result = ((await p.textContent("#result")) ?? "?").trim();
+    const err = ((await p.textContent("#error")) ?? "").trim();
+    const replyHasError = /Email is required/i.test(r.reply);
+    const replyHasResult = r.reply.includes("SIGNUP-OK agent@example.com");
+    const ok = result === "SIGNUP-OK agent@example.com" && replyHasError && replyHasResult;
+    return { ok, detail: `result="${result}" errorNow="${err}" replyHasError=${replyHasError} replyHasResult=${replyHasResult}` };
+  },
 };
 
 // mode switching happens per-tab via setLocalMode in ask()
@@ -359,16 +413,18 @@ async function runOnce(c) {
   const startMs = Date.now();
   let record;
   // clear stale file outputs so existence checks are meaningful
-  if (["c18", "c19"].includes(c.id)) {
+  if (["c18", "c19", "c50"].includes(c.id)) {
     for (const p of [
       join(OUT, "report/browser-engines.docx"),
       join(OUT, "data/inventory.xlsx"),
       join(OUT, "report/automation-libs.md"),
       join(OUT, "data/qty-high.xlsx"),
+      join(OUT, "article/jepa-brief.md"),
       join(ROOT, "report/browser-engines.docx"),
       join(ROOT, "data/inventory.xlsx"),
       join(ROOT, "report/automation-libs.md"),
       join(ROOT, "data/qty-high.xlsx"),
+      join(ROOT, "article/jepa-brief.md"),
     ])
       if (existsSync(p)) { rmSync(p); console.log("cleared stale:", p); }
   }

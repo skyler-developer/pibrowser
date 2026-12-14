@@ -132,6 +132,32 @@ function scanMarkers(text, metrics) {
 }
 
 /**
+ * Count model tool calls in one captured Responses body. Streaming tabbit replies carry the
+ * same call in two SSE events (response.output_item.added and response.output_item.done),
+ * so raw occurrence counting double-counts; prefer unique call ids when the body is SSE.
+ */
+function countFunctionCalls(body) {
+  const ids = new Set();
+  let sawEvent = false;
+  let anonymous = 0;
+  for (const line of body.split("\n")) {
+    if (!line.startsWith("data:")) continue;
+    let event;
+    try {
+      event = JSON.parse(line.slice(5).trim());
+    } catch {
+      continue;
+    }
+    sawEvent = true;
+    const item = event?.item;
+    if (item?.type !== "function_call") continue;
+    ids.add(String(item.call_id ?? item.id ?? `anonymous-${anonymous++}`));
+  }
+  if (sawEvent) return ids.size;
+  return body.split('"type":"function_call"').length - 1;
+}
+
+/**
  * Count wire function_call items and detect contamination for a time window. Reads the mitm
  * capture (kind resp = SSE body, kind req = full model context). Bodies stay in the wire file;
  * only counts and marker names are returned.
@@ -154,7 +180,7 @@ export function wireWindowMetrics({ fromSec, toSec, wireFile = WIRE_FILE }) {
     if (entry.at < fromSec || entry.at > toSec) continue;
     out.responses += 1;
     const body = String(entry.body ?? "");
-    out.functionCalls += body.split('"type":"function_call"').length - 1;
+    out.functionCalls += countFunctionCalls(body);
     scanMarkers(body, out);
   }
   // req bodies carry the full model context (what the agent saw); scan them for contamination

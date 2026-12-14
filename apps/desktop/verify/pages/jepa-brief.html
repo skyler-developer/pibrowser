@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>JEPA REFERENCE</title>
+    <style>
+      body { font-family: -apple-system, system-ui, sans-serif; padding: 32px; max-width: 760px; line-height: 1.5; }
+      pre { background: #f4f4f4; padding: 12px; border-radius: 8px; overflow-x: auto; }
+    </style>
+  </head>
+  <body>
+    <h1>Joint Embedding Predictive Architecture (JEPA)</h1>
+    <p>
+      JEPA is a self-supervised learning architecture proposed by Yann LeCun in 2022. Instead of reconstructing
+      pixels, it predicts the representation of missing or future parts of an input in a learned embedding space.
+    </p>
+    <h2>Key facts</h2>
+    <ul>
+      <li>I-JEPA (2022) learns image representations by predicting in latent representation space rather than pixel space.</li>
+      <li>V-JEPA 2 (2025) extends the approach from images to video clips.</li>
+      <li>A predictor network maps context representations to target positions, while an EMA target encoder provides stable targets.</li>
+      <li>Avoiding pixel reconstruction makes training cheaper and focuses learning on semantic features.</li>
+    </ul>
+    <h2>Sketch</h2>
+    <pre><code>context = context_encoder(masked_view)
+target = ema_target_encoder(visible_patch)
+loss = distance(predictor(context, positions), target)</code></pre>
+  </body>
+</html>

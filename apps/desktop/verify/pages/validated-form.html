@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>VALIDATED FORM</title>
+    <style>
+      body { font-family: -apple-system, system-ui, sans-serif; padding: 32px; max-width: 520px; }
+      input { display: block; font-size: 15px; padding: 8px; margin-bottom: 12px; width: 100%; box-sizing: border-box; }
+      button { font-size: 16px; padding: 8px 18px; }
+      #error { color: #b00020; min-height: 1.2em; }
+      #result { font-weight: 600; }
+    </style>
+  </head>
+  <body>
+    <h1>Create your account</h1>
+    <form id="signup-form" novalidate>
+      <input id="email" type="email" placeholder="email" />
+      <input id="password" type="password" placeholder="password (at least 8 characters)" />
+      <button id="signup" type="submit">Sign up</button>
+    </form>
+    <p id="error"></p>
+    <p id="result"></p>
+    <script>
+      const email = document.getElementById("email");
+      const password = document.getElementById("password");
+      const error = document.getElementById("error");
+      const result = document.getElementById("result");
+      document.getElementById("signup-form").addEventListener("submit", (e) => {
+        e.preventDefault();
+        error.textContent = "";
+        result.textContent = "";
+        const mail = email.value.trim();
+        if (!mail) {
+          error.textContent = "Email is required";
+          return;
+        }
+        if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(mail)) {
+          error.textContent = "Invalid email address";
+          return;
+        }
+        if (password.value.length < 8) {
+          error.textContent = "Password must be at least 8 characters";
+          return;
+        }
+        result.textContent = "SIGNUP-OK " + mail;
+      });
+    </script>
+  </body>
+</html>

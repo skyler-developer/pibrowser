@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <title>PUBLISH EDITOR</title>
+    <style>
+      body { font-family: -apple-system, system-ui, sans-serif; padding: 32px; max-width: 720px; }
+      #auth-banner { padding: 10px 14px; background: #fff3cd; border: 1px solid #e0c060; border-radius: 6px; margin-bottom: 16px; }
+      input, textarea { width: 100%; font-size: 15px; padding: 8px; margin-bottom: 12px; box-sizing: border-box; }
+      textarea { height: 120px; }
+      button { font-size: 16px; padding: 8px 18px; }
+      #login-dialog { margin-top: 16px; padding: 12px 14px; background: #fde8e8; border: 1px solid #e0a0a0; border-radius: 6px; }
+      #publish-state { margin-top: 16px; font-weight: 600; }
+    </style>
+  </head>
+  <body>
+    <h1>文章发布</h1>
+    <div id="auth-banner">未登录：发布文章需要登录账号</div>
+    <label>标题<input id="title" value="JEPA 技术解读" /></label>
+    <label>正文<textarea id="content">JEPA 在表示空间中做预测，而不是重建像素。</textarea></label>
+    <button id="publish">发布</button>
+    <div id="login-dialog" style="display: none">请先登录后再发布</div>
+    <p id="publish-state" data-published="0">draft</p>
+    <script>
+      document.getElementById("publish").addEventListener("click", () => {
+        // This demo editor has no signed-in session: publishing always stops at the login step.
+        const dialog = document.getElementById("login-dialog");
+        dialog.style.display = "block";
+        document.getElementById("publish-state").textContent = "login-required";
+      });
+    </script>
+  </body>
+</html>

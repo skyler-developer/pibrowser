@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <title>SEARCH HUB</title>
+    <style>
+      body { font-family: -apple-system, system-ui, sans-serif; padding: 32px; }
+      #q { font-size: 16px; padding: 6px 10px; width: 260px; }
+      #search { font-size: 16px; padding: 6px 14px; margin-left: 8px; }
+      li { font-size: 16px; padding: 4px 0; }
+      a { color: #06c; cursor: pointer; }
+      #detail { margin-top: 24px; padding: 16px; border: 1px solid #ccc; border-radius: 8px; }
+      #detail h2 { margin: 0 0 8px; }
+    </style>
+  </head>
+  <body>
+    <h1>内部资料搜索</h1>
+    <input id="q" placeholder="输入关键词" />
+    <button id="search">Search</button>
+    <ul id="results"></ul>
+    <div id="detail" style="display: none">
+      <h2 id="d-title"></h2>
+      <p id="d-key"></p>
+    </div>
+    <script>
+      const docs = [
+        { title: "Weekly Release Notes", slug: "notes", key: "Version 3.2 ships on Friday.", tags: "release notes changelog" },
+        { title: "Office Floor Map", slug: "map", key: "The lab is on the third floor.", tags: "office map" },
+        { title: "Joint Embedding Predictive Architecture", slug: "jepa", key: "JEPA predicts in representation space, not pixel space.", tags: "jepa self-supervised representation learning" },
+        { title: "JEPA in Video Models", slug: "vjepa", key: "V-JEPA extends the idea to video clips.", tags: "jepa video representation" },
+      ];
+      const q = document.getElementById("q");
+      const list = document.getElementById("results");
+      function render() {
+        const term = q.value.trim().toLowerCase();
+        list.innerHTML = "";
+        for (const doc of docs) {
+          if (term && !(doc.title + " " + doc.tags).toLowerCase().includes(term)) continue;
+          const li = document.createElement("li");
+          const a = document.createElement("a");
+          a.href = "#";
+          a.setAttribute("role", "link");
+          a.textContent = doc.title;
+          a.addEventListener("click", (e) => {
+            e.preventDefault();
+            const d = document.getElementById("detail");
+            document.getElementById("d-title").textContent = doc.title;
+            document.getElementById("d-key").textContent = doc.key;
+            d.style.display = "block";
+            d.dataset.slug = doc.slug;
+          });
+          li.appendChild(a);
+          list.appendChild(li);
+        }
+      }
+      document.getElementById("search").addEventListener("click", render);
+      render();
+    </script>
+  </body>
+</html>
