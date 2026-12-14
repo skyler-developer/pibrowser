@@ -29,7 +29,8 @@ const targetLanguage = () => {
   }
 };
 
-// 24 unique long paragraphs (plus interference) make three batches of 10/10/4 at the plan's limits.
+// 24 unique long paragraphs (plus interference and two computed-display cases) make three batches
+// of 10/10/6 at the plan's limits.
 const SENTENCE = "这是页面翻译验证用的长句，用来确认提取、分批、插入与还原的每个环节。";
 const paragraphText = (n) => `第${n}段落的正文。${SENTENCE.repeat(5)}`;
 const interference = "干扰长文本同样超过十个字符的长度，出现在导航页脚隐藏等位置，不应被翻译。";
@@ -41,6 +42,8 @@ const paragraphs = Array.from({ length: 24 }, (_unused, n) => {
 }).join("\n");
 const page = `<!doctype html><title>Translate fixture</title><body style="margin:0;font:16px sans-serif">
 <nav><p id="nav">${interference}</p></nav>
+<div id="hero" style="display:flex;flex-direction:column"><span id="heroTitle">What can I help with today?</span><form><input id="heroInput" placeholder="Ask anything"></form></div>
+<div id="card"><span id="cardTitle">A card heading that is long enough to translate</span></div>
 ${paragraphs}
 <p id="duplicate">${paragraphText(23)}</p>
 <p id="hidden" style="display:none">${interference}</p>
@@ -145,11 +148,11 @@ async function main() {
       const menu = await rightClickElement(tab.contents, "p1");
       return menu.items.some((entry) => entry.label === "翻译失败，重试");
     }, 4000);
-    assert.match(await bubbleText(), /翻译失败：stub/, "the bubble reports the failure");
+    await until("the bubble reports the failure", async () => /翻译失败：stub/.test(await bubbleText()));
     await until("nothing was inserted by the failed run", async () => (await blocks(tab.contents)) === 0);
 
     clickItem(await rightClickElement(tab.contents, "p1"), (entry) => entry.label === "翻译失败，重试", "翻译失败，重试");
-    await until("every paragraph is translated", async () => (await blocks(tab.contents)) === 24, 15_000);
+    await until("every paragraph is translated", async () => (await blocks(tab.contents)) === 26, 15_000);
 
     // What the blocks are: the stub's marker plus the reversed source, right after that paragraph.
     const wrongBlocks = await tab.contents.executeJavaScript(`(() => {
@@ -169,12 +172,29 @@ async function main() {
       return ids.filter((id) => document.getElementById(id).nextElementSibling && document.getElementById(id).nextElementSibling.classList.contains("pibrowser-translation-block")).length;
     })()`);
     assert.equal(interferenceBlocks, 0, "nav, footer, duplicate, hidden, short and translate=no stay untranslated");
-    assert.match(await bubbleText(), /翻译完成，共 24 段/, "the bubble reports the finished translation");
+    // The computed-display path: the flex hero's span title is a paragraph, and its block lands
+    // right under the title, not under the whole hero; the form inside is untouched.
+    const heroBlocks = await tab.contents.executeJavaScript(`(() => {
+      const title = document.getElementById("heroTitle");
+      const hero = document.getElementById("hero");
+      const underTitle = title.nextElementSibling && title.nextElementSibling.classList.contains("pibrowser-translation-block");
+      const underHero = hero.nextElementSibling && hero.nextElementSibling.classList.contains("pibrowser-translation-block");
+      return { underTitle, underHero };
+    })()`);
+    assert.deepEqual(heroBlocks, { underTitle: true, underHero: false }, "the span hero title translates in place, the hero container does not");
+    // The plain-block card is the true deepestCarrier case: the span is inline (no blockification),
+    // so only the carrier descent can put the block right under the title.
+    const cardTitleBlock = await tab.contents.executeJavaScript(`(() => {
+      const title = document.getElementById("cardTitle");
+      return Boolean(title.nextElementSibling && title.nextElementSibling.classList.contains("pibrowser-translation-block"));
+    })()`);
+    assert.equal(cardTitleBlock, true, "the inline card title translates right under itself via deepestCarrier");
+    await until("the bubble reports the finished translation", async () => /翻译完成，共 26 段/.test(await bubbleText()));
 
     // Restore: the blocks are removed and the bubble goes empty.
     clickItem(await rightClickElement(tab.contents, "p2"), (entry) => entry.label === "显示原文", "显示原文");
     await until("restore removes every block", async () => (await blocks(tab.contents)) === 0);
-    assert.equal(await bubbleText(), "", "the bubble shows nothing after the restore");
+    await until("the bubble shows nothing after the restore", async () => (await bubbleText()) === "");
 
     // A cancelled run keeps what landed and stops there.
     clickItem(await rightClickElement(tab.contents, "p0"), (entry) => entry.label.startsWith("翻译为"), "翻译为…");
@@ -182,7 +202,7 @@ async function main() {
     clickItem(await rightClickElement(tab.contents, "p1"), (entry) => entry.label.startsWith("取消翻译"), "取消翻译…");
     await until("the cancelled run settles", async () => /翻译完成/.test(await bubbleText()), 4000);
     const partial = await blocks(tab.contents);
-    assert.ok(partial >= 1 && partial < 24, `a cancelled run keeps a partial translation (${partial} of 24)`);
+    assert.ok(partial >= 1 && partial < 26, `a cancelled run keeps a partial translation (${partial} of 26)`);
     await new Promise((resolve) => setTimeout(resolve, 700));
     assert.equal(await blocks(tab.contents), partial, "no further batch lands after the cancel");
     clickItem(await rightClickElement(tab.contents, "p2"), (entry) => entry.label === "显示原文", "显示原文");
@@ -200,7 +220,7 @@ async function main() {
     // A main-frame navigation resets the tab: the new document starts idle again.
     await js((id) => window.piBrowser.tabs.activate(id), tab.summary.id);
     clickItem(await rightClickElement(tab.contents, "p0"), (entry) => entry.label.startsWith("翻译为"), "翻译为…");
-    await until("every paragraph is translated again", async () => (await blocks(tab.contents)) === 24, 15_000);
+    await until("every paragraph is translated again", async () => (await blocks(tab.contents)) === 26, 15_000);
     await tab.contents.executeJavaScript("location.href = '/second'");
     await until("the second page loads", () => webContents.getAllWebContents().some((candidate) => candidate.getURL() === `${base}/second` && !candidate.isLoadingMainFrame()));
     await until("the navigation reset the tab state", async () => {

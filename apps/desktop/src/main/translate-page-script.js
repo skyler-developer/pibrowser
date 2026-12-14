@@ -2,7 +2,13 @@
 // (devtools semantics: no page CSP applies and no script tag is left behind). The main process loads
 // this file as raw text, so it is plain JS with no imports and nothing but the page to talk to.
 // One expression: an async function of (op, payload) that returns what the caller needs.
-//   op "extract": [{ i, text }] for the translatable paragraphs (i is the index in the paragraph
+//   op "extract": [{ i, text }] for the translatable paragraphs. A paragraph is a leaf block:
+//     whitelisted tags (p/h1-h6/li/blockquote/figcaption/dd/dt) or any container whose computed
+//     display is block-level (block/flex/grid/list-item/table-cell/table-row/table-caption), holding
+//     no further block that itself qualifies. The display path is what lets marketing pages
+//     translate: their headings and hero copy are spans inside flex blocks (KISS Translator's
+//     approach). The collected node then descends to the deepest single text carrier, so the block
+//     lands right under the text instead of under the whole hero. i is the index in the paragraph
 //     enumeration below, so "insert" can find the same element again; the enumeration is recomputed,
 //     so insert re-checks the node's text against the extracted source and skips a paragraph the
 //     page restructured in between, rather than mistranslating it).
@@ -18,30 +24,83 @@
   "use strict";
   const BLOCK = "pibrowser-translation-block";
   const BLOCK_TAGS = ["p", "h1", "h2", "h3", "h4", "h5", "h6", "li", "blockquote", "figcaption", "dd", "dt"];
+  // Computed displays that count as a block container even when the tag is a div or a span.
+  const BLOCK_DISPLAY = { block: 1, "flow-root": 1, flex: 1, grid: 1, "list-item": 1, "table-cell": 1, "table-row": 1, "table-caption": 1 };
   const SKIP_SELECTOR =
     "nav,header,footer,aside,form,select,button,input,textarea,pre,code,kbd,samp," +
     "script,style,noscript,template,[contenteditable],[translate='no' i]";
   const MIN_TEXT = 10;
   const MAX_PARAGRAPHS = 300;
 
-  /** The page's translatable paragraphs in document order. Whitelisted block tags only, nothing
-   * inside navigation or other skipped containers, nothing hidden, nothing already translated. The
-   * enumeration is what the indices mean, so it must stay deterministic across calls. */
+  function textOf(el) {
+    return (el.innerText || "").trim();
+  }
+
+  function isBlockElement(el) {
+    if (BLOCK_TAGS.indexOf(el.tagName.toLowerCase()) >= 0) return true;
+    return !!BLOCK_DISPLAY[getComputedStyle(el).display];
+  }
+
+  // Within a leaf block, descend while exactly one child carries the block's whole text, so a
+  // span-titled flex hero resolves to the span itself and the block lands right under the title.
+  // Never descends into a semantic text tag (p/li/…): inserting a block there would split it.
+  // Note: after a block lands, the parent's text includes the translation, so a later enumeration
+  // resolves to the parent instead of the carrier. That is safe here because the slot count never
+  // changes and a translated slot is never inserted again, but it means node identity is not stable
+  // across calls once blocks exist.
+  function deepestCarrier(el) {
+    let node = el;
+    while (BLOCK_TAGS.indexOf(node.tagName.toLowerCase()) < 0) {
+      let carrier = null;
+      let count = 0;
+      for (const child of node.children) {
+        if (child.classList.contains(BLOCK)) continue;
+        if (child.closest(SKIP_SELECTOR) || child.getClientRects().length === 0) continue;
+        if (textOf(child).length > 0) {
+          count += 1;
+          carrier = child;
+        }
+      }
+      if (count === 1 && textOf(carrier) === textOf(node)) node = carrier;
+      else break;
+    }
+    return node;
+  }
+
+  /** The page's translatable paragraphs in document order: leaf blocks with enough text, outside
+   * the skipped regions, visible and not already translated. A block that holds another block
+   * which itself qualifies is a container, so the walk goes inside and only the innermost blocks
+   * surface. The enumeration is what the indices mean, so it must stay deterministic across calls. */
   function paragraphs() {
     const found = [];
-    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT, {
-      acceptNode(node) {
-        const tag = node.tagName.toLowerCase();
-        if (BLOCK_TAGS.indexOf(tag) < 0) return NodeFilter.FILTER_SKIP;
-        if (node.closest(SKIP_SELECTOR)) return NodeFilter.FILTER_REJECT;
-        // No layout box: display:none and never-rendered content. Its subtree cannot be visible either.
-        if (node.getClientRects().length === 0) return NodeFilter.FILTER_REJECT;
-        return NodeFilter.FILTER_ACCEPT;
-      },
-    });
-    let node;
-    while ((node = walker.nextNode())) found.push(node);
+    collect(document.body, found);
     return found;
+  }
+
+  function collect(el, out) {
+    // Never walk a block we inserted: it would enter the enumeration and shift every later index.
+    if (el.classList.contains(BLOCK)) return;
+    if (el.closest(SKIP_SELECTOR)) return;
+    // No layout box: display:none and never-rendered content, whose subtree is hidden too.
+    if (el.getClientRects().length === 0) return;
+    if (isBlockElement(el)) {
+      let container = false;
+      for (const child of el.children) {
+        if (child.classList.contains(BLOCK)) continue;
+        if (child.closest(SKIP_SELECTOR) || child.getClientRects().length === 0) continue;
+        if (isBlockElement(child) && textOf(child).length >= MIN_TEXT) {
+          container = true;
+          break;
+        }
+      }
+      if (container) {
+        for (const child of el.children) collect(child, out);
+        return;
+      }
+      if (textOf(el).length >= MIN_TEXT) out.push(deepestCarrier(el));
+      return;
+    }
+    for (const child of el.children) collect(child, out);
   }
 
   if (op === "extract") {
