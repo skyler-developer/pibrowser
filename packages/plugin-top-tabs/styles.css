@@ -152,9 +152,12 @@
 .strip-group-chip svg { flex: none; width: 12px; height: 12px; }
 
 /* Members render inside the pill at full pill height so they never look shorter than the chip;
-   the active member lights up against the pill background like Tabbit's selected member. */
+   the active member lights up against the pill background like Tabbit's selected member. The
+   basis must stay explicit: .strip-tab carries container-type: inline-size, so a basis of auto
+   resolves to zero and a re-mounted member (collapse then expand) collapses to min-width with
+   its favicon hidden by the narrow @container branch. */
 .strip-group .strip-tab {
-  flex: 0 1 auto;
+  flex: 0 1 200px;
   height: 100%;
   border-radius: 999px;
 }
