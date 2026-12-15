@@ -75,6 +75,8 @@ async function launchShell(profile) {
   window.webContents.on("console-message", (_event, _level, message) => { if (message.includes("error") || message.includes("Error")) console.log(`[renderer] ${message}`); });
   const js = (fn, ...args) => window.webContents.executeJavaScript(`(${fn})(...${JSON.stringify(args)})`);
   await js(composerInstall);
+  // The key window is granted asynchronously; wait for it so the first focus-dependent step does not race it.
+  await until("shell window focused", async () => window.isFocused() && await js(() => document.hasFocus())).catch(() => undefined);
   // Focus-dependent steps cannot pass while another app owns the keyboard; a timeout says so.
   diagState = async () => `shellFocus=${window.isFocused()} documentFocus=${await js(() => document.hasFocus())} active=${await js(() => document.activeElement?.outerHTML.slice(0, 90))}`;
   return { window, js };
@@ -2024,9 +2026,13 @@ async function verifyBundledTopTabs(js) {
   const original = await activeTab();
   await clickNew();
   await until("top tabs plugin creates and selects a tab", async () => await count(2) && (await activeTab()) !== original);
-  await js((slot) => document.querySelector(`${slot} .strip-tab.active`).focus(), slot);
-  await key("ArrowLeft");
-  assert(await js((slot) => document.activeElement.matches(`${slot} .strip-tab:first-child`), slot), "plugin supports keyboard focus navigation");
+  // Focus, key press and the check retry as one unit: the strip can re-render between separate evaluations.
+  await until("plugin supports keyboard focus navigation", () => js((slot) => {
+    const current = document.querySelector(`${slot} .strip-tab.active`);
+    current.focus();
+    current.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true, cancelable: true }));
+    return document.activeElement.matches(`${slot} .strip-tab:first-child`);
+  }, slot).catch(() => false));
   await key("Enter");
   await until("top tabs plugin activates the focused tab", async () => (await activeTab()) === original && await js((slot) => Boolean(document.querySelector(`${slot} .strip-tab:first-child[aria-selected=true]`)), slot));
   const dragTab = async (sourceId, targetId, after) => {
