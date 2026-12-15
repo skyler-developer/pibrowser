@@ -50,7 +50,7 @@ exec-plan/
 - [产品名与代码标识统一为 pibrowser](active/2026-12-12-unified-pibrowser-identifier.md)：代码与文档改名完成，验证与 CR 进行中。
 - [本机模式的标签页清单与认领](active/2026-12-12-tab-inventory-and-claim.md)：代码、认领检查与 CR 通过；`verify:task-browser` 已在 2026-12-13 修复回执标题脱敏后全绿，余项并入 [认领页身份识别](active/2026-12-13-claim-target-identity.md)。
 - [认领页的稳定身份识别](active/2026-12-13-claim-target-identity.md)：实现与验证完成（targetId 握手 + 单测 + verify 全绿），待验收。
-- [任务标签页按会话分组（B-034）](active/2026-12-14-task-tab-group.md)：分组 chip 与组首页已落地，验证进行中。
+- [任务标签页按会话分组（B-034）](active/2026-12-14-task-tab-group.md)：分组与组首页已落地（2026-12-15 任务组由 chip 胶囊改为普通样式的任务标签页），验证进行中。
 - [会话流展示对齐 Tabbit](active/2026-12-12-conversation-stream-tabbit-alignment.md)：ADR 0022 落地推进中。
 - [原标签页使用规则与结果页复用](active/2026-12-11-original-tab-and-result-pages.md)：代码与自动化验证完成，两轮 CR 通过，待真实模型验收。
 - [Tabbit 接口调研](active/research/2026-12-07-tabbit-ai-api-research.md)：主要结果已回写，剩余专项以该计划的剩余清单为准。

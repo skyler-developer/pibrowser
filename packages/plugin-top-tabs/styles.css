@@ -10,7 +10,8 @@
   user-select: none;
 }
 
-.strip-tab {
+/* A task's own tab shares the tab box, so it reads as one ordinary tab among the others. */
+.strip-tab, .strip-task {
   -webkit-app-region: no-drag;
   position: relative;
   display: flex;
@@ -28,7 +29,8 @@
   cursor: default;
 }
 
-.strip-tab:hover:not(.active) {
+.strip-tab:hover:not(.active),
+.strip-task:hover {
   background: var(--tab-hover);
 }
 
@@ -38,7 +40,8 @@
   color: var(--tab-fg);
 }
 
-.strip-tab:not(.active):not(:hover):not(.dragging)::after {
+.strip-tab:not(.active):not(:hover):not(.dragging)::after,
+.strip-task:not(:hover)::after {
   content: "";
   position: absolute;
   top: 9px;
@@ -50,7 +53,12 @@
 
 .strip-tab:has(+ .strip-tab.active)::after,
 .strip-tab:has(+ .strip-tab:hover)::after,
-.strip-tab:last-of-type::after { opacity: 0; }
+.strip-tab:has(+ .strip-task:hover)::after,
+.strip-task:has(+ .strip-tab.active)::after,
+.strip-task:has(+ .strip-tab:hover)::after,
+.strip-task:has(+ .strip-task:hover)::after,
+.strip-tab:last-of-type::after,
+.strip-task:last-of-type::after { opacity: 0; }
 
 .strip-tab.pinned {
   flex: 0 0 36px;
@@ -84,90 +92,46 @@
   white-space: nowrap;
 }
 
-/* Task group block (Tabbit parity, B-034 + upgraded strip): the chip and its member tabs share
-   one pill region — the container is the group's visual block, members sit inside it at full
-   height instead of floating as shorter free tabs. Collapsed, the block is just the chip.
-   Measured from Tabbit 2.0.47: elevated pill on the strip, peach dot. */
-.strip-group {
-  /* Shrinkable like a member tab was (min-width 0), so narrow strips compress inside the pill
-   * down to the favicon-only @container branch instead of overflowing sooner. */
-  flex: 0 1 auto;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  height: 34px;
-  margin: 0 4px 3px 0;
-  border-radius: 999px;
-  background: var(--tab-panel);
-  -webkit-app-region: no-drag;
-}
-
-.strip-group-chip {
-  /* Shrinkable like a member tab: a narrow strip truncates the group name inside the pill instead
-   * of the flex:none chip overflowing the group's bounds onto the next tab. */
-  flex: 0 1 auto;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  max-width: 180px;
-  height: 100%;
-  border-radius: 999px;
-  color: var(--tab-muted);
-  font-size: 12px;
-  /* The strip is a window drag region; the chip's buttons need their clicks back (B-034). */
-  -webkit-app-region: no-drag;
-}
-
-.strip-group-chip:hover { color: var(--tab-fg); }
-
-.strip-group-chip .chip-name {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  padding: 3px 2px 3px 8px;
-}
-
-.strip-group-chip .chip-name:hover { color: var(--tab-fg); }
-
-.strip-group-chip .dot {
+/* A task's own tab (B-034, restyled 2026-12-15): an ordinary tab — the task dot in the favicon
+   slot, the conversation's group name as its title — followed inline by its member tabs as
+   ordinary tabs. Nothing wraps them in a pill any more. The chevron takes the close button's
+   slot and shows on hover, the way a tab's close button does. */
+.strip-task .dot {
   flex: none;
   width: 8px;
   height: 8px;
+  /* The favicon slot is 16px wide; the dot keeps its measured size and centres inside it. */
+  margin: 0 4px;
   border-radius: 50%;
   background: var(--tab-task-dot);
 }
 
-.strip-group-chip .name {
+.strip-task .name {
+  flex: 1;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.strip-group-chip .chevron {
+.strip-task .chevron {
   flex: none;
-  display: flex;
-  align-items: center;
-  padding: 3px 6px 3px 2px;
+  display: grid;
+  place-items: center;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0;
+  border-radius: 50%;
+  opacity: 0;
+  pointer-events: none;
 }
 
-.strip-group-chip .chevron:hover { color: var(--tab-fg); }
-.strip-group-chip svg { flex: none; width: 12px; height: 12px; }
+/* Hidden, the chevron ignores the pointer; shown, it takes the click itself like a tab's close
+   button. Either way the click reaches the task tab, which owns the toggle. */
+.strip-task:hover .chevron,
+.strip-task:focus-visible .chevron { opacity: 1; pointer-events: auto; }
 
-/* Members render inside the pill at full pill height so they never look shorter than the chip;
-   the active member lights up against the pill background like Tabbit's selected member. The
-   basis must stay explicit: .strip-tab carries container-type: inline-size, so a basis of auto
-   resolves to zero and a re-mounted member (collapse then expand) collapses to min-width with
-   its favicon hidden by the narrow @container branch. */
-.strip-group .strip-tab {
-  flex: 0 1 200px;
-  height: 100%;
-  border-radius: 999px;
-}
-
-/* The pill already separates the group from free tabs; inner dividers would read as more groups. */
-.strip-group .strip-tab::after { display: none; }
-.strip-group .strip-tab:last-of-type { margin-right: 2px; }
+.strip-task .chevron svg { display: block; width: 14px; height: 14px; }
 
 .strip-tab .close {
   flex: none;
@@ -190,12 +154,14 @@
   .strip-tab.active .favicon, .strip-tab.active .spinner { display: none; }
 }
 
-/* The narrow branch hides the active tab's favicon so only its close button shows — right for a
-   free tab that trades the icon for its title, wrong for a pill member, whose active state is
-   already signaled by the lit background: clicking a member must not make its icon vanish
-   (user-reported 2026-12-14). */
-.strip-group .strip-tab.active .favicon,
-.strip-group .strip-tab.active .spinner { display: flex; }
+/* A task tab keeps its dot and chevron when its name no longer fits: the dot (16px with its
+   margins), two gaps (12px) and the chevron (24px) need 52px of content width (the query measures
+   the content box), so below 68px the name goes and the chevron leaves the flow, like a tab trades
+   its title for its close button. In flow the chevron would spill over the next tab. */
+@container (max-width: 68px) {
+  .strip-task .name { display: none; }
+  .strip-task .chevron { position: absolute; top: 7px; right: 2px; min-width: 20px; min-height: 20px; }
+}
 
 .strip-tab .close:hover {
   opacity: 1;
@@ -221,7 +187,7 @@
 .tab-new:active { background: var(--tab-pressed); }
 .tab-new svg { display: block; width: 16px; height: 16px; }
 
-.strip-tab, .tab-new {
+.strip-tab, .strip-task, .tab-new {
   transition: background-color var(--tab-motion) ease-out, color var(--tab-motion) ease-out,
     border-color var(--tab-motion) ease-out;
 }
@@ -234,4 +200,4 @@
   padding: 0;
 }
 
-.strip-tab:focus-visible, .strip-tab .close:focus-visible { outline-offset: -2px; }
+.strip-tab:focus-visible, .strip-task:focus-visible, .strip-tab .close:focus-visible { outline-offset: -2px; }

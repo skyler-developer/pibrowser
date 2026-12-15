@@ -1,14 +1,15 @@
-import { useRef, useState } from "react";
+import { Fragment, useRef, useState } from "react";
 import { draggedAddress, TAB_DRAG_TYPE, TAB_TEAR_OFF_DISTANCE, type ProductTab, type ProductTabs, type ProductUiRegions } from "@pibrowser/plugin-sdk";
 
 // The horizontal tab strip (Chrome's default placement, and what Tabbit shows): favicon or
 // loading spinner, title, audio indicator and close button per tab; pinned tabs collapse to
 // favicon width; drag to reorder; middle-click closes; right-click opens the native tab menu;
-// trailing "+" opens a new tab. Task tabs render under a collapsible group chip named after
-// their conversation (Tabbit parity, B-034) instead of per-tab badges. Clicking the chip —
-// name or chevron — toggles the group in place like Tabbit's switch_tab (2026-12-14 CDP/AX
-// forensics): member tabs leave the strip until the next click, no page opens. The group home
-// keeps its entry in the host tab menu. The strip itself is a window drag region, the tabs are not.
+// trailing "+" opens a new tab. A task renders as one ordinary tab named after its conversation
+// (the task dot in the favicon slot) with its member tabs inline right after it — no pill
+// wrapping them (B-034, restyled 2026-12-15). Clicking the task tab toggles the group in place
+// like Tabbit's switch_tab (2026-12-14 CDP/AX forensics): member tabs leave the strip until the
+// next click, no page opens. The group home keeps its entry in the host tab menu. The strip
+// itself is a window drag region, the tabs are not.
 export function TopTabs({ tabs }: ProductUiRegions["window.topTabs"]) {
   const [dragId, setDragId] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<number | null>(null);
@@ -24,6 +25,36 @@ export function TopTabs({ tabs }: ProductUiRegions["window.topTabs"]) {
       else next.add(id);
       return next;
     });
+
+  // The task's own tab: an ordinary tab (same box, hover and divider as every other tab) whose
+  // favicon slot holds the task dot and whose title is the conversation's group name. It is not a
+  // real tab — no id to activate, close or drag — so clicking it only toggles its member tabs.
+  // The chevron takes the close button's slot and shows on hover, like a tab's close button.
+  const renderTask = (group: { id: string; name: string }, members: number) => {
+    const collapsed = collapsedGroups.has(group.id);
+    const action = `${collapsed ? "展开" : "折叠"} ${group.name}（${members} 个标签页）`;
+    return <div
+      className="strip-task"
+      data-group-id={group.id}
+      role="button"
+      tabIndex={0}
+      aria-expanded={!collapsed}
+      aria-label={action}
+      title={action}
+      onClick={() => toggleGroup(group.id)}
+      onKeyDown={(event) => {
+        if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          toggleGroup(group.id);
+        }
+      }}
+    >
+      <span className="dot" aria-hidden />
+      <span className="name">{group.name}</span>
+      <span className="chevron" aria-hidden><TabIcon name={collapsed ? "chevron-right" : "chevron-left"} /></span>
+    </div>;
+  };
 
   const renderTab = (tab: ProductTab, index: number) => {
     const dropStyle = tab.id !== dragId
@@ -52,8 +83,8 @@ export function TopTabs({ tabs }: ProductUiRegions["window.topTabs"]) {
           void tabs.activate(tab.id);
         } else if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) {
           event.preventDefault();
-          // Grouped tabs live inside a .strip-group container, so the sibling set spans the whole
-          // tablist, not just this tab's container.
+          // The task's own tab is not a tab, so it stays out of the arrow-key ring; real tabs are
+          // siblings of it in the one tablist.
           const list = event.currentTarget.closest('[role="tablist"]') ?? event.currentTarget.parentElement;
           const visible = Array.from(list?.querySelectorAll<HTMLElement>(".strip-tab") ?? []);
           const position = visible.indexOf(event.currentTarget);
@@ -169,30 +200,13 @@ export function TopTabs({ tabs }: ProductUiRegions["window.topTabs"]) {
     >
       {stripEntries(tabs.items).map((entry) =>
         "group" in entry ? (
-          // Tabbit's upgraded strip keeps the chip and its members inside one pill region; the
-          // container is the group's visual block and collapses to just the chip. It is a
-          // presentational wrapper so the role=tab children still read as the tablist's own.
-          <span key={entry.group.id} className="strip-group" data-group-id={entry.group.id} role="presentation">
-            <span className="strip-group-chip" title={`${entry.group.name}（${entry.tabs.length} 个标签页）`}>
-              <button type="button" className="chip-name" aria-expanded={!collapsedGroups.has(entry.group.id)}
-                title={`${collapsedGroups.has(entry.group.id) ? "展开" : "折叠"} ${entry.group.name}`}
-                onClick={() => toggleGroup(entry.group.id)}
-              >
-                <span className="dot" aria-hidden />
-                <span className="name">{entry.group.name}</span>
-              </button>
-              <button
-                type="button"
-                className="chevron"
-                aria-expanded={!collapsedGroups.has(entry.group.id)}
-                aria-label={`${collapsedGroups.has(entry.group.id) ? "展开" : "折叠"} ${entry.group.name}`}
-                onClick={() => toggleGroup(entry.group.id)}
-              >
-                <TabIcon name={collapsedGroups.has(entry.group.id) ? "chevron-right" : "chevron-left"} />
-              </button>
-            </span>
+          // The task tab and its member tabs are siblings in the one strip: the task reads as a
+          // normal tab, the members as the normal tabs right after it. Collapsed, the members
+          // leave the strip and only the task tab stays.
+          <Fragment key={entry.group.id}>
+            {renderTask(entry.group, entry.tabs.length)}
             {collapsedGroups.has(entry.group.id) ? null : entry.tabs.map((item) => renderTab(item.tab, item.index))}
-          </span>
+          </Fragment>
         ) : renderTab(entry.tab, entry.index)
       )}
       <button className="tab-new" aria-label="New tab" title="新标签页（⌘T）" onClick={() => void tabs.create()}>
@@ -232,8 +246,8 @@ function tabLabel(tab: ProductTabs["items"][number]): string {
   return tab.title || tab.url;
 }
 
-/** The strip's render order: plain tabs at their canonical positions, and for each task group a
- * chip before its first member followed by the member tabs. Collapsed members are simply not
+/** The strip's render order: plain tabs at their canonical positions, and for each task group its
+ * task tab before its first member, followed by the member tabs. Collapsed members are simply not
  * rendered, so drag boundaries keep mapping to canonical indexes through `data-tab-id`. */
 function stripEntries(items: ProductTabs["items"]): Array<{ tab: ProductTab; index: number } | { group: { id: string; name: string }; tabs: Array<{ tab: ProductTab; index: number }> }> {
   const entries: Array<{ tab: ProductTab; index: number } | { group: { id: string; name: string }; tabs: Array<{ tab: ProductTab; index: number }> }> = [];

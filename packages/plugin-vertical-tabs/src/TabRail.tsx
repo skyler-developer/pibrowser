@@ -3,9 +3,10 @@ import { draggedAddress, TAB_DRAG_TYPE, TAB_TEAR_OFF_DISTANCE, type ProductTab, 
 
 // The vertical tab rail (matrix C1): favicon (spinner while loading), audio indicator,
 // pinned tabs as a top block, right-click for Chrome's native tab menu, middle-click to close,
-// drag to reorder. Collapse (Shift-Cmd-L) shrinks it to a favicon column. Task tabs render
-// under a collapsible group chip named after their conversation (Tabbit parity, B-034) instead
-// of per-tab badges; clicking the chip toggles the group in place like Tabbit's switch_tab.
+// drag to reorder. Collapse (Shift-Cmd-L) shrinks it to a favicon column. A task renders as one
+// ordinary row named after its conversation (the task dot in the favicon slot) with its member
+// tabs right after it — no pill wrapping them (B-034, restyled 2026-12-15); clicking the task row
+// toggles the group in place like Tabbit's switch_tab.
 export function TabRail({ tabs, collapsed }: ProductUiRegions["window.verticalTabs"]) {
   const [dragId, setDragId] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<number | null>(null);
@@ -21,6 +22,35 @@ export function TabRail({ tabs, collapsed }: ProductUiRegions["window.verticalTa
       else next.add(id);
       return next;
     });
+
+  // The task's own row: an ordinary tab row (same box and hover as every other tab) whose
+  // favicon slot holds the task dot and whose title is the conversation's group name. It is not a
+  // real tab — no id to activate, close or drag — so clicking it only toggles its member tabs.
+  const renderTask = (group: { id: string; name: string }, members: number) => {
+    const collapsed = collapsedGroups.has(group.id);
+    const action = `${collapsed ? "展开" : "折叠"} ${group.name}（${members} 个标签页）`;
+    return <div
+      className="rail-task"
+      data-group-id={group.id}
+      role="button"
+      tabIndex={0}
+      aria-expanded={!collapsed}
+      aria-label={action}
+      title={action}
+      onClick={() => toggleGroup(group.id)}
+      onKeyDown={(event) => {
+        if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          toggleGroup(group.id);
+        }
+      }}
+    >
+      <span className="dot" aria-hidden />
+      <span className="name">{group.name}</span>
+      <span className="chevron" aria-hidden><TabIcon name={collapsed ? "chevron-right" : "chevron-left"} /></span>
+    </div>;
+  };
   const activeId = tabs.items.find((tab) => tab.active)?.id;
   useEffect(() => {
     scroll.current?.querySelector(".rail-tab.active")?.scrollIntoView({ block: "nearest" });
@@ -161,28 +191,11 @@ export function TabRail({ tabs, collapsed }: ProductUiRegions["window.verticalTa
       >
         {collapsed ? tabs.items.map((tab, index) => renderTab(tab, index)) : stripEntries(tabs.items).map((entry) =>
           "group" in entry ? (
+            // The task row and its member tabs are siblings in the one rail: the task reads as a
+            // normal tab, the members as the normal tabs right after it. Collapsed, the members
+            // leave the rail and only the task row stays.
             <Fragment key={entry.group.id}>
-              <span className="rail-group-chip" data-group-id={entry.group.id} title={`${entry.group.name}（${entry.tabs.length} 个标签页）`}>
-                <button
-                  type="button"
-                  className="chip-name"
-                  aria-expanded={!collapsedGroups.has(entry.group.id)}
-                  title={`${collapsedGroups.has(entry.group.id) ? "展开" : "折叠"} ${entry.group.name}`}
-                  onClick={() => toggleGroup(entry.group.id)}
-                >
-                  <span className="dot" aria-hidden />
-                  <span className="name">{entry.group.name}</span>
-                </button>
-                <button
-                  type="button"
-                  className="chevron"
-                  aria-expanded={!collapsedGroups.has(entry.group.id)}
-                  aria-label={`${collapsedGroups.has(entry.group.id) ? "展开" : "折叠"} ${entry.group.name}`}
-                  onClick={() => toggleGroup(entry.group.id)}
-                >
-                  <TabIcon name={collapsedGroups.has(entry.group.id) ? "chevron-right" : "chevron-left"} />
-                </button>
-              </span>
+              {renderTask(entry.group, entry.tabs.length)}
               {collapsedGroups.has(entry.group.id) ? null : entry.tabs.map((item) => renderTab(item.tab, item.index))}
             </Fragment>
           ) : renderTab(entry.tab, entry.index)
@@ -224,8 +237,8 @@ function tabLabel(tab: ProductTabs["items"][number]): string {
 }
 
 /** The rail's render order (expanded rail): plain tabs at their canonical positions, and for each
- * task group a chip before its first member followed by the member tabs. Collapsed members are
- * simply not rendered, so drag boundaries keep mapping to canonical indexes through
+ * task group its task row before its first member, followed by the member tabs. Collapsed members
+ * are simply not rendered, so drag boundaries keep mapping to canonical indexes through
  * `data-tab-id`. The collapsed rail keeps the favicon-only column without groups. */
 function stripEntries(items: ProductTabs["items"]): Array<{ tab: ProductTab; index: number } | { group: { id: string; name: string }; tabs: Array<{ tab: ProductTab; index: number }> }> {
   const entries: Array<{ tab: ProductTab; index: number } | { group: { id: string; name: string }; tabs: Array<{ tab: ProductTab; index: number }> }> = [];
