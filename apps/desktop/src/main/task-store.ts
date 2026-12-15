@@ -35,6 +35,14 @@ export class TaskStore {
     return this.dir(id);
   }
 
+  /** Receipt directory for an external CLI task (ADR 0028): CLI tasks have no task record, so
+   * their journals live in a name-keyed directory. The name is sanitized to a path segment;
+   * the caller has already validated it as a non-empty string of at most 200 characters. */
+  cliReceiptDirectory(task: string): string {
+    const safe = task.replace(/[^\w.-]+/g, "-").replace(/^-+|-+$/g, "") || "task";
+    return join(this.userData, "cli-tasks", safe);
+  }
+
   begin(input: { text: string; mode: AgentMode; providerId?: string; providerName?: string; modelId?: string; modelName?: string; projectId?: string; projectName?: string; projectPath?: string; sourceUrl?: string; images?: PromptImage[]; markup?: string; htmlContent?: string }): TaskMeta {
     const startedAt = new Date();
     const id = `${startedAt.toISOString().replace(/[:.]/g, "-")}-${randomUUID()}`;

@@ -65,6 +65,21 @@ export default tseslint.config(
           patterns: [
             { group: ["playwright", "playwright-core", "playwright/**", "playwright-core/**"], message: "desktop must not import Playwright; it lives in the agent process only.", ...NEVER },
             { group: ["@pibrowser/agent-core", "@pibrowser/agent-core/**"], message: "desktop must not import agent-core code; talk to the agent process over the MessagePort (type-only imports are allowed).", ...TYPES_ONLY },
+            { group: ["@pibrowser/cli", "@pibrowser/cli/**", "**/apps/desktop/**"], message: "desktop ships its own control plane; the CLI package runs in agent hosts, not inside the shell.", ...NEVER },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    files: ["packages/cli/**/*.{ts,tsx,js,mjs}"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          patterns: [
+            { group: ["electron", "electron/**"], message: "the CLI must run standalone in any agent host; it talks to the browser only through the token-gated socket.", ...NEVER },
+            { group: ["@pibrowser/desktop", "@pibrowser/desktop/**", "**/apps/desktop/**"], message: "the CLI must not depend on the shell.", ...NEVER },
           ],
         },
       ],

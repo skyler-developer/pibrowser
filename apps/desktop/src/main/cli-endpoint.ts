@@ -1,0 +1,52 @@
+// Endpoint file for the external Agent CLI control plane (ADR 0028): the Electron main process
+// owns the userData directory, the browser pid and the token, so the endpoint.json contract
+// lives here in the shell — the CLI reads the same file from its own package. Deliberately not
+// in agent-core: desktop never imports agent-core values, only types (ADR 0003 boundary).
+
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { randomBytes, randomUUID } from "node:crypto";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+
+/** Endpoint metadata version; the CLI rejects any other version. */
+export const ENDPOINT_VERSION = 1;
+/** Directory holding endpoint.json, relative to the Electron userData directory. */
+export const ENDPOINT_DIR = "LocalAgent";
+/** File name inside ENDPOINT_DIR. */
+export const ENDPOINT_FILE = "endpoint.json";
+
+export interface CliEndpoint {
+  address: string;
+  browserPid: number;
+  generation: string;
+  token: string;
+  transport: "unix_socket";
+  version: number;
+}
+
+/** Creates the per-launch runtime directory (0700) that holds the control socket. */
+export function createRuntimeDir(): { dir: string; remove: () => void } {
+  const dir = mkdtempSync(join(tmpdir(), "pib-runtime-"));
+  return { dir, remove: () => rmSync(dir, { recursive: true, force: true }) };
+}
+
+/** Writes endpoint.json (0600) with the given socket address and a fresh token. */
+export function writeEndpoint(userData: string, address: string, browserPid: number): CliEndpoint {
+  const endpoint: CliEndpoint = {
+    address,
+    browserPid,
+    generation: randomUUID().replace(/-/g, ""),
+    token: randomBytes(32).toString("base64url"),
+    transport: "unix_socket",
+    version: ENDPOINT_VERSION,
+  };
+  const dir = join(userData, ENDPOINT_DIR);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, ENDPOINT_FILE), JSON.stringify(endpoint) + "\n", { mode: 0o600 });
+  return endpoint;
+}
+
+/** Removes endpoint.json; safe when it never existed (the browser exited before publishing). */
+export function removeEndpoint(userData: string): void {
+  rmSync(join(userData, ENDPOINT_DIR, ENDPOINT_FILE), { force: true });
+}

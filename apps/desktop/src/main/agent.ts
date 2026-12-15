@@ -5,7 +5,7 @@
 
 import { MessageChannelMain, utilityProcess, type MessagePortMain, type UtilityProcess, type WebContents } from "electron";
 import { createRequire } from "node:module";
-import { type AgentEvent, type AgentFork, type AgentMode, type AgentSettings, type AgentToHost, type DiscoverModelsRequest, type DiscoverModelsResult, type ModelCatalogProvider, type ModelProviderSettings, type TaskCompletion } from "@pibrowser/agent-core";
+import { type AgentEvent, type AgentFork, type AgentMode, type AgentSettings, type AgentToHost, type HostToAgent, type DiscoverModelsRequest, type DiscoverModelsResult, type ModelCatalogProvider, type ModelProviderSettings, type TaskCompletion } from "@pibrowser/agent-core";
 import type { AgentState, ProjectRef, PromptImage, PromptReference, TaskOutcome, TranslateBatchOutcome, TranslateBatchRequest, TranslateBatchResult } from "../shared/ipc";
 import type { TabManager } from "./tabs";
 import type { TaskStore } from "./task-store";
@@ -95,6 +95,10 @@ export class AgentProcess {
    * rejected by a process exit so no caller is left waiting. */
   private readonly pendingRequests = new Map<number, { kind: "catalog" | "discover" | "fork"; settle: (message: AgentToHost) => void }>();
   private nextRequestId = 1;
+  /** External CLI tasks (ADR 0028): task name -> CLI task state. Ids are negative so they never
+   * collide with prompt ids in the worker's replays map. */
+  private readonly cliTasks = new Map<string, { id: number; browser: TaskBrowser; taskDir: string }>();
+  private nextCliTaskId = -1;
   /** Offline catalog, cached for the process lifetime; a restart rebuilds it from pi's bundled data. */
   private catalogCache: ModelCatalogProvider[] | null = null;
   /** Receipt directories of tasks whose previous process died with their REPL journal open; the
@@ -405,6 +409,111 @@ export class AgentProcess {
     this.child?.kill();
   }
 
+  /** Opens an external CLI task (ADR 0028): the same task-browser machinery a local prompt gets,
+  * minus the model and the session. The CLI task claims no source tab; pages it opens join the
+  * task group keyed by the task name, like panel tasks (PRD §10 第 47 项). Claiming a user tab
+  * happens inside the script through claimTab, exactly as panel prompts do. */
+  async openCliTask(task: string): Promise<void> {
+    await this.start();
+    if (!this.port) throw new Error("agent process unavailable");
+    if (this.cliTasks.has(task)) throw new Error("A CLI task with this name is already open; finish it or pick another name.");
+    const id = this.nextCliTaskId--;
+    const taskDir = this.options.tasks.cliReceiptDirectory(task);
+    const browser = new TaskBrowser(this.options.tabs, null, () => this.options.blockedSites(), (contents) => this.options.ownTaskPage(contents, () => { /* CLI tasks surface blocks through receipts, not panel events. */ }), (targets) => {
+      if (this.port) this.port.postMessage({ type: "task.browser.targets", id, targets });
+    });
+    this.taskBrowsers.set(id, browser);
+    // Implicit page (Tabbit parity): open the task's first page so the first script finds `page`.
+    // A failed open unwinds the entry so the task name is not half-registered.
+    try {
+      await browser.openInitialPage();
+    } catch (error) {
+      this.taskBrowsers.delete(id);
+      throw error;
+    }
+    this.cliTasks.set(task, { id, browser, taskDir });
+    await this.cliWait(id, { type: "cli.task", id, taskDir });
+  }
+
+  /** Sends a frame and waits for the matching cli.task.result; the caller holds the task entry.
+   * A superseding frame rejects the old waiter with a distinct error, so a stale waiter can never
+   * swallow another frame's receipt — an unknown outcome stays loud, it never looks like a
+   * quiet empty success. */
+  private cliWait(id: number, frame: HostToAgent): Promise<unknown> {
+    const port = this.port;
+    if (!port) return Promise.reject(new Error("agent process unavailable"));
+    return new Promise((resolve, reject) => {
+      const previous = this.pendingCliResults.get(id);
+      if (previous) previous.reject(new Error("Superseded by a newer CLI frame on the same task; re-check the receipt before repeating."));
+      this.pendingCliResults.set(id, { resolve, reject });
+      port.postMessage(frame);
+    });
+  }
+
+  /** Runs one script on an open CLI task; resolves with the raw receipt JSON. */
+  async runCliTask(task: string, input: { code: string; effect: "read" | "mutate"; requestId?: string; waitMs?: number; deadlineMs?: number }): Promise<unknown> {
+    return this.cliRequest(task, (id) => ({ type: "cli.task.run", id, code: input.code, effect: input.effect, ...(input.requestId !== undefined ? { requestId: input.requestId } : {}), ...(input.waitMs !== undefined ? { waitMs: input.waitMs } : {}), ...(input.deadlineMs !== undefined ? { deadlineMs: input.deadlineMs } : {}) }));
+  }
+
+  /** Lists the tabs an open CLI task can see; resolves with the plain tab-list JSON. */
+  cliInventory(task: string): Promise<unknown> {
+    return this.cliRequest(task, (id) => ({ type: "cli.task.inventory", id }));
+  }
+
+  /** One-shot tab inventory without opening a task: opens an unnamed CLI task, reads the
+   * inventory and finishes it. The inventory's receipts land in a generated name-keyed journal
+   * so replays stay auditable. Resolves with the parsed tab list; an error inventory resolves
+   * with its error receipt as-is. */
+  async cliTabList(): Promise<unknown> {
+    const task = `diagnose-${Date.now().toString(36)}`;
+    await this.openCliTask(task);
+    try {
+      const inventory = (await this.cliInventory(task)) as { status: string; value?: string };
+      if (inventory?.status === "ok" && typeof inventory.value === "string") {
+        try {
+          // The REPL's inventory value is the tabList() JSON ({"tabs":[...]}) serialized by the worker.
+          const parsed = JSON.parse(inventory.value) as { tabs?: unknown };
+          return parsed && Array.isArray(parsed.tabs) ? parsed.tabs : parsed;
+        } catch {
+          return inventory.value;
+        }
+      }
+      return inventory;
+    } finally {
+      await this.finishCliTask(task).catch(() => { /* The tab list answered; cleanup is best-effort. */ });
+    }
+  }
+
+  /** Queries one receipt on an open CLI task. */
+  cliQuery(task: string, requestId: string, waitMs?: number): Promise<unknown> {
+    return this.cliRequest(task, (id) => ({ type: "cli.task.query", id, requestId, ...(waitMs !== undefined ? { waitMs } : {}) }));
+  }
+
+  /** Finishes an open CLI task: releases the REPL thread, keeps tabs and receipts. */
+  async finishCliTask(task: string): Promise<unknown> {
+    const result = await this.cliRequest(task, (id) => ({ type: "cli.task.finish", id }));
+    const entry = this.cliTasks.get(task);
+    if (entry) {
+      this.releaseTaskBrowser(entry.id);
+      this.cliTasks.delete(task);
+    }
+    return result;
+  }
+
+  /** The CLI task map for the bridge: names and liveness. */
+  cliTaskNames(): string[] {
+    return [...this.cliTasks.keys()];
+  }
+
+  private cliRequest(task: string, frame: (id: number) => HostToAgent): Promise<unknown> {
+    const entry = this.cliTasks.get(task);
+    if (!entry) return Promise.reject(new Error("No CLI task with this name is open; open it with nodejs first."));
+    return this.cliWait(entry.id, frame(entry.id));
+  }
+  /** One pending CLI result per task id: resolved by the matching cli.task.result, rejected when
+   * superseded by a newer frame on the same task (unknown outcome must stay loud). */
+  private readonly pendingCliResults = new Map<number, { resolve: (result: unknown) => void; reject: (error: Error) => void }>();
+
   currentState(): AgentState {
     return this.state;
   }
@@ -512,6 +621,12 @@ export class AgentProcess {
       // file, so dropping the claim here would let another window hold the same file in parallel.
       const live = new Set([...this.conversationsByPrompt.values(), ...this.pendingClaims.values()]);
       for (const file of msg.sessionFiles) if (file && !live.has(file)) this.options.claims.release(file, this.options.claimKey);
+    } else if (msg.type === "cli.task.result") {
+      const pending = this.pendingCliResults.get(msg.id);
+      if (pending) {
+        this.pendingCliResults.delete(msg.id);
+        pending.resolve(msg.receipt);
+      }
     } else if (msg.type === "fork.result" || msg.type === "fork.failure" || msg.type === "modelCatalog.result" || msg.type === "modelCatalog.failure" || msg.type === "modelCatalog.discoverResult") {
       const pending = this.pendingRequests.get(msg.requestId);
       if (pending) {
@@ -651,6 +766,12 @@ export class AgentProcess {
     this.child = null;
     this.port = null;
     this.catalogCache = null;
+    // The process died with CLI tasks open: their REPL journals could not close out. They join
+    // the orphan receipt dirs the next start settles, keyed by the name-sanitized directories.
+    for (const entry of this.cliTasks.values()) this.orphanReceiptDirs.add(entry.taskDir);
+    this.cliTasks.clear();
+    for (const waiter of this.pendingCliResults.values()) waiter.resolve({ status: "error", message: "agent process stopped" });
+    this.pendingCliResults.clear();
     for (const pending of this.pendingTranslates.values()) {
       pending.settle({ type: "translate.batch.result", requestId: "", ok: false, error: "agent process stopped" });
     }

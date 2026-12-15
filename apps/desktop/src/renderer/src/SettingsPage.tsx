@@ -70,6 +70,7 @@ function editableSettings(view: AppSettingsView): ModelSettingsDraft {
     workspaceDir: view.workspaceDir,
     blockedSites: [...view.blockedSites],
     warnBeforeQuit: view.warnBeforeQuit,
+    externalAgentCli: view.externalAgentCli,
     searchEngine: view.searchEngine,
     alwaysShowFullUrls: view.alwaysShowFullUrls,
     tabLayout: view.tabLayout,
@@ -568,6 +569,9 @@ export function SettingsPage({ tabId, visible, productPluginOptions, sectionRequ
                       <button className="settings-button" onClick={() => void pickDirectory()} disabled={!!busy}>{busy === t("选择交付目录", "Choose the deliverables folder") ? t("正在选择…", "Choosing…") : t("选择目录…", "Choose folder…")}</button>
                     </div>
                     <NoticeText notice={notice} scope="directory" />
+                  </SettingRow>
+                  <SettingRow id="settings-external-cli" title={t("外部 Agent 命令行（pibrowser-cli）", "External agent CLI (pibrowser-cli)")} description={t("允许本机其他 Agent（Codex、Claude Code 等）通过命令行复用本浏览器的登录态执行网页任务，权限与面板本机任务相同。给其他 Agent 安装使用说明需运行一次 pibrowser-cli skill install。", "Lets other agents on this Mac (Codex, Claude Code, …) drive this browser's logins over the CLI, with the same permissions as panel local tasks. Run pibrowser-cli skill install once to give those agents the usage skill.")}>
+                    <SettingToggle id="settings-external-cli" checked={draft.externalAgentCli} onChange={(externalAgentCli) => updateDraft({ externalAgentCli }, true)} />
                   </SettingRow>
                 </section>
               </>

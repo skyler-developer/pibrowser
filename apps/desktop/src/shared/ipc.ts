@@ -567,6 +567,8 @@ export interface AppSettingsView {
   blockedSites: string[];
   /** Confirm before Cmd-Q quits (the app-menu checkbox). */
   warnBeforeQuit: boolean;
+  /** External Agent CLI control plane (ADR 0028): token-gated socket for pibrowser-cli. */
+  externalAgentCli: boolean;
   /** Default search engine for omnibox searches and the new-tab page fallback. */
   searchEngine: SearchEngine;
   /** Always show `https://` in the address bar (View menu checkbox, matrix D8). */

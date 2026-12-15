@@ -50,6 +50,9 @@ export interface AppSettings {
   chromeImportPromptDismissed: boolean;
   /** The Chrome profile imported last, for the settings page to show. */
   lastChromeImport: { profileId: string; profileName: string; at: string } | null;
+  /** External Agent CLI control plane (ADR 0028): the token-gated socket serving pibrowser-cli.
+   * Off by default; the skill package installs separately via `pibrowser-cli skill install`. */
+  externalAgentCli: boolean;
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -71,6 +74,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   historyColumnWidth: HISTORY_COLUMN_WIDTH.default,
   chromeImportPromptDismissed: false,
   lastChromeImport: null,
+  externalAgentCli: false,
 };
 
 /** The deliverables directory's default while the product identifier was still OpenAgentBrowser. */
@@ -222,6 +226,7 @@ export class SettingsStore {
       historyColumnWidth: clampHistoryColumnWidth(parsed.historyColumnWidth),
       chromeImportPromptDismissed: parsed.chromeImportPromptDismissed === true,
       lastChromeImport: lastChromeImport(parsed.lastChromeImport),
+      externalAgentCli: parsed.externalAgentCli === true,
       // A deliverables directory that still equals the pre-rename default follows the new default;
       // any other directory is the user's own choice and stays (ADR 0023).
       ...(parsed.workspaceDir === LEGACY_DEFAULT_WORKSPACE_DIR ? { workspaceDir: DEFAULT_SETTINGS.workspaceDir } : {}),

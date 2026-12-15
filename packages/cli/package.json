@@ -1,0 +1,17 @@
+{
+  "name": "@pibrowser/cli",
+  "private": true,
+  "license": "Apache-2.0",
+  "version": "0.0.0",
+  "type": "module",
+  "description": "pibrowser-cli: the external Agent entry point into PI 浏览器 (JS in, JSON out; ADR 0028).",
+  "exports": {
+    ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" }
+  },
+  "scripts": {
+    "build": "tsc -b"
+  },
+  "dependencies": {
+    "@pibrowser/agent-core": "workspace:*"
+  }
+}

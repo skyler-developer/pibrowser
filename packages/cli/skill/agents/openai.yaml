@@ -1,0 +1,3 @@
+display_name: PI 浏览器
+short_description: Drive PI 浏览器 with the user's logins from any agent host; whole Playwright programs in, JSON receipts out.
+default_prompt: List the current tabs with pibrowser-cli diagnose, then open a task page and work from its receipts.

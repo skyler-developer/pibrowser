@@ -99,7 +99,10 @@ packages/agent-core/     Agent core on the pi SDK. No Electron, no Playwright.
   src/deliverables.ts    create_docx / create_xlsx tools, written under the session's working directory —
                          the selected project, else the deliverables directory (~/Downloads/PI 浏览器)
   src/prompt.ts          Personas per mode: CHAT_PROMPT (read and browse), LOCAL_PROMPT (act)
-  src/protocol.ts        MessagePort message shapes between shell and agent (types only)
+  src/protocol.ts        MessagePort message shapes between shell and agent (types only), plus the
+                         external-CLI task messages (cli.task*; ADR 0028)
+  src/cli-protocol.ts    External Agent CLI frames, endpoint.json reading and validation (ADR 0028);
+                         exported as @pibrowser/agent-core/cli
   src/model-catalog.ts   Offline pi provider/chat-model catalog and single-key eligibility rules
   src/model-discovery.ts Explicit OpenAI/Anthropic custom-endpoint model discovery
   src/worker.ts          Utility-process entry: hosts the BrowserAdapter and one pi session per conversation;
@@ -108,6 +111,15 @@ packages/agent-core/     Agent core on the pi SDK. No Electron, no Playwright.
   src/working-directory.ts Resolves one conversation's validated project cwd or legacy mode fallback
   verify/                Phase 1 script, the network-log session check, the daily replay-check / scroll-check gates,
                          the pi integration check (pi-integration.mjs) and the capability benchmark driver (bench.mjs)
+
+packages/cli/           pibrowser-cli: the external Agent entry point (ADR 0028). JS in on stdin, JSON receipts
+                         out on stdout, over the desktop's token-gated unix socket.
+  src/index.ts           Argument parsing, endpoint discovery (MISSING/STALE friendly errors), the NDJSON
+                         socket client and exit codes 0/1/2
+  src/skill-install.ts   Skill package install/uninstall: copy + wholesale replace + .pibrowser-managed
+                         marker; refuses to remove a foreign same-name directory
+  bin/pibrowser-cli.mjs  The executable entry (what the app installs to ~/.local/bin)
+  skill/                 The skill package: SKILL.md + references/{cli,recovery}.md + agents/openai.yaml
 packages/browser-adapter/ Browser access layer. The only place that imports Playwright.
   src/index.ts           BrowserAdapter: connect over CDP, tab registry, tab -> Page by target id
   src/page-context.ts    generic DOM -> markdown renderer plus per-site content recipes (bilibili etc.)
@@ -283,6 +295,7 @@ User-visible text follows the browser's own UI language, as Chrome's does (ExecP
 | `packages/browser-adapter` | `electron` (type imports allowed), `@pibrowser/agent-core`, `@pibrowser/desktop` | Lowest layer; it runs inside Electron's utility process through globals, not the module |
 | `apps/desktop` | `playwright`, `@pibrowser/agent-core` (type imports allowed) | Playwright lives in the agent process; the shell only locates the worker and talks over a MessagePort |
 | `packages/plugin-*` | `electron`, `@pibrowser/desktop`, imports into `apps/desktop` (including type imports) | Plugins and SDK must be consumable without private desktop source |
+| `packages/cli` | `electron`, imports into `apps/desktop` | The CLI must run standalone in any agent host; it talks to the browser only through the token-gated socket |
 
 `tools/boundary-rules.test.mjs` lints deliberate violations and asserts each rule fires exactly once, so a rule cannot be silently weakened.
 
@@ -307,6 +320,7 @@ Run from the repository root with Node 24 (`.nvmrc`) and the pnpm version pinned
 | `pnpm verify:translate` | Built shell with a disposable profile, a loopback fixture page and a stubbed `translate.batch`: right-click Translate streams bilingual blocks with progress, failure retry, cancel-keeps-partial and restore-to-original all hold |
 | `pnpm verify:cdp` | Phase 2 check: Playwright over CDP from a utility process (opens a window briefly) |
 | `pnpm verify:task-browser` | Real shell, utility, pi and scoped REPL with loopback fixtures: HTTP/API/navigation issues, auth handoff, content review, async receipts, deadline/Stop recovery, roles, tab inventory, claiming other tabs, reuse of kept result pages, settling a duplicate onto the original tab, idempotency and chat parity |
+| `pnpm verify:external-cli` | Real shell plus the external Agent CLI control plane (ADR 0028): endpoint.json publication, token-gated unix socket, diagnose/nodejs (read + idempotent mutate)/resume/receipt/finish, business refusals after finish |
 | `pnpm verify:extensions` | Real Electron check of the bundled/local MV3 extension lifecycle: install, disable/enable restore across process boundaries, one disposable profile; `PI_BROWSER_VERIFY_EXTENSION_DIR` opts into an unpacked third-party smoke, `PI_BROWSER_VERIFY_EXTENSION_DNR=1` adds modifyHeaders |
 | `pnpm verify:extensions:store` | Opt-in network check against the real Chrome Web Store (store markup, versions and remote rules can change; kept separate from the deterministic suite) |
 | `pnpm verify:ui` | Built shell in Electron with a disposable profile and local pages: tab visuals, shell surfaces and the panel (stubs the model catalog and never starts the agent) |

@@ -39,6 +39,19 @@ export type {
   BrowserTargetSnapshot,
 } from "./browser-evidence.js";
 export type { BrowserQuery, BrowserRun, ReplReceipt, ReplResult } from "./browser-repl.js";
+export {
+  CLI_EXIT_BUSINESS,
+  CLI_EXIT_OK,
+  CLI_EXIT_TRANSPORT,
+  ENDPOINT_DIR,
+  ENDPOINT_FILE,
+  ENDPOINT_VERSION,
+  exitCodeForError,
+  readEndpoint,
+  validateClaims,
+  validateTaskName,
+} from "./cli-protocol.js";
+export type { CliEndpoint, CliErrorName, CliFrame } from "./cli-protocol.js";
 export type {
   AgentEvent,
   AgentFork,

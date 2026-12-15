@@ -17,6 +17,7 @@
     "typecheck": "tsc -p tsconfig.node.json --noEmit && tsc -p tsconfig.web.json --noEmit",
     "verify:cdp": "electron verify/main.cjs",
     "verify:task-browser": "electron verify/task-browser.cjs",
+    "verify:external-cli": "electron verify/external-cli.cjs",
     "verify:ui": "electron verify/shell-ui.cjs",
     "verify:chrome-import": "electron verify/chrome-import.cjs",
     "verify:images": "electron verify/composer-images.cjs",

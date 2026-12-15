@@ -299,6 +299,12 @@ importers:
         specifier: 1.65.1
         version: 1.65.1
 
+  packages/cli:
+    dependencies:
+      '@pibrowser/agent-core':
+        specifier: workspace:*
+        version: link:../agent-core
+
   packages/plugin-sdk:
     dependencies:
       '@types/react':

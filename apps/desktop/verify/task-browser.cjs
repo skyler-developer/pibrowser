@@ -470,7 +470,7 @@ async function main() {
   const authTab = (await list()).find((tab) => tab.url === `${base}/401`);
   assert.equal(authTab?.taskRole, "login-handoff");
   // Badges are gone (B-034): the handoff page now shows only through its task group.
-  await waitFor("login handoff page in its task group", () => js((id) => Boolean(document.querySelector(`[data-tab-id="${id}"]`)) && Boolean(document.querySelector(".strip-group-chip, .rail-group-chip")), authTab.id));
+  await waitFor("login handoff page in its task group", () => js((id) => Boolean(document.querySelector(`[data-tab-id="${id}"]`)) && Boolean(document.querySelector(".strip-task, .rail-task")), authTab.id));
   const access = await run("access-handoff", "local");
   assert.equal(await outcome(access), "needs-handoff");
   assert.ok(finalReceipt(access, "access-handoff").issues.some((issue) => issue.code === "SITE_ACCESS_BLOCKED"));
@@ -523,27 +523,28 @@ async function main() {
   const resultTab = (await list()).find((tab) => tab.taskRole === "result" && tab.url === `${base}/work`);
   assert.ok(resultTab, "result role survives finish");
   // The result tab carries no badge (B-034); it is a member of the conversation's task group.
-  await waitFor("result page in its task group", () => js((id) => Boolean(document.querySelector(`[data-tab-id="${id}"]`)) && Boolean(document.querySelector(".strip-group-chip, .rail-group-chip")), resultTab.id));
+  await waitFor("result page in its task group", () => js((id) => Boolean(document.querySelector(`[data-tab-id="${id}"]`)) && Boolean(document.querySelector(".strip-task, .rail-task")), resultTab.id));
   assert.equal(await js((id) => document.querySelector(`[data-tab-id="${id}"]`)?.getAttribute("aria-label")?.includes("任务："), resultTab.id), true, "the member tab names its task group");
   assert.ok((await list()).some((tab) => tab.id === original.id && tab.taskRole === "user-original"));
 
   // The group home (B-034) keeps its open-or-focus contract, now triggered through the tab menu's
-  // host entry (the strip chip toggles the group instead, Tabbit parity 2026-12-14).
+  // host entry (the task tab toggles the group instead, Tabbit parity 2026-12-14).
   const workGroupId = resultTab.taskGroup?.id;
   assert.ok(workGroupId, "the result tab carries its conversation id");
-  const chipSel = (part) => `.strip-group[data-group-id="${workGroupId}"] ${part}, .rail-group-chip[data-group-id="${workGroupId}"] ${part}`;
-  // Tabbit's upgraded strip toggles the group from the chip itself: member tabs leave the strip
-  // until the next click and no page opens. The chevron keeps the same toggle.
+  // The task is one ordinary tab named after its conversation, with its members inline after it.
+  const taskSel = (part = "") => [".strip-task", ".rail-task"].map((base) => `${base}[data-group-id="${workGroupId}"]${part ? ` ${part}` : ""}`).join(", ");
+  // Tabbit's upgraded strip toggles the group from the task tab itself: member tabs leave the
+  // strip until the next click and no page opens. The chevron keeps the same toggle.
   const memberSelector = `[data-tab-id="${resultTab.id}"]`;
-  // A toggle opens no page: the tab count around each chip click must not change.
+  // A toggle opens no page: the tab count around each task-tab click must not change.
   const tabCount = async () => (await list()).length;
   const countBeforeCollapse = await tabCount();
-  await clickAt(chipSel(".chip-name"));
-  await waitFor("chip click collapses the group", () => js((sel) => !document.querySelector(sel), memberSelector));
-  assert.equal(await tabCount(), countBeforeCollapse, "a chip click opens no page");
-  await clickAt(chipSel(".chip-name"));
-  await waitFor("chip click expands the group again", () => js((sel) => Boolean(document.querySelector(sel)), memberSelector));
-  assert.equal(await tabCount(), countBeforeCollapse, "the expanding chip click opens no page either");
+  await clickAt(taskSel());
+  await waitFor("task tab click collapses the group", () => js((sel) => !document.querySelector(sel), memberSelector));
+  assert.equal(await tabCount(), countBeforeCollapse, "a task tab click opens no page");
+  await clickAt(taskSel());
+  await waitFor("task tab click expands the group again", () => js((sel) => Boolean(document.querySelector(sel)), memberSelector));
+  assert.equal(await tabCount(), countBeforeCollapse, "the expanding task tab click opens no page either");
   await js((id) => window.piBrowser.tabs.openTaskGroupPage(id), workGroupId);
   await waitFor("task group home", () => js(() => document.querySelector(".task-group-page")?.querySelectorAll(".task-group-card").length >= 1));
   assert.equal(await js(() => document.querySelector(".task-group-head h1")?.textContent?.startsWith("任务：") ?? false), true, "the home shows the group's 任务：<title> name");
@@ -558,9 +559,9 @@ async function main() {
   const groupHomeId = (await list()).find((tab) => tab.internalPage === "task-group")?.id;
   if (groupHomeId) await js((id) => window.piBrowser.tabs.close(id), groupHomeId);
   // The chevron collapses the group: member tabs leave the strip until it is expanded again.
-  await clickAt(chipSel(".chevron"));
+  await clickAt(taskSel(".chevron"));
   await waitFor("group collapsed", () => js((sel) => !document.querySelector(sel), memberSelector));
-  await clickAt(chipSel(".chevron"));
+  await clickAt(taskSel(".chevron"));
   await waitFor("group expanded", () => js((sel) => Boolean(document.querySelector(sel)), memberSelector));
 
   const inventory = await run("inventory-mode", "local");

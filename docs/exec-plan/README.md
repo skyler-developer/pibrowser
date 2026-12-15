@@ -44,7 +44,7 @@ exec-plan/
 
 进行中（`active/`）：
 
-- [外部 Agent 接入：CLI 与 Skill 分发](active/2026-12-15-external-agent-cli.md)：调研与 ADR 0028 草案完成，待用户确认 ADR 后开工。
+- [外部 Agent 接入：CLI 与 Skill 分发](active/2026-12-15-external-agent-cli.md)：ADR 0028 已采纳；A–F 全部落地（协议、控制面、`packages/cli`、任务接线、Skill 包与设置开关），单测 250 全绿、`verify:external-cli` 端到端 PASS、真机外部 Agent 验收 10/10 pass；余项见计划 §12 待办遗留。
 - [界面语言跟随浏览器运行语言](active/2026-12-14-ui-language.md)：阶段 1 完成、阶段 2 基本完成（余 `AgentPanel.tsx` / `agent-entries.ts`），阶段 3（产品插件文案）、4（主进程剩余文案、矩阵与 PRD）待排期。
 - [从 Chrome 导入书签、历史与扩展](active/2026-12-13-chrome-import.md)：书签文件夹、书签 / 历史 / 登录态 / 扩展导入与首次启动引导已实现，自动化验证与 CR 通过，待真实 Chrome 导入验收。
 - [产品名与代码标识统一为 pibrowser](active/2026-12-12-unified-pibrowser-identifier.md)：代码与文档改名完成，验证与 CR 进行中。

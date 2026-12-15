@@ -388,6 +388,41 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
       answerTranslate(msg);
     } else if (msg.type === "translate.cancel") {
       pendingTranslations.get(msg.requestId)?.abort();
+    } else if (msg.type === "cli.task") {
+      // External CLI task (ADR 0028): a REPL without a model or a session. Ids are host-assigned
+      // from a separate negative space so they never collide with prompt ids in the replays map.
+      mkdirSync(msg.taskDir, { recursive: true });
+      const repl = new BrowserRepl({ taskDir: msg.taskDir, onFinish: () => send({ type: "task.browser.finish", id: msg.id }), taskTransport: {
+        send: (connection, scope, message) => send({ type: "task.browser.command", id: msg.id, connection, scope, message }),
+        close: (connection) => send({ type: "task.browser.close", id: msg.id, connection }),
+      } });
+      replays.set(msg.id, repl);
+      send({ type: "cli.task.result", id: msg.id, receipt: { status: "ok", value: "task-opened" } });
+    } else if (msg.type === "cli.task.inventory") {
+      const repl = replays.get(msg.id);
+      if (!repl) send({ type: "cli.task.result", id: msg.id, receipt: { status: "error", message: "No CLI task with this name is open; open it with nodejs first." } });
+      else void repl.inventory().then((result) => {
+        send({ type: "cli.task.result", id: msg.id, receipt: result });
+      }, (error: unknown) => send({ type: "cli.task.result", id: msg.id, receipt: { status: "error", message: String((error as Error)?.message ?? error) } }));
+    } else if (msg.type === "cli.task.run") {
+      const repl = replays.get(msg.id);
+      if (!repl) send({ type: "cli.task.result", id: msg.id, receipt: { status: "error", message: "No CLI task with this name is open; open it with nodejs first." } });
+      else void repl.run({ code: msg.code, effect: msg.effect, request_id: msg.requestId, wait_ms: msg.waitMs, deadline_ms: msg.deadlineMs }).then((receipt) => {
+        send({ type: "cli.task.result", id: msg.id, requestId: receipt.request_id, receipt });
+      }, (error: unknown) => send({ type: "cli.task.result", id: msg.id, receipt: { status: "error", message: String((error as Error)?.message ?? error) } }));
+    } else if (msg.type === "cli.task.query") {
+      const repl = replays.get(msg.id);
+      if (!repl) send({ type: "cli.task.result", id: msg.id, receipt: { status: "error", message: "No CLI task with this name is open; open it with nodejs first." } });
+      else void repl.query({ request_id: msg.requestId, wait_ms: msg.waitMs }).then((receipt) => {
+        send({ type: "cli.task.result", id: msg.id, requestId: receipt.request_id, receipt });
+      }, (error: unknown) => send({ type: "cli.task.result", id: msg.id, receipt: { status: "error", message: String((error as Error)?.message ?? error) } }));
+    } else if (msg.type === "cli.task.finish") {
+      const repl = replays.get(msg.id);
+      if (!repl) send({ type: "cli.task.result", id: msg.id, receipt: { status: "error", message: "No CLI task with this name is open." } });
+      else void repl.finish().then(() => {
+        replays.delete(msg.id);
+        send({ type: "cli.task.result", id: msg.id, receipt: { status: "ok", value: "task-finished" } });
+      }, (error: unknown) => send({ type: "cli.task.result", id: msg.id, receipt: { status: "error", message: String((error as Error)?.message ?? error) } }));
     } else if (msg.type === "prompt") {
       const cancelSignal = new AbortController();
       cancelSignals.set(msg.id, cancelSignal);

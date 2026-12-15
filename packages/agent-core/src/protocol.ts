@@ -153,6 +153,49 @@ export type AgentReference =
 export type TaskBrowserScope = "task" | "source";
 export type TaskCompletion = "done" | "done-warnings" | "needs-handoff" | "needs-review";
 
+/** Opens a browser REPL for an external CLI task (ADR 0028): no model, no session file; the
+ * host owns the task directory and the TaskBrowser, the worker owns the REPL worker thread.
+ * `id` is host-assigned and never collides with prompt ids in the same process. Claiming a
+ * user tab happens inside the script through claimTab, exactly as panel prompts do. */
+export interface AgentCliTask {
+  type: "cli.task";
+  id: number;
+  /** Host-owned task directory; the REPL persists its receipt journal here. */
+  taskDir: string;
+}
+
+/** Runs one script on an open CLI task. Effect and request_id follow the same rules as the
+ * panel's browser_js: mutating runs require a request id and replay is refused. */
+export interface AgentCliRun {
+  type: "cli.task.run";
+  id: number;
+  requestId?: string;
+  code: string;
+  effect: "read" | "mutate";
+  waitMs?: number;
+  deadlineMs?: number;
+}
+
+/** Queries one receipt on an open CLI task without running code again. */
+export interface AgentCliQuery {
+  type: "cli.task.query";
+  id: number;
+  requestId: string;
+  waitMs?: number;
+}
+
+/** Lists the tabs a CLI task can see and claim (its own plus the window's other tabs). */
+export interface AgentCliInventory {
+  type: "cli.task.inventory";
+  id: number;
+}
+
+/** Finishes a CLI task: releases the REPL thread and its JS state; tabs and receipts stay. */
+export interface AgentCliFinish {
+  type: "cli.task.finish";
+  id: number;
+}
+
 export interface AgentPrompt {
   type: "prompt";
   id: number;
@@ -273,6 +316,11 @@ export type HostToAgent =
   | AgentFork
   | AgentCatalogList
   | AgentCatalogDiscover
+  | AgentCliTask
+  | AgentCliRun
+  | AgentCliQuery
+  | AgentCliInventory
+  | AgentCliFinish
   | { type: "task.browser.response"; id: number; connection: number; message: object }
   | { type: "task.browser.targets"; id: number; targets: BrowserTargetSnapshot[] }
   | { type: "task.browser.sourceResult"; requestId: number; text: string };
@@ -348,6 +396,7 @@ export type AgentToHost =
   | { type: "task.browser.readSource"; id: number; requestId: number }
   | { type: "task.browser.close"; id: number; connection: number }
   | { type: "task.browser.finish"; id: number }
+  | { type: "cli.task.result"; id: number; requestId?: string; receipt: object }
   /** `sourceTurns` counts the user turns on the source's active branch, `forkedTurns` on the fork's;
    * the shell compares them with its own task records to refuse a misaligned fork. */
   | { type: "fork.result"; requestId: number; sessionFile: string; sourceTurns: number; forkedTurns: number }

@@ -33,6 +33,8 @@ import {
 } from "../shared/ipc";
 import { AgentProcess } from "./agent";
 import { ConversationClaims } from "./conversation-claims";
+import { CliBridge } from "./cli-bridge";
+import { CliService } from "./cli-service";
 import { blockedTaskHost, isTaskPageUrl } from "./task-browser";
 import { engineSearchUrl, resolveInput } from "./address";
 import { IMAGE_SEARCH_URL, isWebUrl, pageMenuItems, type PageMenuTarget, type PageTranslateItem } from "./page-menu";
@@ -298,8 +300,33 @@ export class ShellApp {
     this.registerIpc();
     this.chromeExtensionsReady = this.chromeExtensions.start();
     await this.chromeExtensionsReady;
+    // External Agent CLI control plane (ADR 0028), off by default: the settings switch is the
+    // explicit act; failing to start never blocks the browser, the CLI just reports it down.
+    await this.syncExternalAgentCli();
+    app.once("will-quit", () => this.cli?.stop());
     this.rebuildMenu();
     await this.openWindow({ partition: MAIN_PARTITION });
+  }
+
+  /** External Agent CLI control plane (ADR 0028); started once per app lifetime. */
+  private cli?: CliService;
+
+  /** Starts or stops the control plane to match the settings switch. The skill package is a
+   * separate explicit act (pibrowser-cli skill install), not part of this switch. */
+  private async syncExternalAgentCli(): Promise<void> {
+    const settings = await this.settingsStore.load();
+    if (settings.externalAgentCli) {
+      if (this.cli) return;
+      this.cli = new CliService({
+        userData: this.userData,
+        browserPid: process.pid,
+        delegate: new CliBridge({ shells: () => [...this.shells.values()].filter((shell) => !shell.temporary && !shell.win.isDestroyed()).map((shell) => ({ agent: shell.agent })) }),
+      });
+      await this.cli.start().catch((error: unknown) => console.error("[cli] control plane failed to start:", error));
+      return;
+    }
+    this.cli?.stop();
+    this.cli = undefined;
   }
 
   private readonly taskPagePolicies = new Map<number, (host: string) => void>();
@@ -1410,6 +1437,7 @@ export class ShellApp {
       workspaceDir: this.settings.workspaceDir,
       blockedSites: this.settings.blockedSites,
       warnBeforeQuit: this.settings.warnBeforeQuit,
+      externalAgentCli: this.settings.externalAgentCli,
       searchEngine: this.settings.searchEngine,
       alwaysShowFullUrls: this.settings.alwaysShowFullUrls,
       tabLayout: this.settings.tabLayout,
@@ -1939,6 +1967,8 @@ export class ShellApp {
         shell.win.webContents.send(IPC.SHELL_LAYOUT_CHANGED, this.layoutState(shell));
       }
       this.publishSettingsChange();
+      // The external CLI switch (ADR 0028) starts/stops the control plane immediately.
+      await this.syncExternalAgentCli();
       await Promise.all([...this.shells.values()].map((shell) => shell.agent.updateSettings()));
     });
     ipcMain.handle(IPC.SETTINGS_SET_THEME, (_e, theme: unknown) => {
@@ -2214,7 +2244,7 @@ function parseProductMenu(value: unknown): ProductMenuRequest {
 }
 
 interface SettingsUpdate {
-  scalars: Partial<Pick<AppSettings, "defaultMode" | "workspaceDir" | "warnBeforeQuit" | "searchEngine" | "alwaysShowFullUrls" | "tabLayout">>;
+  scalars: Partial<Pick<AppSettings, "defaultMode" | "workspaceDir" | "warnBeforeQuit" | "searchEngine" | "alwaysShowFullUrls" | "tabLayout" | "externalAgentCli">>;
   blockedSites?: string[];
   selectedModel?: { providerId: string; modelId: string };
   modelByProvider?: Record<string, string>;
@@ -2261,7 +2291,7 @@ function parseSettingsUpdate(value: unknown): SettingsUpdate {
     if (typeof raw.workspaceDir !== "string" || !raw.workspaceDir.trim() || raw.workspaceDir.length > 1024) throw new Error("无效的交付目录");
     scalars.workspaceDir = raw.workspaceDir;
   }
-  for (const key of ["warnBeforeQuit", "alwaysShowFullUrls"] as const) {
+  for (const key of ["warnBeforeQuit", "alwaysShowFullUrls", "externalAgentCli"] as const) {
     if (raw[key] !== undefined) {
       if (typeof raw[key] !== "boolean") throw new Error("无效的开关设置");
       scalars[key] = raw[key];

@@ -1,0 +1,88 @@
+# 外部 Agent CLI 契约（`pibrowser-cli`）
+
+面向 Codex、Claude Code、CatPaw 等外部 Agent 的接入契约速查。决策依据见 [ADR 0028](../adr/0028-external-agent-cli.md)，对标形态见 Tabbit 调研（`docs/research/tabbit/07-生态与扩展.md`）。本文描述一期目标契约；阶段 A–F 已实现并过真机验收（见 [ExecPlan §11–§12](../exec-plan/active/2026-12-15-external-agent-cli.md)）。
+
+## 通道与凭据
+
+- PI 浏览器主进程启动时创建随机 unix socket（macOS；Windows 期为 named pipe）与一次性 token。
+- 端点元数据写用户数据目录 `LocalAgent/endpoint.json`（`0600`，每次启动轮换）：
+
+```json
+{
+  "address": "/tmp/pib-runtime-XXXXXX/runtime.sock",
+  "browserPid": 12345,
+  "generation": "<hex32>",
+  "token": "<random43>",
+  "transport": "unix_socket",
+  "version": 1
+}
+```
+
+- CLI 按固定路径读取该文件，Bearer token 鉴权；无文件 = 浏览器未运行，CLI 报错并指引启动 PI 浏览器。
+- 帧协议：newline-delimited JSON（NDJSON）双向流，一请求一回帧。
+
+## 命令集
+
+| 命令 | 形态 | 语义 |
+|---|---|---|
+| `diagnose` | `pibrowser-cli diagnose [--task NAME]` | 标签页清单（id/url/title/是否可认领）与任务状态（owned/claimed/idle）；模型可读 JSON |
+| `nodejs` | `pibrowser-cli nodejs --task NAME [--request-id ID] [--claim tab:ID]... [--timeout-ms MS] < script.js` | stdin 整段 Playwright JS，注入 REPL 运行时；外部变更必须带 `--request-id`（幂等） |
+| `claim` | `pibrowser-cli claim --task NAME --claim tab:ID` | 打开任务；实际认领在脚本内 `claimTab(tabId)`（与面板同路径） |
+| `resume` | `pibrowser-cli resume --task NAME` | 检查任务存活；不存在报错 |
+| `receipt` | `pibrowser-cli receipt --task NAME --request-id ID [--wait-ms MS]` | 轮询回执 |
+| `finish` | `pibrowser-cli finish --task NAME [--discard]` | 结束任务；默认保留认领页与结果页 |
+| `skill` | `pibrowser-cli skill install / uninstall` | 安装/卸载 Skill 包到 `~/.agents/skills/pibrowser`（复制 + 整体替换 + `.pibrowser-managed` 托管标记） |
+
+## 回执 schema（stdout JSON）
+
+复用 ADR 0018 的 REPL 回执，直接对外：
+
+```json
+{
+  "request_id": "open-1",
+  "status": "ok | error | uncertain | queued | running",
+  "value": "…",            // ok：脚本 return 值
+  "message": "…",          // error/uncertain：原因 + nextAction
+  "issues": [...],          // BrowserIssue（code/pageUrl/operation…）
+  "outcome": "…",
+  "recovery": { "cancellation": {...}, "pageStillResponsive": true, "retainedTabIds": [...] }
+}
+```
+
+## 错误码与退出码
+
+| CLI 错误码 | 含义 |
+|---|---|
+| `CLI_ENDPOINT_MISSING` | endpoint.json 不存在——浏览器未运行 |
+| `CLI_ENDPOINT_STALE` | endpoint.json 指向的进程已死或 token 失配（浏览器重启后旧凭据失效；当前仅校验文件可解析与协议版本，不校验 browserPid 存活） |
+| `CLI_UNAUTHORIZED` | token 校验失败 |
+| `CLI_INVALID_ARGUMENT` | 参数缺失/非法、任务名不存在、request_id 未知 |
+| `CLI_TRANSPORT_ERROR` | socket 连接中断（执行结果未知，禁自动重放，查 receipt） |
+
+退出码：`0` 成功（含业务 error 回执）；`1` 业务拒绝（INVALID_ARGUMENT 等）；`2` 传输/凭据失败。`nextAction` 字段指引模型下一步。
+
+## 行为契约
+
+- 外部任务权限 = 面板本机任务：站点名单、终点动作行为契约、认领页规则全部适用（ADR 0028 决策 3）。
+- 一个标签页同一时间只归一个任务（与面板任务共认领池）；认领页不可关闭、用户导航即归还。
+- 任务 90 秒空闲过期（与 REPL 死线参数同预算）。
+- 浏览器重启 = 旧任务全部失效；CLI 必须报错而非挂起（连接被提前关闭时报 `CLI_TRANSPORT_ERROR`，结果未知，禁自动重放）；续跑走「diagnose → 新任务认领」。
+
+## 已知限制（一期）
+
+- `diagnose` 的 `tasks` 字段为已开 CLI 任务名数组，尚未提供 owned/claimed/idle 细分；`--task` 参数当前忽略。
+- `finish --discard` 参数当前忽略（总是保留标签页与回执）；`nodejs --claim` 在开新任务时忽略（认领统一走脚本内 `claimTab`）。
+- `~/.local/bin` 安装器未随 App 分发实现；开发期用 `node packages/cli/bin/pibrowser-cli.mjs`。
+
+## Skill 包（`~/.agents/skills/pibrowser`）
+
+- 设置页「AI 与 Agent → Agent → 外部 Agent 命令行」开关默认关；开关即时启停控制面（`pibrowser-cli skill install` 独立安装 Skill 包）。
+- SKILL.md 短主文档 + `references/{cli,recovery}.md` 分层按需读 + `agents/openai.yaml` 宿主元数据。
+- 文件由应用托管，更新整体替换，带应用管理标记（勿手改）。
+- 安装显式：设置页开关（默认关）只管控制面启停；Skill 包经 `pibrowser-cli skill install`；不自动铺宿主目录，卸载拒绝删非托管同名目录。
+
+## 验证
+
+- 单测：`pnpm test`（cli-service / cli-protocol / pibrowser-cli / cli-task / cli-skill 五组）。
+- 端到端：`pnpm verify:external-cli`（真实 Electron 壳 + socket + 六命令全链路，无需模型与 Key）。
+- CLI 任务回执目录：用户数据目录 `cli-tasks/<任务名>/browser-receipts.jsonl`（CLI 任务无任务记录，journal 按名存档）。

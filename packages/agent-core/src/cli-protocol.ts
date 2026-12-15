@@ -1,0 +1,79 @@
+// External Agent CLI protocol (ADR 0028): the frame types shared by the desktop control plane
+// and pibrowser-cli, plus the endpoint.json reading the CLI does. Electron-free; the desktop
+// side owns writing endpoint.json (apps/desktop/src/main/cli-endpoint.ts — same contract, no
+// cross-package value import), the CLI side owns the framing.
+
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+/** Endpoint metadata version; bumped on any field rename or semantic change. */
+export const ENDPOINT_VERSION = 1;
+/** Directory holding endpoint.json, relative to the user data directory. */
+export const ENDPOINT_DIR = "LocalAgent";
+/** File name inside ENDPOINT_DIR. */
+export const ENDPOINT_FILE = "endpoint.json";
+
+export interface CliEndpoint {
+  address: string;
+  browserPid: number;
+  generation: string;
+  token: string;
+  transport: "unix_socket";
+  version: number;
+}
+
+export type CliFrame =
+  | { type: "hello"; token: string }
+  | { type: "hello.result"; ok: true }
+  | { type: "hello.result"; ok: false; error: string }
+  | { type: "request"; command: "diagnose"; id: number; task?: string }
+  | { type: "request"; command: "nodejs"; id: number; task: string; requestId?: string; claims?: string[]; code: string; timeoutMs?: number }
+  | { type: "request"; command: "claim"; id: number; task: string; claims: string[] }
+  | { type: "request"; command: "resume"; id: number; task: string }
+  | { type: "request"; command: "receipt"; id: number; task: string; requestId: string; waitMs?: number }
+  | { type: "request"; command: "finish"; id: number; task: string; discard?: boolean }
+  | { type: "response"; id: number; ok: true; result: unknown }
+  | { type: "response"; id: number; ok: false; error: CliErrorName; message: string };
+
+export type CliErrorName =
+  | "CLI_ENDPOINT_MISSING"
+  | "CLI_ENDPOINT_STALE"
+  | "CLI_UNAUTHORIZED"
+  | "CLI_INVALID_ARGUMENT"
+  | "CLI_TRANSPORT_ERROR";
+
+/** CLI exit codes: 0 business success (including error receipts), 1 business refusal, 2 transport. */
+export const CLI_EXIT_OK = 0;
+export const CLI_EXIT_BUSINESS = 1;
+export const CLI_EXIT_TRANSPORT = 2;
+
+export function exitCodeForError(error: CliErrorName): number {
+  return error === "CLI_ENDPOINT_MISSING" || error === "CLI_ENDPOINT_STALE" || error === "CLI_UNAUTHORIZED" || error === "CLI_TRANSPORT_ERROR"
+    ? CLI_EXIT_TRANSPORT
+    : CLI_EXIT_BUSINESS;
+}
+
+/** Repeated tab:<id> claim values, e.g. ["tab:17", "tab:42"]. */
+export function validateClaims(claims: unknown): string[] {
+  if (claims === undefined) return [];
+  if (!Array.isArray(claims) || !claims.every((claim) => typeof claim === "string" && /^tab:\d+$/.test(claim))) {
+    throw new Error("Claims must be repeated tab:<id> values.");
+  }
+  return claims as string[];
+}
+
+/** Task name: non-empty, at most 200 characters. */
+export function validateTaskName(task: unknown): string {
+  if (typeof task !== "string" || !task.trim() || task.length > 200) throw new Error("Provide a task name of at most 200 characters.");
+  return task;
+}
+
+/** Reads endpoint.json; throws ENOENT (browser not running) or a protocol-mismatch error. */
+export function readEndpoint(userData: string): CliEndpoint {
+  const file = join(userData, ENDPOINT_DIR, ENDPOINT_FILE);
+  const parsed = JSON.parse(readFileSync(file, "utf8")) as CliEndpoint;
+  if (typeof parsed.address !== "string" || typeof parsed.token !== "string" || parsed.version !== ENDPOINT_VERSION) {
+    throw new Error("Endpoint metadata protocol mismatch.");
+  }
+  return parsed;
+}

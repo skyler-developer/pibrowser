@@ -86,6 +86,24 @@ const cases = [
     code: `import type { BrowserAgentSessionOptions } from "@pibrowser/agent-core";\nexport type T = BrowserAgentSessionOptions;\n`,
     expectError: null,
   },
+  {
+    name: "desktop: importing the CLI package is rejected",
+    file: "apps/desktop/src/main/x.ts",
+    code: `import { cliMain } from "@pibrowser/cli";\nexport const x = cliMain;\n`,
+    expectError: /desktop ships its own control plane/,
+  },
+  {
+    name: "cli: importing electron is rejected",
+    file: "packages/cli/src/x.ts",
+    code: `import { app } from "electron";\nexport const x = app;\n`,
+    expectError: /standalone in any agent host/,
+  },
+  {
+    name: "cli: importing the desktop shell is rejected",
+    file: "packages/cli/src/x.ts",
+    code: `import { TabManager } from "@pibrowser/desktop";\nexport const x = TabManager;\n`,
+    expectError: /must not depend on the shell/,
+  },
 ];
 
 for (const c of cases) {

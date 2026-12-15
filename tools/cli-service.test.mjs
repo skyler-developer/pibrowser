@@ -1,0 +1,185 @@
+// Control-plane tests for the external Agent CLI socket (ADR 0028): token gating, frame
+// validation and delegate routing, over a real unix socket in a temp directory.
+// Run: pnpm test
+
+import assert from "node:assert/strict";
+import { connect } from "node:net";
+import { mkdtempSync, readFileSync, rmSync, statSync, existsSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { register } from "node:module";
+import { test } from "node:test";
+
+register("./ts-resolve.mjs", import.meta.url);
+
+const { CliService } = await import("../apps/desktop/src/main/cli-service.ts");
+const { readEndpoint } = await import("../packages/agent-core/src/cli-protocol.ts");
+
+function tempUserData() {
+  return mkdtempSync(join(tmpdir(), "pib-cli-test-"));
+}
+
+/** One framed client: sends lines, collects parsed frames in order. */
+function client(address) {
+  const frames = [];
+  const pending = [];
+  const socket = connect(address);
+  const connection = new Promise((resolve, reject) => {
+    socket.on("connect", () => resolve());
+    socket.on("error", reject);
+  });
+  let buffer = "";
+  socket.on("data", (chunk) => {
+    buffer += chunk.toString("utf8");
+    let index;
+    while ((index = buffer.indexOf("\n")) >= 0) {
+      const line = buffer.slice(0, index);
+      buffer = buffer.slice(index + 1);
+      if (!line.trim()) continue;
+      const frame = JSON.parse(line);
+      frames.push(frame);
+      const waiter = pending.shift();
+      if (waiter) waiter(frame);
+    }
+  });
+  return {
+    socket,
+    connected: connection,
+    frames,
+    send(frame) {
+      socket.write(JSON.stringify(frame) + "\n");
+    },
+    /** Resolves on the next frame (skipping nothing; callers send one request at a time). */
+    next() {
+      return new Promise((resolve) => pending.push(resolve));
+    },
+    end() {
+      socket.destroy();
+    },
+  };
+}
+
+async function startedService(t) {
+  const userData = tempUserData();
+  const handled = [];
+  const service = new CliService({
+    userData,
+    browserPid: process.pid,
+    delegate: {
+      async handle(command) {
+        handled.push(command);
+        if (command.command === "nodejs" && command.code === "boom") throw new Error("script refused by policy");
+        return { echo: command.command, id: command.id };
+      },
+    },
+  });
+  await service.start();
+  t.after(() => {
+    service.stop();
+    rmSync(userData, { recursive: true, force: true });
+  });
+  return { service, handled, userData };
+}
+
+test("start writes endpoint.json (0600) with the socket address and a token", async (t) => {
+  const { service, userData } = await startedService(t);
+  const endpoint = readEndpoint(userData);
+  assert.equal(endpoint.transport, "unix_socket");
+  assert.ok(endpoint.address.startsWith("/"), "unix socket path");
+  assert.equal(endpoint.browserPid, process.pid);
+  assert.ok(endpoint.token.length > 20, "random token");
+  assert.equal(statSync(service.endpointFile).mode & 0o777, 0o600, "endpoint file is owner-only");
+});
+
+test("requests before hello are refused, a wrong token is refused, the right token passes", async (t) => {
+  const { service } = await startedService(t);
+  const { address, token } = JSON.parse(readFileSync(service.endpointFile, "utf8"));
+  const c = client(address);
+  await c.connected;
+  c.send({ type: "request", command: "diagnose", id: 1 });
+  assert.equal((await c.next()).error, "CLI_UNAUTHORIZED", "unauthenticated request refused");
+  c.send({ type: "hello", token: "wrong" });
+  assert.equal((await c.next()).ok, false, "wrong token refused");
+  c.send({ type: "hello", token });
+  assert.equal((await c.next()).ok, true, "right token accepted");
+  c.end();
+});
+
+test("an authenticated diagnose reaches the delegate and returns its result", async (t) => {
+  const { service, handled } = await startedService(t);
+  const { address, token } = JSON.parse(readFileSync(service.endpointFile, "utf8"));
+  const c = client(address);
+  await c.connected;
+  c.send({ type: "hello", token });
+  await c.next();
+  c.send({ type: "request", command: "diagnose", id: 7 });
+  const response = await c.next();
+  assert.equal(response.id, 7);
+  assert.equal(response.ok, true);
+  assert.deepEqual(response.result, { echo: "diagnose", id: 7 });
+  assert.equal(handled.length, 1);
+  assert.equal(handled[0].command, "diagnose");
+  c.end();
+});
+
+test("invalid task names and claims are refused before the delegate", async (t) => {
+  const { service, handled } = await startedService(t);
+  const { address, token } = JSON.parse(readFileSync(service.endpointFile, "utf8"));
+  const c = client(address);
+  await c.connected;
+  c.send({ type: "hello", token });
+  await c.next();
+  c.send({ type: "request", command: "resume", id: 1, task: "" });
+  assert.equal((await c.next()).error, "CLI_INVALID_ARGUMENT");
+  c.send({ type: "request", command: "claim", id: 2, task: "ok", claims: ["window:3"] });
+  assert.equal((await c.next()).error, "CLI_INVALID_ARGUMENT");
+  c.send({ type: "request", command: "nodejs", id: 3, task: "ok", code: "" });
+  assert.equal((await c.next()).error, "CLI_INVALID_ARGUMENT");
+  assert.equal(handled.length, 0, "nothing reached the delegate");
+  c.end();
+});
+
+test("delegate errors surface as CLI_INVALID_ARGUMENT with the message", async (t) => {
+  const { service } = await startedService(t);
+  const { address, token } = JSON.parse(readFileSync(service.endpointFile, "utf8"));
+  const c = client(address);
+  await c.connected;
+  c.send({ type: "hello", token });
+  await c.next();
+  c.send({ type: "request", command: "nodejs", id: 9, task: "work", code: "boom" });
+  const response = await c.next();
+  assert.equal(response.ok, false);
+  assert.equal(response.error, "CLI_INVALID_ARGUMENT");
+  assert.match(response.message, /script refused by policy/);
+  c.end();
+});
+
+test("malformed JSON frames are answered without killing the connection", async (t) => {
+  const { service } = await startedService(t);
+  const { address, token } = JSON.parse(readFileSync(service.endpointFile, "utf8"));
+  const c = client(address);
+  await c.connected;
+  c.socket.write("not json\n");
+  assert.equal((await c.next()).error, "CLI_INVALID_ARGUMENT");
+  // The connection survives: a valid handshake still works afterwards.
+  c.send({ type: "hello", token });
+  assert.equal((await c.next()).ok, true);
+  c.end();
+});
+
+test("stop closes the socket and removes the endpoint and runtime directory", async () => {
+  const userData = tempUserData();
+  const service = new CliService({ userData, browserPid: process.pid, delegate: { handle: async () => ({}) } });
+  await service.start();
+  const { address } = JSON.parse(readFileSync(service.endpointFile, "utf8"));
+  const c = client(address);
+  await c.connected;
+  service.stop();
+  await new Promise((resolve) => c.socket.once("close", resolve));
+  // stop() destroys the socket first, so "close" is immediate; a short wait keeps ordering honest
+  // even if destroy resolves asynchronously.
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal(existsSync(service.endpointFile), false, "endpoint removed");
+  assert.equal(existsSync(address), false, "runtime dir removed");
+  rmSync(userData, { recursive: true, force: true });
+});

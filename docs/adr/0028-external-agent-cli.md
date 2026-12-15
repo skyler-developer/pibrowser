@@ -1,37 +1,39 @@
 # 0028. 外部 Agent 接入：CLI + Skill 分发
 
-- 状态：草案（待用户确认；确认后改「已采纳」并登记 PRD §10）
+- 状态：已采纳（2026-12-15 用户确认对齐 Tabbit 形态；已登记 PRD §10 第 52 项）
 - 日期：2026-12-15
-- 关联：[ADR 0003](0003-playwright-cdp-utility-process.md)（通道与进程模型不变）、[ADR 0018](0018-local-mode-repl.md)（执行运行时复用）、[ADR 0021](0021-tab-inventory-and-claim.md)（认领与归属复用）、[ADR 0023](0023-unified-pibrowser-identifier.md)（命名）、[ADR 0009–0011](0009-external-plugins.md)（插件优先边界，一期不做项的依据）；调研依据：Tabbit 生态与扩展调研 `docs/research/tabbit/07-生态与扩展.md`（未随库分发）、[执行范式调研](../research/tabbit/03-页面操作与执行范式.md)
+- 关联：[ADR 0003](0003-playwright-cdp-utility-process.md)（通道与进程模型不变）、[ADR 0018](0018-local-mode-repl.md)（执行运行时复用）、[ADR 0021](0021-tab-inventory-and-claim.md)（认领与归属复用）、[ADR 0023](0023-unified-pibrowser-identifier.md)（命名）、[ADR 0009–0011](0009-external-plugins.md)（插件优先边界，一期不做项的依据）；调研依据：[Tabbit 生态与扩展调研](../research/tabbit/07-生态与扩展.md)、[执行范式调研](../research/tabbit/03-页面操作与执行范式.md)
 
 ## 背景
 
 PIB 当前只有面板内两条执行路径：对话模式单 `browser` 工具（ADR 0024）与本机模式 per-task REPL（ADR 0018）。外部 Agent——Codex、Claude Code、CatPaw、Cursor 等任何能跑 shell 的宿主——没有接入面：它们无法复用 PIB 的登录态与任务隔离执行能力。
 
-Tabbit 2.0.47 随包一手实测（已回写上述生态与扩展调研）给出了成熟样板：
+Tabbit 2.0.47/2.0.50 随包一手实测（已回写 07 号调研）给出了成熟样板：
 
 - `tabbit-cli` 统一入口，协议「JS 进、JSON 出」：`diagnose`（标签清单与归属 available/claimed/owned）、`nodejs --task --request-id --claim tab:ID`（stdin 整段 Playwright JS）、`claim`、`resume`、`receipt --wait-ms`（回执轮询）、`finish`。
 - 随包 Skill 按 `~/.agents/skills` 用户级协议分发（与 Codex / CatPaw / Claude Code / ego-browser 互通），SKILL.md 分层文档 + `agents/openai.yaml` 宿主元数据 + 站点 playbooks。
-- 回环鉴权 HTTP API（127.0.0.1:59041，401）作控制面；执行运行时在浏览器侧。
+- 控制面：用户数据目录 `LocalAgent/endpoint.json`（0600）记录随机 unix socket 地址 + 一次性 token + browserPid + generation；早期 2.0.45 版本为回环 59041 HTTP，现行已收敛为 unix socket。
 - 自举 Skill（create-magic-app）教 Agent 造本机应用。
 
 官方工程文章对比过 CLI+Skill / MCP / 浏览器扩展三条路线后选 CLI：整段 JS 范式贴合 code-mode，MCP 工具 schema 膨胀且需长驻连接。本仓库架构设计亦预留「CLI 与 MCP Server」两个外部接口，本决策落第一条。
 
 ## 决策
 
-1. **对外入口是 `pibrowser-cli`（可执行物）+ 主进程回环 HTTP 控制面**。命名按 ADR 0023 词干；环境变量走 `PI_BROWSER_` 前缀（如 `PI_BROWSER_CLI_TOKEN`）。控制面仅绑 `127.0.0.1`、启动时随机端口、每次启动生成一次性 token（用户数据目录下 `0600` 权限文件），CLI 携带 Bearer 鉴权，无 token 一律 401。浏览器未运行时 CLI 报错并指引启动 PI 浏览器。**不开放全局 CDP 调试端口给外部**（ADR 0003 的端口仅供 utility process 内部连接）。
+1. **对外入口是 `pibrowser-cli`（可执行物）+ 主进程 unix socket 控制面**，对齐 Tabbit 现行形态。命名按 ADR 0023 词干；环境变量走 `PI_BROWSER_` 前缀。主进程启动时在随机临时目录创建 socket（0700 目录），端点元数据写用户数据目录 `LocalAgent/endpoint.json`（0600）：socket 地址、browserPid、generation、token、transport、version，每次启动重新生成，CLI 按固定路径读取后经 Bearer/等价 token 鉴权，无 token 一律拒绝。Windows 后续用 named pipe（macOS 先行）。**不开放全局 CDP 调试端口给外部**（ADR 0003 的端口仅供 utility process 内部连接）。浏览器未运行 / endpoint.json 缺失时 CLI 报错并指引启动 PI 浏览器（对齐 Tabbit `Cannot launch Tabbit Browser` 语义）。
 
 2. **协议「JS 进、JSON 出」，命令集对齐 Tabbit 语义**：`diagnose` / `nodejs --task NAME [--request-id ID] [--claim tab:ID]` / `claim` / `resume` / `receipt --task --request-id [--wait-ms]` / `finish [--discard]`。最终命令名实现期可收敛，语义保留：标签清单与归属、stdin 整段 JS、回执轮询、释放现场。结构化回执（`ok/queued/running/error/uncertain`、`issues/outcome`、错误带 `nextAction`）按 ADR 0018 的 2026-12-08 修订直接对外。
 
 3. **执行运行时复用 ADR 0018 的 per-task REPL，不新建执行路径**。外部 CLI 任务与面板本机任务是同一运行时的两种调用方（面板 / 外部 CLI）；requestId 幂等、回执落盘、空闲超时销毁、终点动作行为契约、站点名单对本任务全部适用。**外部任务不比面板本机任务多任何权限**。
 
-4. **页面归属复用 ADR 0021**：`diagnose` 列出当前窗口全部标签页（是否可认领及原因）；CLI 任务与面板任务共用同一认领池，一个标签页同一时间只归一个任务；认领页不可关闭、用户导航即归还。外部任务占用的标签页在面板 UI 中可见（可见形态为待确认项）。
+4. **页面归属复用 ADR 0021**：`diagnose` 列出当前窗口全部标签页（是否可认领及原因），输出含 `tasks`（owned/claimed/idle）机器可读状态；CLI 任务与面板任务共用同一认领池，一个标签页同一时间只归一个任务；认领页不可关闭、用户导航即归还。多实例选择（Tabbit 的 `TABBIT_PLAYWRIGHT_INSTANCE` 等价物）一期不做，PIB 单实例。
 
-5. **Skill 分发按 `~/.agents/skills/pibrowser` 用户级协议**：SKILL.md 主文档保持短 + `references/` 分层按需读；文件由应用托管，版本更新整体替换（同 Tabbit `.tabbit-dance-managed` 思路）。**安装是显式动作**：设置页开关或 `pibrowser-cli skill install` 触发软链；不做 25 类宿主自动探测、不默认抢占外部 Agent 的浏览器默认路径（Tabbit 的社区抱怨点，明确不采纳）。
+5. **Skill 分发按 `~/.agents/skills/pibrowser` 用户级协议**：SKILL.md 主文档保持短 + `references/` 分层按需读；文件由应用托管，版本更新整体替换（同 Tabbit `.tabbit-dance-managed` 思路，标记「应用管理、勿手改」）。**安装是显式动作**：设置页开关（默认关，只管控制面启停）或 `pibrowser-cli skill install`（复制+整体替换，带托管标记）；不做 25 类宿主自动探测、不默认抢占外部 Agent 的浏览器默认路径（Tabbit 的社区抱怨点，明确不采纳）。
 
-6. **落点**：CLI 可执行物放新顶层包 `packages/cli`（按 ADR 0001 的「新增顶层包先确认」规则，本 ADR 一并确认）；HTTP 控制面归 `apps/desktop` 主进程——职责限于监听、鉴权、转发到既有 MessagePort，业务逻辑在 utility process，不破 thin orchestrator 边界。
+6. **落点与分发**：CLI 构建源码在新顶层包 `packages/cli`（按 ADR 0001 的「新增顶层包先确认」规则，本 ADR 一并确认）；产物随 App 分发，安装时写 `~/.local/bin/pibrowser-cli`（对齐 Tabbit 的 `~/.local/bin/tabbit-cli`；Tabbit 无仓库级对应物，`packages/cli` 是 PIB 的 monorepo 内部组织，分发形态对齐 Tabbit）。控制面归 `apps/desktop` 主进程——职责限于监听、鉴权、转发到既有 MessagePort，业务逻辑在 utility process，不破 thin orchestrator 边界。
 
-7. **一期不做**：create-magic-app 式自举 Skill（与插件优先 ADR 0009–0011 的关系另议）；WebMCP；大规模站点 playbook 包（先 1–2 站点验证收益，MIT 来源须带 NOTICE 溯源，可参考 ego-lite learnings——Tabbit 亦有同源先例）；MCP Server（架构预留，需求出现时另立 ADR）。
+7. **外部任务的面板呈现对齐 Tabbit：任务组 + 机器可读 diagnose，不做任务列表条目**。外部任务新开或认领的标签页是真实标签页，按 PRD §10 第 47 项进入「任务：…」任务组；面板不增设外部任务列表条目，外部任务状态对 Agent 走 `diagnose` 的 `tasks` 字段（对齐 Tabbit：面板上无 CLI 任务的专属呈现，标签组即可视化容器）。
+
+8. **一期不做**：create-magic-app 式自举 Skill（与插件优先 ADR 0009–0011 的关系另议）；WebMCP；大规模站点 playbook 包（先 1–2 站点验证收益，MIT 来源须带 NOTICE 溯源，可参考 ego-lite learnings——Tabbit 亦有同源先例）；MCP Server（架构预留，需求出现时另立 ADR）。
 
 ## 备选方案
 
@@ -39,16 +41,20 @@ Tabbit 2.0.47 随包一手实测（已回写上述生态与扩展调研）给出
 
 **直接暴露 CDP 调试端口给外部 Agent**：零新代码，但把全浏览器控制面交给同机任意进程，且失去任务隔离、认领、回执与行为契约。与 ADR 0003 已知风险的方向相反。落选。
 
+**回环 HTTP 控制面（随机端口 + token）**：跨平台直观；但弱于 unix socket 的文件系统 ACL，且 Tabbit 自身已从 2.0.45 回环 HTTP 演进到 2.0.50 unix socket——对齐现行形态。落选（Windows 期的 named pipe 是同一「文件系统句柄即权限」模型）。
+
 **CLI 直连 utility process**：少一跳转发；但 utility process 生命周期随面板会话、没有独立鉴权层，浏览器无面板会话时外部任务无处落地。落选。
 
 **Skill 随安装自动铺到全部宿主目录**（Tabbit 式）：发现率最高；但静默抢占外部 Agent 的默认浏览器路径是侵入性行为。落选，改为显式安装。
 
+**面板为外部任务设任务列表条目**：可见性最强；但 Tabbit 实测无此形态，任务组 + 标签条已承载可视化，多一份列表条目与「会话归属标签页」模型（PRD §10 第 34 项）冲突。落选。
+
 ## 后果
 
 - 正面：任何能跑 shell 的 Agent 可复用 PIB 的登录态浏览器执行面；与 Codex / CatPaw / Claude Code / ego-lite 生态同协议互通（`~/.agents/skills` 公共目录）；面板与外部任务共享运行时与认领池，无第二套浏览器执行路径需要维护。
-- 代价：主进程新增 HTTP 监听（需守住只转发不处理的边界）；`packages/cli` 是第八个顶层包（本次确认）；token 文件成为新的本机攻击面——持有 token 的本机进程可驱动浏览器与登录态，缓解为 `0600` + 随机端口 + 仅回环 + 拒绝跨用户读取。
-- 后续关注：面板 UI 中外部任务的可见性与打断能力；外部任务与用户手动操作同一认领页的竞争；CLI 任务的 90 秒空闲过期与面板任务死线参数是否共用一套预算。
-- 待用户确认项：① `packages/cli` 落点（决策 6）；② token 文件名与路径；③ CLI 安装位置（随 App 写 `~/.local/bin`，或只提供 `npx`/路径调用）；④ 面板中外部任务的呈现（列表条目 / 仅标签页标记）。
+- 代价：主进程新增 socket 监听（需守住只转发不处理的边界）；`packages/cli` 是新的顶层包（本次确认）；`~/.local/bin` 写入与 endpoint.json 成为新的本机攻击面——缓解为 0600 + 0700 随机目录 + 每次启动轮换 token + 拒绝跨用户读取。
+- 后续关注：外部任务与用户手动操作同一认领页的竞争；CLI 任务的空闲过期与面板任务死线参数是否共用一套预算；浏览器重启后 endpoint.json 轮换，进行中的 CLI 命令需明确报错而非挂起。
+- 已确认项（2026-12-15，用户拍板对齐 Tabbit）：① `packages/cli` 落点（Tabbit 无对应物，构建源码在 packages/cli、产物随 App 分发）；② token 文件为用户数据目录 `LocalAgent/endpoint.json`（0600，含随机 unix socket 地址 + token，每次启动轮换）；③ CLI 安装到 `~/.local/bin/pibrowser-cli`；④ 面板呈现为任务组，不做任务列表条目。
 
 ## 验证
 
@@ -58,4 +64,5 @@ Tabbit 2.0.47 随包一手实测（已回写上述生态与扩展调研）给出
 
 | 日期 | 变更内容 |
 |---|---|
-| 2026-12-15 | 草案起草；待用户确认后采纳并登记 PRD §10 |
+| 2026-12-15 | 草案起草；四项待确认项（packages/cli 落点、token 文件、CLI 安装位置、面板呈现）经本机 Tabbit 2.0.50 实测定稿对齐：endpoint.json（unix socket + token）、`~/.local/bin`、任务组呈现、无任务列表条目；控制面由回环 HTTP 修订为 unix socket（对齐 Tabbit 现行形态）；状态改「已采纳」并登记 PRD §10 第 52 项 |
+| 2026-12-15 | 实现补充（阶段 A–E 落地）：控制面按设置页开关（`externalAgentCli`，默认关）启停；Skill 安装为复制+整体替换（非软链）加 `.pibrowser-managed` 标记，独立走 `pibrowser-cli skill install`；CLI 任务认领用户标签页经脚本内 `claimTab`（与面板同路径）；CLI 任务 id 用负数空间隔离；阶段 F 真实外部 Agent 验收待做 |

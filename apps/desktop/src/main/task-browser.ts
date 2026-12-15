@@ -667,6 +667,16 @@ export class TaskBrowser {
     }
   }
 
+  /** Opens the task's first page eagerly (ADR 0028 implicit page): a CLI task starts with a
+   * real page like Tabbit's, so the first script finds `page` instead of undefined. Idempotent
+   * while the task keeps its scope; returns once the page target exists. */
+  async openInitialPage(): Promise<void> {
+    if (this.released || this.targets.size > 0 || this.source) return;
+    if (this.creating) { await this.creating.catch(() => {}); return; }
+    this.creating = this.create().finally(() => { this.creating = undefined; });
+    await this.creating.catch(() => {});
+  }
+
   private async create(): Promise<Target> {
     const tab = await this.tabs.createTaskTab("about:blank", (contents) => this.applyPolicy(contents, true));
     // The tab joins the conversation's strip group (Tabbit parity, B-034); a first turn may not

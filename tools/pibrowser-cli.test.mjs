@@ -1,0 +1,142 @@
+// CLI-side tests for pibrowser-cli (ADR 0028): argument parsing and the socket round trip
+// against a real CliService. Run: pnpm test
+
+import assert from "node:assert/strict";
+import { createServer } from "node:net";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { register } from "node:module";
+import { test } from "node:test";
+import { Readable, Writable } from "node:stream";
+
+register("./ts-resolve.mjs", import.meta.url);
+
+const { cliMain, parseArgs } = await import("../packages/cli/src/index.ts");
+const { CliService } = await import("../apps/desktop/src/main/cli-service.ts");
+
+function streams() {
+  const stdout = new Writable({ write(chunk, _enc, cb) { this.chunks ??= []; this.chunks.push(String(chunk)); cb(); } });
+  const stderr = new Writable({ write(chunk, _enc, cb) { this.chunks ??= []; this.chunks.push(String(chunk)); cb(); } });
+  const stdin = Readable.from([]);
+  return { stdin, stdout, stderr };
+}
+
+test("parseArgs accepts every flag shape", () => {
+  const parsed = parseArgs(["nodejs", "--task", "Research", "--request-id", "open-1", "--claim", "tab:17", "--claim", "tab:42", "--timeout-ms", "5000"]);
+  assert.equal(parsed.command, "nodejs");
+  assert.equal(parsed.task, "Research");
+  assert.equal(parsed.requestId, "open-1");
+  assert.deepEqual(parsed.claims, ["tab:17", "tab:42"]);
+  assert.equal(parsed.timeoutMs, 5000);
+  const finish = parseArgs(["finish", "--task", "Research", "--discard"]);
+  assert.equal(finish.discard, true);
+  const diagnose = parseArgs(["diagnose"]);
+  assert.equal(diagnose.command, "diagnose");
+  assert.deepEqual(parseArgs(["skill", "install"]).skillAction, "install");
+});
+
+test("parseArgs rejects unknown flags, bad values and bare commands", () => {
+  assert.throws(() => parseArgs(["nodejs", "--wat"]), /Unknown argument/);
+  assert.throws(() => parseArgs(["claim", "--task", "x", "--claim", "window:3"]), /tab:<id>/);
+  assert.throws(() => parseArgs(["nodejs", "--task"]), /expects a value/);
+  assert.throws(() => parseArgs(["nodejs", "--timeout-ms", "-2"]), /positive number/);
+  assert.throws(() => parseArgs(["resume", "--task", ""]), /task name/);
+});
+
+test("help prints usage and exits 0", async () => {
+  const s = streams();
+  const code = await cliMain(["help"], { userData: "/tmp/unused", ...s });
+  assert.equal(code, 0);
+  assert.match(s.stdout.chunks.join(""), /usage: pibrowser-cli/);
+});
+
+test("missing endpoint.json maps to CLI_ENDPOINT_MISSING with the friendly message", async () => {
+  const s = streams();
+  const code = await cliMain(["diagnose"], { userData: mkdtempSync(join(tmpdir(), "pib-cli-none-")), ...s });
+  assert.equal(code, 2);
+  assert.match(s.stderr.chunks.join(""), /CLI_ENDPOINT_MISSING/);
+  assert.match(s.stderr.chunks.join(""), /PI 浏览器 is not running/);
+});
+
+test("nodejs without --task is a business refusal", async () => {
+  const s = streams();
+  const code = await cliMain(["nodejs"], { userData: "/tmp/unused", ...s });
+  assert.equal(code, 1);
+  assert.match(s.stderr.chunks.join(""), /--task/);
+});
+
+async function withService(t) {
+  const userData = mkdtempSync(join(tmpdir(), "pib-cli-main-"));
+  const service = new CliService({
+    userData,
+    browserPid: process.pid,
+    delegate: {
+      async handle(command) {
+        if (command.command === "nodejs") return { status: "ok", value: `ran ${command.code.trim()} for ${command.task}` };
+        return { echo: command.command, task: "task" in command ? command.task : null };
+      },
+    },
+  });
+  await service.start();
+  t.after(() => {
+    service.stop();
+    rmSync(userData, { recursive: true, force: true });
+  });
+  return userData;
+}
+
+test("diagnose over the socket: JSON on stdout, exit 0", async (t) => {
+  const userData = await withService(t);
+  const s = streams();
+  const code = await cliMain(["diagnose"], { userData, ...s });
+  assert.equal(code, 0);
+  const out = JSON.parse(s.stdout.chunks.join(""));
+  assert.deepEqual(out, { echo: "diagnose", task: null });
+  assert.equal(s.stderr.chunks?.length ?? 0, 0, "no stderr noise");
+});
+
+test("nodejs pipes stdin as the script frame and prints the receipt", async (t) => {
+  const userData = await withService(t);
+  const stdin = Readable.from([Buffer.from('return "hello";\n')]);
+  const stdout = new Writable({ write(chunk, _enc, cb) { this.chunks ??= []; this.chunks.push(String(chunk)); cb(); } });
+  const stderr = new Writable({ write(chunk, _enc, cb) { this.chunks ??= []; this.chunks.push(String(chunk)); cb(); } });
+  const code = await cliMain(["nodejs", "--task", "Research", "--request-id", "r-1"], { userData, stdin, stdout, stderr });
+  assert.equal(code, 0);
+  const out = JSON.parse(stdout.chunks.join(""));
+  assert.equal(out.status, "ok");
+  assert.match(out.value, /ran return "hello"/);
+  assert.match(out.value, /for Research/);
+});
+
+test("a wrong token yields CLI_UNAUTHORIZED and exit 2", async (t) => {
+  const userData = await withService(t);
+  const s = streams();
+  // Corrupt the token by overriding it through the options seam.
+  const code = await cliMain(["diagnose"], { userData, ...s, token: "wrong" });
+  assert.equal(code, 2);
+  assert.match(s.stderr.chunks.join(""), /CLI_UNAUTHORIZED/);
+});
+
+test("a clean close before the response fails as CLI_TRANSPORT_ERROR, never a quiet exit 0", async (t) => {
+  // A fake control plane: authenticates, then closes the connection on the request frame.
+  const fakeDir = mkdtempSync(join(tmpdir(), "pib-cli-close-"));
+  const fakePath = join(fakeDir, "runtime.sock");
+  const proxy = createServer((client) => {
+    client.on("data", (chunk) => {
+      const first = chunk.toString().split("\n")[0];
+      if (first.includes('"hello"')) client.write(JSON.stringify({ type: "hello.result", ok: true }) + "\n");
+      else client.destroy(); // the request frame gets the connection closed with no response
+    });
+  });
+  await new Promise((resolve) => proxy.listen(fakePath, resolve));
+  t.after(() => {
+    proxy.close();
+    rmSync(fakeDir, { recursive: true, force: true });
+  });
+  const s = streams();
+  const code = await cliMain(["diagnose"], { userData: "/tmp/unused", ...s, address: fakePath, token: "whatever" });
+  assert.equal(code, 2, "a dropped connection is a transport failure");
+  assert.match(s.stderr.chunks.join(""), /CLI_TRANSPORT_ERROR/);
+  assert.match(s.stderr.chunks.join(""), /closed the connection/);
+});
