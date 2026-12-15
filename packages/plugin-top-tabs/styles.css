@@ -3,12 +3,30 @@
 /* Bundled horizontal tabs: the host sizes the slot, the plugin presents its contents. */
 .tabstrip {
   height: 100%;
+  min-width: 0;
   display: flex;
   align-items: flex-end;
   gap: 0;
   padding: 4px 8px 0 0;
+  overflow: hidden;
   user-select: none;
 }
+
+/* Many tabs scroll inside the strip instead of pushing the new-tab button or the shell document
+   past the viewport (B-042). The scrollbar stays hidden; trackpad and the active-tab reveal move it. */
+.tabstrip-list {
+  flex: 1 1 auto;
+  align-self: stretch;
+  min-width: 0;
+  display: flex;
+  align-items: flex-end;
+  gap: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+
+.tabstrip-list::-webkit-scrollbar { display: none; }
 
 /* A task's own tab shares the tab box, so it reads as one ordinary tab among the others. */
 .strip-tab, .strip-task {

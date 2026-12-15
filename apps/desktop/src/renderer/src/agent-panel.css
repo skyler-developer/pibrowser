@@ -449,8 +449,11 @@
 
 /* Context and composer share the reference panel's large, quiet rounded surfaces. */
 .agent-composer { position: relative; flex: none; display: grid; grid-template-columns: minmax(0, 1fr); --composer-gap: 8px; gap: var(--composer-gap); padding: 8px var(--panel-gutter) 14px; }
-/* `@` picker: floats above the composer and lists the open tabs to reference. */
-.tab-picker { position: absolute; left: var(--panel-gutter); right: var(--panel-gutter); bottom: calc(100% + 4px); z-index: 6; display: grid; gap: 1px; max-height: 280px; overflow: auto; padding: 6px; border: 1px solid var(--agent-line); border-radius: 16px; background: var(--agent-popover); box-shadow: var(--shadow-pop); animation: mode-menu-enter var(--motion-pop) var(--ease-enter) both; }
+/* `@` picker: anchored to the input card and lists the open tabs to reference. The surface above
+   the card holds the panel in the new-tab empty state, so AgentPanel measures the room above and
+   below the card and may open underneath (B-043). */
+.tab-picker { position: absolute; left: 0; right: 0; bottom: calc(100% + 6px); z-index: 6; display: grid; gap: 1px; max-height: 280px; overflow: auto; padding: 6px; border: 1px solid var(--agent-line); border-radius: 16px; background: var(--agent-popover); box-shadow: var(--shadow-pop); animation: mode-menu-enter var(--motion-pop) var(--ease-enter) both; }
+.tab-picker.below { top: calc(100% + 6px); bottom: auto; }
 .tab-picker > button { display: flex; align-items: center; gap: 8px; min-width: 0; width: 100%; padding: 8px 10px; border-radius: 10px; color: var(--fg); text-align: left; }
 .tab-picker > button:hover, .tab-picker > button:focus-visible { background: var(--agent-hover); }
 .tab-picker > button > .panel-icon { flex: none; color: var(--muted); }
@@ -479,7 +482,7 @@
 .agent-page-link .panel-icon { width: 14px; height: 14px; }
 .agent-page-detached { opacity: 0.5; }
 .agent-page-detached .agent-page-title { color: var(--agent-context-muted); }
-.agent-input { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 12px 12px 10px; border: 1px solid var(--agent-composer-border); border-radius: 20px; background: var(--agent-composer); }
+.agent-input { position: relative; display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 12px 12px 10px; border: 1px solid var(--agent-composer-border); border-radius: 20px; background: var(--agent-composer); }
 .composer { position: relative; display: flex; flex-direction: column; width: 100%; min-height: 0; }
 /* The editor keeps the textarea's metrics: it grows with the text up to the same ceiling. */
 .composer .composer-editor { display: block; flex: 1; width: 100%; min-height: 50px; max-height: min(140px, 27vh); padding: 2px; border: 0; background: transparent; color: var(--fg); font: inherit; font-size: 14px; line-height: 22px; outline: none; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
@@ -655,10 +658,10 @@ where typing goes, and the check mark alone marks the current model. */
 .history-group { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1px; }
 .history-group + .history-group { margin-top: 10px; }
 .history-group-title { margin: 4px 0 3px; padding: 0 10px; color: var(--muted); font-size: 11px; line-height: 16px; font-weight: 500; }
-.history-item { flex: none; position: relative; display: flex; min-width: 0; max-width: 100%; border-radius: 8px; }
+.history-item { flex: none; position: relative; display: flex; min-width: 0; max-width: 100%; border-radius: 12px; }
 .history-item:hover, .history-item:focus-within { background: var(--agent-hover); }
 .history-item.opening { background: var(--agent-accent-soft); }
-.history-item-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; min-height: 32px; max-width: 100%; padding: 4px 10px; border-radius: 8px; color: var(--fg); text-align: left; }
+.history-item-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; min-height: 32px; max-width: 100%; padding: 4px 10px; border-radius: 12px; color: var(--fg); text-align: left; }
 .history-item-actions { position: absolute; top: 50%; right: 6px; z-index: 1; display: flex; gap: 2px; padding: 2px; border-radius: 7px; background: var(--agent-hover); opacity: 0; transition: opacity var(--motion-fast) ease-out; }
 .history-item:hover .history-item-actions, .history-item:focus-within .history-item-actions, .history-item.confirming .history-item-actions { opacity: 1; }
 .history-item .history-time { padding-right: 0; }
@@ -687,7 +690,6 @@ where typing goes, and the check mark alone marks the current model. */
 .history-overlay .history-group-toggle[aria-expanded="false"] > .panel-icon { transform: rotate(-90deg); }
 .history-overlay .history-page-related { padding-bottom: 10px; border-bottom: 1px solid var(--agent-line); }
 .history-overlay .history-section-empty { padding: 18px 4px; text-align: center; }
-.history-overlay .history-item, .history-overlay .history-item-main { border-radius: 12px; }
 .history-overlay .history-text { font-size: 13px; line-height: 18px; }
 .history-overlay .history-empty { text-align: center; }
 /* The 288px card swaps the 16px panel gutter for a tighter one (Tabbit pads its popover by 4px+inner). */

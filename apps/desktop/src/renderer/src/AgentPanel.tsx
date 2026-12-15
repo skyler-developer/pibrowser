@@ -148,6 +148,8 @@ export const AgentPanel = forwardRef<
   const [attachments, setAttachments] = useState<ComposerImage[]>([]);
   /** The tabs offered for `@`; null while the picker is closed. */
   const [tabPicker, setTabPicker] = useState<TabSummary[] | null>(null);
+  const [tabPickerBelow, setTabPickerBelow] = useState(false);
+  const [tabPickerMaxHeight, setTabPickerMaxHeight] = useState(280);
   const [composerActionsDismissed, setComposerActionsDismissed] = useState(false);
   const [composerComposing, setComposerComposing] = useState(false);
   const [completions, setCompletions] = useState<{ tabId: string; draft: string; rows: string[] } | null>(null);
@@ -196,6 +198,30 @@ export const AgentPanel = forwardRef<
   const searchTriggerRef = useRef<HTMLButtonElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const tabPickerRef = useRef<HTMLDivElement>(null);
+  // The `@` picker hangs off the input card and stays inside the clipped surface (B-043): measure
+  // the room above and below the card, flip when the lower side holds more, and cap the height so
+  // every row stays reachable by scrolling.
+  useLayoutEffect(() => {
+    if (!tabPicker) return;
+    const place = () => {
+      const picker = tabPickerRef.current;
+      const card = picker?.parentElement;
+      if (!picker || !card) return;
+      const bounds = (picker.closest(".sidebar") ?? picker.closest(".agent-panel"))?.getBoundingClientRect();
+      const rect = card.getBoundingClientRect();
+      const top = bounds ? bounds.top : 0;
+      const bottom = bounds ? bounds.bottom : window.innerHeight;
+      // Leave room for the pop animation's 6px translate so a capped box never crosses the surface.
+      const above = rect.top - top - 16;
+      const below = bottom - rect.bottom - 16;
+      const preferBelow = below > above;
+      setTabPickerBelow(preferBelow);
+      setTabPickerMaxHeight(Math.max(96, Math.min(280, preferBelow ? below : above)));
+    };
+    place();
+    window.addEventListener("resize", place);
+    return () => window.removeEventListener("resize", place);
+  }, [tabPicker]);
   const searchPosition = useRef({ top: 0, atBottom: true });
   const restoreSearchPosition = useRef(false);
   const wasSearchOpen = useRef(false);
@@ -1480,7 +1506,7 @@ export const AgentPanel = forwardRef<
             onCompositionEnd={() => setComposerComposing(false)}
           />
           {tabPicker && (
-            <div className="tab-picker" role="listbox" aria-label="引用已打开的标签页" ref={tabPickerRef} onKeyDown={tabPickerKeyDown}>
+            <div className={`tab-picker${tabPickerBelow ? " below" : ""}`} role="listbox" aria-label="引用已打开的标签页" ref={tabPickerRef} style={{ maxHeight: tabPickerMaxHeight }} onKeyDown={tabPickerKeyDown}>
               <button type="button" role="option" aria-selected={false} onClick={() => pickTabs(tabPicker)}>
                 <PanelIcon name="expand" />
                 <span className="tab-picker-title">所有已打开标签页 ({tabPicker.length})</span>

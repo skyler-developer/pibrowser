@@ -1203,6 +1203,23 @@ async function verifyNewTabWindow(window, js) {
   console.log("PASS: new tab full-window and narrow layouts keep one composer without overflow");
   await verifyNewTabMark(window, js);
   await verifyNewTabComposerActions(window, js);
+  // B-043: the reference picker opens against the input card inside the clipped surface; its first
+  // row stays reachable and its box never crosses the surface bounds. Runs after the idle-mark
+  // checks, which end on the first press settling the mark, and before the tab navigates away.
+  await js(() => document.querySelector(".agent-panel.new-tab.empty .session-reference").click());
+  await until("new-tab reference picker opens", () => js(() => Boolean(document.querySelector(".agent-panel.new-tab.empty .tab-picker"))));
+  const picker = await js(() => {
+    const element = document.querySelector(".agent-panel.new-tab.empty .tab-picker");
+    const surface = element.closest(".sidebar").getBoundingClientRect();
+    const rect = element.getBoundingClientRect();
+    const first = element.querySelector("button").getBoundingClientRect();
+    return { top: rect.top, bottom: rect.bottom, left: rect.left, right: rect.right, surfaceTop: surface.top, surfaceBottom: surface.bottom, innerWidth, firstTop: first.top, firstHeight: first.height };
+  });
+  assert(picker.top >= picker.surfaceTop && picker.bottom <= picker.surfaceBottom && picker.left >= 0 && picker.right <= picker.innerWidth &&
+    picker.firstHeight > 0 && picker.firstTop >= picker.top && picker.firstTop < picker.bottom,
+  `new-tab reference picker stays inside the surface with its first row visible: ${JSON.stringify(picker)}`);
+  await js(() => document.querySelector(".tab-picker").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
+  await until("Escape closes the new-tab reference picker", () => js(() => !document.querySelector(".tab-picker")));
   await verifyNewTabSuggestions(window, js);
   if (process.env.PI_BROWSER_VERIFY_LIVE_BING === "1") await verifyLiveBingSuggestions(js);
 }
@@ -2078,6 +2095,35 @@ async function verifyBundledTopTabs(js) {
   await until("top tabs plugin closes the selected target", async () => await count(1) && (await activeTab()) === original);
   await clickNew();
   await until("two shell tabs for the remaining checks", () => count(2));
+  // B-042: a crowded strip scrolls inside its own row; the new-tab button and the shell document
+  // stay inside the window, and activating a far tab reveals it.
+  await js(async () => {
+    for (let index = 0; index < 30; index += 1) await window.piBrowser.tabs.create();
+  });
+  await until("a crowded strip keeps its new-tab button inside the window", () => js((slot) => {
+    const list = document.querySelector(`${slot} .tabstrip-list`);
+    const button = document.querySelector(`${slot} .tab-new`);
+    const listRect = list.getBoundingClientRect();
+    const rect = button.getBoundingClientRect();
+    return document.querySelectorAll(`${slot} .strip-tab`).length === 32 && list.scrollWidth > list.clientWidth &&
+      rect.width > 0 && rect.left >= listRect.right - 1 && rect.right <= innerWidth &&
+      document.documentElement.scrollWidth === innerWidth;
+  }, slot));
+  await js(async () => {
+    const tabs = await window.piBrowser.tabs.list();
+    await window.piBrowser.tabs.activate(tabs[tabs.length - 1].id);
+  });
+  await until("the active tab scrolls into the strip viewport", () => js((slot) => {
+    const list = document.querySelector(`${slot} .tabstrip-list`).getBoundingClientRect();
+    const active = document.querySelector(`${slot} .strip-tab.active`).getBoundingClientRect();
+    return active.width > 0 && active.left >= list.left - 1 && active.right <= list.right + 1;
+  }, slot));
+  await js(async () => {
+    const tabs = await window.piBrowser.tabs.list();
+    const keep = new Set(tabs.slice(0, 2).map(({ id }) => id));
+    for (const tab of tabs) if (!keep.has(tab.id)) await window.piBrowser.tabs.close(tab.id);
+  });
+  await until("crowded test tabs close", () => count(2));
 }
 
 const verticalTabsSlot = '[data-product-region="window.verticalTabs"][data-product-plugin="pibrowser.vertical-tabs"]';
