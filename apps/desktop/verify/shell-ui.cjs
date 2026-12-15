@@ -20,8 +20,12 @@ let diagState = async () => "";
 const isPageView = (window) => (view) => Boolean(view.webContents) && view.webContents !== window.webContents &&
   view.webContents.getURL() !== window.webContents.getURL() && !view.webContents.getURL().includes("view=");
 
+// Slow CI runners need longer per-step waits; the default keeps local runs quick to fail.
+const untilTimeoutMs = Number(process.env.PI_BROWSER_VERIFY_TIMEOUT_MS) || 5000;
+
+/** Polls `predicate` every 30ms until it holds or the step timeout passes; the failure names `diagState`. */
 async function until(label, predicate) {
-  const end = Date.now() + 5000;
+  const end = Date.now() + untilTimeoutMs;
   while (Date.now() < end) {
     if (await predicate()) return;
     await new Promise((resolve) => setTimeout(resolve, 30));
@@ -1999,7 +2003,8 @@ async function verifyThemeRestart(settingsFile) {
   try {
     // Reuse the actual saved settings in a separate profile so both Electron processes can run safely.
     await copyFile(settingsFile, join(profile, "settings.json"));
-    const { stdout } = await promisify(execFile)(process.execPath, [__filename, "--check-restored-theme", profile], { timeout: 15_000 });
+    // The child inherits the step timeout; the parent allows that once more for the app startup around it.
+    const { stdout } = await promisify(execFile)(process.execPath, [__filename, "--check-restored-theme", profile], { timeout: untilTimeoutMs * 2 + 5_000 });
     assert.match(stdout, /PASS: saved theme restored at startup/);
     console.log(stdout.trim());
   } finally {
