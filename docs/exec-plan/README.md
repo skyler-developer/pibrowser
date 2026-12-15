@@ -44,6 +44,7 @@ exec-plan/
 
 进行中（`active/`）：
 
+- [外部 Agent 接入：CLI 与 Skill 分发](active/2026-12-15-external-agent-cli.md)：调研与 ADR 0028 草案完成，待用户确认 ADR 后开工。
 - [从 Chrome 导入书签、历史与扩展](active/2026-12-13-chrome-import.md)：书签文件夹、书签 / 历史 / 登录态 / 扩展导入与首次启动引导已实现，自动化验证与 CR 通过，待真实 Chrome 导入验收。
 - [产品名与代码标识统一为 pibrowser](active/2026-12-12-unified-pibrowser-identifier.md)：代码与文档改名完成，验证与 CR 进行中。
 
