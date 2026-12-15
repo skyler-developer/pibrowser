@@ -32,8 +32,8 @@ jobs:
             runner: windows-latest
             script: dist:win
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
       # pnpm comes from the version pinned in package.json#packageManager, not from a second copy here.
@@ -48,7 +48,7 @@ jobs:
           mkdir -p release
           cp apps/desktop/dist/*.dmg apps/desktop/dist/*.exe apps/desktop/dist/*.zip release/
           ls -lh release
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: installers-${{ matrix.platform }}
           path: release/*
@@ -64,7 +64,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: release
           merge-multiple: true
