@@ -43,6 +43,8 @@ jobs:
       - name: Collect installers
         shell: bash
         run: |
+          # Each platform produces only some of these extensions; skip the ones that do not match.
+          shopt -s nullglob
           mkdir -p release
           cp apps/desktop/dist/*.dmg apps/desktop/dist/*.exe apps/desktop/dist/*.zip release/
           ls -lh release

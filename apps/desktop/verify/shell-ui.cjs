@@ -1195,14 +1195,34 @@ async function verifyNewTabWindow(window, js) {
   }));
   await writeWindowCapture("/tmp/pibrowser-new-tab-window-narrow-dark.png", window);
   console.log("PASS: new tab full-window and narrow layouts keep one composer without overflow");
-  await verifyNewTabMark(js);
+  await verifyNewTabMark(window, js);
   await verifyNewTabComposerActions(window, js);
   await verifyNewTabSuggestions(window, js);
   if (process.env.PI_BROWSER_VERIFY_LIVE_BING === "1") await verifyLiveBingSuggestions(js);
 }
 
+/** CI macOS runners report `prefers-reduced-motion: reduce`, which switches the idle animation off;
+ * the mark checks need it, so emulate the default preference for this section only. */
+async function verifyNewTabMark(window, js) {
+  const reduced = await js(() => matchMedia("(prefers-reduced-motion: reduce)").matches);
+  const debuggerClient = window.webContents.debugger;
+  const motion = [{ name: "prefers-reduced-motion", value: "no-preference" }];
+  if (reduced) {
+    debuggerClient.attach("1.3");
+    await debuggerClient.sendCommand("Emulation.setEmulatedMedia", { features: motion });
+  }
+  try {
+    await verifyNewTabMarkMotion(js);
+  } finally {
+    if (reduced) {
+      await debuggerClient.sendCommand("Emulation.setEmulatedMedia", { features: [] });
+      debuggerClient.detach();
+    }
+  }
+}
+
 /** The idle mark is a bare logo that hops and turns, then eases back to rest on the first key press. */
-async function verifyNewTabMark(js) {
+async function verifyNewTabMarkMotion(js) {
   const mark = () => js(() => {
     const mark = document.querySelector(".agent-panel.new-tab.empty .new-tab-mark");
     const logo = mark.querySelector("img");
