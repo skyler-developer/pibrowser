@@ -803,7 +803,7 @@ function ComposerErrorBoundary({ children }: { onError: (error: Error) => void; 
 export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Composer(props, ref) {
   return (
     <div className="composer">
-      <LexicalComposer initialConfig={{ namespace: "pibrowser-composer", nodes: [QuoteChipNode, ReferenceChipNode, ImageChipNode], editable: true, onError: (error) => { throw error; } }}>
+      <LexicalComposer initialConfig={{ namespace: "pibrowser-composer", nodes: [QuoteChipNode, ReferenceChipNode, ImageChipNode], editable: true, onError: (error: Error) => { throw error; } }}>
         <Editor props={props} handleRef={ref} />
       </LexicalComposer>
     </div>

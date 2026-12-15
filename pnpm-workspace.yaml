@@ -23,3 +23,12 @@ minimumReleaseAgeExclude:
 patchedDependencies:
   electron-chrome-web-store@0.13.0: patches/electron-chrome-web-store@0.13.0.patch
   electron-chrome-extensions@4.10.0: patches/electron-chrome-extensions@4.10.0.patch
+
+# electron-vite@6 运行时从自身包位置 require.resolve('electron')，但不声明 electron 为
+# peer，pnpm 标准布局下解析不到（CI 的 Electron UI gate 因此失败）。在这里补上缺失的
+# peer 声明，让 electron 链接进 electron-vite 的依赖目录；不改包内容。
+packageExtensions:
+  electron-vite@6.0.0:
+    peerDependencies:
+      electron: '*'
+

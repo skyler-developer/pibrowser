@@ -181,6 +181,8 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+packageExtensionsChecksum: sha256-h1N13GwS+thwCtye0ovmLkdlLeoYq2GoRTeTpbiLyIM=
+
 patchedDependencies:
   electron-chrome-extensions@4.10.0: 5303c25165680d40c72c7ab8e8285d60080fe00b47f00fbbcb2e677f913527c8
   electron-chrome-web-store@0.13.0: 1b424b085cba216af2e3fab38456ccce4f4f7d1f64708c5c08e61f476222a8fd
@@ -247,6 +249,9 @@ importers:
         specifier: 4.6.7
         version: 4.6.7
     devDependencies:
+      '@types/chrome':
+        specifier: 0.0.287
+        version: 0.0.287
       '@types/react':
         specifier: 19.3.3
         version: 19.3.3
@@ -273,7 +278,7 @@ importers:
         version: 26.18.0(electron-builder-squirrel-windows@26.18.0)(supports-color@7.2.0)
       electron-vite:
         specifier: 6.0.0
-        version: 6.0.0(supports-color@7.2.0)(vite@8.4.0(@types/node@24.19.4)(jiti@2.7.0)(yaml@2.9.0))
+        version: 6.0.0(electron@45.5.0(supports-color@7.2.0))(supports-color@7.2.0)(vite@8.4.0(@types/node@24.19.4)(jiti@2.7.0)(yaml@2.9.0))
       vite:
         specifier: 8.4.0
         version: 8.4.0(@types/node@24.19.4)(jiti@2.7.0)(yaml@2.9.0)
@@ -1840,6 +1845,7 @@ packages:
     hasBin: true
     peerDependencies:
       '@swc/core': ^1.0.0
+      electron: '*'
       vite: ^6.0.0 || ^7.0.0 || ^8.0.0
     peerDependenciesMeta:
       '@swc/core':
@@ -5358,11 +5364,12 @@ snapshots:
 
   electron-to-chromium@1.5.495: {}
 
-  electron-vite@6.0.0(supports-color@7.2.0)(vite@8.4.0(@types/node@24.19.4)(jiti@2.7.0)(yaml@2.9.0)):
+  electron-vite@6.0.0(electron@45.5.0(supports-color@7.2.0))(supports-color@7.2.0)(vite@8.4.0(@types/node@24.19.4)(jiti@2.7.0)(yaml@2.9.0)):
     dependencies:
       '@babel/core': 7.29.13(supports-color@7.2.0)
       '@babel/plugin-transform-arrow-functions': 7.29.7(@babel/core@7.29.13(supports-color@7.2.0))
       cac: 7.1.1
+      electron: 45.5.0(supports-color@7.2.0)
       magic-string: 1.4.5
       picocolors: 1.1.1
       rolldown: 1.2.19
