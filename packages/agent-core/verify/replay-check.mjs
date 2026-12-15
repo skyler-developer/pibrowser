@@ -262,8 +262,38 @@ async function verify() {
       await ui.waitForFunction((expected) => document.querySelector(".sidebar").clientWidth === expected - 1, width);
       assert.equal(await ui.locator(".agent-input").evaluate((card) => card.scrollWidth <= card.clientWidth), true);
       assert.equal(await ui.locator(".agent-page").evaluate((row) => row.scrollWidth <= row.clientWidth), true);
+      const firstSuggestion = chatSuggestions.locator(".agent-suggestion").first();
       assert.equal(await chatSuggestions.locator(".agent-suggestion").evaluateAll((rows) => rows.every((row) => row.scrollWidth <= row.clientWidth)), true);
+      assert.equal(await firstSuggestion.evaluate((row) => row.getBoundingClientRect().height), 30);
+      await firstSuggestion.evaluate(async (row) => { await Promise.all(row.getAnimations().map((animation) => animation.finished)); });
+      const palette = await ui.evaluate(() => {
+        const panel = document.querySelector(".agent-panel:not(.new-tab)");
+        const sidebarStyle = getComputedStyle(document.querySelector(".sidebar"));
+        return {
+          panel: getComputedStyle(panel).backgroundColor,
+          composer: getComputedStyle(document.querySelector(".agent-input")).backgroundColor,
+          suggestion: getComputedStyle(document.querySelector(".agent-suggestion")).backgroundColor,
+          title: getComputedStyle(document.querySelector(".agent-suggestion-label")).color,
+          suggestionIcon: getComputedStyle(document.querySelector(".agent-suggestion > .panel-icon")).color,
+          accent: sidebarStyle.getPropertyValue("--agent-accent").trim(),
+        };
+      });
+      const expected = colorScheme === "dark"
+        ? { panel: "rgb(52, 52, 52)", composer: "rgb(63, 63, 63)", suggestion: "rgba(255, 255, 255, 0.07)", title: "rgba(255, 255, 255, 0.9)", suggestionIcon: "rgb(96, 165, 250)", accent: "light-dark(#1d4ed8, #60a5fa)" }
+        : { panel: "rgb(244, 244, 246)", composer: "rgb(255, 255, 255)", suggestion: "rgba(0, 0, 0, 0.05)", title: "rgb(0, 0, 0)", suggestionIcon: "rgb(29, 78, 216)", accent: "light-dark(#1d4ed8, #60a5fa)" };
+      assert.deepEqual(palette, expected, `Tabbit neutral palette with the PIB accent in ${colorScheme} mode`);
       await capture(`04-empty-${colorScheme}-${width}`);
+      await firstSuggestion.hover();
+      await firstSuggestion.evaluate(async (row) => { await Promise.all(row.getAnimations().map((animation) => animation.finished)); });
+      assert.notEqual(await firstSuggestion.evaluate((row) => getComputedStyle(row).backgroundColor), palette.suggestion, "suggestion hover follows Tabbit's stronger fill");
+      await capture(`04-hover-${colorScheme}-${width}`);
+      await ui.locator(".session-reference").hover();
+      await ui.locator(".session-reference").evaluate(async (button) => { await Promise.all(button.getAnimations().map((animation) => animation.finished)); });
+      assert.equal(await ui.locator(".session-reference").evaluate((button) => getComputedStyle(button).backgroundColor), palette.suggestion, "reference hover uses Tabbit's neutral fill");
+      await ui.locator(".model-switcher .settings-select-trigger").hover();
+      await ui.locator(".model-switcher .settings-select-trigger").evaluate(async (button) => { await Promise.all(button.getAnimations().map((animation) => animation.finished)); });
+      assert.equal(await ui.locator(".model-switcher .settings-select-trigger").evaluate((button) => getComputedStyle(button).backgroundColor), palette.suggestion, "model hover uses Tabbit's neutral fill");
+      await ui.mouse.move(1, 1);
     }
     await ui.emulateMedia({ colorScheme: null });
 
@@ -311,57 +341,77 @@ async function verify() {
       ["First question", 3], ["Standalone failure", 1], ["Standalone failure", 1],
     ]);
     const [conversation, standalone] = await list();
+    assert.deepEqual(conversation.sourceUrls, [fixtureUrl], "the conversation records its source page");
+    assert.equal(standalone.sourceUrls, undefined, "legacy records stay outside page-related history");
     const detail = await get(conversation.id);
     assert.ok(detail.sessionFile);
     assert.deepEqual(detail.turns.map(({ text, outcome }) => [text, outcome]), [
       ["First question", "done"], ["Trigger a model error", "failed"], ["Third question", "done"],
     ]);
-    assert.ok(detail.turns.every((turn) => turn.sessionFile === detail.sessionFile));
+    assert.ok(detail.turns.every((turn) => turn.sessionFile === detail.sessionFile && turn.sourceUrl === fixtureUrl));
     assert.deepEqual((await get(standalone.id)).turns.map((turn) => turn.id), [standalone.id]);
     assert.equal(await get("unknown-conversation"), null);
 
-    // Reload so the displayed rounds can only come from the history API.
+    // Reload so the displayed rounds come from history. Hash navigation keeps the conversation related.
     await ui.reload();
+    await ui.evaluate((url) => window.piBrowser.tabs.navigate(url), `${fixtureUrl}#history`);
     await historyButton.click();
-    await historyRows.first().waitFor();
-    assert.equal(await historyRows.count(), 3);
-    assert.match(await historyRows.first().getAttribute("aria-label"), /3 轮/);
-    assert.equal(await ui.locator(".history-overlay").getAttribute("aria-modal"), "true");
+    const history = ui.locator(".history-overlay");
+    const relatedHistory = history.getByRole("region", { name: "与当前页面相关对话", exact: true });
+    const allHistory = history.getByRole("region", { name: "全部对话", exact: true });
+    const relatedRows = relatedHistory.locator(".history-item-main");
+    const allRows = allHistory.locator(".history-item-main");
+    await relatedRows.first().waitFor();
+    assert.equal(await relatedRows.count(), 1);
+    assert.equal(await allRows.count(), 3);
+    assert.equal(await history.locator(".history-dot").count(), 0, "Tabbit history rows have no status dots or pseudo-element substitutes");
+    assert.match(await relatedRows.first().getAttribute("aria-label"), /First question/);
+    assert.match(await relatedRows.first().getAttribute("aria-label"), /3 轮/);
+    assert.equal(await historyRows.count(), 4, "a related conversation also appears in all chats");
+    assert.equal(await history.getAttribute("aria-modal"), "true");
     assert.equal(await ui.locator(".history-backdrop").count(), 1);
-    assert.equal(await ui.locator(".history-overlay").evaluate((dialog) => {
+    assert.equal(await history.evaluate((dialog) => {
       // B-027: the overlay is an anchored popover — 288px wide, 16px off the panel's right edge,
       // opening under the 48px agent head. Offset metrics ignore the in-flight entrance transform.
       const parent = dialog.offsetParent.clientWidth;
       return dialog.offsetWidth === 288 && dialog.offsetTop === 48 && parent - dialog.offsetLeft - dialog.offsetWidth === 16;
     }), true, "the history popover keeps its anchored 288px geometry");
+    const relatedToggle = relatedHistory.getByRole("button", { name: "与当前页面相关对话", exact: true });
+    await relatedToggle.click();
+    assert.equal(await relatedToggle.getAttribute("aria-expanded"), "false");
+    assert.equal(await relatedRows.count(), 0);
+    assert.equal(await allRows.count(), 3, "folding related chats leaves all chats expanded");
+    await relatedToggle.click();
+    await relatedRows.first().waitFor();
     await ui.emulateMedia({ colorScheme: "dark" });
     await capture("12-history-dark-360");
     await ui.emulateMedia({ colorScheme: "light" });
     await capture("13-history-light-360");
     await ui.emulateMedia({ colorScheme: null });
 
-    const history = ui.locator(".history-overlay");
     const historyFilters = history.getByRole("group", { name: "按模式筛选历史会话", exact: true });
     const historySearch = history.getByRole("textbox", { name: "搜索项目或会话", exact: true });
     await historyFilters.getByRole("button", { name: "本机", exact: true }).click();
-    await history.getByText("该模式下还没有会话。", { exact: true }).waitFor();
+    assert.equal(await history.getByText("没有匹配的历史会话。", { exact: true }).count(), 2);
     assert.equal(await historyRows.count(), 0);
     await historyFilters.getByRole("button", { name: "对话", exact: true }).click();
-    assert.equal(await historyRows.count(), 3);
+    assert.equal(await relatedRows.count(), 1);
+    assert.equal(await allRows.count(), 3);
     await historySearch.fill("Standalone");
-    assert.equal(await historyRows.count(), 2);
+    assert.equal(await relatedRows.count(), 0);
+    assert.equal(await allRows.count(), 2);
     await historySearch.press("Escape");
-    assert.equal(await historyRows.count(), 3, "the first Escape clears search without closing history");
+    assert.equal(await allRows.count(), 3, "the first Escape clears search without closing history");
     await historySearch.fill("No matching conversation");
-    await history.getByText("没有匹配的历史会话。", { exact: true }).waitFor();
+    assert.equal(await history.getByText("没有匹配的历史会话。", { exact: true }).count(), 2);
     await history.locator(".history-clear").click();
-    assert.equal(await historyRows.count(), 3);
+    assert.equal(await allRows.count(), 3);
 
-    await history.getByRole("button", { name: "收藏First question", exact: true }).click();
-    await history.getByRole("region", { name: "已收藏", exact: true }).waitFor();
-    assert.equal(await history.getByRole("button", { name: "取消收藏First question", exact: true }).getAttribute("aria-pressed"), "true");
-    await history.getByRole("button", { name: "取消收藏First question", exact: true }).click();
-    await history.getByRole("region", { name: "已收藏", exact: true }).waitFor({ state: "detached" });
+    await history.getByRole("button", { name: "收藏First question", exact: true }).first().click();
+    assert.equal(await history.getByRole("button", { name: "取消收藏First question", exact: true }).count(), 2);
+    assert.equal(await history.getByRole("button", { name: "取消收藏First question", exact: true }).first().getAttribute("aria-pressed"), "true");
+    await history.getByRole("button", { name: "取消收藏First question", exact: true }).first().click();
+    assert.equal(await history.getByRole("button", { name: "收藏First question", exact: true }).count(), 2);
 
     const deleteStandalone = history.getByRole("button", { name: "删除会话 Standalone failure", exact: true }).first();
     await deleteStandalone.click();
@@ -373,14 +423,15 @@ async function verify() {
     assert.equal(await deleteStandalone.evaluate((button) => button === document.activeElement), true, "cancel returns focus to the delete trigger");
     await deleteStandalone.click();
     await confirmDelete.getByRole("button", { name: "取消", exact: true }).click();
-    assert.equal(await historyRows.count(), 3, "cancelling deletion keeps the conversation");
+    assert.equal(await allRows.count(), 3, "cancelling deletion keeps the conversation");
     await deleteStandalone.click();
     await confirmDelete.getByRole("button", { name: "删除", exact: true }).click();
     await confirmDelete.waitFor({ state: "detached" });
-    assert.equal(await historyRows.count(), 2);
+    assert.equal(await relatedRows.count(), 1);
+    assert.equal(await allRows.count(), 2);
     assert.equal((await list()).length, 2);
 
-    await history.getByRole("button", { name: "分叉会话 First question", exact: true }).click();
+    await history.getByRole("button", { name: "分叉会话 First question", exact: true }).first().click();
     await ui.locator(".history").waitFor({ state: "detached" });
     assert.deepEqual(await userTexts(), detail.turns.map(({ text }) => text), "history fork opens the whole conversation");
     assert.equal((await list()).length, 3);

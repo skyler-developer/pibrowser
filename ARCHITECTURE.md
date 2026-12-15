@@ -57,7 +57,7 @@ apps/desktop/            Electron shell
     AgentPanel.tsx       conversation, task events, shared session-bar toolbar (reference, mode pills, project, model); mirrors the composer draft and sends it; Markdown.tsx renders safe Markdown
     conversations.ts     ConversationStore (ADR 0020): one snapshot per conversation, pure reducer over task events; routes task-less queued-dropped events by session file
     agent-entries.ts     pure entry model for the panel: one entry per user message, mode line, tool call and receipt
-    HistoryDrawer.tsx    history drawer: search, scope filter and continuation of a past conversation
+    HistoryDrawer.tsx    history: current-page/all groups in the sidebar, search/filter/continuation, and the new-tab history column
     ModelSwitcher.tsx    composer model quick switcher (no search box, A12); the regenerate-with-another-model entry lives in AgentPanel
     Composer.tsx         the composer: Lexical plain-text editor; pasted images become inline atomic chips in the text flow (ImageChipNode, the same mechanism as the reference/quote chips); reports the draft
     TaskGroupPage.tsx    internal task-group home (`pibrowser://task-group/<id>`): member cards with close and activate, bookmark-all and a new-tab entry
@@ -212,18 +212,23 @@ in the sidebar header in every state, including the empty new tab; the session s
 page header (guidelines §4.3) — its only control is the top-left 展开侧边栏 toggle, and 新对话与搜索对话 sit inside the collapsible sidebar's own header. The composer also has a project menu (ADR 0016): open a native folder or search the 24
 recent projects, with a no-project fallback. Empty drafts change in place; choosing another project in
 an existing conversation opens a new draft and leaves running work in the background. At 280px the
-project stays beside mode/send and the model/token row wraps below instead of overflowing. The history
-drawer uses the same structure: back to the conversation, an 全部/对话/本机
-scope filter, title search, and date-grouped rows (今天/昨天/近 7 天/更早) carrying a status dot and a
-relative time instead of cards. On the new-tab surface the drawer is a left column behind the single
+project stays beside mode/send and the model/token row wraps below instead of overflowing. The sidebar
+history popover has collapsible 与当前页面相关对话 / 全部对话 groups. `TaskMeta.sourceUrl` records
+the HTTP(S) source page of each prompt; a conversation is related when any retained turn matches the
+current URL ignoring its hash, and related rows also appear under all chats. Detached and legacy turns
+have no source URL and stay in all chats. Search, mode filters and row actions apply to both groups.
+The new-tab history column keeps its starred/date groups (今天/昨天/近 7 天/更早). Rows carry only
+title and relative time; no colored outcome dots (Tabbit 2.0.50 DOM). On the new-tab surface the
+drawer is a left column behind the single
 top-left 展开侧边栏 control (the composer stays usable beside it); its edge drags between 240 and 480px (capped at 45% of
 the surface) and the width persists in settings; the narrow sidebar keeps the full overlay with a
 back button. In native macOS fullscreen the system hides the traffic lights
 until the menu bar reveals; the shell draws stand-in lights in the strip's clearance and blanks
-the window title for that duration (Tabbit parity without native code). The fourth header action switches between the existing 360
-and 560px widths through the same `panelWidth` state and main-process bounds contract as dragging;
-it does not introduce another docking layout. Cloud tasks, sharing and other unavailable actions are
-not rendered as decorative buttons. The composer takes pasted images as inline chips in the text flow (see "Pasted images" below).
+the window title for that duration (Tabbit parity without native code). The sidebar header has only
+新对话 / 历史 / 搜索 actions; the wide-view shortcut was removed on 2026-12-15. Dragging and the
+keyboard resizer still use the shared `panelWidth` state and main-process bounds contract. Cloud
+tasks, sharing and other unavailable actions are not rendered as decorative buttons. The composer
+takes pasted images as inline chips in the text flow (see "Pasted images" below).
 The toolbar's 对话 toggle carries the product mark while closed and a collapse glyph while open.
 Showing or hiding the sidebar uses the shared `panelSidebarWidth` state: main and renderer ease the
 native page and panel between 0 and the preferred width together, quick reversals continue from the
@@ -388,7 +393,7 @@ Everything lives under Electron's `userData` (`~/Library/Application Support/PI 
 | `projects.json` | stable project ids, canonical paths, names, recent order and default for new conversations (max 24; retained task history re-registers an evicted project on resume) | 选择「不关联项目」只清默认，不删除最近记录 |
 | `secrets.json` | API keys by provider id, encrypted with Electron `safeStorage` (OS keychain); saved keys never return to the renderer | 保存新 Key / 清除 Key / 删除自定义供应商 |
 | `Partitions/pibrowser-main` | the persistent browser profile (logins, storage, cache); temporary windows use in-memory `pibrowser-temp-*` partitions | 设置 → 清除浏览数据 |
-| `tasks/<id>/task.json` + `task.jsonl` | one record per task: the prompt, mode, outcome, model/project snapshots, conversation file, and every agent event as a JSON line; newest 500 kept. Pasted prompt images are stored beside them as `attachment-<n>.<ext>` | — |
+| `tasks/<id>/task.json` + `task.jsonl` | one record per task: the prompt, mode, outcome, model/project snapshots, optional source-page URL, conversation file, and every agent event as a JSON line; newest 500 kept. Pasted prompt images are stored beside them as `attachment-<n>.<ext>` | — |
 | `agent/sessions/<mode>/*.jsonl` | pi conversation files, one per conversation | 「新对话」 switches to an empty conversation; files stay |
 | `history.json` | browser history (title, URL, visited time; newest 500, 30 s de-duplication) | 历史页「清空」 |
 | `bookmarks.json` | pages and folders; a `parentId` of null is the bookmarks bar. Files written before folders existed load as pages on the bar | 取消收藏；书签栏右键菜单删除 |

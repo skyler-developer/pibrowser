@@ -2169,11 +2169,9 @@ async function verifyShellUi(window, js) {
   await until("Agent search focus", () => focused(".agent-search input"));
   await key("Escape");
   await until("Agent search returns focus", () => focused(search));
-  await click('.agent-head button[aria-label="展开为宽视图"]');
-  await until("Agent wide view expands the existing sidebar geometry", () => js(() => document.querySelector(".sidebar").getBoundingClientRect().width === 560 &&
-    document.querySelector('.agent-head button[aria-label="收起宽视图"]').getAttribute("aria-pressed") === "true"));
-  await click('.agent-head button[aria-label="收起宽视图"]');
-  await until("Agent wide view restores the previous width", () => js(() => document.querySelector(".sidebar").getBoundingClientRect().width === 360));
+  // The wide-view shortcut was removed; resizing remains available through the drag/keyboard path.
+  assert.deepEqual(await js(() => [...document.querySelectorAll(".agent-head .head-actions button")].map((button) => button.getAttribute("aria-label"))),
+    ["新对话", "历史会话", "搜索对话"], "the sidebar header has no wide-view action");
   const history = '.agent-head button[aria-label="历史会话"]';
   await until("history trigger ready", () => js((selector) => Boolean(document.querySelector(`${selector}:enabled`)), history));
   await click(history);
@@ -2191,9 +2189,12 @@ async function verifyShellUi(window, js) {
     Boolean(document.querySelector(".history-live")) &&
     Boolean(document.querySelector(".history-empty"))), "history shows mode filters, title search and an empty state");
   await until("history popover takes focus in the search field", () => focused('.history-search input[aria-label="搜索项目或会话"]'));
-  await focus(".history-body");
-  await keyOn(".history-body", "Tab");
-  assert(await focused(".history-filters .history-tab"), "Tab wraps the last history control to the first filter");
+  await focus(".history-page-related .history-group-toggle");
+  assert(await focused(".history-page-related .history-group-toggle"), "the related-conversations fold is keyboard focusable");
+  await focus('.history-group[aria-label="全部对话"] .history-group-toggle');
+  assert(await focused('.history-group[aria-label="全部对话"] .history-group-toggle'), "the all-conversations fold is keyboard focusable");
+  await key("Tab");
+  await until("Tab wraps the last history control to the first filter", () => focused(".history-filters .history-tab"));
   // The overlay search field is always mounted; an empty field lets Esc fall through to close the drawer.
   await focus('.history-search input[aria-label="搜索项目或会话"]');
   await key("Escape");
@@ -2820,10 +2821,10 @@ async function verifyAgentScrolling(window, js) {
     [...document.querySelectorAll(".tool-run-head")].find((head) => head.textContent.includes("读取文件 ×2"))?.click();
   });
   await until("the run's body caps its own height", () => js(() => {
-    // B-014 (2026-12-13): the level's left rail is gone — the step pills carry the tint, and the
-    // run body only keeps its height cap so a long task stays inside the panel.
+    // B-014 (re-measured 2026-12-14 on Tabbit 2.0.50): the step list draws a 1px left rule, and the
+    // run body keeps its height cap so a long task stays inside the panel.
     const body = document.querySelector(".tool-run-body");
-    return Boolean(body) && getComputedStyle(body).maxHeight === "384px" && getComputedStyle(body).borderLeftWidth === "0px";
+    return Boolean(body) && getComputedStyle(body).maxHeight === "384px" && getComputedStyle(body).borderLeftWidth === "1px";
   }));
   await js(() => {
     [...document.querySelectorAll(".tool-run-head")].find((head) => head.textContent.includes("读取文件 ×2"))?.click();

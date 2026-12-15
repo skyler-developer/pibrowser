@@ -16,8 +16,6 @@ export const ICON_PATH = {
   search: ["m21 21-4.34-4.34", "M19 11a8 8 0 1 0-16 0 8 8 0 0 0 16 0Z"],
   /** Lucide `maximize-2`. */
   expand: ["M15 3h6v6", "m21 3-7 7", "m3 21 7-7", "M9 21H3v-6"],
-  /** Lucide `minimize-2`. */
-  collapse: ["m14 10 7-7", "M20 10h-6V4", "m3 21 7-7", "M4 14h6v6"],
   /** Lucide `copy`. */
   copy: ["M10 8h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H10a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2Z", "M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"],
   /** Lucide `check`. */

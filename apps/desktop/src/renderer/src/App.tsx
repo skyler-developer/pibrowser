@@ -585,10 +585,11 @@ export function App({ productPlugins }: { productPlugins: readonly ProductUiPlug
       ) : null}
       {/* Keep the task subscription alive even when the user collapses the panel. */}
       <aside id="agent-sidebar" className={`sidebar ${newTabSurface ? "new-tab-surface" : ""}`} hidden={sidebarWidth <= 0 && !newTabSurface} aria-label={t("AI 助手", "AI assistant")} style={newTabSurface ? { "--history-column-width": `${historyColumnWidth}px` } as CSSProperties : { width: sidebarWidth }}>
-        <AgentPanel ref={panel} variant={newTabSurface ? "newTab" : "sidebar"} inert={(!sidebarVisible && !newTabSurface) || (overlay === "taskHistory" && !newTabSurface)} modelView={modelView} onModelSave={saveModelSelection} onOpenSettings={() => openSettings()} activeTab={internalActive ? undefined : active} panelWidth={sidebarWidth || panelWidth} panelMaxWidth={panelMaxWidth} onPanelWidthChange={(width) => { const next = clampPanelWidth(width, panelMaxWidth); setPanelWidth(next); void window.piBrowser.shell.setPanelWidth(next); }} historyOpen={overlay === "taskHistory"} onToggleHistory={(trigger) => { if (overlayRef.current === "taskHistory") closeOverlay(); else openOverlay("taskHistory", trigger); }} onPromptSent={() => { if (overlayRef.current === "taskHistory" && !newTabSurface) closeOverlay(false); }} />
+        <AgentPanel ref={panel} variant={newTabSurface ? "newTab" : "sidebar"} inert={(!sidebarVisible && !newTabSurface) || (overlay === "taskHistory" && !newTabSurface)} modelView={modelView} onModelSave={saveModelSelection} onOpenSettings={() => openSettings()} activeTab={internalActive ? undefined : active} historyOpen={overlay === "taskHistory"} onToggleHistory={(trigger) => { if (overlayRef.current === "taskHistory") closeOverlay(); else openOverlay("taskHistory", trigger); }} onPromptSent={() => { if (overlayRef.current === "taskHistory" && !newTabSurface) closeOverlay(false); }} />
         {(sidebarVisible || newTabSurface) && (overlay === "taskHistory" || historyLeaving) ? (
           <HistoryDrawer
             variant={newTabSurface ? "column" : "overlay"}
+            currentPageUrl={active?.url}
             closing={historyLeaving}
             live={liveConversations}
             onSwitchLive={(id) => { closeOverlay(false); panel.current?.showConversation(id); }}

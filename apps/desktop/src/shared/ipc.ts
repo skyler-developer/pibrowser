@@ -476,6 +476,8 @@ export interface TaskMeta {
   projectId?: string;
   projectName?: string;
   projectPath?: string;
+  /** Source page at send time, for current-page history matching; absent on detached/legacy turns. */
+  sourceUrl?: string;
   /** Images the user pasted into the prompt; the bytes live beside task.json under `file`.
    * Absent on tasks recorded before image paste existed. */
   attachments?: TaskAttachment[];
@@ -524,6 +526,8 @@ export interface ConversationSummary {
   projectId?: string;
   projectName?: string;
   projectPath?: string;
+  /** Unique source pages of retained turns, most recent first; absent on legacy conversations. */
+  sourceUrls?: string[];
 }
 
 export interface ConversationDetail {

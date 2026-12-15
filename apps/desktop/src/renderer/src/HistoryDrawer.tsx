@@ -37,6 +37,19 @@ function bucketLabel(iso: string, now: number): string {
   return t("更早", "Older");
 }
 
+/** Hash-only navigation stays on the same page; query and path changes remain distinct contexts. */
+function pageKey(url: string | undefined): string {
+  if (!url) return "";
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return "";
+    parsed.hash = "";
+    return parsed.href;
+  } catch {
+    return "";
+  }
+}
+
 function formatTime(iso: string, now: number): string {
   const time = new Date(iso).getTime();
   const elapsed = Math.max(0, now - time);
@@ -55,13 +68,14 @@ function outcomeLabel(outcome?: TaskOutcome): string {
   return outcome ? OUTCOME[outcome] : t("未完成", "Unfinished");
 }
 
-/** Task history, shaped like Tabbit's: mode scope filter, title search, date-grouped rows of
- * "状态点 + 标题 + 相对时间" plus per-row actions (star / fork / delete, ExecPlan 2026-12-06).
- * `overlay` floats above the narrow sidebar with a dismissible backdrop; `column` is the nonmodal
- * left column of the new-tab surface, dismissed from the panel's toggle. The overlay's sections
- * fold like Tabbit's in-panel history popover (B-026); the column keeps Tabbit's static headers. */
-export function HistoryDrawer({ variant, closing, width, onResize, live, onSwitchLive, onClose, onOpenConversation, onDeleted, actions }: {
+/** Task history, shaped like Tabbit's: mode scope filter, title search and rows of
+ * "标题 + 相对时间" plus per-row actions (star / fork / delete, ExecPlan 2026-12-06).
+ * The sidebar overlay separates current-page conversations from all conversations; the new-tab
+ * column keeps its existing starred/date groups. `overlay` is modal; `column` stays nonmodal. */
+export function HistoryDrawer({ variant, currentPageUrl, closing, width, onResize, live, onSwitchLive, onClose, onOpenConversation, onDeleted, actions }: {
   variant: "overlay" | "column";
+  /** Active page used only by the overlay's related-conversations group. */
+  currentPageUrl?: string;
   /** True only for the visual exit copy; the parent has already restored the underlying UI. */
   closing: boolean;
   /** Current column width in CSS pixels; the parent owns and persists it. */
@@ -310,8 +324,8 @@ export function HistoryDrawer({ variant, closing, width, onResize, live, onSwitc
     () => (conversations ?? []).filter((conversation) => (filter === "all" || conversation.mode === filter) && (!needle || conversation.title.toLowerCase().includes(needle))),
     [conversations, filter, needle],
   );
-  const groups = useMemo(() => {
-    // Starred conversations pin above the date groups (Tabbit's starred section); the rest group by day.
+  const columnGroups = useMemo(() => {
+    // The new-tab column keeps starred conversations above its date groups.
     const starred: ConversationSummary[] = [];
     const buckets = new Map<string, ConversationSummary[]>();
     for (const conversation of filtered) {
@@ -325,6 +339,15 @@ export function HistoryDrawer({ variant, closing, width, onResize, live, onSwitc
     }
     return [...(starred.length ? [[t("已收藏", "Bookmarked"), starred] as const] : []), ...buckets.entries()];
   }, [filtered, now]);
+  const RELATED_GROUP = t("与当前页面相关对话", "Chats related to this page");
+  const ALL_GROUP = t("全部对话", "All chats");
+  const currentPageKey = pageKey(currentPageUrl);
+  const related = currentPageKey
+    ? filtered.filter((conversation) => conversation.sourceUrls?.some((url) => pageKey(url) === currentPageKey))
+    : [];
+  const groups: ReadonlyArray<readonly [string, ConversationSummary[]]> = variant === "overlay"
+    ? [[RELATED_GROUP, related], [ALL_GROUP, filtered]]
+    : columnGroups;
 
   const hasConversations = (conversations?.length ?? 0) > 0;
   const LIVE_GROUP = t("进行中", "In progress");
@@ -336,10 +359,10 @@ export function HistoryDrawer({ variant, closing, width, onResize, live, onSwitc
       return next;
     });
   /** Section header: a fold toggle in the overlay, plain text in the column. */
-  const groupHeader = (label: string) =>
+  const groupHeader = (label: string, icon?: "page" | "chat") =>
     variant === "overlay" ? (
       <button type="button" className="history-group-toggle" aria-expanded={!collapsedGroups.has(label)} onClick={() => toggleGroup(label)}>
-        {label}
+        <span className="history-group-label">{icon ? <PanelIcon name={icon} /> : null}<span>{label}</span></span>
         <PanelIcon name="down" />
       </button>
     ) : (
@@ -484,7 +507,7 @@ export function HistoryDrawer({ variant, closing, width, onResize, live, onSwitc
       ) : null}
       <div ref={bodyRef} className="history-body" role="region" aria-label={t("历史会话列表", "Chat history list")} tabIndex={0} aria-busy={busy}>
         {!conversations && loading ? <div className="history-empty">{t("正在读取本地会话记录，请稍候。", "Reading local chats. Please wait.")}</div> : null}
-        {conversations && !hasConversations && !liveMatches.length ? <div className="history-empty">{t("还没有历史会话。返回后输入任务，第一段对话会出现在这里。", "No chats yet. Go back and enter a task; your first chat will appear here.")}</div> : null}
+        {variant === "column" && conversations && !hasConversations && !liveMatches.length ? <div className="history-empty">{t("还没有历史会话。返回后输入任务，第一段对话会出现在这里。", "No chats yet. Go back and enter a task; your first chat will appear here.")}</div> : null}
         {liveMatches.length ? (
           <section className="history-group" aria-label={t("进行中", "In progress")}>
             <h2 className="history-group-title">{groupHeader(LIVE_GROUP)}</h2>
@@ -498,23 +521,25 @@ export function HistoryDrawer({ variant, closing, width, onResize, live, onSwitc
                 aria-current={item.active ? "true" : undefined}
                 onClick={() => onSwitchLive(item.id)}
               >
-                <span className="history-dot live" aria-hidden="true" />
                 <span className="history-text">{item.title || t("新对话", "New chat")}</span>
                 <span className="history-time">{item.active ? t("当前", "Current") : t("回复中", "Replying")}</span>
               </button>
             ))}
           </section>
         ) : null}
-        {filteredOut ? (
+        {variant === "column" && filteredOut ? (
           <div className="history-empty">
             <p>{needle ? t("没有匹配的历史会话。", "No matching chats.") : t("该模式下还没有会话。", "No chats in this mode yet.")}</p>
             <button className="chip" onClick={resetFilters}>{needle ? t("清除搜索", "Clear search") : t("查看全部会话", "View all chats")}</button>
           </div>
         ) : null}
-        {groups.map(([label, items]) => (
-          <section className="history-group" key={label} aria-label={label}>
-            <h2 className="history-group-title">{groupHeader(label)}</h2>
-            {variant === "overlay" && collapsedGroups.has(label) ? null : items.map((conversation) => {
+        {/* eslint-disable react-hooks/refs -- Native row callbacks run only on user events; the rule misclassifies this grouped map. */}
+        {conversations ? groups.map(([label, items]) => (
+          <section className={`history-group ${label === RELATED_GROUP ? "history-page-related" : ""}`} key={label} aria-label={label}>
+            <h2 className="history-group-title">{groupHeader(label, label === RELATED_GROUP ? "page" : label === ALL_GROUP ? "chat" : undefined)}</h2>
+            {variant === "overlay" && collapsedGroups.has(label) ? null : items.length === 0 && variant === "overlay" ? (
+              <div className="history-empty history-section-empty">{needle || filter !== "all" ? t("没有匹配的历史会话。", "No matching chats.") : t("暂无历史", "No chats")}</div>
+            ) : items.map((conversation) => {
               const outcome = outcomeLabel(conversation.latestOutcome);
               const time = formatTime(conversation.updatedAt, now);
               const model = conversation.modelName ? `${conversation.providerName ? `${conversation.providerName} · ` : ""}${conversation.modelName}` : "";
@@ -534,7 +559,6 @@ export function HistoryDrawer({ variant, closing, width, onResize, live, onSwitc
                     aria-busy={openingId === conversation.id}
                     onClick={() => void open(conversation.id)}
                   >
-                    <span className={`history-dot ${conversation.latestOutcome ?? "unfinished"}`} aria-hidden />
                     <span className="history-text">{conversation.title}</span>
                     {conversation.projectName ? <span className="history-project" title={conversation.projectPath}>{conversation.projectName}</span> : null}
                     <span className="history-time">{busyRow ? pendingText : time}</span>
@@ -579,7 +603,8 @@ export function HistoryDrawer({ variant, closing, width, onResize, live, onSwitc
               );
             })}
           </section>
-        ))}
+        )) : null}
+        {/* eslint-enable react-hooks/refs */}
       </div>
       {confirmDelete ? (
         <div className="history-confirm-layer">

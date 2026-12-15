@@ -35,7 +35,7 @@ export class TaskStore {
     return this.dir(id);
   }
 
-  begin(input: { text: string; mode: AgentMode; providerId?: string; providerName?: string; modelId?: string; modelName?: string; projectId?: string; projectName?: string; projectPath?: string; images?: PromptImage[]; markup?: string; htmlContent?: string }): TaskMeta {
+  begin(input: { text: string; mode: AgentMode; providerId?: string; providerName?: string; modelId?: string; modelName?: string; projectId?: string; projectName?: string; projectPath?: string; sourceUrl?: string; images?: PromptImage[]; markup?: string; htmlContent?: string }): TaskMeta {
     const startedAt = new Date();
     const id = `${startedAt.toISOString().replace(/[:.]/g, "-")}-${randomUUID()}`;
     mkdirSync(this.dir(id), { recursive: true });
@@ -58,6 +58,7 @@ export class TaskStore {
       projectId: input.projectId,
       projectName: input.projectName,
       projectPath: input.projectPath,
+      ...(input.sourceUrl ? { sourceUrl: input.sourceUrl } : {}),
       ...(attachments?.length ? { attachments } : {}),
       ...(attachments?.length && input.markup ? { markup: input.markup } : {}),
       ...(input.htmlContent ? { htmlContent: input.htmlContent } : {}),
@@ -102,6 +103,7 @@ export class TaskStore {
         existing.title = task.text;
         existing.turnCount += 1;
         existing.starred ||= Boolean(task.starred);
+        if (task.sourceUrl) existing.sourceUrls = [...new Set([...(existing.sourceUrls ?? []), task.sourceUrl])];
       } else {
         conversations.set(key, {
           id: task.id,
@@ -117,6 +119,7 @@ export class TaskStore {
           projectId: task.projectId,
           projectName: task.projectName,
           projectPath: task.projectPath,
+          ...(task.sourceUrl ? { sourceUrls: [task.sourceUrl] } : {}),
         });
       }
     }

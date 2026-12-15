@@ -231,6 +231,7 @@ export class AgentProcess {
       mode: promptMode ?? this.mode,
       ...model,
       ...(project ? { projectId: project.id, projectName: project.name, projectPath: project.path } : {}),
+      ...(source ? { sourceUrl: source.url } : {}),
       ...(images?.length ? { images, ...(markup ? { markup } : {}) } : {}),
       ...(references?.length ? { references, ...(htmlContent ? { htmlContent } : {}) } : {}),
     });
