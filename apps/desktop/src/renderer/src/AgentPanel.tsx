@@ -444,9 +444,9 @@ export const AgentPanel = forwardRef<
   const running = active.running;
   const stickyMode = active.mode;
   const busy = actionPending !== null || state === null || !modeReady || !active.projectReady || projectPending;
-  /** The mode switch stops being free once the conversation on screen has a sticky mode (F5): the
-   * running task, and the prompts queued behind it, run in that mode until the conversation ends. */
-  const modeLocked = stickyMode !== null && stickyMode !== mode;
+  /** Once the conversation on screen has a sticky mode (F5), the pills speak for that
+   * conversation: the pressed pill is the mode its next prompt runs in. Switching re-points the
+   * sticky mode, so it takes effect on this conversation's next task, not only on future ones. */
   const draft = input.trim();
   // Tabbit parity (matrix N1): a URL typed into the new-tab composer navigates this tab instead of
   // becoming a task; the resolver is the same one the address bar uses. Attachments (or a chip's
@@ -501,11 +501,19 @@ export const AgentPanel = forwardRef<
   }, [variant, sessionTitle]);
 
   const switchMode = async (next: AgentMode) => {
-    if (next === mode || busy || actionLock.current) return;
+    if (next === (stickyMode ?? mode) || busy || running || actionLock.current) return;
+    // Captured before the IPC round-trip: the store re-points this conversation, not whichever
+    // one is active when the await settles.
+    const conversationId = activeId;
     actionLock.current = true;
     setActionPending("mode");
     setActionError("");
-    try { await window.piBrowser.agent.setMode(next); }
+    try {
+      await window.piBrowser.agent.setMode(next);
+      // The window default covers future conversations; the conversation on screen keeps running in
+      // its sticky mode unless it is re-pointed here (ADR 0020 决策 2 修订).
+      conversations.switchMode(conversationId, next);
+    }
     catch { if (mounted.current) setActionError("切换模式失败，请重试。当前模式未变更。"); }
     finally {
       actionLock.current = false;
@@ -1495,11 +1503,11 @@ export const AgentPanel = forwardRef<
               <button type="button" className="bar-pill session-reference" title="添加引用内容" aria-label="添加引用内容" aria-haspopup="listbox" aria-expanded={Boolean(tabPicker)} disabled={busy} onClick={openTabPicker}>
                 <span className="bar-at" aria-hidden>@</span>
               </button>
-              <div className="mode-pills" role="group" aria-label="权限模式" data-mode={mode}>
+              <div className="mode-pills" role="group" aria-label="权限模式" data-mode={stickyMode ?? mode}>
                 {(["chat", "local"] as const).map((value) => {
-                  // The pills say which mode this conversation actually runs in, and stay reachable
-                  // when they cannot change it, so the reason is readable without hovering a dead control.
-                  const locked = busy || running || modeLocked;
+                  // The pills say which mode this conversation runs in next, and stay reachable when
+                  // they cannot change it, so the reason is readable without hovering a dead control.
+                  const locked = busy || running;
                   return (
                     <button
                       key={value}
@@ -1507,7 +1515,7 @@ export const AgentPanel = forwardRef<
                       aria-pressed={(stickyMode ?? mode) === value}
                       aria-disabled={locked}
                       className="bar-pill"
-                      title={running ? "任务运行中不能切换模式" : modeLocked ? `本会话固定为「${MODE_LABEL[stickyMode]}」模式，切换只对之后的新会话生效` : busy ? "正在读取状态或切换项目，稍后再切换模式" : value === "chat" ? "问答搜索，快速浏览或跳转网页" : "本机执行，处理文件、代码并操作浏览器"}
+                      title={running ? "任务运行中不能切换模式" : busy ? "正在读取状态或切换项目，稍后再切换模式" : stickyMode && stickyMode !== value ? `切换后，本会话从下一条任务起以「${MODE_LABEL[value]}」模式执行` : value === "chat" ? "问答搜索，快速浏览或跳转网页" : "本机执行，处理文件、代码并操作浏览器"}
                       aria-label={MODE_LABEL[value]}
                       onClick={() => { if (!locked) chooseMode(value); }}
                     >

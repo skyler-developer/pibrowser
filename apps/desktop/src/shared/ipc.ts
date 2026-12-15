@@ -514,6 +514,10 @@ export interface ConversationSummary {
   turnCount: number;
   /** Mode of the most recent turn, used to filter history by 对话 / 本机. */
   mode: AgentMode;
+  /** Consecutive mode runs of retained turns, oldest first (adjacent repeats collapsed); present
+   * only when the conversation switched modes mid-way, for the row tooltip's trajectory
+   * (e.g. 对话 → 本机); its last entry always matches `mode`. */
+  modes?: AgentMode[];
   latestOutcome?: TaskOutcome;
   /** Starred conversations surface in their own top group of the history list. */
   starred: boolean;

@@ -102,8 +102,14 @@ export class TaskStore {
   /** Most recently active conversations first. Tasks without a session remain independent. */
   listConversations(): ConversationSummary[] {
     const conversations = new Map<string, ConversationSummary>();
+    // Turn modes per conversation in iteration order (newest first); reversed below into the
+    // chronological trajectory the tooltip shows.
+    const modesByKey = new Map<string, AgentMode[]>();
     for (const task of this.list()) {
       const key = conversationKey(task);
+      const modes = modesByKey.get(key);
+      if (modes) modes.push(task.mode);
+      else modesByKey.set(key, [task.mode]);
       const existing = conversations.get(key);
       if (existing) {
         // The oldest retained turn supplies the title and ID; the newest supplies status and ordering.
@@ -130,6 +136,14 @@ export class TaskStore {
           ...(task.sourceUrl ? { sourceUrls: [task.sourceUrl] } : {}),
         });
       }
+    }
+    for (const [key, conversation] of conversations) {
+      // Only conversations that switched modes mid-way carry the trajectory; otherwise `mode` is
+      // the whole story and the tooltip stays one label. Runs of one mode collapse to their last
+      // turn, so chat → local → chat reads back as its three runs with the current mode last.
+      const chronological = (modesByKey.get(key) ?? []).slice().reverse();
+      const trajectory = chronological.filter((mode, index) => mode !== chronological[index - 1]);
+      if (trajectory.length > 1) conversation.modes = trajectory;
     }
     return [...conversations.values()];
   }

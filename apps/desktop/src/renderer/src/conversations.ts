@@ -44,8 +44,9 @@ export interface Snapshot {
   fromHistory: boolean;
   /** The next prompt continues a conversation loaded from history and carries the continuation note. */
   continued: boolean;
-  /** The conversation's sticky mode (F5): recorded with its first prompt and kept by every later
-   * prompt in this conversation; null until the first prompt (the global switch is the fallback). */
+  /** The conversation's sticky mode (ADR 0020 决策 2 修订): recorded with its first prompt and
+   * updated in place whenever the user switches modes for this conversation; null until the first
+   * prompt (the global switch is the fallback). */
   mode: AgentMode | null;
 }
 
@@ -393,6 +394,19 @@ export class ConversationStore {
     this.show(id);
     this.emit();
     return id;
+  };
+
+  /** Re-points a conversation's sticky mode (ADR 0020 决策 2 修订): the next prompt in that
+   * conversation runs with it, and the worker reloads the session file with the other mode's
+   * tool set. The panel passes the conversation id it showed when the switch started, so an IPC
+   * round-trip cannot land the change on a conversation the user switched to meanwhile. A
+   * conversation with no first prompt keeps following the window switch, so it returns
+   * unchanged; the panel refuses to call this while the conversation's task is running. */
+  switchMode = (conversationId: string, mode: AgentMode): void => {
+    const snapshot = this.snapshots.get(conversationId);
+    if (!snapshot || snapshot.mode === null || snapshot.mode === mode) return;
+    this.snapshots.set(conversationId, { ...snapshot, mode });
+    this.emit();
   };
 
   /** Records the user's message and marks the conversation running before the prompt is sent.

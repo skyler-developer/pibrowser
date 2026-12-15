@@ -23,6 +23,22 @@ const FILTERS: ReadonlyArray<{ value: ModeFilter; label: string }> = [
   { value: "local", label: t("本机", "Local") },
 ];
 
+const MODE_LABEL: Record<AgentMode, string> = {
+  chat: t("对话", "Chat"),
+  local: t("本机", "Local"),
+};
+
+/** The row's mode line: the current mode's label, or the whole trajectory when the conversation
+ * switched modes mid-way (ADR 0020 决策 2 修订), e.g. 本机（对话 → 本机）. */
+function modeText(conversation: Pick<ConversationSummary, "mode" | "modes">): string {
+  const trajectory = conversation.modes?.map((mode) => MODE_LABEL[mode]);
+  if (!trajectory || trajectory.length <= 1) return MODE_LABEL[conversation.mode];
+  return t(
+    `${MODE_LABEL[conversation.mode]}（${trajectory.join(" → ")}）`,
+    `${MODE_LABEL[conversation.mode]} (${trajectory.join(" -> ")})`,
+  );
+}
+
 const DAY_MS = 86_400_000;
 
 /** Tabbit groups its history by date; the same buckets keep long lists scannable. */
@@ -543,6 +559,9 @@ export function HistoryDrawer({ variant, currentPageUrl, closing, width, onResiz
               const outcome = outcomeLabel(conversation.latestOutcome);
               const time = formatTime(conversation.updatedAt, now);
               const model = conversation.modelName ? `${conversation.providerName ? `${conversation.providerName} · ` : ""}${conversation.modelName}` : "";
+              // The mode glyph reuses the pills' icons and vocabulary; the trajectory lives in the
+              // tooltip and the accessible name, not in extra row text (ui-interaction-guidelines).
+              const mode = modeText(conversation);
               const busyRow = openingId === conversation.id || forkingId === conversation.id;
               const pendingText = forkingId === conversation.id ? t("分叉中…", "Forking…") : t("打开中…", "Opening…");
               return (
@@ -553,13 +572,14 @@ export function HistoryDrawer({ variant, currentPageUrl, closing, width, onResiz
                   <button
                     type="button"
                     className="history-item-main"
-                    title={t(`${conversation.title}${conversation.projectName ? `\n项目：${conversation.projectName} · ${conversation.projectPath ?? ""}` : ""}${model ? `\n${model}` : ""}\n${outcome} · ${conversation.turnCount} 轮 · ${new Date(conversation.updatedAt).toLocaleString()}`, `${conversation.title}${conversation.projectName ? `\nProject: ${conversation.projectName} · ${conversation.projectPath ?? ""}` : ""}${model ? `\n${model}` : ""}\n${outcome} · ${conversation.turnCount} turns · ${new Date(conversation.updatedAt).toLocaleString()}`)}
-                    aria-label={t(`${conversation.title}${conversation.projectName ? `，项目 ${conversation.projectName}` : ""}${model ? `，${model}` : ""}，${outcome}，${conversation.turnCount} 轮，${time}`, `${conversation.title}${conversation.projectName ? `, project ${conversation.projectName}` : ""}${model ? `, ${model}` : ""}, ${outcome}, ${conversation.turnCount} turns, ${time}`)}
+                    title={t(`${conversation.title}${conversation.projectName ? `\n项目：${conversation.projectName} · ${conversation.projectPath ?? ""}` : ""}${model ? `\n${model}` : ""}\n模式：${mode}\n${outcome} · ${conversation.turnCount} 轮 · ${new Date(conversation.updatedAt).toLocaleString()}`, `${conversation.title}${conversation.projectName ? `\nProject: ${conversation.projectName} · ${conversation.projectPath ?? ""}` : ""}${model ? `\n${model}` : ""}\nMode: ${mode}\n${outcome} · ${conversation.turnCount} turns · ${new Date(conversation.updatedAt).toLocaleString()}`)}
+                    aria-label={t(`${conversation.title}${conversation.projectName ? `，项目 ${conversation.projectName}` : ""}${model ? `，${model}` : ""}，模式 ${mode}，${outcome}，${conversation.turnCount} 轮，${time}`, `${conversation.title}${conversation.projectName ? `, project ${conversation.projectName}` : ""}${model ? `, ${model}` : ""}, mode ${mode}, ${outcome}, ${conversation.turnCount} turns, ${time}`)}
                     aria-disabled={busy || confirmDelete !== null}
                     aria-busy={openingId === conversation.id}
                     onClick={() => void open(conversation.id)}
                   >
                     <span className="history-text">{conversation.title}</span>
+                    <span className="history-mode" data-mode={conversation.mode} aria-hidden="true"><PanelIcon name={conversation.mode} /></span>
                     {conversation.projectName ? <span className="history-project" title={conversation.projectPath}>{conversation.projectName}</span> : null}
                     <span className="history-time">{busyRow ? pendingText : time}</span>
                   </button>
