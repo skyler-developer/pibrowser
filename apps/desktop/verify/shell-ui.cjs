@@ -1416,8 +1416,16 @@ async function verifyNewTabSuggestions(window, js) {
       const state = await js(async (field) => ({ active: (await window.piBrowser.tabs.list()).find((tab) => tab.active), draft: window.__piBrowserComposerText(field), focused: document.activeElement?.matches(field) }), field);
       throw new Error(`${error.message}: ${JSON.stringify({ requests, requestUserAgent, ...state })}`);
     });
-    await type("北");
-    await type(draft);
+    // Both edits run inside one page evaluation. The second only re-selects and retypes because the field is
+    // still focused, so the gap stays far below the suggestion debounce even on a slow runner.
+    await js(async (field, first, final) => {
+      await window.__piBrowserComposerSet(field, first);
+      const settle = () => new Promise((resolve) => setTimeout(resolve, 40));
+      document.execCommand("selectAll");
+      await settle();
+      document.execCommand("insertText", false, final);
+      await settle();
+    }, field, "北", draft);
     await until("new draft shows two distinct Bing suggestions", async () => (await rows()).length === 2);
     assert.deepEqual(requests, ["旧关键词", draft], "quick edits only send the final draft");
     assert.deepEqual(await rows(), terms.slice(0, 2), "drop the original term and duplicates and keep at most two suggestions");
