@@ -1,6 +1,6 @@
 # 评测取证与对标方法论（PI 浏览器 vs 参考产品）
 
-- 版本：v2.1（2026-12-15）
+- 版本：v2.2（2026-12-15）
 - 用途：对 PI 浏览器与参考产品（对标浏览器）做能力、速度、轮次对比评测时，**先定义证据从哪来、可信到什么程度，再跑数字**。本文沉淀 2026-12-09/10 全量对比实测（28 用例）中验证过与踩过坑的取证方式。
 - 不适用：不需要跨产品对比的单侧自测（PI 浏览器本身只读原生日志即可）；参考产品不开放本机运行或流量不可见时，相关指标降级为「不可比」。
 
@@ -90,6 +90,7 @@ open -na "<App>.app" --args --remote-debugging-port=9333 \
 27. **参考产品本地任务目录按本机日期分桶，UTC 取日期会找错目录（2026-12-15）**：Tabbit 产物写在 `~/Tabbit/local-task/<本机日期>/local_<sessionId>/`，而驱动原先用 `new Date().toISOString().slice(0,10)` 取 UTC 日期拼路径；凌晨（北京时间 00:00–08:00）UTC 日期比本机日期早一天，跨日时段 c50 的 Markdown 产物被判 `file=missing`，实为路径错配（文件在正确 session 目录下且内容达标）。产物判定前应扫描日期分桶按 `<sessionId>` 定位目录，或直接按会话目录名递归查找，不假定日期等于 UTC 当天。
 28. **参考产品 wire 的 toolCalls 字段对每个工具调用双计（2026-12-15）**：`wireWindowMetrics` 原先按响应体里 `"type":"function_call"` 的出现次数计数，而流式 SSE 会把同一个调用同时放进 `response.output_item.added` 与 `response.output_item.done`，报出的 `toolCalls` 约为真实调用数的两倍（如 c1 实为 6 次、字段报 18）。做逐用例序列对照时应按 `call_id` 去重统计（`lib.mjs` 已改为对 SSE 响应按唯一 `call_id` 计数，非 SSE 响应体保持原计数并补单测）。
 29. **其他会话的 WIP 构建会污染共享 dev 实例（2026-12-15）**：PI 浏览器 dev 实例与仓库其它开发会话共用同一 userData 与进程，实例里跑着别人未提交的构建时，壳 UI 可能出现 WIP 回归（本次为历史条带 `.strip-group` 的 favicon 溢出盖住「New tab」按钮，驱动每例 30s 点击超时），且共享标签页还会混入他人会话的页（如 cn.bing.com 搜索页）。即使 tasks 目录安静满足坑 23，只要实例代码不是已提交且干净的构建，评测结果也不能归因于某个提交；此时按「该侧受阻」记录 partial 证据与原因，不把 WIP/环境故障计入能力对比，也不得为跑评测去修改或重启用户实例。
+30. **PI 浏览器 composer 逐键输入会被 Enter/@ 快捷键改写 prompt（2026-12-15）**：壳 composer 是 Lexical contenteditable，未修饰 Enter 提交（`Composer.tsx` KEY_ENTER_COMMAND）、`@` 打开已开标签选择器并 `preventDefault`（`AgentPanel.tsx` composerKeyDown）。驱动原先 `pressSequentially` 逐键输入：prompt 里的 `\n\n` 让 prompt 与评测约定后缀被拆成两次提交（每次用例多出一个只含后缀的后续任务，可与下一用例并发/抢占面板，c42 曾因此读到上一例的 stale 结果；且约定后缀没有随首个 prompt 送达），c53 的 `agent@example.com` 里的 `@` 被吞成 `agentexample.com`，导致任务输入本身已被改写。驱动已改为 `page.keyboard.insertText(text)` 一次性插入整段文本再按 Enter；核查任务记录 `tasks/<id>/task.json` 的 `text` 应包含完整后缀且每个用例只有一个任务目录。
 
 ## 6. 机制化工具（2026-12-11 落地，驱动的内置能力）
 
@@ -180,3 +181,4 @@ node evaluation/harness/ledger.mjs show
 - 2026-12-14 v1.9：新增坑 23（同仓库并发开发会话持续占用 PI 浏览器 dev 实例，起评测前必须检查任务目录活跃度）与坑 24（Tabbit 本地任务出现会员门槛，起环境后先做最小发送探针再全量跑）。来源：v2.4 首轮评测（Tabbit 侧被会员门槛阻断、PIB 侧被并发会话占用，仅 ego 侧成跑）。属评测器改动，下一轮产品侧跑次前先重建基线。
 - 2026-12-15 v2.0：新增坑 25（参考产品本地任务会员态存在约 20s 的 loading 暂态，区别于 required 硬禁，发送重试窗口需覆盖）；参考产品侧驱动发送重试 15→30 次。另修正本文件头部版本号滞后（此前停在 v1.8）。属评测器改动，下一轮产品侧跑次前先重建基线。
 - 2026-12-15 v2.1：新增坑 26（参考产品 UI 渲染 Markdown 链接导致纯文本回复丢 href，c5 判定改为来源名/域名口径）与坑 27（参考产品 local-task 目录按本机日期分桶，UTC 取日期会错配）。来源：v2.5 全量 Tabbit 侧 2 例 checker mismatch（c5、c50），同时修正参考产品侧驱动对应判定与目录定位；并新增坑 28（wire toolCalls 对 added/done 双计，lib.mjs 计数改为按 call_id 去重并补单测）与坑 29（共享 dev 实例被其他会话 WIP 构建污染，壳 UI 覆盖层阻断驱动，记为该侧受阻）。属评测器改动，下一轮产品侧跑次前先重建基线。
+- 2026-12-15 v2.2：新增坑 30（PI 浏览器 composer 逐键输入会在换行提交、吞 `@`）；`run-pibrowser.mjs` 把 `pressSequentially` 改为 `keyboard.insertText` 一次性插入整段 prompt，修复评测约定后缀被单独提交成后续任务、`@` 被标签选择器拦截的问题。来源：干净实例补跑 PIB 剩余 16 例时 c42 读到上一例 stale 结果、c53 任务记录里的邮箱缺少 `@`；修正输入后 c42、c53 均通过。属评测器改动，下一轮产品侧跑次前先重建基线。

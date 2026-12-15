@@ -157,7 +157,9 @@ async function ask(page, text, timeout = timeoutMs) {
   await setLocalMode(page);
   const box = page.getByRole("textbox", { name: "输入任务", exact: true });
   await box.click();
-  await box.pressSequentially(text, { delay: 2 });
+  // Insert as one text event: typing key by key submits at "\n" (Enter sends the prompt) and
+  // opens the tab picker at "@" (see AgentPanel composerKeyDown), splitting or mutating prompts.
+  await page.keyboard.insertText(text);
   await page.keyboard.press("Enter");
   try {
     await page.waitForFunction((n) => document.querySelectorAll(".entry.result").length > n, t0, { timeout });
@@ -270,7 +272,7 @@ const CHECKS = {
     await setLocalMode(tab);
     const box = tab.getByRole("textbox", { name: "输入任务", exact: true });
     await box.click();
-    await box.pressSequentially("Use codemode to run exactly this script and nothing else: let s = Date.now(); while (Date.now() - s < 120000) {} ; return 'finished'. Reply DONE afterwards.", { delay: 2 });
+    await tab.keyboard.insertText("Use codemode to run exactly this script and nothing else: let s = Date.now(); while (Date.now() - s < 120000) {} ; return 'finished'. Reply DONE afterwards.");
     await tab.keyboard.press("Enter");
     await tab.waitForSelector(".entry.tool.running", { timeout: 60_000 });
     const start = Date.now();
