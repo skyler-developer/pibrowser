@@ -45,9 +45,9 @@ exec-plan/
 进行中（`active/`）：
 
 - [外部 Agent 接入：CLI 与 Skill 分发](active/2026-12-15-external-agent-cli.md)：调研与 ADR 0028 草案完成，待用户确认 ADR 后开工。
+- [界面语言跟随浏览器运行语言](active/2026-12-14-ui-language.md)：阶段 1 完成、阶段 2 基本完成（余 `AgentPanel.tsx` / `agent-entries.ts`），阶段 3（产品插件文案）、4（主进程剩余文案、矩阵与 PRD）待排期。
 - [从 Chrome 导入书签、历史与扩展](active/2026-12-13-chrome-import.md)：书签文件夹、书签 / 历史 / 登录态 / 扩展导入与首次启动引导已实现，自动化验证与 CR 通过，待真实 Chrome 导入验收。
 - [产品名与代码标识统一为 pibrowser](active/2026-12-12-unified-pibrowser-identifier.md)：代码与文档改名完成，验证与 CR 进行中。
-
 - [本机模式的标签页清单与认领](active/2026-12-12-tab-inventory-and-claim.md)：代码、认领检查与 CR 通过；`verify:task-browser` 已在 2026-12-13 修复回执标题脱敏后全绿，余项并入 [认领页身份识别](active/2026-12-13-claim-target-identity.md)。
 - [认领页的稳定身份识别](active/2026-12-13-claim-target-identity.md)：实现与验证完成（targetId 握手 + 单测 + verify 全绿），待验收。
 - [任务标签页按会话分组（B-034）](active/2026-12-14-task-tab-group.md)：分组 chip 与组首页已落地，验证进行中。
@@ -62,6 +62,7 @@ exec-plan/
 - [页面引用](completed/2026-12-07-references-inline-context.md)、[Tabbit 四项交互](completed/2026-12-07-tabbit-parity-interactions.md)、[会话历史操作](completed/2026-12-06-conversation-delete-star-fork.md)：保留专项真机验收，不以提交或静态检查代替。
 - [Agent 面板 UI](completed/2026-11-29-agent-panel-ui-polish.md)：v2 观感复查、真机回弹观感与真实模型 benchmark 未登记。
 - [标签页接口日志](completed/2026-11-30-network-log.md)：真实模型排查提示词未实跑。
+- [页面模型翻译（P1 MVP）](completed/2026-12-14-page-translation.md)：真实模型走查后的营销页 span 标题提取待用户复验。
 
 已完成（`completed/`）：[AI 全功能 UI / 交互走查与 Tabbit 对齐](completed/2026-12-09-ai-full-walkthrough.md)、[图片粘贴](completed/2026-12-06-composer-image-paste.md)、[扩展弹窗修复](completed/2026-12-05-extension-popup-invisible.md) 等；[面板 v1 设计](completed/2026-11-29-agent-panel-ui-polish-design.md) 和 [REPL 交接稿](completed/2026-12-07-local-mode-repl-handoff.md) 是历史附件。
 

@@ -55,7 +55,7 @@ Tabbit 2.0.47 实测（2026-12-14，Computer Use + AX + CDP，证据
   `INTERNAL_PAGES` 增 `task-group`（标题动态 = 组名）。渲染层路由按 id 渲染：
   组标题（可编辑）+ 成员卡片（favicon、标题、`capturePage` 预览、单卡关闭）+
   收藏全部（bookmarks.add）+ 新建标签页。
-- 组 chip 点击打开组首页（与 Tabbit 一致）；折叠箭头仅切换折叠。
+- 组 chip 点击只切换折叠；组首页入口为成员标签右键「Open Task Group Home」与 SDK `tabs.openGroup`（提交前 CR 修正，2026-12-15 回写）。
 
 ### 验证与回填（阶段 4）
 

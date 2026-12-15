@@ -30,9 +30,11 @@
 | 1 | 主进程的原生菜单与窗口文案：页面右键菜单、标签页右键菜单、地址栏菜单、应用菜单、右键翻译项、窗口标题、退出与证书等系统对话框 | 已完成 |
 | 2 | 渲染进程界面（约 810 条）：同步 IPC 传递语言、逐文件替换为 `t()`、静态检查 | 基本完成，余 `AgentPanel.tsx` 与 `agent-entries.ts`（约 220 条，待另一会话的手上的改动提交后再做） |
 | 3 | 产品插件界面（约 60 条）：`plugin-tab-groups`、`plugin-vertical-tabs`、`plugin-top-tabs` | 待排期 |
-| 4 | 收尾：主进程剩余报错文案的复查；对照矩阵增加「界面语言」条目；PRD 登记决策 | 待排期 |
+| 4 | 收尾：主进程剩余用户可见文案的复查（标签页默认标题「新标签页」「无法访问此网站」「任务」与任务组前缀「任务：」在 `main/tabs.ts`、`main/index.ts`；`main/translate.ts` 与 `agent-core/src/translate.ts` 直出翻译气泡的报错串，后者需壳按 `t()` 映射或给批次加语言参数）；对照矩阵增加「界面语言」条目；PRD 登记决策 | 待排期 |
 
 阶段 1 完成后，英文系统下原生菜单为英文、渲染进程界面仍为中文；中英混排在阶段 2、3 完成后消除。
+
+阶段 4 待处理的具体遗漏（2026-12-15 每日审查核对）：`main/tabs.ts:1142,1150,1162,1173` 的默认标题、`main/index.ts:659` 的 `任务：` 组名前缀、`main/translate.ts:162` 与 `agent-core/src/translate.ts` 的 fail 文案（英文界面下经 `TranslateBubble` 的 `Translation failed: ${state.error}` 直出中文）。
 
 ## 验收
 

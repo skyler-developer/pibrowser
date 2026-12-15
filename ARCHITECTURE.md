@@ -9,7 +9,7 @@ Naming: the product ships as **PI 浏览器** (`productName` in `apps/desktop/pa
 ```
 apps/desktop/            Electron shell
   src/main/              Main process:
-    index.ts             windows, IPC registration, shell layout bounds, page context menus, permission routing
+    index.ts             windows, IPC registration, shell layout bounds, page context menu wiring, permission routing
     tabs.ts              TabManager: one WebContentsView per tab, rail order, pin/mute, find, zoom, error pages
     menu.ts              macOS application menu (Chrome-aligned) with menu accelerators
     plugin-host.ts       installed plugin catalog, namespaced commands and opaque per-window state
@@ -39,6 +39,7 @@ apps/desktop/            Electron shell
     translate.ts         page model translation orchestrator: per-tab state machine, batching, progress, cancel/restore/retry
     translate-page-script.js  in-page pipeline loaded as raw source: extract paragraphs, insert bilingual blocks, restore
     translate-bubble.ts  translation bubble: docked view at the page area's bottom-right (progress / restore / retry)
+    ui-text.ts           main-process user-visible text in the UI language: t(zh, en) over app.getLocale()
     task-store.ts        task records (task.json + task.jsonl, newest 500; pasted images stored beside them)
     prompt-references.ts trust-boundary validation of the page-reference payloads a prompt IPC carries
     prompt-images.ts     validation of the images a prompt IPC carries, and their task-directory file names
@@ -46,9 +47,12 @@ apps/desktop/            Electron shell
     project-store.ts     canonical local projects, recent order and default selection (projects.json, newest 24)
     network-log.ts       per-tab API log (ADR 0008): CDP Network session per page view -> index.jsonl + <seq>.json / .jsonl
     console-log.ts       per-tab console log (ADR 0025): webContents console-message -> index.jsonl + <seq>.json, same lifecycle
+    page-menu.ts         Chrome page context menu variants (matrix E1) plus the Translate item; Electron-free so
+                         tools/page-menu.test.mjs checks every context and both UI languages
   src/preload/           Sandboxed preload exposing window.piBrowser.{tabs,omnibox,agent,history,browserHistory,
                          bookmarks,downloads,permissions,auth,settings,projects,shell,plugins,chromeExtensions};
-                         four standalone globals (window.piBrowserSiteInfo, window.piBrowserOmniboxPopup,
+                         window.piBrowserUiLanguage carries the UI language to the renderer once (synchronous
+                         `ui:language`); four standalone globals (window.piBrowserSiteInfo, window.piBrowserOmniboxPopup,
                          window.piBrowserStatusBubble, window.piBrowserTranslateBubble) feed the site-info panel,
                          omnibox suggestions, the status bubble and the translation bubble; extension-compat.ts
                          aligns browser.* with the enhanced chrome.* APIs
@@ -67,10 +71,12 @@ apps/desktop/            Electron shell
     product-plugin-host/ bundled provider selection, slot mounting and desktop-to-SDK capability adapter
     product-plugins/     static registration list; imports plugin packages and their CSS by package name
     installed-plugin-ui/ settings UI and subscriptions for sandboxed third-party plugins
+    ui-text.ts           renderer UI text in the UI language: t(zh, en); reads window.piBrowserUiLanguage at load
   src/shared/            IPC channel names, payload shapes, the LAYOUT constants shared with the
                        main process, the pure URL-vs-search resolver shared by the address bar
-                       and the new-tab composer (address.ts), the plugin registry list (plugins.ts)
-                       and the history column layout (history-column.ts)
+                       and the new-tab composer (address.ts), the plugin registry list (plugins.ts),
+                       the history column layout (history-column.ts) and the UI-language helpers
+                       (ui-language.ts)
   verify/                Electron checks; store-extensions.cjs covers local MV3 and opt-in real-store verification;
                          composer.cjs drives the Lexical composer for the scripts; composer-images.cjs drives pasted
                          images through the real agent to a local fake model
@@ -88,6 +94,8 @@ packages/agent-core/     Agent core on the pi SDK. No Electron, no Playwright.
   src/fork-session.ts    forks a saved session file whole or up to a user turn; the source is never modified
   src/interrupted-reply.ts re-injects a stopped turn's partial text so "继续" resumes it (idempotent)
   src/tab-title.ts       bounded tab-title fetch for task inventories (5 s cap, degrades to URL)
+  src/translate.ts       stateless page-translation batches for the shell: one provider completion per batch,
+                         retried once when the reply is unusable; no session, nothing persisted
   src/deliverables.ts    create_docx / create_xlsx tools, written under the session's working directory —
                          the selected project, else the deliverables directory (~/Downloads/PI 浏览器)
   src/prompt.ts          Personas per mode: CHAT_PROMPT (read and browse), LOCAL_PROMPT (act)
@@ -108,7 +116,8 @@ packages/plugin-sdk/     Public product UI contracts and theme defaults; no desk
 packages/plugin-top-tabs/ Default horizontal tab view
 packages/plugin-vertical-tabs/ Default vertical tab view
 packages/plugin-tab-groups/ Optional provider for both tab regions
-tools/                   Repository-level tests (package boundary rules)
+tools/                   Repository-level tests (package boundary rules, UI text gate ui-text-gate.mjs used by
+                         ui-language.test.mjs)
 docs/reference/          Tracked desktop UI and interaction guidelines; not part of the build
 evaluation/              Cross-version capability/latency harness and archived evidence runs
 top-level patches/       pnpm patches: electron-chrome-extensions, electron-chrome-web-store
@@ -140,7 +149,7 @@ Chrome extensions are a separate runtime owned by `chrome-extensions.ts`, `elect
 
 - `main.tsx` 装配 `product-plugins/index.ts` 的内置清单；清单通过包名引入插件与样式，`App.tsx` 提供窗口几何和 `ProductUiSlot`。`@pibrowser/plugin-sdk` 定义区域、标签快照和原子 API；`product-plugin-host/tabs.ts` 将私有 `TabSummary` 映射成公开快照，并注入新建、激活、关闭、移动和打开原生菜单等操作。插件不引用桌面 IPC，也不直接调用 `window.piBrowser`。
 - 标签上下文菜单由宿主提供 Chrome 标签动作。产品插件可通过 `openContextMenu(id, items?)` 追加通用有界展示项，并只收到自己所贡献项的选择 ID；宿主动作仍由宿主执行。独立坐标菜单 `openMenu` 也只接收有界展示数据并返回所选 ID。主进程校验菜单项数量、层级、ID/标签长度和坐标，不理解分组等插件业务，也不暴露任意 Electron 菜单动作。
-- `@pibrowser/plugin-top-tabs` 和 `@pibrowser/plugin-vertical-tabs` 分别提供默认横栏和竖栏。任务打开的标签页在这两个默认栏中按会话自动收进「任务：<会话名>」标签组（组色点 + 组名 + 折叠箭头，点组名打开组首页 `pibrowser://task-group/<id>`，Tabbit 对齐形态 B-034）；`taskRole` 保留内部语义（result 保留复用、login-handoff 交接），不再渲染逐 tab 文字徽标。`@pibrowser/plugin-tab-groups` 是可选内置包，启用后替换两个区域，拥有自己的分组状态、UI 和样式；标签右键负责建组/加入/移出，点击原位组头编辑名称与颜色，组头右键折叠/展开或解散，并支持拖入/拖出和连续成员排序，横竖切换保留组状态。停用后恢复默认标签栏，不改真实标签或激活状态。分组和开关仅保留在当前窗口，不跨重启保存。
+- `@pibrowser/plugin-top-tabs` 和 `@pibrowser/plugin-vertical-tabs` 分别提供默认横栏和竖栏。任务打开的标签页在这两个默认栏中按会话自动收进「任务：<会话名>」标签组（Tabbit 对齐形态 B-034：组色点 + 组名 + 折叠箭头，点组名或箭头只折叠/展开成员，组首页 `pibrowser://task-group/<id>` 从成员标签右键「Open Task Group Home」或插件 SDK `tabs.openGroup` 进入）；`taskRole` 保留内部语义（result 保留复用、login-handoff 交接），不再渲染逐 tab 文字徽标。`@pibrowser/plugin-tab-groups` 是可选内置包，启用后替换两个区域，拥有自己的分组状态、UI 和样式；标签右键负责建组/加入/移出，点击原位组头编辑名称与颜色，组头右键折叠/展开或解散，并支持拖入/拖出和连续成员排序，横竖切换保留组状态。停用后恢复默认标签栏，不改真实标签或激活状态。分组和开关仅保留在当前窗口，不跨重启保存。
 - **依赖方向**：`desktop` 依赖独立插件包和 SDK，插件依赖公开 SDK 与 React，不反向引用桌面源码。各插件通过 `styles.css` 入口交付样式，使用 SDK 的默认主题与 `--pibrowser-tab-*` 覆盖变量，不依赖宿主的 `app.css`。
 - `pnpm pack` 可分别交付 SDK 和插件的 JS、类型声明及 CSS；仓外消费需要可解析的 SDK、React 和支持包内 CSS 导入的构建工具。PI 浏览器目前只在构建时注册这些可信包，已安装的 PI 浏览器不能通过「安装本地插件」导入它们。编译期集成与第三方命令插件是不同的交付路径。
 - **已安装的第三方命令插件（开发者预览）**：宿主读取本地 `plugin.json` 与一个自包含 JavaScript 入口，复制到用户配置目录，不执行安装脚本；安装后默认停用，启用即授权清单能力，版本与启用状态持久化，命令状态按窗口保存但不跨重启，临时窗口不加载第三方贡献，不兼容的旧清单不会运行但仍可卸载。`contributes.commands` 声明命令，宿主按 `pluginId` 与命令 ID 路由；经验证的 `ui.menus` 与 `ui.toolbar` 由宿主绘制，不提供第三方 React 挂载。声明 `tabs.read` 后只能读到当前窗口的 `{id, active, pinned}`，不含标题、URL 或网页内容。
@@ -209,7 +218,7 @@ another tab's conversation. Each conversation owns its composer snapshot across 
 regeneration and deletion-driven switches. Choosing a mode returns focus to the composer; Escape
 closes the reference picker from either the toolbar or editor and returns focus there. 新对话 lives
 in the sidebar header in every state, including the empty new tab; the session surface itself has no
-page header (guidelines §4.3) — its only control is the top-left 展开侧边栏 toggle, and 新对话与搜索对话 sit inside the collapsible sidebar's own header. The composer also has a project menu (ADR 0016): open a native folder or search the 24
+page header (guidelines §4.3) — its only control is the top-left 展开侧边栏 toggle, and 新对话 / 历史 / 搜索 sit inside the collapsible sidebar's own header. The composer also has a project menu (ADR 0016): open a native folder or search the 24
 recent projects, with a no-project fallback. Empty drafts change in place; choosing another project in
 an existing conversation opens a new draft and leaves running work in the background. At 280px the
 project stays beside mode/send and the model/token row wraps below instead of overflowing. The sidebar
@@ -261,6 +270,10 @@ The [parity matrix](docs/reference/ui-parity-matrix.md) keeps specs, acceptance 
 - **Navigation and windows (G)**: `target=_blank` and `window.open` open beside the opener instead of in a new window, and a popup-style `about:blank` is not overwritten by the new-tab surface. In the address bar ⌘-Enter opens in the background, ⌘⇧-Enter in the foreground and ⌥/⇧-Enter in a new window; ⌘-clicking a suggestion or history row opens in the background and ⌘⇧V pastes and opens. Esc stops loading, ⌘⌥←/→ switch tabs and ⌘←/→ go back/forward. ⌘T opens to the right of the current tab while the strip's `+` appends. The window title follows the page, and closing a tab returns to the opener or else the right neighbour. A tab dragged out of the window opens a new window, one dragged into another window joins it, and a link dragged onto the strip opens a tab. `mailto:` / `tel:` hand off to the system after confirmation (typing them in the address bar does not ask), certificate errors offer "仍要访问" remembered per host until quit, and dropped files or `file://` links open a new tab.
 - **Agent panel (F)**: see above. Execution steps render as four layers (DESIGN §7.6): a turn row (title → chevron → `用时 …`), per-phase rows (category icon + summary + real status), same-kind aggregate rows (`名称 ×N`, only when a kind repeats, their container capped at 384px with internal scrolling) and command nodes. A command node is the pill row (icon, action, status, duration, chevron; the raw tool name stays in `title` and `data-tool`) that expands into one tinted block holding the command, its return value — by default only the latest segment (last 12 lines, at most 2000 characters), capped at 256px with internal scrolling and an expand/collapse toggle for long output — and the exit code when the tool reported one; the node expands while running and collapses when it ends. The `tool` event carries `exitCode`, `input` is no longer cut to 200 characters and `output` is the tool's own return text.
 - **Settings (S)**: the left navigation has six groups including plugins and 从 Chrome 导入, with cross-group search and centred group cards; ordinary preferences save immediately, text saves on blur or Enter, API keys save separately and never echo a stored value, and clearing browsing data confirms in place. Model settings use a searchable provider/model dropdown plus the custom-provider modal described under "User data and settings".
+
+## UI language
+
+User-visible text follows the browser's own UI language, as Chrome's does (ExecPlan `docs/exec-plan/active/2026-12-14-ui-language.md`): `app.getLocale()` maps `zh*`/`yue*` to `zh` and every other locale to `en` (`src/shared/ui-language.ts`), fixed for the run with no in-app language setting. Text is written in both languages at each call site as `t(zh, en)` — main process through `main/ui-text.ts`, renderer through `renderer/src/ui-text.ts`, whose module reads `window.piBrowserUiLanguage` once; the main process hands that language to every window synchronously over `ui:language`. Model-facing text, text written to disk or logs, protocol fields and CLI/IPC names are out of scope. `tools/ui-text-gate.mjs` (run by `tools/ui-language.test.mjs`) fails on Chinese characters or full-width punctuation in `renderer/src` outside `t()`, with `keywords:` and `not-ui-text:` exemptions. Stages, exemptions and pending files live in the ExecPlan.
 
 ## Boundaries (enforced by ESLint, asserted by `pnpm test`)
 
@@ -351,7 +364,7 @@ Every produced file is reported as a `file` event and shown as a card with "在 
 
 ## Task outcome line
 
-Each prompt ends with an outcome summary in the panel, alongside elapsed time and tool/file counts where available. Browser receipts can distinguish completion with warnings, handoff, and results requiring verification from ordinary completion, stopping, and failure. A task the user stopped reports `cancelled`, not `done`. A failed model call (bad key, unknown model id, network) is reported as `失败` with the provider's message; the factory never substitutes another model for an unknown id.
+Each prompt ends with one result row in the panel: `完成` (also for a turn that ended with warnings), `已暂停生成` (stopped by the user, reported as `cancelled`, not `done`) or `失败`, followed only by elapsed time (`完成 · 13s`; `<1s` under a second, `6m 05s` from a minute; PRD §10 item 49). Tool and file counts are no longer part of the row: step counts and time sit on the execution-steps pill and produced files have their own rows. A turn that ended waiting for the user (hand-off, review) gets no result row; the hand-off row and the stage state carry it. Task records, the status line and the history list still distinguish all six outcomes; history rows show only title and relative time and keep the outcome in their tooltip and accessible name (PRD §10 item 51 removed the visible dots). A failed model call (bad key, unknown model id, network) is reported as `失败` with the provider's message; the factory never substitutes another model for an unknown id.
 
 ## Shell <-> agent protocol
 
