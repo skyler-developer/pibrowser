@@ -259,6 +259,33 @@ const server = createServer(async (req, res) => {
       ` });
       return stream(res, { content: "settle-ok" }, "stop");
     }
+    if (intent === "unload-close-mode") {
+      if (turn === 0) return request("browser_js", { effect: "read", request_id: "unload-close", code: `
+        const guarded = ${JSON.stringify(base + "/guarded")};
+        const first = await context.newPage(); usePage(first); await first.goto(guarded);
+        await first.close();
+        const second = await context.newPage(); usePage(second); await second.goto(guarded);
+        await second.close({ runBeforeUnload: true });
+        const guarded3 = await context.newPage(); usePage(guarded3); await guarded3.goto(guarded);
+        setPageRole('result');
+        // The host answers the close command before the page's native view finishes closing, so a
+        // page drops out of pages() a beat later; a dialog would have hung the close() itself.
+        for (let i = 0; i < 500 && pages().length > 1; i++) await new Promise((resolve) => setTimeout(resolve, 10));
+        const left = pages().map((open) => open.url()).join(" ");
+        return left === guarded ? "kept one" : "left over: " + left;
+      ` });
+      return stream(res, { content: "unload-close-ok" }, "stop");
+    }
+    if (intent === "unload-close-reuse") return answered ? stream(res, { content: "unload-close-reuse-ok" }, "stop") : request("browser_js", { effect: "read", request_id: "unload-reuse", code: `
+      const guarded = ${JSON.stringify(base + "/guarded")};
+      if (pages().length !== 1) return "expected the kept result page, got " + pages().map((open) => open.url()).join(" ");
+      const kept = pages()[0];
+      if (kept.url() !== guarded) return "the reused page is at " + kept.url();
+      usePage(kept);
+      await kept.close({ runBeforeUnload: true });
+      for (let i = 0; i < 500 && pages().length > 0; i++) await new Promise((resolve) => setTimeout(resolve, 10));
+      return pages().map((open) => open.url()).join(" ") || "closed both";
+    ` })
     if (intent === "source-role-mode") return answered ? stream(res, { content: "source-role-ok" }, "stop") : request("browser_js", { scope: "source", effect: "read", request_id: "source-role", code: "try { setPageRole('result'); return 'unexpected success'; } catch (error) { return error.message; }" })
     if (intent === "pinned-viewport") return turn === 0 ? request("browser_js", { effect: "read", request_id: "pinned-viewport", code: `
       const p = await context.newPage(); usePage(p);
@@ -290,6 +317,7 @@ const server = createServer(async (req, res) => {
   if (path === "/api-abort" || path === "/nav-abort") { req.socket.destroy(); return; }
   if (path === "/missing-image") return res.writeHead(404, headers).end("missing");
   if (path === "/slow-nav") { setTimeout(() => res.writeHead(200, headers).end("slow fixture"), 800); return; }
+  if (req.url === "/guarded") return res.writeHead(200, headers).end('<!doctype html><title>Guarded</title><script>window.addEventListener("beforeunload", (event) => { event.preventDefault(); event.returnValue = ""; });</script><p>Guarded fixture</p>');
   if (path === "/unstable") return res.writeHead(200, headers).end("<!doctype html><title>Unstable</title><script>setTimeout(() => alert('fixture dialog'), 0); setTimeout(() => { throw new Error('fixture page error') }, 20)</script>");
   if (req.url === "/task-sw.js") return res.writeHead(200, { ...headers, "content-type": "text/javascript" }).end("self.addEventListener('install', () => self.skipWaiting());");
   if (req.url === "/sign-in") headers["set-cookie"] = "demo=present; HttpOnly; SameSite=Lax; Path=/";
@@ -600,6 +628,17 @@ async function main() {
   assert.match(finalReceipt(settle, "settle-right").value, /original tab shows this address/);
   await waitFor("original tab reload", () => hits.filter((url) => url === "/user-navigates").length > originalHits);
   assert.ok(!(await list()).some((tab) => tab.url === `${base}/user-navigates` && tab.id !== original.id), "the duplicate page is closed");
+  const unloadClose = await run("unload-close-mode", "local");
+  assert.equal(await outcome(unloadClose), "done");
+  const unloadReceipt = finalReceipt(unloadClose, "unload-close");
+  assert.equal(unloadReceipt.status, "ok", unloadReceipt.message);
+  assert.equal(unloadReceipt.value, "kept one", "the model closes beforeunload-guarded task pages through both close paths without a dialog");
+  const unloadReuse = await continueConversation("unload-close-reuse", unloadClose);
+  assert.equal(await outcome(unloadReuse), "done");
+  const unloadReuseReceipt = finalReceipt(unloadReuse, "unload-reuse");
+  assert.equal(unloadReuseReceipt.status, "ok", unloadReuseReceipt.message);
+  assert.equal(unloadReuseReceipt.value, "closed both", "the model closes a beforeunload-guarded page it took back as a kept result without a dialog");
+  assert.ok(!(await list()).some((tab) => tab.url === `${base}/guarded`), "no guarded tab is left behind");
   const sourceRole = await run("source-role-mode", "local");
   assert.equal(await outcome(sourceRole), "done");
   assert.match(finalReceipt(sourceRole, "source-role").value, /setPageRole applies to task pages only/);

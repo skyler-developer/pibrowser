@@ -75,7 +75,7 @@
 | E4 | 权限提示 | 自建 UI 挂 `setPermissionRequestHandler`：位置/通知/摄像头/麦克风；按钮组按 C§6.1 分档（位置等三按钮 Allow this time / Allow on every visit / Never allow；通知两按钮），位置请求带 Precise/Approximate 选择 | C§6.1、E§7 | P0 | 各权限类型实弹请求；选择结果持久生效 |
 | E5 | 权限使用中指示 | 站点使用摄像头/麦克风时 omnibox 左端出图标，点击出 Stop/Manage 弹出 | C§2.7.2 | P2 | 请求期间指示出现，Stop 立即停用 |
 | E6 | 错误页 | `did-fail-load` 由壳渲染错误页；隐藏原生页面但保留失败 URL 与 Chromium 原生历史，不跳合成 `data:` 页面；类型与标题对齐 C§6.3 | C§6.3、E§8 | P0 | 断网/不存在域名/DNS 失败各出一页；重试、前进/后退与历史记录正确 |
-| E7 | beforeunload | `'will-prevent-unload'`（preventDefault = 允许离开，注意反向语义）自建确认弹窗，文案对齐 C§6.2 | C§6.2、E§9 | P1 | 离开有 onbeforeunload 的页面出确认 |
+| E7 | beforeunload | `'will-prevent-unload'`（preventDefault = 允许离开，注意反向语义）自建确认弹窗，文案对齐 C§6.2；例外：任务域内模型发起的关闭（任务页、收养弹窗、result 页复用、settleToOriginal）不弹确认直接放行 | C§6.2、E§9 | P1 | 离开有 onbeforeunload 的页面出确认 |
 | E8 | HTTP 认证 | 每个标签页 `webContents` 的 `login` 事件自建用户名/密码表单（壳层顶栏内联） | E§9 | P2 | 对 Basic Auth 站点可完成认证 |
 | E9 | 打印 ⌘P | `webContents.print` 走系统打印面板 | E§3.3 | P2 | ⌘P 出系统对话框并可打印 |
 

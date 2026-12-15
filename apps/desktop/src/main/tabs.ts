@@ -54,6 +54,9 @@ interface Tab {
   releaseTask?: () => void;
   borrowedForTask?: () => void;
   revokeTaskBorrow?: () => void;
+  /** Set while a close the model asked for is underway: the page's beforeunload must not ask,
+   * because the model cannot answer a native dialog and the modal loop freezes the CDP bridge. */
+  taskCloseUnderway?: boolean;
   /** Set while a task controls this page: decides whether a popup the page opens may join the
    * task's scope (absent for task pages, which may open any regular web page), and receives each
    * popup it opens, by tab id. Cleared when the task lets the page go. */
@@ -353,6 +356,8 @@ export class TabManager {
     const release = () => {
       tab.borrowedForTask = undefined;
       tab.revokeTaskBorrow = undefined;
+      // A close the model asked for never covers the user's tab again once the task lets it go.
+      tab.taskCloseUnderway = false;
       // A tab can be torn down while lent out (a popup closed mid-task releases after the close);
       // both the view and its webContents may already be gone, and touching them crashes the main
       // process with a blocking error dialog.
@@ -548,6 +553,12 @@ export class TabManager {
     // E7: preventDefault on 'will-prevent-unload' means "allow leaving" - the reverse of the DOM event.
     // The dialog is blocking so the answer is known synchronously.
     view.webContents.on("will-prevent-unload", (event) => {
+      // A page the task owns or a close the model asked for never asks: the model cannot answer a
+      // native dialog, which would block the main process and the task's CDP bridge with it.
+      if (tab.releaseTask || tab.taskCloseUnderway) {
+        event.preventDefault();
+        return;
+      }
       const choice = dialog.showMessageBoxSync({
         type: "question",
         buttons: ["离开", "留在本页"],
@@ -749,6 +760,23 @@ export class TabManager {
   /** Closes the tab without keeping it for Reopen Closed Tab: the shell reopens it in another window. */
   detach(id: string): void {
     this.tabs.get(id)?.view.webContents.close();
+  }
+
+  /** Closes a task-scope tab at the model's request (CDP Page.close / Target.closeTarget /
+   * settleToOriginal, and the host's iframe-attach failure cleanup): the page's beforeunload never
+   * asks whether to leave — the model cannot answer a native dialog, and the blocking message box
+   * would stall the main process and the task's CDP bridge with it. The user's own closes keep the
+   * question. */
+  closeTaskPage(id: string): void {
+    const tab = this.tabs.get(id);
+    if (!tab || tab.view.webContents.isDestroyed()) return;
+    // The renderer answers beforeunload asynchronously, so the flag cannot lift on close()'s stack;
+    // it lifts when the page is gone, or when the task hands the tab back untouched (lend's
+    // release). A page whose renderer never settles keeps the flag and the page alive together, so
+    // at worst the user's close of that one page skips the question until then.
+    tab.taskCloseUnderway = true;
+    tab.view.webContents.once("destroyed", () => { tab.taskCloseUnderway = false; });
+    this.detach(id);
   }
 
   /** Chrome's rule after a tab closes: the tab that opened it, if still open; else the tab that was

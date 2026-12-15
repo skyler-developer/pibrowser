@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { WebContents } from "electron";
 import type { BrowserEvidence, BrowserTargetSnapshot, TaskBrowserScope } from "@pibrowser/agent-core";
 import { internalPageForUrl } from "../shared/ipc";
+import { taskPageCommand } from "./task-page-cdp";
 import type { TabManager } from "./tabs";
 
 type Json = Record<string, unknown>;
@@ -222,11 +223,14 @@ export class TaskBrowser {
         if (params.targetId !== undefined) throw new Error("Explicit target lookup is not available on a page session");
         return { targetInfo: this.info(target) };
       }
-      if (method === "Page.close" && active.scope === "source" && session.target === active.source) throw new Error("The user's original tab cannot be closed by the task");
-      if (method === "Page.close" && session.target.claimed) {
+      if (method === "Page.close") {
+        if (active.scope === "source" && session.target === active.source) throw new Error("The user's original tab cannot be closed by the task");
         // Playwright sends Page.close instead of Target.closeTarget when asked to run beforeunload;
-        // a claimed tab still only ever goes back to the user, never closes.
-        this.revokeClaim(session.target.tabId);
+        // that would raise the page's beforeunload dialog, which the agent can only cancel. A claimed
+        // tab still only ever goes back to the user; any other page in task scope (a task page, an
+        // adopted popup, a kept result page) closes the way page.close() closes it, without asking.
+        if (session.target.claimed) this.revokeClaim(session.target.tabId);
+        else this.tabs.closeTaskPage(session.target.tabId);
         return {};
       }
       if (method === "Page.bringToFront") return {}; // User focus stays in the shell's control.
@@ -245,7 +249,7 @@ export class TaskBrowser {
       if (!/^(?:Page|Runtime|DOM|DOMSnapshot|Input|Network|Emulation|Accessibility|Log|Performance|CSS|Debugger|Overlay|IO)\./.test(method)) {
         throw new Error(`CDP command unavailable on task pages: ${method}`);
       }
-      return target.contents.debugger.sendCommand(method, params, native);
+      return target.contents.debugger.sendCommand(method, taskPageCommand(method, params), native);
     }
     switch (method) {
       case "Browser.getVersion":
@@ -280,7 +284,7 @@ export class TaskBrowser {
           this.revokeClaim(target.tabId);
           return { success: true };
         }
-        this.tabs.detach(target.tabId);
+        this.tabs.closeTaskPage(target.tabId);
         return { success: true };
       }
       case "PI_BROWSER.claimableTabs":
@@ -307,7 +311,7 @@ export class TaskBrowser {
         const contents = this.source && this.tabs.tab(this.source.tabId)?.view.webContents;
         if (!contents || contents.isDestroyed()) throw new Error("No original tab is available");
         if (contents.getURL() !== target.contents.getURL()) throw new Error("The page is not at the original tab's current address");
-        this.tabs.detach(target.tabId);
+        this.tabs.closeTaskPage(target.tabId);
         if (!contents.isLoadingMainFrame()) contents.reload();
         return { success: true };
       }
@@ -732,7 +736,12 @@ export class TaskBrowser {
         void debug.sendCommand("Network.setBypassServiceWorker", { bypass: true }, child).then(() => {
           if (this.connection === active) active.send({ method, sessionId: parent, params: { ...params, sessionId: alias } });
         }).catch(() => {
-          if (active.scope === "task" && this.connection === active) this.tabs.detach(target.tabId);
+          if (active.scope === "task" && this.connection === active) {
+            // A claimed tab goes back to the user instead of closing, on this failure path as on the
+            // explicit ones (ADR 0021).
+            if (target.claimed) this.revokeClaim(target.tabId);
+            else this.tabs.closeTaskPage(target.tabId);
+          }
           else void debug.sendCommand("Runtime.runIfWaitingForDebugger", {}, child).catch(() => {});
         });
         return;
