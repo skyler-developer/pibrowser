@@ -151,9 +151,17 @@ function countFunctionCalls(body) {
     sawEvent = true;
     const item = event?.item;
     if (item?.type !== "function_call") continue;
-    ids.add(String(item.call_id ?? item.id ?? `anonymous-${anonymous++}`));
+    const id = item.call_id ?? item.id;
+    if (id !== undefined && id !== null && id !== "") {
+      ids.add(String(id));
+      continue;
+    }
+    // No id on the item: streaming still stacks the call in added and done, so count only the
+    // terminal event (or a plain non-SSE item) rather than minting a fresh key per occurrence.
+    const type = typeof event?.type === "string" ? event.type : "";
+    if (type === "response.output_item.done" || type === "") anonymous += 1;
   }
-  if (sawEvent) return ids.size;
+  if (sawEvent) return ids.size + anonymous;
   return body.split('"type":"function_call"').length - 1;
 }
 

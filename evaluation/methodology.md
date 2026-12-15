@@ -96,7 +96,7 @@ open -na "<App>.app" --args --remote-debugging-port=9333 \
 
 共享库 `evaluation/harness/lib.mjs`（单测 `lib.test.mjs`），双侧驱动均已接入：
 
-- **口径归一**：每用例记录新增 `toolCalls` 字段（实际调用数）：PI 浏览器取 pi session jsonl 的 toolCall 条目，Tabbit 取 wire（mitm.jsonl）`"type":"function_call"` 计数。报告消费 `toolCalls`；`tools`（UI 转写行数）仅作留存，坑 8 作废。Tabbit 需 mitm 抓包在跑才可得，未抓包时为 null 并提示。
+- **口径归一**：每用例记录新增 `toolCalls` 字段（实际调用数）：PI 浏览器取 pi session jsonl 的 toolCall 条目，Tabbit 取 wire（mitm.jsonl）的 `function_call` 计数（SSE 响应按 `call_id`/`id` 去重，无 id 时只计 `output_item.done`，见坑 28）。报告消费 `toolCalls`；`tools`（UI 转写行数）仅作留存，坑 8 作废。Tabbit 需 mitm 抓包在跑才可得，未抓包时为 null 并提示。
 - **污染检测（隔离的检测半边）**：扫描代理侧证据（PI 浏览器 session jsonl 的 tool 参数/结果；Tabbit wire req/resp body）命中 `personal/pibrowser`（及其改名前的路径 `personal/OpenAgentBrowser`）、`evaluation/`、`run-pibrowser/run-oab/run-tabbit`、`mitm-capture` 等标记时，该用例标 `contaminated: true`，汇总行打印 `CONTAMINATED` 并从能力对比剔除。根治（真正隔离）需产品侧会话工作区沙箱或独立用户账号跑评测，待用户决策；在此之前检测是唯一可自动化的一半。
 - **失败证据快照**：任一用例 FAIL 时自动落 `evaluation/evidence/runs/<跑次名>/failures/<case>.json`：原始 record、代理侧 trace（session 文件路径、uiTools）、开放页面 URL、交付目录文件清单（Tabbit 侧另有 session 目录清单与 checker 搜索过的候选路径）。目的：把坑 7 的「能力失败 vs 判定口径错配」区分变成离线可判，不必重跑。快照不复制 wire body（坑 6 红线）。
 - **断点续跑**：`--out FILE` 固定跑次文件；被杀后 `--resume FILE` 续跑，已记录用例跳过（截断的末行容忍）；`--force` 全量重跑（历史行仍保留在文件里）。
