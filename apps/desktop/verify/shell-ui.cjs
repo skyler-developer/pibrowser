@@ -2390,7 +2390,7 @@ async function verifyShellUi(window, js) {
   // The strip is only rendered once a bookmark exists; the preference alone must not leave a blank band.
   if (!bookmarksBar().checked) bookmarksBar().click();
   // The native page view follows the same rule: flush with the header while the bar is not drawn.
-  await until("empty bookmarks bar stays hidden with the preference on", async () => !await js(() => document.querySelector(".bookmarks-bar")) &&
+  await until("empty bookmarks bar stays hidden with the preference on", async () => !await js(() => Boolean(document.querySelector(".bookmarks-bar"))) &&
     page.getBounds().y === await js(() => document.querySelector(".topbar").getBoundingClientRect().bottom));
   await js(() => window.piBrowser.bookmarks.add("示例站点", "https://example.com/", ""));
   await until("first bookmark reveals the bar", async () => await js(() => Boolean(document.querySelector(".bookmarks-bar"))) &&
@@ -2437,7 +2437,7 @@ async function verifyShellUi(window, js) {
         await click(settings);
         await until("settings focus and native view hidden", async () => !page.getVisible() && await focused('input[aria-label="搜索设置"]'));
         await closeSettingsTab(js);
-        await until("closing the settings tab restores the native view", async () => page.getVisible() && !await js(() => document.querySelector(".settings")));
+        await until("closing the settings tab restores the native view", async () => page.getVisible() && !await js(() => Boolean(document.querySelector(".settings"))));
       }
     }
   }
@@ -2647,7 +2647,8 @@ async function verifyParallelConversations(window, js, until) {
   // Sending from the session surface keeps the sidebar open and its actions in place.
   await js(() => document.querySelector(".sidebar-toggle").click());
   await until("history column reopens", () => js(() => Boolean(document.querySelector(".history-column"))));
-  await js(() => Promise.all(document.querySelector(".agent-panel").getAnimations().map((animation) => animation.finished)));
+  // Resolve to a boolean: Animation objects cannot cross back to the main process.
+  await js(async () => { await Promise.all(document.querySelector(".agent-panel").getAnimations().map((animation) => animation.finished)); return true; });
   const toggleRect = () => js(() => { const r = document.querySelector('.history-head button[aria-label="收起侧边栏"]').getBoundingClientRect(); return [Math.round(r.left), Math.round(r.top)]; });
   const before = await toggleRect();
   await submit("第三条");
@@ -3061,7 +3062,7 @@ async function verifyMarkdownBlocks(window, js) {
     js(() => document.activeElement?.closest(".md-table-dialog") !== null && document.activeElement?.getAttribute("aria-label") === "下载表格为 CSV"));
   await js(() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })));
   await until("Escape closes the dialog and returns focus to its trigger", async () =>
-    !(await js(() => document.querySelector(".md-table-dialog"))) &&
+    !(await js(() => Boolean(document.querySelector(".md-table-dialog")))) &&
     (await js(() => document.activeElement?.getAttribute("aria-label"))) === "展开表格");
 
   send({ kind: "message", text: "```text\n" + Array.from({ length: 30 }, (_, i) => `Line ${i + 1}`).join("\n") + "\n```" });
@@ -3073,7 +3074,7 @@ async function verifyMarkdownBlocks(window, js) {
     return root.querySelector(".md-code-pre").hidden && root.querySelector(".md-code-pre").textContent.includes("Line 30") &&
       root.querySelector('button[aria-label="展开代码"]').getAttribute("aria-expanded") === "false";
   }));
-  assert(!(await js(() => document.querySelector('.downloads-page:not([hidden])'))), 'downloading an artifact leaves the current page in front');
+  assert(!(await js(() => Boolean(document.querySelector('.downloads-page:not([hidden])')))), 'downloading an artifact leaves the current page in front');
   console.log("PASS: Markdown code block header (language, download, fold), table actions (copy, CSV, expand dialog), bare links, strikethrough and task lists");
 }
 
