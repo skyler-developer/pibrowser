@@ -3260,7 +3260,8 @@ async function verifyOmniboxSuggestions(window, js) {
   }
 }
 
-const watchdog = setTimeout(() => { console.error("shell UI verification timed out"); app.exit(1); }, 60_000);
+// A hang guard, not a speed budget: a GitHub macOS runner needs well over a minute for all sections.
+const watchdog = setTimeout(() => { console.error("shell UI verification timed out"); app.exit(1); }, 180_000);
 const run = process.argv[2] === "--check-restored-theme" ? verifyRestoredTheme(process.argv[3]) : main();
 run.then(() => { clearTimeout(watchdog); app.exit(0); }).catch((error) => {
   console.error(error);
