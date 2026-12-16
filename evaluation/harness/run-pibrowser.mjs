@@ -532,10 +532,11 @@ async function runOnce(c) {
 }
 
 // Agent-side evidence for this case: real toolCall count (session jsonl) instead of the ~2x UI
-// transcript rows, plus contamination flags for reads of the repo / evaluation tree.
+// transcript rows, effect-gate observation (browser_js runs vs missing effect), plus contamination
+// flags for reads of the repo / evaluation tree.
 function attachSessionMetrics(c, record, startMs) {
   const session = findPiBrowserSession(c.prompt, startMs);
-  if (!session) return { ...record, sessionFile: null, toolCalls: null, contaminated: null, contaminationHits: [] };
+  if (!session) return { ...record, sessionFile: null, toolCalls: null, contaminated: null, contaminationHits: [], browserJsRuns: null, effectMissing: null };
   const metrics = piBrowserSessionMetrics(session.path);
   return {
     ...record,
@@ -545,6 +546,8 @@ function attachSessionMetrics(c, record, startMs) {
     modelTurns: metrics.modelTurns,
     contaminated: metrics.contaminated,
     contaminationHits: metrics.contaminationHits,
+    browserJsRuns: metrics.browserJsRuns,
+    effectMissing: metrics.effectMissing,
   };
 }
 
@@ -597,14 +600,15 @@ for (let rep = 1; rep <= repeat; rep++) {
       // Abort even when CDP still answers: a runOnce that overran its deadline may still be live
       // inside the shell and would interleave with the next case. Resume on a fresh instance.
       console.error(`FATAL ${c.id}: driver deadline hit; aborting so --resume can restart.`);
-      appendFileSync(jsonOut, JSON.stringify({ id: c.id, rep, level: c.level, name: c.name, ok: false, wedged: true, seconds: record.seconds, tools: 0, toolCalls: null, contaminated: null, stability: null, snapshot: null, detail: record.detail }) + "\n");
+      appendFileSync(jsonOut, JSON.stringify({ id: c.id, rep, level: c.level, name: c.name, ok: false, wedged: true, seconds: record.seconds, tools: 0, toolCalls: null, contaminated: null, stability: null, snapshot: null, browserJsRuns: null, effectMissing: null, detail: record.detail }) + "\n");
       httpServer.close();
       process.exit(2);
     }
     record = snapshotOnFailure(c, record);
-    summary.push({ id: c.id, rep, level: c.level, name: c.name, ok: record.ok, seconds: record.seconds, tools: record.tools?.length ?? 0, toolCalls: record.toolCalls, contaminated: record.contaminated, stability: record.stability ?? null, snapshot: record.snapshot ?? null, detail: record.detail });
+    summary.push({ id: c.id, rep, level: c.level, name: c.name, ok: record.ok, seconds: record.seconds, tools: record.tools?.length ?? 0, toolCalls: record.toolCalls, contaminated: record.contaminated, stability: record.stability ?? null, snapshot: record.snapshot ?? null, browserJsRuns: record.browserJsRuns ?? null, effectMissing: record.effectMissing ?? null, detail: record.detail });
     const toolCol = record.toolCalls !== null && record.toolCalls !== undefined ? `calls=${record.toolCalls}` : `tools=${record.tools?.length ?? 0}`;
-    console.log(`${record.ok ? "PASS" : "FAIL"} ${c.id.padEnd(4)}${repeat > 1 ? `#${rep}` : ""} [${c.level}] ${c.name.padEnd(12)} ${record.seconds.toFixed(1)}s ${toolCol}${record.contaminated ? " CONTAMINATED" : ""} ${record.detail}`);
+    const effectCol = record.effectMissing ? ` effectMissing=${record.effectMissing}/${record.browserJsRuns}` : "";
+    console.log(`${record.ok ? "PASS" : "FAIL"} ${c.id.padEnd(4)}${repeat > 1 ? `#${rep}` : ""} [${c.level}] ${c.name.padEnd(12)} ${record.seconds.toFixed(1)}s ${toolCol}${effectCol}${record.contaminated ? " CONTAMINATED" : ""} ${record.detail}`);
     if (!record.ok) console.log(`      reply: ${(record.reply ?? "").slice(0, 200).replace(/\n/g, " ")}`);
     appendFileSync(jsonOut, JSON.stringify(summary.at(-1)) + "\n");
   }
@@ -616,6 +620,9 @@ console.log(`\n结果已写入 ${jsonOut}`);
 const pass = summary.filter((s) => s.ok).length;
 const avg = (summary.reduce((a, s) => a + s.seconds, 0) / summary.length).toFixed(1);
 const contaminated = summary.filter((s) => s.contaminated).map((s) => s.id);
-console.log(`PI 浏览器: ${pass}/${summary.length} passed, avg ${avg}s` + (contaminated.length ? `, contaminated (excluded from capability comparison): ${contaminated.join(",")}` : ""));
+const clean = summary.filter((s) => !s.contaminated);
+const browserJsRuns = clean.reduce((a, s) => a + (s.browserJsRuns ?? 0), 0);
+const effectMissing = clean.reduce((a, s) => a + (s.effectMissing ?? 0), 0);
+console.log(`PI 浏览器: ${pass}/${summary.length} passed, avg ${avg}s` + (effectMissing ? `, effectMissing=${effectMissing}/${browserJsRuns}` : "") + (contaminated.length ? `, contaminated (excluded from capability comparison): ${contaminated.join(",")}` : ""));
 httpServer.close();
 process.exit(pass === summary.length ? 0 : 1);

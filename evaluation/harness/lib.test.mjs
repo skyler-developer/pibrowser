@@ -42,6 +42,28 @@ test("piBrowserSessionMetrics tolerates a missing file", () => {
   assert.equal(metrics.contaminated, false);
 });
 
+test("piBrowserSessionMetrics counts browser_js runs and missing effect declarations", () => {
+  const dir = tempDir();
+  const session = join(dir, "s.jsonl");
+  writeFileSync(session, [
+    JSON.stringify({ type: "message", message: { role: "assistant", content: [
+      { type: "toolCall", name: "browser_js", arguments: { action: "run", code: "return 1", effect: "read" } },
+      { type: "toolCall", name: "browser_js", arguments: { action: "run", code: "return 2" } }, // effect omitted, gate rejects
+      { type: "toolCall", name: "browser_js", arguments: { code: "return 3" } }, // action defaults to run, effect omitted
+      { type: "toolCall", name: "browser_js", arguments: { code: "return 4", effect: "mutate", request_id: "r1" } }, // defaults to run, effect declared
+      { type: "toolCall", name: "browser_js", arguments: { action: "list_tabs" } }, // not a run
+      { type: "toolCall", name: "browser_js", arguments: { action: "read_source" } }, // not a run
+      { type: "toolCall", name: "browser_js", arguments: JSON.stringify({ action: "run", code: "return 5" }) }, // stringified run without effect
+      { type: "toolCall", name: "browser_js", arguments: "bare code, not json" }, // unclassifiable, skipped
+    ] } }),
+  ].join("\n") + "\n");
+  const metrics = piBrowserSessionMetrics(session);
+  assert.equal(metrics.toolCalls, 8);
+  assert.equal(metrics.browserJsRuns, 5); // run-shaped calls with parseable arguments only
+  assert.equal(metrics.effectMissing, 3); // runs 2, 3, and the stringified run above
+  rmSync(dir, { recursive: true, force: true });
+});
+
 test("findPiBrowserSession matches the newest prompt-matching file after sinceMs", () => {
   const dir = tempDir();
   const old = join(dir, "old.jsonl");

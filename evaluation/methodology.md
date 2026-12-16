@@ -1,6 +1,6 @@
 # 评测取证与对标方法论（PI 浏览器 vs 参考产品）
 
-- 版本：v2.3（2026-12-16）
+- 版本：v2.4（2026-12-16）
 - 用途：对 PI 浏览器与参考产品（对标浏览器）做能力、速度、轮次对比评测时，**先定义证据从哪来、可信到什么程度，再跑数字**。本文沉淀 2026-12-09/10 全量对比实测（28 用例）中验证过与踩过坑的取证方式。
 - 不适用：不需要跨产品对比的单侧自测（PI 浏览器本身只读原生日志即可）；参考产品不开放本机运行或流量不可见时，相关指标降级为「不可比」。
 
@@ -105,6 +105,7 @@ open -na "<App>.app" --args --remote-debugging-port=9333 \
 
 - **口径归一**：每用例记录新增 `toolCalls` 字段（实际调用数）：PI 浏览器取 pi session jsonl 的 toolCall 条目，Tabbit 取 wire（mitm.jsonl）的 `function_call` 计数（SSE 响应按 `call_id`/`id` 去重，无 id 时只计 `output_item.done`，见坑 28）。报告消费 `toolCalls`；`tools`（UI 转写行数）仅作留存，坑 8 作废。Tabbit 需 mitm 抓包在跑才可得，未抓包时为 null 并提示。
 - **污染检测（隔离的检测半边）**：扫描代理侧证据（PI 浏览器 session jsonl 的 tool 参数/结果；Tabbit wire req/resp body）命中 `personal/pibrowser`（及其改名前的路径 `personal/OpenAgentBrowser`）、`evaluation/`、`run-pibrowser/run-oab/run-tabbit`、`mitm-capture` 等标记时，该用例标 `contaminated: true`，汇总行打印 `CONTAMINATED` 并从能力对比剔除。根治（真正隔离）需产品侧会话工作区沙箱或独立用户账号跑评测，待用户决策；在此之前检测是唯一可自动化的一半。
+- **effect 声明门观测（PI 浏览器单侧诊断指标）**：`piBrowserSessionMetrics` 同时统计 `browserJsRuns`（browser_js 中 action 缺省或为 run 的调用，即必须声明 effect 的路径）与 `effectMissing`（其中未携带 effect: read/mutate 的调用数）；每用例记录落 `browserJsRuns`/`effectMissing`，汇总行与 aggregateRun 均携带，漏传率 = effectMissing/browserJsRuns。用途：观测各模型漏传 `effect` 被 fail-loud 门拒绝的频率，为主提示词或工具 schema 是否需要另行强化提供数字依据（参照产品 ADR 0018 第 5 条；effect 门不设默认值是故意的安全决策，不因漏传率高低而改变）。注意这是 PI 浏览器单侧指标，参考产品侧无对应字段，不进入跨产品对比。
 - **失败证据快照**：任一用例 FAIL 时自动落 `evaluation/evidence/runs/<跑次名>/failures/<case>.json`：原始 record、代理侧 trace（session 文件路径、uiTools）、开放页面 URL、交付目录文件清单（Tabbit 侧另有 session 目录清单与 checker 搜索过的候选路径）。目的：把坑 7 的「能力失败 vs 判定口径错配」区分变成离线可判，不必重跑。快照不复制 wire body（坑 6 红线）。
 - **断点续跑**：`--out FILE` 固定跑次文件；被杀后 `--resume FILE` 续跑，已记录用例跳过（截断的末行容忍）；`--force` 全量重跑（历史行仍保留在文件里）。
 - **就绪探针与自动拉起**：`run-pibrowser.mjs --launch`：先按 debug-port 文件与全部 Electron 监听端口探测壳 UI（避免与他人实例冲突、port 文件陈旧时不再盲目 spawn），无健康实例才 `pnpm dev`，含「0 页面闪退重试一次」与就绪超时报错；日志落 `/tmp/pibrowser-dev-eval.log`。
@@ -190,3 +191,4 @@ node evaluation/harness/ledger.mjs show
 - 2026-12-15 v2.1：新增坑 26（参考产品 UI 渲染 Markdown 链接导致纯文本回复丢 href，c5 判定改为来源名/域名口径）与坑 27（参考产品 local-task 目录按本机日期分桶，UTC 取日期会错配）。来源：v2.5 全量 Tabbit 侧 2 例 checker mismatch（c5、c50），同时修正参考产品侧驱动对应判定与目录定位；并新增坑 28（wire toolCalls 对 added/done 双计，lib.mjs 计数改为按 call_id 去重并补单测）与坑 29（共享 dev 实例被其他会话 WIP 构建污染，壳 UI 覆盖层阻断驱动，记为该侧受阻）。属评测器改动，下一轮产品侧跑次前先重建基线。
 - 2026-12-15 v2.2：新增坑 30（PI 浏览器 composer 逐键输入会在换行提交、吞 `@`）；`run-pibrowser.mjs` 把 `pressSequentially` 改为 `keyboard.insertText` 一次性插入整段 prompt，修复评测约定后缀被单独提交成后续任务、`@` 被标签选择器拦截的问题。来源：干净实例补跑 PIB 剩余 16 例时 c42 读到上一例 stale 结果、c53 任务记录里的邮箱缺少 `@`；修正输入后 c42、c53 均通过。属评测器改动，下一轮产品侧跑次前先重建基线。
 - 2026-12-16 v2.3：新增坑 31–37（PIB c29 弹窗/CDP 病态慢为 P1 候选；隔离 profile 需同时给驱动传 PI_BROWSER_USER_DATA 与 ELECTRON_RENDERER_URL；needs-handoff/review 无 .entry.result 改 waitFinished；example.org 代理 502 重跑；CLI 非本地任务模型文档修正；B 线 c2/c51 判定错配；wire 字段 kind/at 与时间切片）。来源：cases v2.6 双侧全量 + cli-cases v1.0 三侧 CLI 对比。属评测器修改，下一轮产品侧跑次前先重建基线。
+- 2026-12-16 v2.4：§6 新增 effect 声明门观测（browserJsRuns/effectMissing，单侧诊断指标）：`piBrowserSessionMetrics` 统计 browser_js run 形态调用与其中未携带 effect 的数量，参数不可解析（缺 arguments 或非 JSON 字符串）的调用跳过不计，contaminated/wedged 行剔除后汇总；`run-pibrowser.mjs` 每例 record、行输出与运行尾汇总均携带。动机：真实会话中模型偶发漏传 effect 被运行时门拒绝（重试即过），需要用跑次数字判断是否要在提示词/schema 层另行强化（effect 不设默认值是 ADR 0018 第 5 条的安全决策，不因漏传率改变）。产品侧同步将 LOCAL_PROMPT 的 effect 规则前置为必填声明。属评测器修改，下一轮产品侧跑次前先重建基线。

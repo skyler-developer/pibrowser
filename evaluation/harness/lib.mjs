@@ -100,7 +100,7 @@ export function findPiBrowserSession(prompt, sinceMs, sessionsDir = SESSIONS_DIR
  * tool results — agent-side reads of the repo or the evaluation tree).
  */
 export function piBrowserSessionMetrics(path) {
-  const metrics = { toolCalls: 0, modelTurns: 0, contaminated: false, contaminationHits: [], toolNames: {} };
+  const metrics = { toolCalls: 0, modelTurns: 0, contaminated: false, contaminationHits: [], toolNames: {}, browserJsRuns: 0, effectMissing: 0 };
   if (!path || !existsSync(path)) return metrics;
   for (const line of readFileSync(path, "utf8").split("\n")) {
     if (!line) continue;
@@ -118,6 +118,26 @@ export function piBrowserSessionMetrics(path) {
         if (item.type !== "toolCall") continue;
         metrics.toolCalls += 1;
         metrics.toolNames[item.name] = (metrics.toolNames[item.name] ?? 0) + 1;
+        // The effect-declaration gate: browser_js runs (action defaults to run) must carry effect
+        // read/mutate. browserJsRuns/effectMissing observe how often models omit it before the gate
+        // rejects the call -- a PI-browser-side diagnostic, not a cross-product comparison metric.
+        // Only calls whose arguments parse into an object are classifiable: a missing or
+        // unparseable arguments blob is skipped rather than guessed at, so it can neither inflate
+        // nor deflate the omission count.
+        if (item.name === "browser_js") {
+          let args = item.arguments;
+          if (typeof args === "string") {
+            try {
+              args = JSON.parse(args);
+            } catch {
+              args = undefined;
+            }
+          }
+          if (args && typeof args === "object" && (args.action === undefined || args.action === "run")) {
+            metrics.browserJsRuns += 1;
+            if (args.effect !== "read" && args.effect !== "mutate") metrics.effectMissing += 1;
+          }
+        }
       }
     } else if (message?.role === "toolResult" || message?.role === "user") {
       const text = JSON.stringify(message.content ?? "");
@@ -254,13 +274,17 @@ export function aggregateRun(records) {
   const kept = records.filter((r) => !r.contaminated && !r.wedged);
   const byCase = new Map();
   for (const r of kept) {
-    const entry = byCase.get(r.id) ?? { id: r.id, runs: 0, passes: 0, seconds: [], toolCalls: [] };
+    const entry = byCase.get(r.id) ?? { id: r.id, runs: 0, passes: 0, seconds: [], toolCalls: [], browserJsRuns: 0, effectMissing: 0 };
     entry.runs += 1;
     if (r.ok) {
       entry.passes += 1;
       entry.seconds.push(Number(r.seconds));
       if (Number.isFinite(r.toolCalls)) entry.toolCalls.push(r.toolCalls);
     }
+    // The effect gate counters are observational, so failed runs count too; only contaminated
+    // and wedged rows drop out, as with every other metric above.
+    if (Number.isFinite(r.browserJsRuns)) entry.browserJsRuns += r.browserJsRuns;
+    if (Number.isFinite(r.effectMissing)) entry.effectMissing += r.effectMissing;
     byCase.set(r.id, entry);
   }
   const cases = [...byCase.values()].map((e) => ({
@@ -272,6 +296,8 @@ export function aggregateRun(records) {
     meanSeconds: meanOrNull(e.seconds),
     toolCalls: e.toolCalls,
     meanToolCalls: meanOrNull(e.toolCalls),
+    browserJsRuns: e.browserJsRuns,
+    effectMissing: e.effectMissing,
   }));
   const of = (key) => cases.map((c) => c[key]).filter((v) => v !== null);
   const runs = kept.length;
@@ -284,6 +310,8 @@ export function aggregateRun(records) {
     minRepeats: cases.length ? Math.min(...cases.map((c) => c.runs)) : 0,
     meanSeconds: meanOrNull(of("meanSeconds")),
     meanToolCalls: meanOrNull(of("meanToolCalls")),
+    browserJsRuns: kept.reduce((a, r) => a + (Number.isFinite(r.browserJsRuns) ? r.browserJsRuns : 0), 0),
+    effectMissing: kept.reduce((a, r) => a + (Number.isFinite(r.effectMissing) ? r.effectMissing : 0), 0),
     contaminatedRuns: records.filter((r) => r.contaminated).length,
   };
 }

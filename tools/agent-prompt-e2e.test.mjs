@@ -25,6 +25,7 @@ test("local prompt explains task pages, Playwright canvas guidance and mutation 
   assert.match(LOCAL_PROMPT, /request_id/);
   assert.match(LOCAL_PROMPT, /query_receipt/);
   assert.match(LOCAL_PROMPT, /status: 'ok' means only/);
+  assert.match(LOCAL_PROMPT, /Every browser_js run declares effect.*rejected by the gate/);
   assert.match(LOCAL_PROMPT, /setPageRole\('result'/);
   assert.match(LOCAL_PROMPT, /finally block/);
   assert.match(LOCAL_PROMPT, /dedicated pages/);
