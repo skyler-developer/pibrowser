@@ -189,13 +189,13 @@
   background: linear-gradient(90deg, transparent, var(--tab-operating), transparent);
   background-repeat: no-repeat;
   background-size: 50% 100%;
-  animation: pibrowser-tab-operating 1.6s linear infinite;
+  animation: pibrowser-tab-operating 1.45s linear infinite;
   pointer-events: none;
 }
 
 /* The task's own row pulses its dot while the task operates any member tab, so a collapsed
    group still shows it. The dot is round; it breathes instead of sweeping. */
-.rail-task .dot.operating { animation: pibrowser-dot-operating 1.6s ease-in-out infinite; }
+.rail-task .dot.operating { animation: pibrowser-dot-operating 1.45s ease-in-out infinite; }
 
 /* The band is half the tab wide; -100% starts it clear of the left edge and 200% ends it clear
    of the right edge, so each pass reads as one continuous left-to-right sweep. */
