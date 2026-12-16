@@ -5,7 +5,7 @@
 
 import { MessageChannelMain, utilityProcess, type MessagePortMain, type UtilityProcess, type WebContents } from "electron";
 import { createRequire } from "node:module";
-import { type AgentEvent, type AgentFork, type AgentMode, type AgentSettings, type AgentToHost, type BrowserInventoryResult, type BrowserTrace, type HostToAgent, type DiscoverModelsRequest, type DiscoverModelsResult, type ModelCatalogProvider, type ModelProviderSettings, type TaskCompletion } from "@pibrowser/agent-core";
+import { type AgentEvent, type AgentFork, type AgentMode, type AgentSettings, type AgentToHost, type BrowserInventoryResult, type BrowserInventoryTab, type BrowserTrace, type HostToAgent, type DiscoverModelsRequest, type DiscoverModelsResult, type ModelCatalogProvider, type ModelProviderSettings, type TaskCompletion } from "@pibrowser/agent-core";
 import type { AgentState, ProjectRef, PromptImage, PromptReference, TaskOutcome, TranslateBatchOutcome, TranslateBatchRequest, TranslateBatchResult } from "../shared/ipc";
 import type { TabManager } from "./tabs";
 import type { TaskStore } from "./task-store";
@@ -460,28 +460,14 @@ export class AgentProcess {
     return this.cliRequest(task, (id) => ({ type: "cli.task.inventory", id }));
   }
 
-  /** One-shot tab inventory without opening a task: opens an unnamed CLI task, reads the
-   * inventory and finishes it. The inventory's receipts land in a generated name-keyed journal
-   * so replays stay auditable. Resolves with the parsed tab list; an error inventory resolves
-   * with its error receipt as-is. */
-  async cliTabList(): Promise<unknown> {
-    const task = `diagnose-${Date.now().toString(36)}`;
-    await this.openCliTask(task);
-    try {
-      const inventory = (await this.cliInventory(task)) as { status: string; value?: string };
-      if (inventory?.status === "ok" && typeof inventory.value === "string") {
-        try {
-          // The REPL's inventory value is the tabList() JSON ({"tabs":[...]}) serialized by the worker.
-          const parsed = JSON.parse(inventory.value) as { tabs?: unknown };
-          return parsed && Array.isArray(parsed.tabs) ? parsed.tabs : parsed;
-        } catch {
-          return inventory.value;
-        }
-      }
-      return inventory;
-    } finally {
-      await this.finishCliTask(task).catch(() => { /* The tab list answered; cleanup is best-effort. */ });
-    }
+  /** Tab inventory for CLI diagnose, read straight from the shell registry: no temporary task,
+   * worker or blank page is opened. Each entry has the same claimability fields as tabList(). */
+  cliTabList(): BrowserInventoryTab[] {
+    const blockedSites = this.options.blockedSites();
+    return this.options.tabs.listForAgent().map((tab) => {
+      const reason = this.options.tabs.taskClaimBlock(tab.id, blockedSites);
+      return { tabId: tab.id, url: tab.url, title: tab.title.slice(0, 200), role: "user-original", original: false, claimable: !reason, ...(reason ? { reason } : {}) };
+    });
   }
 
   /** Queries one receipt on an open CLI task. */

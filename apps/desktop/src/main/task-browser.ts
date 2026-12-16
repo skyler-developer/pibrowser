@@ -1,13 +1,12 @@
 import { randomUUID } from "node:crypto";
 import type { WebContents } from "electron";
 import type { BrowserEvidence, BrowserInventoryTab, BrowserTargetSnapshot, BrowserTrace, TaskBrowserScope } from "@pibrowser/agent-core";
-import { internalPageForUrl } from "../shared/ipc";
 import { taskPageCommand } from "./task-page-cdp";
 import type { TabManager } from "./tabs";
 
 type Json = Record<string, unknown>;
 interface Command { id: number; method: string; params?: Json; sessionId?: string }
-interface Target { id: string; tabId: string; contents: WebContents; primary: string; removeDestroyedListener(): void; /** Set on a user tab the model claimed: it stays the user's and is only lent to the task. */ claimed?: boolean; /** Set on a popup adopted from the user's own tab: it keeps the user's site blocklist on task navigations (ADR 0021). */ inheritsBlocklist?: boolean; /** Source popups must not leak into a later task-scope inventory during connection handoff. */ sourcePopup?: boolean }
+interface Target { id: string; tabId: string; contents: WebContents; primary: string; removeDestroyedListener(): void; /** CDP target id of the page that opened this popup, while that opener is in scope. */ openerId?: string; /** Set on a user tab the model claimed: it stays the user's and is only lent to the task. */ claimed?: boolean; /** Set on a popup adopted from the user's own tab: it keeps the user's site blocklist on task navigations (ADR 0021). */ inheritsBlocklist?: boolean; /** Source popups must not leak into a later task-scope inventory during connection handoff. */ sourcePopup?: boolean }
 /** A tab outside the task that `list_tabs` offers to claim, or names the reason it cannot be. */
 export interface ClaimableTab { tabId: string; url: string; title: string; claimable: boolean; reason?: string }
 export interface SourceTab { tabId: string; url: string; title: string; navigationVersion: number }
@@ -20,6 +19,7 @@ interface Connection {
   source?: Target;
   releaseSource?(): void;
 }
+interface Session { target: Target; native?: string; runtimeInitialized?: boolean }
 const CONTEXT = "pibrowser-task";
 const MAX_PAGES = 16;
 const SOURCE_READ_WORLD = 1001;
@@ -42,7 +42,7 @@ export function blockedTaskHost(url: string, domains: readonly string[]): string
  * socket is forwarded: commands not explicitly handled at the root cannot reach Chromium. */
 export class TaskBrowser {
   private readonly targets = new Map<string, Target>();
-  private readonly sessions = new Map<string, { target: Target; native?: string }>();
+  private readonly sessions = new Map<string, Session>();
   private listeners: (() => void)[] = [];
   private connection?: Connection;
   private creating?: Promise<Target>;
@@ -274,8 +274,19 @@ export class TaskBrowser {
       // A claimed tab and the popups it opened while lent keep the user's site blocklist on every
       // navigation of this session, not only the popup-opening moment (ADR 0021).
       const usersPage: string | undefined = target.claimed ? "A claimed tab" : target.inheritsBlocklist ? "A popup of the user's tab" : undefined;
-      if (active.scope === "source") this.checkSourceDocument(target.contents);
-      else if (usersPage) this.checkSourceDocument(target.contents, usersPage);
+      const blankUrl = target.contents.getURL() === "" || target.contents.getURL() === "about:blank";
+      // A popup starts on about:blank before its requested URL commits; Playwright's first session
+      // commands arrive in that window and must not be refused as a non-web page. Subframes are
+      // still checked so a blank popup cannot embed a blocklisted site during initialization.
+      const popupBlank = blankUrl && (active.scope === "source" ? target !== active.source : Boolean(target.inheritsBlocklist));
+      if (active.scope === "source") {
+        const what = target === active.source ? undefined : "A popup of the original tab";
+        if (popupBlank) this.checkSourceFrames(target.contents, what);
+        else this.checkSourceDocument(target.contents, what);
+      } else if (usersPage) {
+        if (popupBlank) this.checkSourceFrames(target.contents, usersPage);
+        else this.checkSourceDocument(target.contents, usersPage);
+      }
       if (method === "Target.getTargetInfo") {
         if (params.targetId !== undefined) throw new Error("Explicit target lookup is not available on a page session");
         return { targetInfo: this.info(target) };
@@ -306,7 +317,19 @@ export class TaskBrowser {
       if (!/^(?:Page|Runtime|DOM|DOMSnapshot|Input|Network|Emulation|Accessibility|Log|Performance|CSS|Debugger|Overlay|IO)\./.test(method)) {
         throw new Error(`CDP command unavailable on task pages: ${method}`);
       }
-      return target.contents.debugger.sendCommand(method, taskPageCommand(method, params), native);
+      if (method === "Runtime.enable" && !session.runtimeInitialized) {
+        // Every logical Playwright connection shares the target's native Electron debugger session.
+        // A later Runtime.enable may report only newly created worlds, leaving the new connection
+        // waiting forever for the existing main world. Reset it once to replay every current context.
+        await target.contents.debugger.sendCommand("Runtime.disable", {}, native).catch(() => {});
+        const result = await target.contents.debugger.sendCommand(method, taskPageCommand(method, params), native);
+        session.runtimeInitialized = true;
+        return result;
+      }
+      const result = await target.contents.debugger.sendCommand(method, taskPageCommand(method, params), native);
+      if (native === undefined && method === "Emulation.setDeviceMetricsOverride") this.tabs.setTaskViewport(target.tabId, "page");
+      else if (native === undefined && method === "Emulation.clearDeviceMetricsOverride") this.tabs.setTaskViewport(target.tabId, undefined);
+      return result;
     }
     switch (method) {
       case "Browser.getVersion":
@@ -418,6 +441,7 @@ export class TaskBrowser {
         });
         const releasePolicy = await this.applyPolicy(contents, true);
         release = () => { releasePolicy(); releaseTab?.(); };
+        this.tabs.syncTaskViewport(tab.id);
         if (revoked) throw new Error("The user navigated the result page while attaching");
         if (this.connection !== active || this.released || contents.isDestroyed() || !tab.targetId) throw new Error("The result page changed while attaching");
         const target = this.trackTarget(tab.targetId, tab.id, contents, (closed) => this.dropAdopted(closed));
@@ -479,9 +503,14 @@ export class TaskBrowser {
       // The borrow and the page policy land before anything can throw below: a popup that cannot
       // join must give both back, or it stays marked borrowed with task rules for the session.
       release = () => { releasePolicy(); releaseTab?.(); };
+      this.tabs.syncTaskViewport(popupTabId);
       if (revoked) throw new Error("The user took the popup back while it was joining");
       if (this.connection !== active || this.released || tab.view.webContents.isDestroyed()) throw new Error("The popup changed while attaching");
       const target = this.trackTarget(tab.targetId, popupTabId, tab.view.webContents, (closed) => this.dropAdopted(closed));
+      const openerTarget = tab.openerId
+        ? [...this.targets.values(), ...(active.source ? [active.source] : [])].find((item) => item.tabId === tab.openerId)
+        : undefined;
+      if (openerTarget) target.openerId = openerTarget.id;
       // A popup the user's own page opened inherits that page's site blocklist (ADR 0021); only
       // popups of task-created pages may go anywhere a task page can.
       if (opener !== "task") target.inheritsBlocklist = true;
@@ -514,6 +543,10 @@ export class TaskBrowser {
 
   private checkSourceDocument(contents: WebContents, what?: string): void {
     this.checkSourceUrl(contents.getURL(), what);
+    this.checkSourceFrames(contents, what);
+  }
+
+  private checkSourceFrames(contents: WebContents, what?: string): void {
     for (const frame of contents.mainFrame.framesInSubtree) {
       if (blockedTaskHost(frame.url, this.blockedSites())) throw new Error(`${what ?? "The original tab"} contains a frame on the user's site blocklist`);
     }
@@ -523,15 +556,7 @@ export class TaskBrowser {
    * the tab the user sent this turn from keeps its own scope. */
   private claimBlock(tabId: string): string | undefined {
     if (tabId === this.source?.tabId) return "This is the original tab; use scope 'source' to work on it";
-    const tab = this.tabs.tab(tabId);
-    if (!tab) return "No tab has this id; call tabList() again";
-    if (tab.releaseTask || tab.borrowedForTask) return "The tab is in use by another task";
-    if (!tab.targetId || tab.view.webContents.isDestroyed()) return "The tab is not ready";
-    const url = tab.view.webContents.getURL();
-    if (internalPageForUrl(url) || URL.parse(url)?.protocol === "chrome-extension:") return "Browser pages cannot be claimed";
-    if (!/^https?:\/\//i.test(url)) return "Only regular web pages can be claimed";
-    const blocked = blockedTaskHost(url, this.blockedSites());
-    return blocked ? `${blocked} is on the user's site blocklist` : undefined;
+    return this.tabs.taskClaimBlock(tabId, this.blockedSites());
   }
 
   /** Claims a user tab for the model (ADR 0021) and brings it to the front, as Tabbit does, so the
@@ -576,6 +601,7 @@ export class TaskBrowser {
       this.tabs.setPopupHooks(tabId, (popupId) => void this.adoptPopup(popupId, "claimed"), blocklist);
       hooksArmed = true;
       releasePolicy = await this.applyPolicy(contents, false);
+      this.tabs.syncTaskViewport(tabId);
       if (revoked || this.connection !== active || this.released || contents.isDestroyed() || !tab.borrowedForTask) throw new Error("The tab changed while it was being claimed");
       this.checkSourceDocument(contents, "A claimed tab");
       // Re-checked at registration: a concurrent claim or page opening may have crossed the limit
@@ -659,6 +685,7 @@ export class TaskBrowser {
       let releasePolicy: () => void;
       try {
         releasePolicy = await this.applyPolicy(contents, false);
+        this.tabs.syncTaskViewport(tab.id);
         this.trace({ stage: "source.policy", phase: "ok", commandId, durationMs: Date.now() - policyStartedAt });
       } catch (error) {
         this.trace({ stage: "source.policy", phase: "error", commandId, durationMs: Date.now() - policyStartedAt });
@@ -844,7 +871,7 @@ export class TaskBrowser {
   }
 
   private info(target: Target) {
-    return { targetId: target.id, type: "page", title: target.contents.getTitle(), url: target.contents.getURL() || "about:blank", attached: true, browserContextId: CONTEXT };
+    return { targetId: target.id, type: "page", title: target.contents.getTitle(), url: target.contents.getURL() || "about:blank", attached: true, browserContextId: CONTEXT, ...(target.openerId ? { openerId: target.openerId } : {}) };
   }
 }
 

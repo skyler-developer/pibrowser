@@ -60,7 +60,7 @@ export class CliBridge {
 
   /** Task list plus the window's agent-visible tabs (internal and extension pages excluded,
    * matching listForAgent). Nothing here claims tabs or runs code. */
-  private async diagnose(agent: AgentProcess, task: string | undefined): Promise<{ task: string | null; tasks: string[]; tabs: unknown }> {
-    return { task: task ?? null, tasks: agent.cliTaskNames(), tabs: await agent.cliTabList() };
+  private diagnose(agent: AgentProcess, task: string | undefined): { task: string | null; tasks: string[]; tabs: unknown } {
+    return { task: task ?? null, tasks: agent.cliTaskNames(), tabs: agent.cliTabList() };
   }
 }

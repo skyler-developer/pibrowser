@@ -37,6 +37,7 @@ const requests = [];
 const hits = [];
 let base;
 let denied;
+let oopifBase;
 let switched = false;
 let navigated = false;
 let originalId;
@@ -95,6 +96,17 @@ const server = createServer(async (req, res) => {
     if (intent === "chat-mode") return stream(res, { content: "chat-ok" }, "stop");
     if (intent === "read-mode") return turn === 0 ? request("browser_js", { action: "read_source" }) : stream(res, { content: "read-ok" }, "stop");
     if (intent === "blocked-source") return turn === 0 ? request("browser_js", { scope: "source", effect: "read", code: "return await page.title();" }) : stream(res, { content: "blocked-ok" }, "stop");
+    if (intent.startsWith("source-repeat-read-")) return turn === 0 ? request("browser_js", { scope: "source", effect: "read", request_id: intent, wait_ms: 4000, deadline_ms: 3000, code: "return await page.locator('textarea[name=q], input[name=q], #draft').evaluateAll(els => els.map(e => e.tagName));" }) : stream(res, { content: "source-repeat-ok" }, "stop");
+    if (intent.startsWith("source-oopif-read-")) return turn === 0 ? request("browser_js", { scope: "source", effect: "read", request_id: intent, wait_ms: 4000, deadline_ms: 3000, code: `
+      let child;
+      for (let attempt = 0; attempt < 100 && !child; attempt++) {
+        child = page.frames().find((frame) => frame.url().includes('[::1]'));
+        if (!child) await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      assert.ok(child, 'the OOPIF child joined Playwright');
+      await child.locator('#oopif-draft').waitFor({ state: 'attached' });
+      return { url: child.url(), tags: await child.locator('#oopif-draft').evaluateAll((elements) => elements.map((element) => element.tagName)) };
+    ` }) : stream(res, { content: "source-oopif-ok" }, "stop");
     if (intent === "scope-switch") {
       if (turn === 0) return request("browser_js", { scope: "source", effect: "read", code: `await page.goto(${JSON.stringify(base + "/source-result")}); return 'navigated';` });
       if (turn === 1) return request("browser_js", { effect: "read", code: "assert.equal(pages().length, 0); return 'dedicated-empty';" });
@@ -340,13 +352,20 @@ const server = createServer(async (req, res) => {
   if (req.url === "/extra") return res.writeHead(200, headers).end(req.headers.cookie?.includes("demo=present") ? "cookie present" : "missing cookie");
   if (req.url === "/document-with-frame") return res.writeHead(200, headers).end('<iframe src="/nested"></iframe>');
   if (req.url === "/nested") return res.writeHead(200, headers).end("nested content");
+  if (req.url === "/source-oopif") return res.writeHead(200, headers).end(`<!doctype html><title>Source OOPIF</title><iframe src="${oopifBase}/nested"></iframe>`);
   return res.writeHead(200, headers).end(`<!doctype html><title>Task fixture</title><button onclick="count.textContent=Number(count.textContent)+1">Apply</button><button id="open-source-popup" onclick="window.open('/source-popup')">Open popup</button><div id=count>0</div><input id=draft><p>${req.url === "/original" ? "Original-only content" : "Fixture content"}</p>`);
+});
+const oopifServer = createServer((req, res) => {
+  if (req.url === "/nested") return res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }).end('<!doctype html><title>OOPIF child</title><input id="oopif-draft"><p>OOPIF child content</p>');
+  res.writeHead(404).end();
 });
 
 async function main() {
   await new Promise((resolve, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", resolve); });
+  await new Promise((resolve, reject) => { oopifServer.once("error", reject); oopifServer.listen(0, "::1", resolve); });
   base = `http://127.0.0.1:${server.address().port}`;
   denied = `http://localhost:${server.address().port}`;
+  oopifBase = `http://[::1]:${oopifServer.address().port}`;
   const window = await waitFor("shell window", () => BrowserWindow.getAllWindows()[0]);
   const js = (fn, ...args) => window.webContents.executeJavaScript(`(${fn})(...${JSON.stringify(args)})`);
   // A real hit-tested click: Electron drag regions swallow renderer-synthesized events, so the
@@ -453,6 +472,13 @@ async function main() {
   assert.match(readLog(blocked, "browser-receipts.jsonl").find(({ result }) => result)?.result?.message, /localhost.*blocklist/);
   assert.deepEqual((await list()).map(({ id }) => id), originalTabs);
   await js((id) => window.piBrowser.tabs.activate(id), original.id);
+  for (const intent of ["source-repeat-read-1", "source-repeat-read-2"]) {
+    const repeated = await run(intent, "local");
+    assert.equal(await outcome(repeated), "done");
+    const result = readLog(repeated, "browser-receipts.jsonl").find(({ result }) => result)?.result;
+    assert.equal(result.status, "ok", result.message);
+    assert.equal(result.value, '["INPUT"]');
+  }
   const task = await run("local-mode", "local");
   try { assert.equal(await outcome(task), "done-warnings"); } catch (error) {
     for (const name of ["task.jsonl", "browser-receipts.jsonl"]) {
@@ -646,7 +672,7 @@ async function main() {
   assert.ok(!JSON.stringify(stuckTraces).includes("new Promise"), "trace never persists the script body");
 
   const sourcePopup = await run("source-popup-inventory", "local");
-  assert.equal(await outcome(sourcePopup), "done-warnings");
+  assert.equal(await outcome(sourcePopup), "done");
   const popupListings = requests.filter(({ intent, result }) => intent === "source-popup-inventory" && result).map(({ result }) => JSON.parse(result)).filter((result) => result.tabs);
   assert.equal(popupListings.length, 2);
   const popupUrl = `${base}/source-popup`;
@@ -748,12 +774,47 @@ async function main() {
   assert.equal(await outcome(chat), "done");
   const chatTools = requests.find(({ intent }) => intent === "chat-mode").tools;
   assert.deepEqual([...chatTools].sort(), ["browser", "read"].sort());
+
+  const oopifRounds = 12;
+  const nativeRuntime = [];
+  const sendCommand = origContents.debugger.sendCommand.bind(origContents.debugger);
+  origContents.debugger.sendCommand = (method, params, sessionId) => {
+    if (method === "Runtime.disable" || method === "Runtime.enable") nativeRuntime.push({ method, sessionId });
+    return sendCommand(method, params, sessionId);
+  };
+  try {
+    await origContents.loadURL(`${base}/source-oopif`);
+    await waitFor("a real out-of-process iframe", () => {
+      const main = origContents.mainFrame;
+      const child = main.framesInSubtree.find((frame) => frame !== main && frame.url.startsWith(oopifBase));
+      return child && child.processId !== main.processId;
+    });
+    for (let round = 1; round <= oopifRounds; round++) {
+      const repeated = await run(`source-oopif-read-${round}`, "local");
+      const taskOutcome = await outcome(repeated);
+      const result = readLog(repeated, "browser-receipts.jsonl").find(({ result }) => result)?.result;
+      assert.equal(result.status, "ok", result.message);
+      assert.deepEqual(JSON.parse(result.value), { url: `${oopifBase}/nested`, tags: ["INPUT"] });
+      assert.equal(taskOutcome, "done", JSON.stringify(result.issues));
+    }
+    const aliasRuntime = nativeRuntime.filter(({ sessionId }) => typeof sessionId === "string");
+    const aliasEnables = aliasRuntime.flatMap((entry, index) => entry.method === "Runtime.enable" ? [index] : []);
+    assert.equal(aliasEnables.length, oopifRounds, "every independent source connection initializes the native OOPIF session");
+    for (const index of aliasEnables) {
+      assert.equal(aliasRuntime[index - 1]?.method, "Runtime.disable", "each alias Runtime.enable resets the same native session first");
+      assert.equal(aliasRuntime[index - 1]?.sessionId, aliasRuntime[index]?.sessionId, "the disable and enable target one native child session");
+    }
+  } finally {
+    origContents.debugger.sendCommand = sendCommand;
+  }
   console.log("PASS real task browser: scoped source/task tabs, HTTP/API/navigation issues, handoff/review/warning outcomes, async receipts, deadline/Stop recovery, persistent roles, tab inventory, reuse of kept result pages, settling a duplicate onto the original tab, listing and claiming other tabs, idempotency and the single-tool chat toolset");
 }
 
 main().then(() => 0, (error) => { console.error(error); return 1; }).then(async (code) => {
   server.close();
   server.closeAllConnections();
+  oopifServer.close();
+  oopifServer.closeAllConnections();
   for (const window of BrowserWindow.getAllWindows()) window.destroy();
   try { await removeProfile(profile); } finally { app.exit(code); }
 });

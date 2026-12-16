@@ -2,6 +2,7 @@
 // over the token-gated unix socket with the CLI's own framing, and drives the six commands
 // against a loopback fixture page — no model, no key.
 const assert = require("node:assert/strict");
+const { createServer } = require("node:http");
 const { connect } = require("node:net");
 const { mkdtempSync, readFileSync, writeFileSync, existsSync } = require("node:fs");
 const { tmpdir } = require("node:os");
@@ -58,6 +59,13 @@ function cliCommand(endpoint, frame) {
 }
 
 async function main() {
+  const server = createServer((req, res) => {
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+    if (req.url === "/popups.html") return res.end(`<!doctype html><title>Popups</title><button id="open" onclick="window.open('/target', 'target')">Open popup</button>`);
+    res.end(`<!doctype html><title>Target</title><p id="info">popup-ok</p>`);
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
   await app.whenReady();
   const index = require("../out/main/index.js");
   // The app opens a window on start; wait for the endpoint file the control plane publishes.
@@ -76,6 +84,56 @@ async function main() {
   const read = await cliCommand(endpoint, { type: "request", command: "nodejs", id: 2, task: "Verify", code: "return 40 + 2;" });
   assert.equal(read.status, "ok", JSON.stringify(read).slice(0, 300));
   assert.equal(read.value, "42");
+
+  // 2b. A hidden task page in a fresh window still has a layout viewport for actionability; a popup
+  // task page click opens must surface through page.waitForEvent('popup') without extra retries.
+  const pageRun = await cliCommand(endpoint, { type: "request", command: "nodejs", id: 20, task: "Verify", requestId: "page-1", code: `
+    await page.goto(\`${base}/popups.html\`, { waitUntil: 'domcontentloaded' });
+    const viewport = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
+    const [popup] = await Promise.all([
+      page.waitForEvent('popup', { timeout: 5000 }),
+      page.click('#open', { timeout: 5000 }),
+    ]);
+    await popup.waitForLoadState('domcontentloaded');
+    const info = await popup.locator('#info').innerText();
+    await popup.close();
+    return { viewport, info };
+  ` });
+  assert.equal(pageRun.status, "ok", JSON.stringify(pageRun).slice(0, 500));
+  const pageValue = JSON.parse(pageRun.value);
+  assert.ok(pageValue.viewport.width > 0 && pageValue.viewport.height > 0, `hidden task viewport: ${JSON.stringify(pageValue)}`);
+  assert.equal(pageValue.info, "popup-ok");
+
+  // 2c. Deliverable helper and dynamic import both work in the REPL script.
+  const artifacts = await cliCommand(endpoint, { type: "request", command: "nodejs", id: 21, task: "Verify", code: `
+    const { readFileSync } = await import('node:fs');
+    const direct = writeArtifact('note.txt', 'hello artifact');
+    const dynamic = artifactPath('dynamic.txt');
+    const { writeFile } = await import('node:fs/promises');
+    await writeFile(dynamic, 'dynamic import ok');
+    return { direct: readFileSync(direct, 'utf8'), dynamic: readFileSync(dynamic, 'utf8') };
+  ` });
+  assert.equal(artifacts.status, "ok", JSON.stringify(artifacts).slice(0, 500));
+  assert.deepEqual(JSON.parse(artifacts.value), { direct: "hello artifact", dynamic: "dynamic import ok" });
+
+  // 2d. An unawaited promise rejection must not kill the worker and upgrade a known outcome.
+  const orphan = await cliCommand(endpoint, { type: "request", command: "nodejs", id: 22, task: "Verify", code: `
+    setTimeout(() => { void Promise.reject(new Error('orphan wait')); }, 10);
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    return 'worker-alive';
+  ` });
+  assert.equal(orphan.status, "ok", JSON.stringify(orphan).slice(0, 500));
+  assert.equal(orphan.value, "worker-alive");
+
+  // 2e. diagnose reads the registry directly: repeated calls add no task, worker or blank tab.
+  const diagnoseOpen = await cliCommand(endpoint, { type: "request", command: "diagnose", id: 23 });
+  const diagnoseAgain = await cliCommand(endpoint, { type: "request", command: "diagnose", id: 24 });
+  assert.ok(diagnoseOpen.tasks.includes("Verify"), JSON.stringify(diagnoseOpen.tasks));
+  assert.deepEqual(diagnoseAgain.tasks, diagnoseOpen.tasks);
+  assert.equal(diagnoseAgain.tabs.length, diagnoseOpen.tabs.length, JSON.stringify(diagnoseAgain.tabs).slice(0, 500));
+  const pageEntry = diagnoseOpen.tabs.find((tab) => tab.url === `${base}/popups.html`);
+  assert.equal(pageEntry?.claimable, false, "the open task's page is in use");
+  assert.match(pageEntry?.reason ?? "", /another task/);
 
   // 3. nodejs (mutate, request-id idempotent): the same id replays the same receipt.
   const mutate = await cliCommand(endpoint, { type: "request", command: "nodejs", id: 3, task: "Verify", requestId: "mut-1", code: "return 'mutated';" });
@@ -104,7 +162,7 @@ async function main() {
   // Unknown tasks refuse with the business error, not a crash.
   await assert.rejects(() => cliCommand(endpoint, { type: "request", command: "resume", id: 9, task: "Nope" }), /No CLI task/);
 
-  console.log("PASS external agent CLI: endpoint.json + token-gated unix socket, diagnose/nodejs(run+mutate+idempotent replay)/resume/receipt/finish, business refusals after finish");
+  console.log("PASS external agent CLI: endpoint.json + token-gated unix socket, diagnose/nodejs(run+mutate+idempotent replay)/resume/receipt/finish, hidden viewport, popup opener, artifacts, worker recovery, business refusals after finish");
 }
 
 main().then(() => 0, (error) => { console.error(error); return 1; }).then(async (code) => {

@@ -64,7 +64,7 @@ exec-plan/
 - [标签页接口日志](completed/2026-11-30-network-log.md)：真实模型排查提示词未实跑。
 - [页面模型翻译（P1 MVP）](completed/2026-12-14-page-translation.md)：真实模型走查后的营销页 span 标题提取待用户复验。
 
-已完成（`completed/`）：[源页 CDP 分段诊断与标签清单解队列](completed/2026-12-16-source-cdp-trace-and-inventory.md)（独立宿主清单、分段 trace、真实 Electron 回归与两轮 CR 完成；间歇卡死根因待后续真实 trace 定位）、[AI 全功能 UI / 交互走查与 Tabbit 对齐](completed/2026-12-09-ai-full-walkthrough.md)、[图片粘贴](completed/2026-12-06-composer-image-paste.md)、[扩展弹窗修复](completed/2026-12-05-extension-popup-invisible.md) 等；[面板 v1 设计](completed/2026-11-29-agent-panel-ui-polish-design.md) 和 [REPL 交接稿](completed/2026-12-07-local-mode-repl-handoff.md) 是历史附件。
+已完成（`completed/`）：[外部 CLI P1/P2 稳定性与效率优化](completed/2026-12-16-cli-p1-p2-optimization.md)（隐藏任务页视口、popup `openerId`、`writeArtifact` 与动态 import、orphan rejection 防护、轻量 `diagnose`；CR 通过）、[源页 CDP 分段诊断与标签清单解队列](completed/2026-12-16-source-cdp-trace-and-inventory.md)（独立宿主清单、分段 trace 与两轮 CR 完成；后续压力复现已定位并修复逻辑连接缺少既有 Runtime execution context 的问题）、[AI 全功能 UI / 交互走查与 Tabbit 对齐](completed/2026-12-09-ai-full-walkthrough.md)、[图片粘贴](completed/2026-12-06-composer-image-paste.md)、[扩展弹窗修复](completed/2026-12-05-extension-popup-invisible.md) 等；[面板 v1 设计](completed/2026-11-29-agent-panel-ui-polish-design.md) 和 [REPL 交接稿](completed/2026-12-07-local-mode-repl-handoff.md) 是历史附件。
 
 ## 更新节奏
 

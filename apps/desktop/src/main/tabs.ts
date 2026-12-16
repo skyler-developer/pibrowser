@@ -9,7 +9,8 @@ import type { PageMenuContext } from "./page-menu";
 import { describeNavigationError } from "./error-page";
 import type { NetworkLog, TabNetworkLog } from "./network-log";
 import type { ConsoleLog, TabConsoleLog } from "./console-log";
-import { isTaskPageUrl } from "./task-browser";
+import { taskPageCommand } from "./task-page-cdp";
+import { blockedTaskHost, isTaskPageUrl } from "./task-browser";
 
 interface Tab {
   id: string;
@@ -62,6 +63,11 @@ interface Tab {
    * popup it opens, by tab id. Cleared when the task lets the page go. */
   taskPopupPolicy?: (details: Electron.HandlerDetails) => boolean;
   adoptTaskPopup?: (popupTabId: string) => void;
+  /** Viewport override held by an active task: "hidden" is the host's non-paintable viewport,
+   * "page" is one the page set through Playwright. */
+  taskViewport?: "hidden" | "page";
+  /** True while applyVisibility keeps this task-controlled view hidden behind the shell. */
+  taskViewHidden: boolean;
   navigationVersion: number;
 }
 
@@ -261,6 +267,21 @@ export class TabManager {
     tab.taskPopupPolicy = undefined;
   }
 
+  /** Records a page-set viewport override (or clears it) for a task page. A hidden task view
+   * keeps a non-zero layout viewport so Playwright actionability works without painting over the shell. */
+  setTaskViewport(id: string, kind: "page" | undefined): void {
+    const tab = this.tabs.get(id);
+    if (!tab) return;
+    tab.taskViewport = kind;
+    if (tab.taskViewHidden && kind === undefined) this.applyHiddenViewport(tab);
+  }
+
+  /** Ensures a hidden task view has its default viewport once the page debugger session exists. */
+  syncTaskViewport(id: string): void {
+    const tab = this.tabs.get(id);
+    if (tab?.taskViewHidden && tab.taskViewport === undefined) this.applyHiddenViewport(tab);
+  }
+
   /** Lends an ordinary tab without reloading or replacing its WebContents. `role` is the display
    * role the tab carries while lent: a borrowed user page shows as the user's, a task-owned popup
    * as scratch content. */
@@ -420,7 +441,7 @@ export class TabManager {
     log.start();
     const consoleLog = this.options.consoleLog.attach(view.webContents, id);
     consoleLog.start();
-    const tab: Tab = { id, view, targetId: "", log, consoleLog, loading: true, pendingUrl: page === "task-group" ? initialUrl : page ? INTERNAL_PAGES[page].url : undefined, favicon: null, audible: false, pinned: false, fromPage, navigationVersion: 0 };
+    const tab: Tab = { id, view, targetId: "", log, consoleLog, loading: true, pendingUrl: page === "task-group" ? initialUrl : page ? INTERNAL_PAGES[page].url : undefined, favicon: null, audible: false, pinned: false, fromPage, taskViewHidden: false, navigationVersion: 0 };
     // Mute Site applies to tabs opened later on the same site, not just the ones open now.
     if (this.mutedSites.has(hostOf(initialUrl))) view.webContents.setAudioMuted(true);
     this.tabs.set(id, tab);
@@ -1061,6 +1082,19 @@ export class TabManager {
     return this.activeId;
   }
 
+  /** Why a task cannot claim this tab, or undefined when it can. */
+  taskClaimBlock(id: string, blockedSites: readonly string[]): string | undefined {
+    const tab = this.tabs.get(id);
+    if (!tab) return "No tab has this id; call tabList() again";
+    if (tab.releaseTask || tab.borrowedForTask) return "The tab is in use by another task";
+    if (!tab.targetId || tab.view.webContents.isDestroyed()) return "The tab is not ready";
+    const url = tab.view.webContents.getURL();
+    if (internalPageForUrl(url) || URL.parse(url)?.protocol === "chrome-extension:") return "Browser pages cannot be claimed";
+    if (!/^https?:\/\//i.test(url)) return "Only regular web pages can be claimed";
+    const blocked = blockedTaskHost(url, blockedSites);
+    return blocked ? `${blocked} is on the user's site blocklist` : undefined;
+  }
+
   /** Tabs in rail order, for the renderer. */
   list(): TabSummary[] {
     return this.order.map((id) => this.summary(this.tabs.get(id)!));
@@ -1073,7 +1107,10 @@ export class TabManager {
   /** Re-lays out every page view; call on window resize. */
   layout(): void {
     const bounds = this.options.bounds();
-    for (const tab of this.tabs.values()) tab.view.setBounds(bounds);
+    for (const tab of this.tabs.values()) {
+      tab.view.setBounds(bounds);
+      if (tab.taskViewport === "hidden") this.applyHiddenViewport(tab);
+    }
     this.options.onLayout?.();
   }
 
@@ -1134,8 +1171,52 @@ export class TabManager {
       }
       // A task view only stays painted while a page view owns the page area. Hidden, it keeps its
       // bounds and keeps running, so a task in flight can still drive it while the user is elsewhere.
-      tab.view.setVisible(visible || (taskControlled && !shellDrawn));
+      const paints = visible || (taskControlled && !shellDrawn);
+      tab.view.setVisible(paints);
+      if (taskControlled && !paints) {
+        tab.taskViewHidden = true;
+        if (tab.taskViewport === undefined) this.applyHiddenViewport(tab);
+        continue;
+      }
+      tab.taskViewHidden = false;
+      if (!taskControlled) {
+        if (tab.taskViewport !== undefined) {
+          tab.taskViewport = undefined;
+          this.clearTaskViewport(tab);
+        }
+      } else if (tab.taskViewport === "hidden") {
+        tab.taskViewport = undefined;
+        this.clearTaskViewport(tab);
+      }
     }
+  }
+
+  /** Gives a non-paintable task view the window's page-area size without resizing its native view. */
+  private applyHiddenViewport(tab: Tab): void {
+    const bounds = tab.view.getBounds();
+    const width = Math.round(bounds.width);
+    const height = Math.round(bounds.height);
+    const contents = tab.view.webContents;
+    if (width <= 0 || height <= 0 || contents.isDestroyed() || !contents.debugger.isAttached()) return;
+    const params = taskPageCommand("Emulation.setDeviceMetricsOverride", {
+      width,
+      height,
+      screenWidth: width,
+      screenHeight: height,
+      deviceScaleFactor: 1,
+      mobile: false,
+      screenOrientation: { angle: 0, type: "landscapePrimary" },
+    });
+    tab.taskViewport = "hidden";
+    void contents.debugger.sendCommand("Emulation.setDeviceMetricsOverride", params).catch(() => {
+      if (this.tabs.get(tab.id) === tab && tab.taskViewport === "hidden") tab.taskViewport = undefined;
+    });
+  }
+
+  private clearTaskViewport(tab: Tab): void {
+    const contents = tab.view.webContents;
+    if (contents.isDestroyed() || !contents.debugger.isAttached()) return;
+    void contents.debugger.sendCommand("Emulation.clearDeviceMetricsOverride").catch(() => {});
   }
 
   private onVisitIfLoaded(tab: Tab): void {

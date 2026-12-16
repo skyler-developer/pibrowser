@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { start as startRepl } from "node:repl";
 import { PassThrough } from "node:stream";
-import { runInContext } from "node:vm";
+import { constants as vmConstants, runInContext } from "node:vm";
 import { parentPort, workerData } from "node:worker_threads";
 import { BrowserAdapter, loadBrowserExpect, type ConnectOverCDPTransport, type Page, type TabInfo } from "@pibrowser/browser-adapter";
 import type { ReplResult } from "./browser-repl.js";
@@ -44,6 +44,12 @@ export interface TabEntry {
 const { debuggingPort, scoped, scope, taskDir } = workerData as { debuggingPort?: number; scoped: boolean; scope?: "task" | "source"; taskDir: string };
 const port = parentPort;
 if (!port) throw new Error("The browser REPL entry must run in a worker thread.");
+// A script may create an event promise it never awaits (for example a popup wait whose click
+// failed). Its later rejection must not kill the worker and turn a known error into uncertain.
+process.on("unhandledRejection", (reason) => {
+  const message = reason instanceof Error ? reason.message : String(reason);
+  console.error(`browser-repl: unhandled promise rejection: ${message.slice(0, 500)}`);
+});
 // Joins the shell's target ids to this connection's pages by watching the wire in both
 // directions; see PageIdentity for how a page is asked for its session.
 const identity = new PageIdentity();
@@ -97,6 +103,16 @@ function artifactPath(name: string): string {
   return join(artifactsDir, name);
 }
 
+/** Writes one deliverable file inside the task's artifact directory and returns its path. */
+function writeArtifact(name: string, data: string | Uint8Array, encoding: BufferEncoding = "utf8"): string {
+  const path = artifactPath(name);
+  if (typeof data !== "string" && !(data instanceof Uint8Array)) throw new Error("writeArtifact expects a string or binary data (Uint8Array or Buffer).");
+  mkdirSync(artifactsDir, { recursive: true, mode: 0o700 });
+  if (typeof data === "string") writeFileSync(path, data, encoding);
+  else writeFileSync(path, data);
+  return path;
+}
+
 type WorkerResult =
   | { status: "ok"; value?: string; image?: { data: string; mimeType: "image/png" | "image/jpeg" } }
   | { status: "error"; message: string };
@@ -129,7 +145,7 @@ async function evaluate({ code, requestId, tabs, activeTabId, source: original, 
       if (scoped) receipts.restoreResults(((await hostCommand("PI_BROWSER.results", {})) as { results: string[] }).results, (open) => open.url());
       const selectedPage = () => server.context.page as Page | undefined;
       Object.assign(server.context, {
-        browser, context, page, pages, artifactPath, assert, expect,
+        browser, context, page, pages, artifactPath, writeArtifact, assert, expect,
         usePage: (selected: Page) => {
           if (!pages().includes(selected)) throw new Error("usePage expects a Page returned by pages().");
           server.context.page = selected;
@@ -254,7 +270,7 @@ async function evaluate({ code, requestId, tabs, activeTabId, source: original, 
     trace({ stage: "script", phase: "start", requestId });
     let value: unknown;
     try {
-      value = await runInContext(`(async () => {\n${code}\n})()`, repl.context, { filename: "browser_js" });
+      value = await runInContext(`(async () => {\n${code}\n})()`, repl.context, { filename: "browser_js", importModuleDynamically: vmConstants.USE_MAIN_CONTEXT_DEFAULT_LOADER });
       trace({ stage: "script", phase: "ok", requestId, durationMs: Date.now() - scriptStartedAt });
     } catch (error) {
       trace({ stage: "script", phase: "error", requestId, durationMs: Date.now() - scriptStartedAt });

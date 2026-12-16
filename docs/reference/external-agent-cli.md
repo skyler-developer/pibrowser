@@ -25,7 +25,7 @@
 
 | 命令 | 形态 | 语义 |
 |---|---|---|
-| `diagnose` | `pibrowser-cli diagnose [--task NAME]` | 标签页清单（id/url/title/是否可认领）与任务状态（owned/claimed/idle）；模型可读 JSON |
+| `diagnose` | `pibrowser-cli diagnose [--task NAME]` | 直接读取宿主标签清单（id/url/title/是否可认领及原因）与已开任务名；不创建临时任务、REPL worker 或空白页；模型可读 JSON |
 | `nodejs` | `pibrowser-cli nodejs --task NAME [--request-id ID] [--claim tab:ID]... [--timeout-ms MS] < script.js` | stdin 整段 Playwright JS，注入 REPL 运行时；外部变更必须带 `--request-id`（幂等） |
 | `claim` | `pibrowser-cli claim --task NAME --claim tab:ID` | 打开任务；实际认领在脚本内 `claimTab(tabId)`（与面板同路径） |
 | `resume` | `pibrowser-cli resume --task NAME` | 检查任务存活；不存在报错 |
@@ -42,7 +42,7 @@
   "request_id": "open-1",
   "status": "ok | error | uncertain | queued | running",
   "value": "…",            // ok：脚本 return 值
-  "message": "…",          // error/uncertain：原因 + nextAction
+  "message": "…",          // error/uncertain：原因与下一步提示
   "issues": [...],          // BrowserIssue（code/pageUrl/operation…）
   "outcome": "…",
   "recovery": { "cancellation": {...}, "pageStillResponsive": true, "retainedTabIds": [...] }
@@ -59,11 +59,13 @@
 | `CLI_INVALID_ARGUMENT` | 参数缺失/非法、任务名不存在、request_id 未知 |
 | `CLI_TRANSPORT_ERROR` | socket 连接中断（执行结果未知，禁自动重放，查 receipt） |
 
-退出码：`0` 成功（含业务 error 回执）；`1` 业务拒绝（INVALID_ARGUMENT 等）；`2` 传输/凭据失败。`nextAction` 字段指引模型下一步。
+退出码：`0` 成功（含业务 error 回执）；`1` 业务拒绝（INVALID_ARGUMENT 等）；`2` 传输/凭据失败。回执不单设 `nextAction` 字段，下一步提示写在 `message` 里。
 
 ## 行为契约
 
 - 外部任务权限 = 面板本机任务：站点名单、终点动作行为契约、认领页规则全部适用（ADR 0028 决策 3）。
+- `diagnose` 读取宿主 tab registry，不启动任务或 worker；正在被任务使用的页面以不可认领及原因返回。
+- 任务 REPL 注入 `writeArtifact(name, data, encoding?)`，在任务 artifact 目录创建并写入文本或二进制交付物；`artifactPath(name)` 仅返回路径。
 - 一个标签页同一时间只归一个任务（与面板任务共认领池）；认领页不可关闭、用户导航即归还。
 - 任务 90 秒空闲过期（与 REPL 死线参数同预算）。
 - 浏览器重启 = 旧任务全部失效；CLI 必须报错而非挂起（连接被提前关闭时报 `CLI_TRANSPORT_ERROR`，结果未知，禁自动重放）；续跑走「diagnose → 新任务认领」。
@@ -84,5 +86,5 @@
 ## 验证
 
 - 单测：`pnpm test`（cli-service / cli-protocol / pibrowser-cli / cli-task / cli-skill 五组）。
-- 端到端：`pnpm verify:external-cli`（真实 Electron 壳 + socket + 六命令全链路，无需模型与 Key）。
+- 端到端：`pnpm verify:external-cli`（真实 Electron 壳 + socket + 六命令全链路，覆盖隐藏任务页点击、popup、artifact 写入、动态 import、orphan rejection 与轻量 diagnose，无需模型与 Key）。
 - CLI 任务回执目录：用户数据目录 `cli-tasks/<任务名>/browser-receipts.jsonl`（CLI 任务无任务记录，journal 按名存档）。

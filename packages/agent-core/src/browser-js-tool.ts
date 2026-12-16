@@ -20,7 +20,7 @@ export function createBrowserJsTool(
     const tool: ToolDefinition<ToolDefinition["parameters"], { request_id?: string; status?: ReplReceipt["status"] }> = {
       name: BROWSER_JS_TOOL,
       label: "Browser JavaScript",
-      description: "Read the original tab or list tabs without opening a page, or run Playwright JavaScript in this task's scoped browser REPL. Injected: browser, context, page (undefined when no page exists), pages(), usePage(page), claimTab(tabId) (task scope), artifactPath(name), assert, expect, reportIssue(code), setPageRole(role, optionalPage), settleToOriginal(optionalPage). Await every action and return a concise result or screenshot buffer. run wait_ms only limits waiting; deadline_ms limits execution. query_receipt waits without running code again.",
+      description: "Read the original tab or list tabs without opening a page, or run Playwright JavaScript in this task's scoped browser REPL. Injected: browser, context, page (undefined when no page exists), pages(), usePage(page), claimTab(tabId) (task scope), artifactPath(name), writeArtifact(name, data), assert, expect, reportIssue(code), setPageRole(role, optionalPage), settleToOriginal(optionalPage). Await every action and return a concise result or screenshot buffer. run wait_ms only limits waiting; deadline_ms limits execution. query_receipt waits without running code again.",
       parameters: {
         type: "object",
         properties: {

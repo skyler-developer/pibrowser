@@ -75,3 +75,11 @@
 - 长期回写：根目录 `ARCHITECTURE.md` 的 Browser tools、Shell ↔ agent protocol、5 秒 inventory 超时与诊断事件说明。
 - 独立 CR：首轮无 Blocker/Major；已修正 source 弹窗 scope 切换、revoked-source 错误语义、deadline 真实耗时、adapter 回调异常隔离，trace 改为只落盘且不触发 renderer 更新。修正后针对性复审仍无 Blocker/Major。
 - 残余小项：5 秒 inventory 超时与 revoked-source 清单错误无专门断言；Stop/worker_exit 没有独立终止 trace；未回复 CDP 命令的元数据在单个 deadline 周期内有界增长，worker 退出即释放。均不阻塞本次交付。
+
+## 12. 后续根因确认（2026-12-16 历史补充）
+
+- 使用真实 Electron、假模型和全新临时 profile 重复“同一原页、同一文档、独立 source 任务”：修复前第二轮复现 deadline。`pw:api,pw:channel` 证明 `evalOnSelectorAll` 已从 Playwright 客户端发出；原始 CDP trace 证明后一个逻辑连接只收到新建 utility world，没有收到已有 main world，`frame.context("main")` 因此永久等待。
+- 根因是多个逻辑 Playwright 连接复用目标的原生 Electron debugger session，后一个连接的首次 `Runtime.enable` 未重放既有 execution context。宿主现在对每个逻辑页面 session 的首次 `Runtime.enable` 先重置一次 Runtime domain，强制重放当前 context。
+- 修复后压力验证：本地重复读取 30/30、本地导航与读取 20/20、真实 Bing 重复读取 10/10、真实 Bing 导航与读取 5/5；正式 `verify:task-browser` 新增两个连续独立 source 读取任务，旧实现会在第二个任务超时。
+- 正式收口：`pnpm test` 259/259、`pnpm typecheck`、`pnpm lint`、`pnpm verify:task-browser`、`pnpm verify:external-cli`、`node tools/check-model-visible.mjs` 全部通过；独立只读 CR 无 Blocker/Major。
+- OOPIF 补充：以 `127.0.0.1 → [::1]` 建立 processId 不同的真实跨进程 iframe，连续 12 个独立 source 任务均从 child main world 读出非空 DOM；测试直接记录 native 命令并断言每轮 alias `Runtime.enable` 前均有同 session 的 `Runtime.disable`。受控跳过 alias reset 时该断言失败，恢复后全绿。
