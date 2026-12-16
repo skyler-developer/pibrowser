@@ -221,11 +221,12 @@
 .strip-tab:focus-visible, .strip-task:focus-visible, .strip-tab .close:focus-visible { outline-offset: -2px; }
 
 /* The agent is operating this tab (taskOperating): a soft accent band sweeps across the tab
-   from left to right on repeat, over the tab's own background. The overlay sits below the tab's
-   content — the negative z-index needs the tab's own stacking context, so isolation makes it
-   explicit — and hover, active and pinned backgrounds stay readable beneath it. A drop marker
-   (also ::before) keeps its place while a drag is over the tab: the guards keep the marker
-   untouched. */
+   from left to right on repeat, over the tab's own background. The token is stronger in dark
+   (30% accent) where the light-mode soft weight would read as barely-there. The overlay sits
+   below the tab's content — the negative z-index needs the tab's own stacking context, so
+   isolation makes it explicit — and hover, active and pinned backgrounds stay readable beneath
+   it. A drop marker (also ::before) keeps its place while a drag is over the tab: the guards
+   keep the marker untouched. */
 .strip-tab.operating { isolation: isolate; }
 .strip-tab.operating:not(.drop-before):not(.drop-after)::before {
   content: "";
@@ -233,7 +234,7 @@
   inset: 0;
   z-index: -1;
   border-radius: inherit;
-  background: linear-gradient(90deg, transparent, var(--tab-accent-soft), transparent);
+  background: linear-gradient(90deg, transparent, var(--tab-operating), transparent);
   background-repeat: no-repeat;
   background-size: 50% 100%;
   animation: pibrowser-tab-operating 1.6s linear infinite;
@@ -257,9 +258,12 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .strip-tab.operating::before {
+  /* Same compound selector as the animated rule: :not() counts toward specificity, so a bare
+     .strip-tab.operating::before here would not override it (and would also repaint a
+     drop-marked tab's marker). */
+  .strip-tab.operating:not(.drop-before):not(.drop-after)::before {
     animation: none;
-    background: var(--tab-accent-soft);
+    background: var(--tab-operating);
     background-size: auto;
   }
   .strip-task .dot.operating { animation: none; opacity: 1; }

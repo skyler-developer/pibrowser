@@ -40,7 +40,9 @@
 .rail-tab.active { background: var(--tab-panel); color: var(--tab-fg); }
 .rail-tab.pinned { min-height: 32px; padding-inline: 10px; }
 .rail-tab.pinned + .rail-tab:not(.pinned), .rail-tab.pinned + .rail-task { margin-top: 5px; }
-.rail-tab.pinned + .rail-tab:not(.pinned)::before,
+/* A pinned-tab separator is simply not drawn on a tab the agent is operating, and returns when
+ * the task lets it go. */
+.rail-tab.pinned + .rail-tab:not(.pinned):not(.operating)::before,
 .rail-tab.pinned + .rail-task::before {
   content: "";
   position: absolute;
@@ -172,12 +174,11 @@
 .rail-tab:focus-visible, .rail-task:focus-visible, .rail-tab .close:focus-visible { outline-offset: -2px; }
 
 /* The agent is operating this tab (taskOperating): a soft accent band sweeps across the tab
-   from left to right on repeat, over the tab's own background. The overlay sits below the tab's
-   content — the negative z-index needs the tab's own stacking context, so isolation makes it
-   explicit — and hover and active backgrounds stay readable beneath it. The rail's drop markers
-   use ::after, so they never collide with the overlay; a pinned-tab separator (::before on the
-   tab after a pinned one) yields while that tab is being operated, and returns when the task
-   lets it go. */
+   from left to right on repeat, over the tab's own background. The token is stronger in dark
+   (30% accent) where the light-mode soft weight would read as barely-there. The overlay sits
+   below the tab's content — the negative z-index needs the tab's own stacking context, so
+   isolation makes it explicit — and hover and active backgrounds stay readable beneath it. The
+   rail's drop markers use ::after, so they never collide with the overlay. */
 .rail-tab.operating { isolation: isolate; }
 .rail-tab.operating::before {
   content: "";
@@ -185,7 +186,7 @@
   inset: 0;
   z-index: -1;
   border-radius: inherit;
-  background: linear-gradient(90deg, transparent, var(--tab-accent-soft), transparent);
+  background: linear-gradient(90deg, transparent, var(--tab-operating), transparent);
   background-repeat: no-repeat;
   background-size: 50% 100%;
   animation: pibrowser-tab-operating 1.6s linear infinite;
@@ -209,9 +210,13 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .rail-tab.operating::before {
+  /* Unlike the strip, the rail's animated rule is a bare selector, so source order alone would
+     cover it; the :not(.pinned)/pinned pair is kept so both states carry the same compound
+     weight as the top strip's guarded override. */
+  .rail-tab.operating:not(.pinned)::before,
+  .rail-tab.pinned.operating::before {
     animation: none;
-    background: var(--tab-accent-soft);
+    background: var(--tab-operating);
     background-size: auto;
   }
   .rail-task .dot.operating { animation: none; opacity: 1; }

@@ -1,6 +1,6 @@
 /* Public overrides: --pibrowser-tab-{background,panel,foreground,muted,chrome,line,divider,
-   control-line,control-hover,accent,accent-soft,hover,pressed,warning,motion}. Set them on the
-   slot or an ancestor. */
+   control-line,control-hover,accent,accent-soft,operating,hover,pressed,warning,task-dot,motion}.
+   Set them on the slot or an ancestor. */
 [data-pibrowser-tab-view] {
   color-scheme: light dark;
   --tab-bg: var(--pibrowser-tab-background, light-dark(#f4f4f5, #1f1f23));
@@ -14,6 +14,11 @@
   --tab-control-hover: var(--pibrowser-tab-control-hover, light-dark(#dadce0, #5f6368));
   --tab-accent: var(--pibrowser-tab-accent, light-dark(#1d4ed8, #60a5fa));
   --tab-accent-soft: var(--pibrowser-tab-accent-soft, color-mix(in srgb, var(--tab-accent) 12%, var(--tab-panel)));
+  /* The agent-operating sweep band: same soft weight as accent-soft in light, stronger in dark
+     (12% -> 30% accent), where the 12% mix over the dark panel reads as barely-there. */
+  --tab-operating: var(--pibrowser-tab-operating,
+    light-dark(color-mix(in srgb, var(--tab-accent) 12%, var(--tab-panel)),
+               color-mix(in srgb, var(--tab-accent) 30%, var(--tab-panel))));
   --tab-warning: var(--pibrowser-tab-warning, light-dark(#92400e, #fde68a));
   /* Task-group chip dot (Tabbit 2.0.47 measured peak #B28F67); same in both color schemes. */
   --tab-task-dot: var(--pibrowser-tab-task-dot, #b28f67);
