@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { register } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -73,6 +73,36 @@ test("a journal write rejection settles the wait without an unhandled rejection"
     process.off("unhandledRejection", listener);
     if (existsSync(file)) unlinkSync(file);
     if (existsSync(taskDir)) rmdirSync(taskDir);
+  }
+});
+
+test("host inventory answers without joining a running script's serial queue", async () => {
+  const taskDir = mkdtempSync(join(tmpdir(), "pibrowser-inventory-"));
+  let inventoryScope;
+  const repl = new BrowserRepl({
+    taskDir,
+    taskTransport: {
+      send: () => {},
+      close: () => {},
+      inventory: async (scope) => {
+        inventoryScope = scope;
+        return {
+          status: "ok",
+          tabs: [{ url: "https://example.com/", title: "Example", role: "user-original", original: true }],
+        };
+      },
+    },
+  });
+  try {
+    const running = await repl.run({ effect: "read", code: "return 1", wait_ms: 0 });
+    assert.equal(running.status, "queued");
+    const inventory = await repl.inventory();
+    assert.equal(inventory.status, "ok");
+    assert.equal(inventoryScope, "task");
+    assert.deepEqual(JSON.parse(inventory.value).tabs, [{ url: "https://example.com/", title: "Example", role: "user-original", original: true }]);
+    await repl.finish();
+  } finally {
+    rmSync(taskDir, { recursive: true, force: true });
   }
 });
 

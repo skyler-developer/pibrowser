@@ -3,7 +3,7 @@ import { appendFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Worker } from "node:worker_threads";
 import type { TabInfo } from "@pibrowser/browser-adapter";
-import type { TaskBrowserScope } from "./protocol.js";
+import type { BrowserInventoryResult, BrowserTrace, TaskBrowserScope } from "./protocol.js";
 import {
   emptyBrowserEvidence,
   type BrowserCancellationSource,
@@ -39,11 +39,13 @@ interface ReplOptions {
   source?(): { url: string; title: string } | null;
   taskTransport?: {
     send(connection: number, scope: TaskBrowserScope, message: unknown): void;
+    inventory(scope: TaskBrowserScope): Promise<BrowserInventoryResult>;
     close(connection: number): void;
   };
   deadlineMs?: number;
   idleMs?: number;
   signal?: AbortSignal;
+  onTrace?(event: BrowserTrace): void;
   onFinish?(): void;
 }
 
@@ -241,9 +243,16 @@ export class BrowserRepl {
     return Promise.resolve(receipt);
   }
 
-  /** Lists the tabs this task can see. It runs no model code and writes no receipt, so it cannot
-   * be replayed or leave evidence behind; its result is the plain tab list. */
-  inventory(): Promise<ReplResult> {
+  /** Lists the tabs this task can see. The host answers from its own registry without waiting for
+   * the script queue; only the stand-alone adapter verification keeps the worker-backed fallback. */
+  async inventory(): Promise<ReplResult> {
+    const transport = this.options.taskTransport;
+    if (transport) {
+      const inventory = await transport.inventory(this.workerScope ?? "task");
+      return inventory.status === "ok"
+        ? { ...emptyBrowserEvidence(), status: "ok", value: JSON.stringify({ tabs: inventory.tabs }) }
+        : { ...emptyBrowserEvidence(), status: "error", message: inventory.message };
+    }
     const inventory = this.queue.then(() => this.execute(INVENTORY_CODE, this.workerScope ?? "task", DEFAULT_DEADLINE_MS, true));
     this.queue = inventory.catch(() => {}).finally(() => this.scheduleIdle());
     return inventory;
@@ -291,6 +300,14 @@ export class BrowserRepl {
     }
   }
 
+  private trace(event: BrowserTrace): void {
+    try {
+      this.options.onTrace?.(event);
+    } catch {
+      // Diagnostics never affect execution, cancellation or the receipt channel.
+    }
+  }
+
   private async wait(call: ActiveCall, waitMs: number, signal?: AbortSignal): Promise<ReplReceipt> {
     const current = (): ReplReceipt => call.result
       ? { request_id: call.id, ...call.result }
@@ -329,7 +346,7 @@ export class BrowserRepl {
     call.phase = "running";
     this.append({ ...start, at: new Date().toISOString(), phase: "running" });
     this.publish(call);
-    const execution = await this.execute(code, scope, deadlineMs);
+    const execution = await this.execute(code, scope, deadlineMs, false, call.id);
     const result = execution.status === "error" && effect === "mutate"
       ? { ...execution, message: `${execution.message}\nA failed script may have applied some changes; inspect the page before retrying.` }
       : execution;
@@ -353,8 +370,9 @@ export class BrowserRepl {
     return final;
   }
 
-  private async execute(code: string, scope: TaskBrowserScope, deadlineMs: number, inventory = false): Promise<ReplResult> {
+  private async execute(code: string, scope: TaskBrowserScope, deadlineMs: number, inventory = false, requestId?: string): Promise<ReplResult> {
     const taskSignal = this.options.signal;
+    const startedAt = Date.now();
     clearTimeout(this.idle);
     try {
       if (this.worker && this.workerScope !== scope) this.stopWorker();
@@ -391,7 +409,10 @@ export class BrowserRepl {
           void worker.terminate().catch(() => settle(uncertain(message, source)));
         };
         const abort = () => terminate("Browser script stopped; an already-issued action may have completed. Verify before retrying.", "stop");
-        const timedOut = () => terminate("Browser script exceeded its deadline; an already-issued action may have completed. Verify before retrying.", "deadline");
+        const timedOut = () => {
+          if (scope === "source") this.trace({ stage: "deadline", phase: "error", requestId, durationMs: Date.now() - startedAt });
+          terminate("Browser script exceeded its deadline; an already-issued action may have completed. Verify before retrying.", "deadline");
+        };
         const failed = (error: Error) => terminate(`Browser worker failed (${error.message.slice(0, 500)}); verify page state before retrying.`, "worker_exit");
         const exited = () => settle(stopReason
           ? uncertain(stopReason.message, stopReason.source)
@@ -409,6 +430,7 @@ export class BrowserRepl {
             type: "run",
             ...tabs,
             code,
+            requestId,
             source: this.options.source?.() ?? null,
             inventory,
           });
@@ -429,9 +451,10 @@ export class BrowserRepl {
       workerData: { debuggingPort: transport ? undefined : this.options.debuggingPort, scoped: Boolean(transport), scope, taskDir: this.options.taskDir },
     });
     if (transport) {
-      worker.on("message", (message: { type: string; message: unknown }) => {
+      worker.on("message", (message: { type: string; message: unknown; event?: BrowserTrace }) => {
         if (message.type === "cdp") transport.send(connection, scope, message.message);
         else if (message.type === "cdp.close") transport.close(connection);
+        else if (message.type === "trace" && message.event) this.trace(message.event);
       });
       worker.once("exit", () => transport.close(connection));
     }

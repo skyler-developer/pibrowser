@@ -23,6 +23,8 @@ export interface TabInfo {
 export type ConnectOptions = ({ debuggingPort: number; transport?: never } | { transport: ConnectOverCDPTransport; debuggingPort?: never }) & {
   /** Prevents abandoned temporary CDP directories when a task worker is terminated. */
   artifactsDir?: string;
+  /** Source-task diagnostics: phase and elapsed time only, never protocol payloads. */
+  onTrace?: (phase: "start" | "ok" | "error", durationMs?: number) => void;
 };
 
 export class BrowserAdapter {
@@ -36,13 +38,28 @@ export class BrowserAdapter {
   private constructor(private readonly browser: Browser) {}
 
   /** Connects to the shell over CDP and indexes every existing page by target id. */
-  static async connect({ debuggingPort, artifactsDir, transport }: ConnectOptions): Promise<BrowserAdapter> {
+  static async connect({ debuggingPort, artifactsDir, transport, onTrace }: ConnectOptions): Promise<BrowserAdapter> {
+    const startedAt = Date.now();
+    const trace = (phase: "start" | "ok" | "error"): void => {
+      try {
+        onTrace?.(phase, Date.now() - startedAt);
+      } catch {
+        // Diagnostics never decide whether the browser connection succeeds.
+      }
+    };
+    trace("start");
     // noDefaults: every page of the shell shares the default context, so Playwright's media emulation
     // (prefers-color-scheme: light, reduced motion, forced colors) would otherwise restyle the shell UI
     // and every tab as soon as the agent connects.
-    const browser = transport
-      ? await chromium.connectOverCDP(transport, { noDefaults: true, artifactsDir })
-      : await chromium.connectOverCDP({ endpointURL: `http://127.0.0.1:${debuggingPort}`, noDefaults: true, artifactsDir });
+    let browser: Browser;
+    try {
+      browser = transport
+        ? await chromium.connectOverCDP(transport, { noDefaults: true, artifactsDir })
+        : await chromium.connectOverCDP({ endpointURL: `http://127.0.0.1:${debuggingPort}`, noDefaults: true, artifactsDir });
+    } catch (error) {
+      trace("error");
+      throw error;
+    }
     const adapter = new BrowserAdapter(browser);
     // Task scripts fail fast: a wrong selector must surface in seconds, not after
     // Playwright's 30s default, so the model's probe-correct-retry loop stays cheap.
@@ -71,6 +88,7 @@ export class BrowserAdapter {
       for (const context of browser.contexts()) context.on("page", (page) => { void adapter.keepFocusable(page).catch(() => {}); });
       await adapter.reindex();
     }
+    trace("ok");
     return adapter;
   }
 

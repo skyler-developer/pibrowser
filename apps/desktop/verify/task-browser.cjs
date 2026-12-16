@@ -191,6 +191,22 @@ const server = createServer(async (req, res) => {
         usePage(await context.newPage()); await page.goto(${JSON.stringify(base + "/kept")}); setPageRole('result'); return 'opened';
       ` });
     }
+    if (intent === "inventory-stuck") {
+      if (turn === 0) return request("browser_js", { scope: "source", effect: "read", request_id: "inventory-stuck-source", wait_ms: 0, deadline_ms: 30000, code: "await new Promise(() => {});" });
+      if (turn === 1) return request("browser_js", { action: "list_tabs" });
+      if (turn === 2) return request("browser_js", { action: "query_receipt", request_id: "inventory-stuck-source", wait_ms: 2000 });
+      if (turn === 3) return request("browser_js", { action: "finish" });
+      return stream(res, { content: "inventory-stuck-ok" }, "stop");
+    }
+    if (intent === "source-popup-inventory") {
+      if (turn === 0) return request("browser_js", { scope: "source", effect: "read", request_id: "source-popup-open", code: `
+        const [popup] = await Promise.all([page.waitForEvent('popup'), page.locator('#open-source-popup').click()]);
+        await popup.waitForLoadState('domcontentloaded'); return pages().length;
+      ` });
+      if (turn === 1 || turn === 3) return request("browser_js", { action: "list_tabs" });
+      if (turn === 2) return request("browser_js", { scope: "task", effect: "read", request_id: "source-popup-task", code: "return pages().length;" });
+      return stream(res, { content: "source-popup-inventory-ok" }, "stop");
+    }
     if (intent === "claim-mode") {
       if (turn === 0) return request("browser_js", { effect: "read", request_id: "claim-refused", code: `
         await assert.rejects(claimTab(${JSON.stringify(otherId)}), /blocklist/, "a tab on the blocklist is not claimed");
@@ -324,7 +340,7 @@ const server = createServer(async (req, res) => {
   if (req.url === "/extra") return res.writeHead(200, headers).end(req.headers.cookie?.includes("demo=present") ? "cookie present" : "missing cookie");
   if (req.url === "/document-with-frame") return res.writeHead(200, headers).end('<iframe src="/nested"></iframe>');
   if (req.url === "/nested") return res.writeHead(200, headers).end("nested content");
-  return res.writeHead(200, headers).end(`<!doctype html><title>Task fixture</title><button onclick="count.textContent=Number(count.textContent)+1">Apply</button><div id=count>0</div><input id=draft><p>${req.url === "/original" ? "Original-only content" : "Fixture content"}</p>`);
+  return res.writeHead(200, headers).end(`<!doctype html><title>Task fixture</title><button onclick="count.textContent=Number(count.textContent)+1">Apply</button><button id="open-source-popup" onclick="window.open('/source-popup')">Open popup</button><div id=count>0</div><input id=draft><p>${req.url === "/original" ? "Original-only content" : "Fixture content"}</p>`);
 });
 
 async function main() {
@@ -421,6 +437,14 @@ async function main() {
   const sourceResult = readLog(source, "browser-receipts.jsonl").find(({ result }) => result)?.result;
   assert.equal(sourceResult.status, "ok");
   assert.equal(sourceResult.value, "1");
+  const sourceTraces = readLog(source, "task.jsonl").filter((event) => event.kind === "browser-trace").map((event) => event.trace);
+  for (const stage of ["source.open", "source.policy", "source.attach", "adapter.connect", "cdp.send", "cdp.receive", "host.command", "script"]) {
+    assert.ok(sourceTraces.some((event) => event.stage === stage), `source trace includes ${stage}`);
+  }
+  assert.ok(sourceTraces.some((event) => event.stage === "script" && event.phase === "ok" && event.requestId === "fill-original"));
+  const attachCommand = sourceTraces.find((event) => event.stage === "source.attach")?.commandId;
+  assert.ok(sourceTraces.some((event) => event.stage === "host.command" && event.commandId === attachCommand && event.method === "Target.setAutoAttach"));
+  assert.ok(!JSON.stringify(sourceTraces).includes("agent filled"), "trace excludes script text and CDP payloads");
   assert.equal(await origContents.executeJavaScript("document.querySelector('#draft').value"), "agent filled");
   assert.deepEqual((await list()).map(({ id }) => id), originalTabs);
   assert.equal((await list()).find(({ active }) => active).id, other.id);
@@ -607,6 +631,30 @@ async function main() {
     { url: `${base}/kept`, role: "result", original: false },
   ]);
   assert.ok(readLog(inventory, "browser-receipts.jsonl").length > 0 && readLog(inventory, "browser-receipts.jsonl").every(({ id }) => id === "inventory-open"), "list_tabs writes no receipt");
+
+  const stuckInventory = await run("inventory-stuck", "local");
+  assert.equal(await outcome(stuckInventory), "needs-review");
+  const stuckEvents = readLog(stuckInventory, "task.jsonl");
+  const stuckListStart = stuckEvents.find((event) => event.kind === "tool" && event.phase === "start" && JSON.parse(event.input ?? '{}').action === "list_tabs");
+  const stuckList = stuckEvents.find((event) => event.kind === "tool" && event.phase === "end" && event.callId === stuckListStart?.callId);
+  assert.ok(stuckList, "the inventory answered while the source script was still running");
+  assert.ok(stuckList.durationMs < 2000, `host inventory must not wait for the source deadline: ${stuckList.durationMs}ms`);
+  assert.equal(JSON.parse(stuckList.output).tabs[0].url, `${base}/user-navigates`);
+  const stuckTraces = stuckEvents.filter((event) => event.kind === "browser-trace").map((event) => event.trace);
+  assert.ok(stuckTraces.some((event) => event.stage === "script" && event.phase === "start" && event.requestId === "inventory-stuck-source"), JSON.stringify({ traces: stuckTraces, events: stuckEvents.map((event) => ({ kind: event.kind, phase: event.phase, input: event.input, output: event.output, status: event.status })) }));
+  assert.ok(!stuckTraces.some((event) => event.stage === "script" && event.phase === "ok" && event.requestId === "inventory-stuck-source"));
+  assert.ok(!JSON.stringify(stuckTraces).includes("new Promise"), "trace never persists the script body");
+
+  const sourcePopup = await run("source-popup-inventory", "local");
+  assert.equal(await outcome(sourcePopup), "done-warnings");
+  const popupListings = requests.filter(({ intent, result }) => intent === "source-popup-inventory" && result).map(({ result }) => JSON.parse(result)).filter((result) => result.tabs);
+  assert.equal(popupListings.length, 2);
+  const popupUrl = `${base}/source-popup`;
+  assert.deepEqual(popupListings[0].tabs.filter((tab) => tab.url === popupUrl).map((tab) => ({ role: tab.role, original: tab.original, tabId: tab.tabId })), [{ role: "user-original", original: true, tabId: undefined }]);
+  assert.deepEqual(popupListings[1].tabs.filter((tab) => tab.url === popupUrl).map((tab) => ({ role: tab.role, original: tab.original, claimable: tab.claimable })), [{ role: "user-original", original: false, claimable: true }], "a source popup never becomes a scratch task page during scope handoff");
+  const popupTabId = popupListings[1].tabs.find((tab) => tab.url === popupUrl)?.tabId;
+  if (popupTabId) await js((id) => window.piBrowser.tabs.close(id), popupTabId);
+
   const continueConversation = (text, previous) => js((text, conversation) => window.piBrowser.agent.prompt(text, { mode: "local", conversation }), text, readTask(previous).sessionFile);
   const beforeReuse = (await list()).length;
   const reuse = await continueConversation("reuse-mode", inventory);
@@ -664,7 +712,11 @@ async function main() {
   await js((id) => window.piBrowser.tabs.activate(id), original.id);
 
   const pageEvents = await run("page-events", "local");
+  // The agent is operating its task pages while the turn runs (taskOperating): the strip marks
+  // them, and the marks are gone once the turn ends and the task browser is released.
+  await waitFor("operating mark on the task's page while the turn runs", () => js(() => Boolean(document.querySelector(".strip-tab.operating, .rail-tab.operating"))));
   assert.equal(await outcome(pageEvents), "done-warnings");
+  await waitFor("operating marks cleared after the turn", () => js(() => !document.querySelector(".strip-tab.operating, .rail-tab.operating")));
   const pageEventCodes = finalReceipt(pageEvents, "page-events").issues.map((issue) => issue.code);
   assert.ok(pageEventCodes.includes("PAGE_SCRIPT_ERROR"));
   assert.ok(pageEventCodes.includes("BLOCKING_DIALOG"));

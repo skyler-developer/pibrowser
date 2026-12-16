@@ -15,10 +15,12 @@ import {
 } from "./browser-evidence.js";
 import { tabTitle } from "./tab-title.js";
 import { PageIdentity, type WireMessage } from "./page-identity.js";
+import type { BrowserTrace } from "./protocol.js";
 
 interface RunMessage {
   type: "run";
   code: string;
+  requestId?: string;
   tabs?: TabInfo[];
   activeTabId?: string | null;
   /** The original tab as the shell described it when the turn was sent. */
@@ -45,8 +47,23 @@ if (!port) throw new Error("The browser REPL entry must run in a worker thread."
 // Joins the shell's target ids to this connection's pages by watching the wire in both
 // directions; see PageIdentity for how a page is asked for its session.
 const identity = new PageIdentity();
+let activeRequestId: string | undefined;
+const commandMeta = new Map<number, { method: string; requestId?: string }>();
+const trace = (event: BrowserTrace) => {
+  if (scope !== "source") return;
+  try {
+    port.postMessage({ type: "trace", event });
+  } catch {
+    // Diagnostics never interrupt the command channel they observe.
+  }
+};
 const transport: ConnectOverCDPTransport = {
   send: (message) => {
+    const command = message as { id?: unknown; method?: unknown };
+    if (typeof command.id === "number" && typeof command.method === "string") {
+      commandMeta.set(command.id, { method: command.method, requestId: activeRequestId });
+      trace({ stage: "cdp.send", phase: "start", commandId: command.id, method: command.method, requestId: activeRequestId });
+    }
     identity.observeCommand(message as WireMessage);
     port.postMessage({ type: "cdp", message });
   },
@@ -84,16 +101,17 @@ type WorkerResult =
   | { status: "ok"; value?: string; image?: { data: string; mimeType: "image/png" | "image/jpeg" } }
   | { status: "error"; message: string };
 
-async function evaluate({ code, tabs, activeTabId, source: original, inventory }: RunMessage): Promise<ReplResult> {
+async function evaluate({ code, requestId, tabs, activeTabId, source: original, inventory }: RunMessage): Promise<ReplResult> {
   let mark: ReturnType<BrowserReceiptCollector["begin"]> | undefined;
   let result: WorkerResult;
+  activeRequestId = requestId;
   try {
     source = original ?? null;
     if (!adapter) {
       mkdirSync(artifactsDir, { recursive: true, mode: 0o700 });
       if (!scoped && debuggingPort === undefined) throw new Error("Missing browser connection");
       adapter = scoped
-        ? await BrowserAdapter.connect({ transport, artifactsDir })
+        ? await BrowserAdapter.connect({ transport, artifactsDir, onTrace: (phase, durationMs) => trace({ stage: "adapter.connect", phase, requestId, durationMs }) })
         : await BrowserAdapter.connect({ debuggingPort: debuggingPort!, artifactsDir });
     }
     if (!scoped) {
@@ -232,7 +250,16 @@ async function evaluate({ code, tabs, activeTabId, source: original, inventory }
     const visiblePages = repl.context.pages() as Page[];
     if (!visiblePages.includes(repl.context.page as Page)) repl.context.page = visiblePages[0];
     if (!inventory) mark = collector?.begin(repl.context.page as Page | undefined);
-    const value: unknown = await runInContext(`(async () => {\n${code}\n})()`, repl.context, { filename: "browser_js" });
+    const scriptStartedAt = Date.now();
+    trace({ stage: "script", phase: "start", requestId });
+    let value: unknown;
+    try {
+      value = await runInContext(`(async () => {\n${code}\n})()`, repl.context, { filename: "browser_js" });
+      trace({ stage: "script", phase: "ok", requestId, durationMs: Date.now() - scriptStartedAt });
+    } catch (error) {
+      trace({ stage: "script", phase: "error", requestId, durationMs: Date.now() - scriptStartedAt });
+      throw error;
+    }
     if (Buffer.isBuffer(value)) {
       const png = value.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
       const jpeg = value[0] === 255 && value[1] === 216 && value[2] === 255;
@@ -248,6 +275,7 @@ async function evaluate({ code, tabs, activeTabId, source: original, inventory }
     result = { status: "error", message: message.slice(0, 4000) };
   }
   const evidence = mark && collector ? collector.finish(mark, repl?.context.page as Page | undefined) : emptyBrowserEvidence();
+  if (activeRequestId === requestId) activeRequestId = undefined;
   return { ...result, ...evidence } as ReplResult;
 }
 
@@ -255,6 +283,11 @@ port.on("message", (message: RunMessage | { type: "cdp"; message: object }) => {
   if (message.type === "cdp") {
     const reply = message.message as { id?: unknown; result?: unknown; error?: { message: string } } | null;
     const id = reply?.id;
+    if (typeof id === "number") {
+      const meta = commandMeta.get(id);
+      commandMeta.delete(id);
+      trace({ stage: "cdp.receive", phase: reply?.error ? "error" : "ok", commandId: id, method: meta?.method, requestId: meta?.requestId });
+    }
     const pending = typeof id === "number" ? hostCommands.get(id) : undefined;
     if (pending && typeof id === "number") {
       hostCommands.delete(id);

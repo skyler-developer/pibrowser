@@ -1,13 +1,13 @@
 import { randomUUID } from "node:crypto";
 import type { WebContents } from "electron";
-import type { BrowserEvidence, BrowserTargetSnapshot, TaskBrowserScope } from "@pibrowser/agent-core";
+import type { BrowserEvidence, BrowserInventoryTab, BrowserTargetSnapshot, BrowserTrace, TaskBrowserScope } from "@pibrowser/agent-core";
 import { internalPageForUrl } from "../shared/ipc";
 import { taskPageCommand } from "./task-page-cdp";
 import type { TabManager } from "./tabs";
 
 type Json = Record<string, unknown>;
 interface Command { id: number; method: string; params?: Json; sessionId?: string }
-interface Target { id: string; tabId: string; contents: WebContents; primary: string; removeDestroyedListener(): void; /** Set on a user tab the model claimed: it stays the user's and is only lent to the task. */ claimed?: boolean; /** Set on a popup adopted from the user's own tab: it keeps the user's site blocklist on task navigations (ADR 0021). */ inheritsBlocklist?: boolean }
+interface Target { id: string; tabId: string; contents: WebContents; primary: string; removeDestroyedListener(): void; /** Set on a user tab the model claimed: it stays the user's and is only lent to the task. */ claimed?: boolean; /** Set on a popup adopted from the user's own tab: it keeps the user's site blocklist on task navigations (ADR 0021). */ inheritsBlocklist?: boolean; /** Source popups must not leak into a later task-scope inventory during connection handoff. */ sourcePopup?: boolean }
 /** A tab outside the task that `list_tabs` offers to claim, or names the reason it cannot be. */
 export interface ClaimableTab { tabId: string; url: string; title: string; claimable: boolean; reason?: string }
 export interface SourceTab { tabId: string; url: string; title: string; navigationVersion: number }
@@ -67,6 +67,7 @@ export class TaskBrowser {
     private readonly onSnapshot: (targets: BrowserTargetSnapshot[]) => void = () => {},
     /** Session file of the conversation this turn belongs to; result pages are shared within it. */
     private conversation?: string,
+    private readonly onTrace: (event: BrowserTrace) => void = () => {},
   ) {
     this.sourcePage = source ?? undefined;
     this.snapshotTimer = setInterval(() => this.publishSnapshot(), 500);
@@ -126,6 +127,49 @@ export class TaskBrowser {
       const reason = this.claimBlock(tab.id);
       return { tabId: tab.id, url: tab.url, title: tab.title, claimable: !reason, ...(reason ? { reason } : {}) };
     });
+  }
+
+  /** Reads the inventory directly from the shell's registry. It neither attaches to a page nor
+   * waits for the REPL, so a stuck source script cannot hide the tab list from the model. */
+  inventory(scope: TaskBrowserScope): BrowserInventoryTab[] {
+    if (scope === "source" && this.sourceRevoked) throw new Error("The original tab is unavailable or has changed; ask the user to retry there");
+    const active = this.connection?.scope === scope ? this.connection : undefined;
+    const sourceTarget = active?.source;
+    const visible = active ? this.visibleTargets(active) : scope === "task" ? [...this.targets.values()].filter((target) => !target.sourcePopup) : [];
+    const sourceEntry = (): BrowserInventoryTab | undefined => {
+      if (sourceTarget && !sourceTarget.contents.isDestroyed()) return this.inventoryTarget(sourceTarget, true);
+      if (!this.source) return undefined;
+      const tab = this.tabs.tab(this.source.tabId);
+      return {
+        url: tab && !tab.view.webContents.isDestroyed() ? tab.view.webContents.getURL() || "about:blank" : this.source.url,
+        title: (tab && !tab.view.webContents.isDestroyed() ? tab.view.webContents.getTitle() : this.source.title).slice(0, 200),
+        role: "user-original",
+        original: true,
+      };
+    };
+    const original = sourceEntry();
+    return [
+      ...(original ? [original] : []),
+      ...visible.filter((target) => target !== sourceTarget).map((target) => this.inventoryTarget(target, scope === "source")),
+      ...(scope === "task" ? this.claimableTabs().map((tab): BrowserInventoryTab => ({
+        tabId: tab.tabId,
+        url: tab.url,
+        title: tab.title.slice(0, 200),
+        role: "user-original",
+        original: false,
+        claimable: tab.claimable,
+        ...(tab.reason ? { reason: tab.reason } : {}),
+      })) : []),
+    ];
+  }
+
+  private inventoryTarget(target: Target, original: boolean): BrowserInventoryTab {
+    return {
+      url: target.contents.getURL() || "about:blank",
+      title: target.contents.getTitle().slice(0, 200),
+      role: target.claimed || original ? "user-original" : this.tabs.tab(target.tabId)?.taskRole ?? "scratch",
+      original,
+    };
   }
 
   finish(): void {
@@ -201,15 +245,28 @@ export class TaskBrowser {
         send({ id: command.id, sessionId: command.sessionId, ...response });
       }
     };
+    const startedAt = Date.now();
+    if (active.scope === "source") this.trace({ stage: "host.command", phase: "start", commandId: command.id, method: command.method });
     try {
       if (active.scope !== scope) throw new Error("Browser scope cannot change within a connection");
-      reply({ result: await this.dispatch(command, active) });
+      const result = await this.dispatch(command, active);
+      if (active.scope === "source") this.trace({ stage: "host.command", phase: "ok", commandId: command.id, method: command.method, durationMs: Date.now() - startedAt });
+      reply({ result });
     } catch (error) {
+      if (active.scope === "source") this.trace({ stage: "host.command", phase: "error", commandId: command.id, method: command.method, durationMs: Date.now() - startedAt });
       reply({ error: { message: (error as Error).message } });
     }
   }
 
-  private async dispatch({ method, params = {}, sessionId }: Command, active: Connection): Promise<unknown> {
+  private trace(event: BrowserTrace): void {
+    try {
+      this.onTrace(event);
+    } catch {
+      // Diagnostics must not change command dispatch or prevent its response.
+    }
+  }
+
+  private async dispatch({ id, method, params = {}, sessionId }: Command, active: Connection): Promise<unknown> {
     if (sessionId !== undefined) {
       const session = this.sessions.get(sessionId);
       if (!session || session.target.contents.isDestroyed()) throw new Error("Unknown task page session");
@@ -257,7 +314,7 @@ export class TaskBrowser {
       case "Target.setAutoAttach": {
         if (params.autoAttach !== true || params.flatten !== true || params.waitForDebuggerOnStart !== true) throw new Error("Task browser auto-attachment is managed by the host");
         if (active.ready) return {};
-        await (active.initializing ??= this.initialize(active));
+        await (active.initializing ??= this.initialize(active, id));
         return {};
       }
       case "Target.getTargetInfo":
@@ -319,8 +376,8 @@ export class TaskBrowser {
     }
   }
 
-  private async initialize(active: Connection): Promise<void> {
-    if (active.scope === "source") await this.openSource(active);
+  private async initialize(active: Connection, commandId?: number): Promise<void> {
+    if (active.scope === "source") await this.openSource(active, commandId);
     else {
       await this.adoptRetained(active);
       for (const tabId of this.claimedTabIds) {
@@ -335,7 +392,7 @@ export class TaskBrowser {
     }
     if (this.connection !== active) throw new Error("Task browser disconnected");
     active.ready = true;
-    for (const target of this.visibleTargets(active)) this.attach(target, active);
+    for (const target of this.visibleTargets(active)) this.attach(target, active, commandId);
   }
 
   /** Result pages an earlier turn of this conversation kept rejoin the task scope, so the model can
@@ -428,6 +485,7 @@ export class TaskBrowser {
       // A popup the user's own page opened inherits that page's site blocklist (ADR 0021); only
       // popups of task-created pages may go anywhere a task page can.
       if (opener !== "task") target.inheritsBlocklist = true;
+      if (opener === "source") target.sourcePopup = true;
       this.adoptedReleases.set(target, release);
       this.targets.set(target.id, target);
       this.attach(target, active);
@@ -567,7 +625,9 @@ export class TaskBrowser {
     for (const target of [...this.claimed.keys()]) this.dropClaimed(target.tabId);
   }
 
-  private async openSource(active: Connection): Promise<void> {
+  private async openSource(active: Connection, commandId?: number): Promise<void> {
+    const startedAt = Date.now();
+    this.trace({ stage: "source.open", phase: "start", commandId });
     const tab = this.originalTab();
     const contents = tab.view.webContents;
     if (contents.isLoadingMainFrame() && tab.pendingUrl) throw new Error("The original tab is navigating; ask the user to retry once it loads");
@@ -594,7 +654,16 @@ export class TaskBrowser {
         active.releaseSource?.();
         active.releaseSource = undefined;
       });
-      const releasePolicy = await this.applyPolicy(contents, false);
+      const policyStartedAt = Date.now();
+      this.trace({ stage: "source.policy", phase: "start", commandId });
+      let releasePolicy: () => void;
+      try {
+        releasePolicy = await this.applyPolicy(contents, false);
+        this.trace({ stage: "source.policy", phase: "ok", commandId, durationMs: Date.now() - policyStartedAt });
+      } catch (error) {
+        this.trace({ stage: "source.policy", phase: "error", commandId, durationMs: Date.now() - policyStartedAt });
+        throw error;
+      }
       active.releaseSource = () => { releasePolicy(); releaseTab?.(); clearHooks(); };
       if (this.connection !== active || this.originalTab() !== tab) throw new Error("The original tab changed while attaching");
       this.checkSourceDocument(contents);
@@ -620,8 +689,10 @@ export class TaskBrowser {
         this.detachTarget(target);
         this.publishSnapshot();
       });
+      this.trace({ stage: "source.open", phase: "ok", commandId, durationMs: Date.now() - startedAt });
       this.publishSnapshot();
     } catch (error) {
+      this.trace({ stage: "source.open", phase: "error", commandId, durationMs: Date.now() - startedAt });
       // Hooks were armed before the borrow; every failure here must take them back so the user's
       // own popups are never routed to a task.
       clearHooks();
@@ -718,11 +789,12 @@ export class TaskBrowser {
     if (attached) this.connection?.send({ method: "Target.detachedFromTarget", params: { sessionId: target.primary, targetId: target.id } });
   }
 
-  private attach(target: Target, active: Connection): void {
+  private attach(target: Target, active: Connection, commandId?: number): void {
     // A popup adopted while `initialize` is still attaching the rest would otherwise be attached
     // twice — two debugger listeners and two `Target.attachedToTarget` events for one session id.
     if (this.sessions.has(target.primary)) return;
     this.sessions.set(target.primary, { target });
+    if (target === active.source) this.trace({ stage: "source.attach", phase: "ok", commandId });
     const debug = target.contents.debugger;
     const event = (_event: unknown, method: string, params: Json, native?: string) => {
       const parent = native ? [...this.sessions].find(([, session]) => session.target === target && session.native === native)?.[0] : target.primary;

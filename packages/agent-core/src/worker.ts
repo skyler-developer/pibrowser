@@ -31,7 +31,7 @@ import { BrowserRepl, settleOrphanedJournal } from "./browser-repl.js";
 import { forkSessionFile, sessionDirFor } from "./fork-session.js";
 import { renderReferences, resolveReferences, referenceSources } from "./references.js";
 import { translateBatch } from "./translate.js";
-import type { AgentEvent, AgentMode, AgentSettings, AgentToHost, AgentTranslateBatch, DiscoverModelsRequest, HostToAgent, ModelProviderSettings } from "./protocol.js";
+import type { AgentEvent, AgentMode, AgentSettings, AgentToHost, AgentTranslateBatch, BrowserInventoryResult, DiscoverModelsRequest, HostToAgent, ModelProviderSettings, TaskBrowserScope } from "./protocol.js";
 
 /** The subset of Electron's MessagePortMain / parentPort that this worker relies on, declared structurally. */
 export interface PortLike {
@@ -99,7 +99,9 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
   const localTaskDirs = new Map<number, string>();
   const sourceTabs = new Map<number, { url: string; title: string }>();
   const pendingSourceReads = new Map<number, (text: string) => void>();
+  const pendingInventories = new Map<number, (result: BrowserInventoryResult) => void>();
   let nextSourceRead = 1;
+  let nextInventory = 1;
   const cancelSignals = new Map<number, AbortController>();
   // Bumped on every settings push; running prompts keep their snapshot, the next prompt uses the new one.
   let configVersion = 0;
@@ -128,8 +130,9 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
         if (id === null || !taskDir || cancelled.has(id)) throw new Error("No active local browser task");
         let repl = replays.get(id);
         if (!repl) {
-          repl = new BrowserRepl({ taskDir, source: () => sourceTabs.get(id) ?? null, signal: cancelSignals.get(id)?.signal, onFinish: () => send({ type: "task.browser.finish", id }), taskTransport: {
+          repl = new BrowserRepl({ taskDir, source: () => sourceTabs.get(id) ?? null, signal: cancelSignals.get(id)?.signal, onTrace: (trace) => emit({ kind: "browser-trace", trace }), onFinish: () => send({ type: "task.browser.finish", id }), taskTransport: {
             send: (connection, scope, message) => send({ type: "task.browser.command", id, connection, scope, message }),
+            inventory: (scope) => requestInventory(id, scope),
             close: (connection) => send({ type: "task.browser.close", id, connection }),
           } });
           replays.set(id, repl);
@@ -165,6 +168,23 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
       pendingSourceReads.set(requestId, finish);
       signal?.addEventListener("abort", abort, { once: true });
       send({ type: "task.browser.readSource", id, requestId });
+    });
+  }
+
+  function requestInventory(id: number, scope: TaskBrowserScope): Promise<BrowserInventoryResult> {
+    return new Promise((resolve) => {
+      const requestId = nextInventory++;
+      const timer = setTimeout(() => {
+        pendingInventories.delete(requestId);
+        resolve({ status: "error", message: "Tab inventory timed out." });
+      }, 5_000);
+      timer.unref();
+      pendingInventories.set(requestId, (result) => {
+        clearTimeout(timer);
+        pendingInventories.delete(requestId);
+        resolve(result);
+      });
+      send({ type: "task.browser.inventory", id, requestId, scope });
     });
   }
 
@@ -357,6 +377,8 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
       replays.get(msg.id)?.updateTargets(msg.targets);
     } else if (msg.type === "task.browser.sourceResult") {
       pendingSourceReads.get(msg.requestId)?.(msg.text);
+    } else if (msg.type === "task.browser.inventoryResult") {
+      pendingInventories.get(msg.requestId)?.(msg.result);
     } else if (msg.type === "tabs") {
       adapter.setTabs(msg.tabs, msg.activeTabId);
       tabsArrived?.();
@@ -394,6 +416,7 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
       mkdirSync(msg.taskDir, { recursive: true });
       const repl = new BrowserRepl({ taskDir: msg.taskDir, onFinish: () => send({ type: "task.browser.finish", id: msg.id }), taskTransport: {
         send: (connection, scope, message) => send({ type: "task.browser.command", id: msg.id, connection, scope, message }),
+        inventory: (scope) => requestInventory(msg.id, scope),
         close: (connection) => send({ type: "task.browser.close", id: msg.id, connection }),
       } });
       replays.set(msg.id, repl);

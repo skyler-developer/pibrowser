@@ -5,7 +5,7 @@
 
 import { MessageChannelMain, utilityProcess, type MessagePortMain, type UtilityProcess, type WebContents } from "electron";
 import { createRequire } from "node:module";
-import { type AgentEvent, type AgentFork, type AgentMode, type AgentSettings, type AgentToHost, type HostToAgent, type DiscoverModelsRequest, type DiscoverModelsResult, type ModelCatalogProvider, type ModelProviderSettings, type TaskCompletion } from "@pibrowser/agent-core";
+import { type AgentEvent, type AgentFork, type AgentMode, type AgentSettings, type AgentToHost, type BrowserInventoryResult, type BrowserTrace, type HostToAgent, type DiscoverModelsRequest, type DiscoverModelsResult, type ModelCatalogProvider, type ModelProviderSettings, type TaskCompletion } from "@pibrowser/agent-core";
 import type { AgentState, ProjectRef, PromptImage, PromptReference, TaskOutcome, TranslateBatchOutcome, TranslateBatchRequest, TranslateBatchResult } from "../shared/ipc";
 import type { TabManager } from "./tabs";
 import type { TaskStore } from "./task-store";
@@ -262,7 +262,7 @@ export class AgentProcess {
         this.options.tasks.append(task.id, event);
       }), (targets) => {
         if (this.taskBrowsers.has(promptId)) port.postMessage({ type: "task.browser.targets", id: promptId, targets });
-      }, resume.conversation));
+      }, resume.conversation, (trace) => this.recordTrace(task.id, trace)));
     }
     const readableSource = source && !blockedTaskHost(source.url, this.options.blockedSites()) ? source : null;
     this.setState("running");
@@ -613,6 +613,17 @@ export class AgentProcess {
       };
       if (browser) void browser.readSource().then(reply, (error: Error) => reply(error.message));
       else reply("No active local browser task.");
+    } else if (msg.type === "task.browser.inventory") {
+      let result: BrowserInventoryResult;
+      try {
+        const browser = this.taskBrowsers.get(msg.id);
+        result = browser
+          ? { status: "ok", tabs: browser.inventory(msg.scope) }
+          : { status: "error", message: "No active local browser task." };
+      } catch (error) {
+        result = { status: "error", message: (error as Error).message };
+      }
+      this.port?.postMessage({ type: "task.browser.inventoryResult", requestId: msg.requestId, result });
     } else if (msg.type === "task.browser.close") this.taskBrowsers.get(msg.id)?.closeConnection(msg.connection);
     else if (msg.type === "task.browser.finish") this.releaseTaskBrowser(msg.id);
     else if (msg.type === "conversations.released") {
@@ -643,7 +654,8 @@ export class AgentProcess {
         event = { ...event, tabIds: this.taskBrowsers.get(promptId)?.retainedTabIds() ?? [] };
       }
       if (promptId !== null && event.kind === "done") event = { ...event, completion: this.completion(promptId) };
-      this.options.onEvent(taskId, event);
+      // Trace is log-only: no renderer snapshot work is needed for an event that renders no row.
+      if (event.kind !== "browser-trace") this.options.onEvent(taskId, event);
       // Streamed text and thinking are transient: the final `message`/`thinking` events are what
       // the history replays.
       if (taskId && event.kind !== "text_delta" && event.kind !== "thinking_delta") this.options.tasks.append(taskId, event);
@@ -690,6 +702,10 @@ export class AgentProcess {
     if (progress.review) return "needs-review";
     if (progress.warnings) return "done-warnings";
     return "done";
+  }
+
+  private recordTrace(taskId: string, trace: BrowserTrace): void {
+    this.options.tasks.append(taskId, { kind: "browser-trace", trace });
   }
 
   private recordReceipt(id: number, event: Extract<AgentEvent, { kind: "browser-receipt" }>): void {

@@ -343,6 +343,7 @@ export function entriesFor(event: AgentEvent, key: { current: number }, task: Ta
     case "sources":
     case "queued":
     case "queued-dropped":
+    case "browser-trace":
       return [];
   }
 }

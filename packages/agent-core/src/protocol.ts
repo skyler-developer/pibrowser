@@ -153,6 +153,33 @@ export type AgentReference =
 export type TaskBrowserScope = "task" | "source";
 export type TaskCompletion = "done" | "done-warnings" | "needs-handoff" | "needs-review";
 
+/** One entry in the host-backed tab inventory. Full page addresses and titles are exposed only
+ * when the model explicitly asks for the inventory, as in the existing worker-backed list. */
+export interface BrowserInventoryTab {
+  url: string;
+  title: string;
+  role: "scratch" | "result" | "login-handoff" | "user-original";
+  original: boolean;
+  tabId?: string;
+  claimable?: boolean;
+  reason?: string;
+}
+
+export type BrowserInventoryResult =
+  | { status: "ok"; tabs: BrowserInventoryTab[] }
+  | { status: "error"; message: string };
+
+/** Timing metadata for diagnosing source-page execution. It deliberately carries no script,
+ * CDP parameters, response payload or URL; request and command ids provide the correlation. */
+export interface BrowserTrace {
+  stage: "source.open" | "source.policy" | "source.attach" | "adapter.connect" | "cdp.send" | "cdp.receive" | "host.command" | "script" | "deadline";
+  phase: "start" | "ok" | "error";
+  requestId?: string;
+  commandId?: number;
+  method?: string;
+  durationMs?: number;
+}
+
 /** Opens a browser REPL for an external CLI task (ADR 0028): no model, no session file; the
  * host owns the task directory and the TaskBrowser, the worker owns the REPL worker thread.
  * `id` is host-assigned and never collides with prompt ids in the same process. Claiming a
@@ -323,7 +350,8 @@ export type HostToAgent =
   | AgentCliFinish
   | { type: "task.browser.response"; id: number; connection: number; message: object }
   | { type: "task.browser.targets"; id: number; targets: BrowserTargetSnapshot[] }
-  | { type: "task.browser.sourceResult"; requestId: number; text: string };
+  | { type: "task.browser.sourceResult"; requestId: number; text: string }
+  | { type: "task.browser.inventoryResult"; requestId: number; result: BrowserInventoryResult };
 
 export type AgentEvent =
   | {
@@ -341,6 +369,8 @@ export type AgentEvent =
     exitCode?: number;
   }
   | ({ kind: "browser-receipt"; requestId: string; status: "queued" | "running" | "ok" | "error" | "uncertain" } & BrowserEvidence)
+  /** Diagnostic timing only; persisted with the task and intentionally produces no panel row. */
+  | { kind: "browser-trace"; trace: BrowserTrace }
   /** The pages this prompt explicitly referenced, resolved and inlined into the model context
    *  before the prompt ran (citation-driven source row, B-018/B-036). Emitted once per prompt; the
    *  turn's reply renders them as its citation row. Pages the task merely navigated never appear
@@ -394,6 +424,7 @@ export type AgentToHost =
   | { type: "tabs.request" }
   | { type: "task.browser.command"; id: number; connection: number; scope: TaskBrowserScope; message: unknown }
   | { type: "task.browser.readSource"; id: number; requestId: number }
+  | { type: "task.browser.inventory"; id: number; requestId: number; scope: TaskBrowserScope }
   | { type: "task.browser.close"; id: number; connection: number }
   | { type: "task.browser.finish"; id: number }
   | { type: "cli.task.result"; id: number; requestId?: string; receipt: object }
