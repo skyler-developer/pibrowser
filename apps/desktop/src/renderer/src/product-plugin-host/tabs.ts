@@ -1,11 +1,12 @@
 import type { ProductTab, ProductTabs } from "@pibrowser/plugin-sdk";
 import type { TabSummary } from "../../../shared/ipc";
 
-function toProductTab({ id, url, title, active, pinned, loading, favicon, audible, muted, taskRole, taskGroup }: TabSummary): ProductTab {
+function toProductTab({ id, url, title, active, pinned, loading, favicon, audible, muted, taskRole, taskGroup, taskOperating }: TabSummary): ProductTab {
   return {
     id, url, title, active, pinned, loading, favicon, audible, muted,
     ...(taskRole ? { taskRole } : {}),
     ...(taskGroup ? { taskGroup } : {}),
+    ...(taskOperating ? { taskOperating } : {}),
   };
 }
 

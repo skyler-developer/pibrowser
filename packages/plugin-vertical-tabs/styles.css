@@ -170,3 +170,49 @@
 .rail-tab .close { display: grid; place-items: center; padding: 0; }
 
 .rail-tab:focus-visible, .rail-task:focus-visible, .rail-tab .close:focus-visible { outline-offset: -2px; }
+
+/* The agent is operating this tab (taskOperating): a soft accent band sweeps across the tab
+   from left to right on repeat, over the tab's own background. The overlay sits below the tab's
+   content — the negative z-index needs the tab's own stacking context, so isolation makes it
+   explicit — and hover and active backgrounds stay readable beneath it. The rail's drop markers
+   use ::after, so they never collide with the overlay; a pinned-tab separator (::before on the
+   tab after a pinned one) yields while that tab is being operated, and returns when the task
+   lets it go. */
+.rail-tab.operating { isolation: isolate; }
+.rail-tab.operating::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  background: linear-gradient(90deg, transparent, var(--tab-accent-soft), transparent);
+  background-repeat: no-repeat;
+  background-size: 50% 100%;
+  animation: pibrowser-tab-operating 1.6s linear infinite;
+  pointer-events: none;
+}
+
+/* The task's own row pulses its dot while the task operates any member tab, so a collapsed
+   group still shows it. The dot is round; it breathes instead of sweeping. */
+.rail-task .dot.operating { animation: pibrowser-dot-operating 1.6s ease-in-out infinite; }
+
+/* The band is half the tab wide; -100% starts it clear of the left edge and 200% ends it clear
+   of the right edge, so each pass reads as one continuous left-to-right sweep. */
+@keyframes pibrowser-tab-operating {
+  from { background-position: -100% 0; }
+  to { background-position: 200% 0; }
+}
+
+@keyframes pibrowser-dot-operating {
+  0%, 100% { opacity: 0.35; }
+  50% { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rail-tab.operating::before {
+    animation: none;
+    background: var(--tab-accent-soft);
+    background-size: auto;
+  }
+  .rail-task .dot.operating { animation: none; opacity: 1; }
+}

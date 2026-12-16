@@ -17,6 +17,10 @@ export interface ProductTab {
   /** The task group (one per conversation) this tab belongs to, Tabbit-parity (B-034): strips
    * render one collapsible chip per group instead of per-tab badges. Absent on user tabs. */
   readonly taskGroup?: { id: string; name: string };
+  /** True while the agent is operating this tab right now (a task-owned page, the borrowed
+   * original tab, a claimed user tab or an adopted popup). Present only while a running task
+   * holds the tab; strips may flash it for the duration. */
+  readonly taskOperating?: boolean;
 }
 
 /** Capabilities injected by the host into trusted product UI providers. */

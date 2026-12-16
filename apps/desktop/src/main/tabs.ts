@@ -216,6 +216,8 @@ export class TabManager {
       await this.identify(tab);
       if (!tab.targetId) throw new Error("Could not identify the task page");
       this.applyVisibility();
+      // The tab is task-operated from here (taskOperating): the strip flash starts with this summary.
+      this.notify();
       if (url !== HOME_URL) void this.loadUrl(tab, url);
       return this.summary(tab);
     } catch (error) {
@@ -238,6 +240,8 @@ export class TabManager {
       this.options.contentView.addChildView(tab.view);
       this.applyVisibility();
     }
+    // The task letting the page go ends its strip flash (taskOperating).
+    this.notify();
   }
 
   /** Lets a task decide which popups its pages may open (a borrowed page inherits the user's site
@@ -365,9 +369,13 @@ export class TabManager {
         this.options.contentView.addChildView(tab.view);
         this.applyVisibility();
       }
+      this.notify();
     };
     tab.borrowedForTask = release;
     tab.revokeTaskBorrow = revoke;
+    // The borrow mark is renderer-visible (taskOperating), so the strip flashes the tab from the
+    // moment the task takes it; the same summary change on release ends the flash.
+    this.notify();
     return release;
   }
 
@@ -1188,6 +1196,7 @@ export class TabManager {
       ...(tab.taskRole ? { taskRole: tab.taskRole } : {}),
       // Tabbit names a task's strip group 任务：<conversation title>; keep that form verbatim.
       ...(tab.taskGroupId ? { taskGroup: { id: tab.taskGroupId, name: this.options.taskGroupName?.(tab.taskGroupId) ?? "任务" } } : {}),
+      ...(tab.releaseTask || tab.borrowedForTask ? { taskOperating: true } : {}),
       fromPage: tab.fromPage,
       zoomPercent: Math.round(Math.pow(1.2, webContents.getZoomLevel()) * 100),
     };

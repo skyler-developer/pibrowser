@@ -219,3 +219,48 @@
 }
 
 .strip-tab:focus-visible, .strip-task:focus-visible, .strip-tab .close:focus-visible { outline-offset: -2px; }
+
+/* The agent is operating this tab (taskOperating): a soft accent band sweeps across the tab
+   from left to right on repeat, over the tab's own background. The overlay sits below the tab's
+   content — the negative z-index needs the tab's own stacking context, so isolation makes it
+   explicit — and hover, active and pinned backgrounds stay readable beneath it. A drop marker
+   (also ::before) keeps its place while a drag is over the tab: the guards keep the marker
+   untouched. */
+.strip-tab.operating { isolation: isolate; }
+.strip-tab.operating:not(.drop-before):not(.drop-after)::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  background: linear-gradient(90deg, transparent, var(--tab-accent-soft), transparent);
+  background-repeat: no-repeat;
+  background-size: 50% 100%;
+  animation: pibrowser-tab-operating 1.6s linear infinite;
+  pointer-events: none;
+}
+
+/* The task's own tab pulses its dot while the task operates any member tab, so a collapsed
+   group still shows it. The dot is round; it breathes instead of sweeping. */
+.strip-task .dot.operating { animation: pibrowser-dot-operating 1.6s ease-in-out infinite; }
+
+/* The band is half the tab wide; -100% starts it clear of the left edge and 200% ends it clear
+   of the right edge, so each pass reads as one continuous left-to-right sweep. */
+@keyframes pibrowser-tab-operating {
+  from { background-position: -100% 0; }
+  to { background-position: 200% 0; }
+}
+
+@keyframes pibrowser-dot-operating {
+  0%, 100% { opacity: 0.35; }
+  50% { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .strip-tab.operating::before {
+    animation: none;
+    background: var(--tab-accent-soft);
+    background-size: auto;
+  }
+  .strip-task .dot.operating { animation: none; opacity: 1; }
+}

@@ -45,7 +45,8 @@ export function TopTabs({ tabs }: ProductUiRegions["window.topTabs"]) {
   // favicon slot holds the task dot and whose title is the conversation's group name. It is not a
   // real tab — no id to activate, close or drag — so clicking it only toggles its member tabs.
   // The chevron takes the close button's slot and shows on hover, like a tab's close button.
-  const renderTask = (group: { id: string; name: string }, members: number) => {
+  // While the task operates any member tab, the dot pulses so a collapsed group still shows it.
+  const renderTask = (group: { id: string; name: string }, members: number, operating: boolean) => {
     const collapsed = collapsedGroups.has(group.id);
     const action = `${collapsed ? "展开" : "折叠"} ${group.name}（${members} 个标签页）`;
     return <div
@@ -65,7 +66,7 @@ export function TopTabs({ tabs }: ProductUiRegions["window.topTabs"]) {
         }
       }}
     >
-      <span className="dot" aria-hidden />
+      <span className={`dot${operating ? " operating" : ""}`} aria-hidden />
       <span className="name">{group.name}</span>
       <span className="chevron" aria-hidden><TabIcon name={collapsed ? "chevron-right" : "chevron-left"} /></span>
     </div>;
@@ -78,12 +79,12 @@ export function TopTabs({ tabs }: ProductUiRegions["window.topTabs"]) {
     return <div
       key={tab.id}
       data-tab-id={tab.id}
-      className={`strip-tab ${tab.active ? "active" : ""} ${tab.pinned ? "pinned" : ""} ${dragId === tab.id ? "dragging" : ""} ${dropStyle}`}
+      className={`strip-tab ${tab.active ? "active" : ""} ${tab.pinned ? "pinned" : ""} ${dragId === tab.id ? "dragging" : ""} ${tab.taskOperating ? "operating" : ""} ${dropStyle}`}
       title={`${tab.title || tab.url}${tab.taskGroup ? `（${tab.taskGroup.name}）` : ""}`}
       role="tab"
       tabIndex={0}
       aria-selected={tab.active}
-      aria-label={`${tabLabel(tab)}${tab.pinned ? "，已固定" : ""}${tab.muted ? "，已静音" : tab.audible ? "，正在播放音频" : ""}${tab.taskGroup ? `，属于${tab.taskGroup.name}` : ""}`}
+      aria-label={`${tabLabel(tab)}${tab.pinned ? "，已固定" : ""}${tab.muted ? "，已静音" : tab.audible ? "，正在播放音频" : ""}${tab.taskGroup ? `，属于${tab.taskGroup.name}` : ""}${tab.taskOperating ? "，Agent 正在操作" : ""}`}
       onKeyDown={(event) => {
         if (event.target !== event.currentTarget || event.nativeEvent.isComposing || event.keyCode === 229) return;
         if (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey)) {
@@ -224,7 +225,7 @@ export function TopTabs({ tabs }: ProductUiRegions["window.topTabs"]) {
             // normal tab, the members as the normal tabs right after it. Collapsed, the members
             // leave the strip and only the task tab stays.
             <Fragment key={entry.group.id}>
-              {renderTask(entry.group, entry.tabs.length)}
+              {renderTask(entry.group, entry.tabs.length, entry.tabs.some(({ tab }) => tab.taskOperating))}
               {collapsedGroups.has(entry.group.id) ? null : entry.tabs.map((item) => renderTab(item.tab, item.index))}
             </Fragment>
           ) : renderTab(entry.tab, entry.index)

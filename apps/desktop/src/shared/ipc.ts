@@ -85,6 +85,10 @@ export interface TabSummary {
   /** The tab's task group (one per conversation, Tabbit-parity B-034): the strips render one
    * collapsible chip per group instead of per-tab badges. Absent on user tabs and claimed tabs. */
   taskGroup?: { id: string; name: string };
+  /** True while a running task owns this tab (its own page) or borrows it (the user's original
+   * tab, a claimed tab, an adopted popup): the agent is operating it right now, and the strips
+   * mark it until the task lets the tab go. */
+  taskOperating?: boolean;
   /** Opened by the page itself (window.open / target=_blank), so its about:blank is page content. */
   fromPage: boolean;
   /** Zoom as a percentage (100 = default); Chrome shows it in the omnibox when it differs. */
