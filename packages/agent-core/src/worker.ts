@@ -472,7 +472,9 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
             event({ kind: "cancelled", id: msg.id, sessionFile: conversation.sessionFile }, msg.id);
           } else {
             const referenceBlock = renderReferences(references);
-            const sourceBlock = msg.sourcePage ? `Original tab for this turn (metadata only): ${JSON.stringify({ title: msg.sourcePage.title, url: msg.sourcePage.url })}` : "";
+            const sourceBlock = msg.sourcePage
+              ? `Original tab for this turn (metadata): ${JSON.stringify({ title: msg.sourcePage.title, url: msg.sourcePage.url })}. The user's wording like 当前页面 or 'this page' names this tab, never a page the task opened; when this tab can serve the request instead of a task page, do it in this tab.`
+              : "";
             // The citation row rides its own logged event, ahead of the reply it annotates.
             event({ kind: "sources", sources: referenceSources(references) }, msg.id);
             const fullText = [promptText, sourceBlock, referenceBlock].filter(Boolean).join("\n\n");

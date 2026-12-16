@@ -25,7 +25,7 @@ export function createBrowserJsTool(
         type: "object",
         properties: {
           action: { type: "string", enum: ["run", "read_source", "list_tabs", "finish", "query_receipt"], description: "Defaults to run. read_source reads the original tab without code. list_tabs lists the original tab, the pages this turn can use and every other open tab (address, title, role, and whether it can be claimed) without running code. query_receipt requires request_id and never replays it. finish releases browser access without closing tabs or deleting receipts." },
-          scope: { type: "string", enum: ["task", "source"], description: "For run only. Defaults to task (dedicated pages). Use source when the request is about the page the user sent it from: reading it, acting on it, or checking a change there." },
+          scope: { type: "string", enum: ["task", "source"], description: "For run only. Defaults to task (dedicated pages). Use source when the request is about the page the user sent it from: reading it, acting on it, or checking a change there — or when that tab can serve the request instead of a task page, such as searching where the user already is." },
           code: { type: "string", description: "JavaScript body with await and return. Required for run." },
           effect: { type: "string", enum: ["read", "mutate"], description: "Required for run. Declare mutate for scripts that may change external state; use read only for observation and ordinary browsing." },
           request_id: { type: "string", description: "Required for mutate and query_receipt. Retrying the exact same run under this ID returns its receipt without running it again." },
