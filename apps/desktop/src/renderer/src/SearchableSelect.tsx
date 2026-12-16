@@ -100,6 +100,11 @@ export function SearchableSelect({ id, value, options, onChange, describedBy, di
   // The pinned footer action (添加自定义供应商…) is the row after the last option in keyboard
   // navigation: ArrowDown/End reach it, Enter runs it, Esc closes as usual.
   const footerActive = Boolean(footerLabel) && activeIndex === filtered.length;
+  const activeDescendant = !open
+    ? undefined
+    : footerActive
+      ? `${id}-footer-option`
+      : filtered[activeIndex] ? `${id}-option-${activeIndex}` : undefined;
 
   const close = (restoreFocus: boolean) => {
     setOpen(false);
@@ -264,7 +269,7 @@ export function SearchableSelect({ id, value, options, onChange, describedBy, di
         aria-expanded={open}
         aria-controls={open ? (searchable ? `${id}-menu` : `${id}-list`) : undefined}
         aria-describedby={describedBy}
-        aria-activedescendant={open && !searchable && filtered[activeIndex] ? `${id}-option-${activeIndex}` : undefined}
+        aria-activedescendant={searchable ? undefined : activeDescendant}
         title={selected ? selected.label : (selectedLabel ?? value)}
         disabled={disabled}
         onClick={() => (open ? close(true) : openMenu())}
@@ -293,7 +298,7 @@ export function SearchableSelect({ id, value, options, onChange, describedBy, di
                     aria-expanded="true"
                     aria-controls={`${id}-list`}
                     aria-autocomplete="list"
-                    aria-activedescendant={filtered[activeIndex] ? `${id}-option-${activeIndex}` : undefined}
+                    aria-activedescendant={activeDescendant}
                     autoCapitalize="off"
                     autoComplete="off"
                     autoCorrect="off"

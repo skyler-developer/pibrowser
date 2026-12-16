@@ -1377,10 +1377,12 @@ export const AgentPanel = forwardRef<
                       const kind = stage.bucket as StepKind;
                       const stageOpen = stageOverrides.get(stage.key) ?? stage.entries.some((entry) => entry.running);
                       const stageState = stageStatusLabel(stage.entries);
-                      // Tabbit's step tree has no receipt row (2026-12-14 CDP, B-038): the request's
-                      // state lives on the stage head, so receipt entries feed stageStatusLabel but
-                      // render no row. A stray receipt outside any group still renders its row.
-                      const runs = runsOf(stage.entries.filter((entry) => entry.kind !== "browser"), (entry) => entry.tool ?? "");
+                      // Tabbit's step tree shows no receipt row (2026-12-14 CDP, B-038) and a receipt
+                      // that completed leaves no trace there. A failed, unconfirmed or unended receipt
+                      // keeps its own state row so its state word appears once, on the step row
+                      // (PRD §10 item 56); each receipt is its own row, never run-grouped.
+                      const steps = stage.entries.filter((entry) => entry.kind !== "browser" || entry.error || entry.incomplete || entry.receiptStatus === "uncertain");
+                      const runs = runsOf(steps, (entry) => entry.kind === "browser" ? `receipt:${entry.key}` : entry.tool ?? "");
                       return (
                         <div key={`stage-${stage.key}`} className="tool-stage">
                           <button type="button" className="tool-toggle tool-stage-head" onClick={() => flip(setStageOverrides, stage.key, stageOpen)} aria-expanded={stageOpen} title="展开/收起阶段">

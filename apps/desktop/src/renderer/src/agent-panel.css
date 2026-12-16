@@ -445,7 +445,6 @@
 /* A browser receipt inside the step list: one quiet pill row; details stay in the task receipts
    in the session log, not in the conversation UI (ADR 0022). */
 .tool-block.browser-step-head { cursor: default; }
-.entry.tool.browser-step[data-receipt-status="error"] .tool-text { color: var(--danger); }
 .entry.tool.browser-step[data-receipt-status="uncertain"] .tool-text { color: var(--warning); }
 
 /* Context and composer share the reference panel's large, quiet rounded surfaces. */

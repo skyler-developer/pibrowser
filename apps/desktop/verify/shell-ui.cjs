@@ -730,6 +730,21 @@ async function verifyModelSwitcher(window, js, settingsFile) {
   });
   await until("the successful retry clears the error report", () => js(() => !document.querySelector(".agent-action-error")));
 
+  // The pinned footer is a keyboard row of its own after the last option: while it is the active
+  // row the trigger names it through aria-activedescendant, like any option.
+  await click("#agent-model-switcher");
+  for (let step = 0; step < 5 && !(await js(() => Boolean(document.querySelector("#agent-model-switcher-menu .settings-select-footer button.active")))); step++) {
+    await key("ArrowDown");
+  }
+  await until("the footer row is named as the active option while the keyboard rests on it", () => js(() => {
+    const trigger = document.querySelector("#agent-model-switcher");
+    const active = document.querySelector("#agent-model-switcher-menu .settings-select-footer button.active");
+    const named = trigger?.getAttribute("aria-activedescendant") ? document.getElementById(trigger.getAttribute("aria-activedescendant")) : null;
+    return Boolean(active) && named === active && active.id === "agent-model-switcher-footer-option";
+  }));
+  await key("Escape");
+  await until("Escape closes the switcher after the footer row", () => js(() => !document.querySelector("#agent-model-switcher-menu")));
+
   // The pinned footer opens the settings tab; closing it restores the previous tab.
   await click("#agent-model-switcher");
   await js(() => [...document.querySelectorAll("#agent-model-switcher-menu button")].find((button) => button.textContent === "管理供应商与 Key…").click());
@@ -850,7 +865,7 @@ async function verifyModelSwitcher(window, js, settingsFile) {
     for (const head of document.querySelectorAll('.tool-stage-head[aria-expanded="false"], .tool-run-head[aria-expanded="false"]')) head.click();
     const log = document.querySelector(".agent-log");
     const result = [...document.querySelectorAll(".entry.result")].at(-1);
-    // Receipts no longer render a tree row (B-038, Tabbit alignment): their state lives on the stage head.
+    // A completed receipt renders no tree row (B-038, Tabbit alignment); a problem receipt renders its own step row.
     // A hand-off turn gets no result row: the hand-off row carries it, and the last result row stays the previous turn's.
     return log?.textContent.includes("浏览了网页") && log.textContent.includes("已完成") && log.textContent.includes("涉及 1 个标签页") &&
       log.textContent.includes("需你接手") && log.textContent.includes("需要登录后继续。") && !result?.textContent.includes("需要接管") &&
@@ -867,24 +882,32 @@ async function verifyModelSwitcher(window, js, settingsFile) {
       return Boolean(head);
     });
   }
-  const receiptState = await js(() => {
+  await js(() => {
     for (const head of document.querySelectorAll('.tool-stage-head[aria-expanded="false"], .tool-run-head[aria-expanded="false"]')) head.click();
-    // Receipts render no tree row (B-038): the states surface on stage heads instead.
+  });
+  await until("problem receipts render their own step rows", () => js(() => document.querySelectorAll(".browser-step").length > 0));
+  const receiptState = await js(() => {
+    // A completed receipt renders no tree row (B-038); a failed, unconfirmed or unended receipt is
+    // its own step row carrying the state word once (PRD §10 item 56). Turn and stage rows never
+    // repeat a step's failure or uncertainty: the stage holding a problem receipt shows no state
+    // word of its own, and a group head only ever reads 执行中.
     const steps = [...document.querySelectorAll(".browser-step")];
-    const groups = [...document.querySelectorAll(".tool-group")];
-    const stages = [...document.querySelectorAll(".tool-stage-head")];
-    const uncertain = groups.find((group) => group.querySelector('.tool-stage-head')?.textContent.includes("结果未确认"));
+    const groupStates = [...document.querySelectorAll(".tool-group-head")].map((head) => head.querySelector(".tool-state")?.textContent ?? "");
+    const problemStageStates = [...document.querySelectorAll(".tool-stage")]
+      .filter((stage) => [...stage.querySelectorAll(".browser-step")].some((step) => step.textContent.includes("结果待核对")))
+      .map((stage) => stage.querySelector(".tool-stage-head .tool-state")?.textContent ?? "");
     return {
-      steps: steps.length,
-      uncertainGroup: uncertain?.querySelector(".tool-group-head .tool-state")?.textContent ?? null,
-      uncertainStage: uncertain?.querySelector(".tool-stage-head .tool-state")?.textContent ?? null,
+      texts: steps.map((step) => step.textContent),
+      completedRow: steps.some((step) => step.textContent.includes("完成")),
+      groupStates,
+      problemStageStates,
       stray: document.querySelectorAll(".agent-log > .entry.browser").length,
-      unfinishedStage: stages.some((head) => head.textContent.includes("结果未记录")),
     };
   });
-  assert(receiptState.steps === 0 && receiptState.uncertainGroup === "结果未确认" && receiptState.uncertainStage === "结果未确认" &&
-    receiptState.stray === 0 && receiptState.unfinishedStage,
-  `browser receipts stay out of the tree but their states surface on stage heads: ${JSON.stringify(receiptState)}`);
+  assert(receiptState.texts.some((text) => text.includes("结果待核对")) && receiptState.texts.some((text) => text.includes("已结束")) &&
+    !receiptState.completedRow && receiptState.groupStates.every((state) => state === "" || state === "执行中") &&
+    receiptState.problemStageStates.length > 0 && receiptState.problemStageStates.every((state) => state === "") && receiptState.stray === 0,
+  `problem receipts surface once on their own step rows and completed ones stay out of the tree: ${JSON.stringify(receiptState)}`);
 
   const revealHandler = ipcMain._invokeHandlers.get("agent:reveal");
   const revealed = [];
