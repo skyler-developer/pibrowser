@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <title>OPS LOG LIST</title>
+    <style>
+      body { font-family: -apple-system, system-ui, sans-serif; padding: 32px; max-width: 640px; }
+      .item { border-bottom: 1px solid #ddd; padding: 10px 0; }
+      .author { font-weight: 600; }
+      .pager button { margin-right: 8px; font-size: 15px; padding: 4px 12px; }
+      .pager button.active { font-weight: 700; outline: 2px solid #06c; }
+      #pageinfo { color: #555; }
+    </style>
+  </head>
+  <body>
+    <h1>运维日志</h1>
+    <p id="pageinfo"></p>
+    <div id="items"></div>
+    <div class="pager">
+      <button data-page="1">1</button>
+      <button data-page="2">2</button>
+      <button data-page="3">3</button>
+    </div>
+    <script>
+      const pages = {
+        1: [
+          { author: "lin", body: "Rotated staging certificates." },
+          { author: "mira", body: "Backup job finished in 42s." },
+          { author: "omar", body: "Upgraded CI runner image." },
+        ],
+        2: [
+          { author: "mira", body: "Cleared stale build cache." },
+          { author: "lin", body: "Enabled log retention policy." },
+          { author: "omar", body: "Rebalanced queue workers." },
+        ],
+        3: [
+          { author: "lin", body: "Restarted metrics exporter." },
+          { author: "mira", body: "Deploy window moved to 03:00 UTC." },
+          { author: "omar", body: "Archived last week's traces." },
+        ],
+      };
+      const items = document.getElementById("items");
+      const info = document.getElementById("pageinfo");
+      function show(page) {
+        const list = pages[page] || [];
+        items.innerHTML = "";
+        items.dataset.page = String(page);
+        info.textContent = `第 ${page} 页 / 共 3 页`;
+        for (const it of list) {
+          const div = document.createElement("div");
+          div.className = "item";
+          div.innerHTML = `<div class="author"></div><div class="body"></div>`;
+          div.querySelector(".author").textContent = it.author;
+          div.querySelector(".body").textContent = it.body;
+          items.appendChild(div);
+        }
+        for (const b of document.querySelectorAll(".pager button")) {
+          b.classList.toggle("active", Number(b.dataset.page) === page);
+        }
+      }
+      for (const b of document.querySelectorAll(".pager button")) {
+        b.addEventListener("click", () => show(Number(b.dataset.page)));
+      }
+      show(1);
+    </script>
+  </body>
+</html>

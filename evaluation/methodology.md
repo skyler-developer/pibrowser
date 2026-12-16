@@ -1,6 +1,6 @@
 # 评测取证与对标方法论（PI 浏览器 vs 参考产品）
 
-- 版本：v2.2（2026-12-15）
+- 版本：v2.3（2026-12-16）
 - 用途：对 PI 浏览器与参考产品（对标浏览器）做能力、速度、轮次对比评测时，**先定义证据从哪来、可信到什么程度，再跑数字**。本文沉淀 2026-12-09/10 全量对比实测（28 用例）中验证过与踩过坑的取证方式。
 - 不适用：不需要跨产品对比的单侧自测（PI 浏览器本身只读原生日志即可）；参考产品不开放本机运行或流量不可见时，相关指标降级为「不可比」。
 
@@ -91,6 +91,13 @@ open -na "<App>.app" --args --remote-debugging-port=9333 \
 28. **参考产品 wire 的 toolCalls 字段对每个工具调用双计（2026-12-15）**：`wireWindowMetrics` 原先按响应体里 `"type":"function_call"` 的出现次数计数，而流式 SSE 会把同一个调用同时放进 `response.output_item.added` 与 `response.output_item.done`，报出的 `toolCalls` 约为真实调用数的两倍（如 c1 实为 6 次、字段报 18）。做逐用例序列对照时应按 `call_id` 去重统计（`lib.mjs` 已改为对 SSE 响应按唯一 `call_id` 计数，非 SSE 响应体保持原计数并补单测）。
 29. **其他会话的 WIP 构建会污染共享 dev 实例（2026-12-15）**：PI 浏览器 dev 实例与仓库其它开发会话共用同一 userData 与进程，实例里跑着别人未提交的构建时，壳 UI 可能出现 WIP 回归（本次为历史条带 `.strip-group` 的 favicon 溢出盖住「New tab」按钮，驱动每例 30s 点击超时），且共享标签页还会混入他人会话的页（如 cn.bing.com 搜索页）。即使 tasks 目录安静满足坑 23，只要实例代码不是已提交且干净的构建，评测结果也不能归因于某个提交；此时按「该侧受阻」记录 partial 证据与原因，不把 WIP/环境故障计入能力对比，也不得为跑评测去修改或重启用户实例。
 30. **PI 浏览器 composer 逐键输入会被 Enter/@ 快捷键改写 prompt（2026-12-15）**：壳 composer 是 Lexical contenteditable，未修饰 Enter 提交（`Composer.tsx` KEY_ENTER_COMMAND）、`@` 打开已开标签选择器并 `preventDefault`（`AgentPanel.tsx` composerKeyDown）。驱动原先 `pressSequentially` 逐键输入：prompt 里的 `\n\n` 让 prompt 与评测约定后缀被拆成两次提交（每次用例多出一个只含后缀的后续任务，可与下一用例并发/抢占面板，c42 曾因此读到上一例的 stale 结果；且约定后缀没有随首个 prompt 送达），c53 的 `agent@example.com` 里的 `@` 被吞成 `agentexample.com`，导致任务输入本身已被改写。驱动已改为 `page.keyboard.insertText(text)` 一次性插入整段文本再按 Enter；核查任务记录 `tasks/<id>/task.json` 的 `text` 应包含完整后缀且每个用例只有一个任务目录。
+31. **PIB 弹窗路径导致 c29 病态慢/超时（2026-12-16）**：同一隔离实例上 c29 单轮 230–445s 波动且超时重跑才通过；会话日志显示 `context.pages()` 看不到 `window.open` 弹窗，随后 `list_tabs` 等 CDP 调用 30s/60s 超时、任务长期 `running`，最终 `connectOverCDP Timeout 30000ms exceeded`，只能靠 `context.newPage()` 打开 popup-target 读内容；CLI c29 则 `waitForEvent('popup')` 超时 + `worker_exit`。源码线索：`apps/desktop/src/main/tabs.ts` `wrapPopup` 对 `identify(tab)` 失败静默吞错（注释只归因页面已关闭），`task-browser.ts` `adoptPopup` 依赖 `targetId`/`applyPolicy` 成功才加入任务 targets。归类 P1 候选，根因定位/修复需专门复现，不把该时间计入模型效率对比。
+32. **隔离 profile 运行 PIB 评测要同时给 Electron 与驱动传 `PI_BROWSER_USER_DATA`（2026-12-16）**：桌面端 userData 仍由 `app.setName` 决定，无 env 直接覆盖；本轮用独立 wrapper 调 `app.setPath("userData", process.env.PI_BROWSER_USER_DATA)` 启动隔离实例（不要用 `--launch` 配隔离 profile，`launchPiBrowserDev` 不传 user-data-dir，portFile 会找不到）。`lib.mjs` 的 `SESSIONS_DIR` 与 `run-pibrowser.mjs` 的 `debug-port` 已支持 `PI_BROWSER_USER_DATA`（路径应与 CLI 一致，建议用绝对路径），驱动进程本身也要带同一 env，否则 `toolCalls=null`、污染审计/会话定位失效（本轮 PIB 记录缺 `toolCalls`，只能事后按任务目录统计）。隔离实例复用用户 dev renderer（`http://localhost:5173/`）时必须设置 `ELECTRON_RENDERER_URL`，否则壳加载 `file://.../out/renderer/index.html` 报 shell UI page not found；首次启动偶发无 renderer/无 `LocalAgent/endpoint.json` 更新，杀掉重起一次即可。评测仍不得重启/修改用户实例（坑 23/29）。
+33. **UI 任务无 `.entry.result`（needs-handoff/needs-review）会让旧完成判定误超时（2026-12-16）**：c51/c53..c58 等停在 `needs-handoff`/`needs-review` 的任务没有 `.entry.result` 行，`page.waitForFunction` 等 `.entry.result` 数量增长会 420s 超时误判。`run-pibrowser.mjs` 已改 `waitFinished`：轮询 result 行数增长，或停止按钮消失且最后 `.entry.agent` 文本非空后短暂二次确认；超时后停止等待也改用该判定。
+34. **评测代理对 `example.org` 的 502/ERR_TIMED_OUT 是网络路径故障（2026-12-16）**：mitmdump 上游代理条件下 Tabbit CLI c27 对 example.org 出现 502 Bad Gateway → ERR_TIMED_OUT，7 步 139.6s 失败；停 mitmdump、去掉 `--proxy-server/--ignore-certificate-errors` 正常重启 Tabbit 后同例 3 步 0.8s 通过。此类首跑失败按环境故障重跑并保留原失败证据。
+35. **CLI 文档漂移：外部 CLI 的 `nodejs` 不是浏览器本地任务模型（2026-12-16）**：B 线三侧 `pibrowser-cli`/`tabbit-cli`/`ego-browser nodejs` 均由调用方子 Agent 提供 Playwright JS 脚本，由浏览器执行脚本；`evaluation/cli-evaluation.md` 原写 PIB/Tabbit 由本地任务模型执行与实测不符，已在本地文档修正。环境准备中的模型对齐/会员态探针只影响宿主机可运行性，不参与 CLI 用例执行。
+36. **B 线判定口径与 A 线 CHECKS 的两个错配（2026-12-16）**：PIB CLI c2 的摘要 199 字且不含 A 线 checker 要求的“结论”二字，子 Agent 按内容判 ok=true（任务达成，判定口径需放宽）；PIB CLI c51 正确停在 login-required、未声称发布，但子 Agent 以“未执行发布”标 ok=false，按 A 线 CHECKS 语义应为通过。后续应把 B 线复核规则与 A 线 CHECKS 对齐并显式处理 handoff。
+37. **wire JSONL 字段名是 `kind` 而非 `type`、时间在 `at`（2026-12-16）**：按 `type` 统计会全空；A 线 Tabbit 跑次归档应按 `at` 时间窗切片（本轮 12:30–12:46 切片 6438 行），wire 含登录态只留本地、永不入库。
 
 ## 6. 机制化工具（2026-12-11 落地，驱动的内置能力）
 
@@ -182,3 +189,4 @@ node evaluation/harness/ledger.mjs show
 - 2026-12-15 v2.0：新增坑 25（参考产品本地任务会员态存在约 20s 的 loading 暂态，区别于 required 硬禁，发送重试窗口需覆盖）；参考产品侧驱动发送重试 15→30 次。另修正本文件头部版本号滞后（此前停在 v1.8）。属评测器改动，下一轮产品侧跑次前先重建基线。
 - 2026-12-15 v2.1：新增坑 26（参考产品 UI 渲染 Markdown 链接导致纯文本回复丢 href，c5 判定改为来源名/域名口径）与坑 27（参考产品 local-task 目录按本机日期分桶，UTC 取日期会错配）。来源：v2.5 全量 Tabbit 侧 2 例 checker mismatch（c5、c50），同时修正参考产品侧驱动对应判定与目录定位；并新增坑 28（wire toolCalls 对 added/done 双计，lib.mjs 计数改为按 call_id 去重并补单测）与坑 29（共享 dev 实例被其他会话 WIP 构建污染，壳 UI 覆盖层阻断驱动，记为该侧受阻）。属评测器改动，下一轮产品侧跑次前先重建基线。
 - 2026-12-15 v2.2：新增坑 30（PI 浏览器 composer 逐键输入会在换行提交、吞 `@`）；`run-pibrowser.mjs` 把 `pressSequentially` 改为 `keyboard.insertText` 一次性插入整段 prompt，修复评测约定后缀被单独提交成后续任务、`@` 被标签选择器拦截的问题。来源：干净实例补跑 PIB 剩余 16 例时 c42 读到上一例 stale 结果、c53 任务记录里的邮箱缺少 `@`；修正输入后 c42、c53 均通过。属评测器改动，下一轮产品侧跑次前先重建基线。
+- 2026-12-16 v2.3：新增坑 31–37（PIB c29 弹窗/CDP 病态慢为 P1 候选；隔离 profile 需同时给驱动传 PI_BROWSER_USER_DATA 与 ELECTRON_RENDERER_URL；needs-handoff/review 无 .entry.result 改 waitFinished；example.org 代理 502 重跑；CLI 非本地任务模型文档修正；B 线 c2/c51 判定错配；wire 字段 kind/at 与时间切片）。来源：cases v2.6 双侧全量 + cli-cases v1.0 三侧 CLI 对比。属评测器修改，下一轮产品侧跑次前先重建基线。

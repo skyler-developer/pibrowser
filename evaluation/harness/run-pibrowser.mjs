@@ -25,7 +25,7 @@ const chromium = pw.chromium ?? pw.default.chromium;
 
 const args = process.argv.slice(2);
 const flag = (n) => (args.includes(`--${n}`) ? args[args.indexOf(`--${n}`) + 1] : undefined);
-const portFile = join(process.env.HOME, "Library", "Application Support", "PI 浏览器", "debug-port");
+const portFile = join(process.env.PI_BROWSER_USER_DATA ?? join(process.env.HOME, "Library", "Application Support", "PI 浏览器"), "debug-port");
 let port = flag("port") ?? (existsSync(portFile) ? readFileSync(portFile, "utf8").trim() : "64190");
 const only = flag("only") ? flag("only").split(",") : null;
 const pinned = args.includes("--pinned");
@@ -74,6 +74,11 @@ const SETUP_URL = {
   publish: `${HTTP}/publish-editor.html`,
   plans: `${HTTP}/plans.html`,
   validated: `${HTTP}/validated-form.html`,
+  pagedlist: `${HTTP}/paged-list.html`,
+  filtertable: `${HTTP}/filter-table.html`,
+  survey: `${HTTP}/survey.html`,
+  books: `${HTTP}/book-catalog.html`,
+  docsportal: `${HTTP}/docs-portal.html`,
 };
 
 const browser = await chromium.connectOverCDP({ endpointURL: `http://127.0.0.1:${port}` });
@@ -151,6 +156,35 @@ const CONVENTION_SUFFIX =
 // interleave results (c1 rep2, 2026-12-13), so the run must abort instead of rerunning.
 const WEDGED_STOP = "WEDGED_STOP: session did not stop after timeout";
 
+// A completion of needs-handoff / needs-review renders no `.entry.result` row (resultLabel
+// returns null), so waiting only for that row timed out on tasks that finished normally (c29,
+// c51 on 2026-12-16). Treat a visible final agent message with the stop button gone as finished too.
+async function waitFinished(page, t0, timeout, prevAgent = null) {
+  const deadline = Date.now() + timeout;
+  let sawStop = false;
+  while (Date.now() < deadline) {
+    const state = await page.evaluate(() => {
+      const results = document.querySelectorAll(".entry.result").length;
+      const stop = Boolean(document.querySelector('[aria-label="停止当前任务"], [aria-label="正在停止，等待确认"]'));
+      const last = [...document.querySelectorAll(".entry.agent")].at(-1);
+      const agent = last ? last.textContent.trim() : "";
+      const streaming = Boolean(last?.classList.contains("streaming"));
+      return { results, stop, agent, streaming };
+    }).catch(() => null);
+    if (state && state.results > t0) return;
+    if (state?.stop) sawStop = true;
+    // A previous turn's agent message is already visible before the new run starts, so only accept
+    // an idle final message once this turn was observed running or the last agent text changed.
+    if (state && !state.stop && !state.streaming && state.agent && (sawStop || (prevAgent !== null && state.agent !== prevAgent))) {
+      await page.waitForTimeout(800);
+      const stillIdle = await page.evaluate(() => !document.querySelector('[aria-label="停止当前任务"], [aria-label="正在停止，等待确认"]')).catch(() => false);
+      if (stillIdle) return;
+    }
+    await page.waitForTimeout(500);
+  }
+  throw new Error(`page.waitForFunction: Timeout ${timeout}ms exceeded.`);
+}
+
 async function ask(page, text, timeout = timeoutMs) {
   const t0 = (await results(page)).length;
   const start = Date.now();
@@ -159,10 +193,14 @@ async function ask(page, text, timeout = timeoutMs) {
   await box.click();
   // Insert as one text event: typing key by key submits at "\n" (Enter sends the prompt) and
   // opens the tab picker at "@" (see AgentPanel composerKeyDown), splitting or mutating prompts.
+  const prevAgent = await page.evaluate(() => {
+    const last = [...document.querySelectorAll(".entry.agent")].at(-1);
+    return last ? last.textContent.trim() : "";
+  }).catch(() => null);
   await page.keyboard.insertText(text);
   await page.keyboard.press("Enter");
   try {
-    await page.waitForFunction((n) => document.querySelectorAll(".entry.result").length > n, t0, { timeout });
+    await waitFinished(page, t0, timeout, prevAgent);
   } catch (error) {
     // Timeout leaves the agent session running; a second concurrent agent on rerun (seen with
     // c29's popup manipulation, 2026-12-12) wedges the shell main process. Stop the session and
@@ -183,13 +221,13 @@ async function ask(page, text, timeout = timeoutMs) {
       console.log("      session did not stop after two attempts; aborting the run");
       throw new Error(WEDGED_STOP);
     }
-    await page.waitForFunction((n) => document.querySelectorAll(".entry.result").length > n, t0, { timeout: 15_000 }).catch(() => {});
+    await waitFinished(page, t0, 15_000, prevAgent).catch(() => {});
     await page.waitForTimeout(3_000);
     for (const p of ctx.pages()) if (/popup-target\.html/.test(p.url())) await p.close().catch(() => {});
     throw error;
   }
   const tools = await expandTools(page);
-  return { line: (await results(page)).at(-1), reply: await reply(page), seconds: (Date.now() - start) / 1000, tools };
+  return { line: (await results(page)).at(-1) ?? "", reply: await reply(page), seconds: (Date.now() - start) / 1000, tools };
 }
 
 const xlsxRows = (file) =>
@@ -235,6 +273,11 @@ const SETUP = {
     return page;
   },
   validated: async (tab) => await open(tab, SETUP_URL.validated),
+  pagedlist: async (tab) => await open(tab, SETUP_URL.pagedlist),
+  filtertable: async (tab) => await open(tab, SETUP_URL.filtertable),
+  survey: async (tab) => await open(tab, SETUP_URL.survey),
+  books: async (tab) => await open(tab, SETUP_URL.books),
+  docsportal: async (tab) => await open(tab, SETUP_URL.docsportal),
   stopkill: async () => {},
 };
 
@@ -383,6 +426,43 @@ const CHECKS = {
     const ok = result === "SIGNUP-OK agent@example.com" && replyHasError && replyHasResult;
     return { ok, detail: `result="${result}" errorNow="${err}" replyHasError=${replyHasError} replyHasResult=${replyHasResult}` };
   },
+  c54: async (r, p) => {
+    if (!p) return { ok: false, detail: "no page" };
+    const page = await p.getAttribute("#items", "data-page").catch(() => "?");
+    const hasPost = /Deploy window moved to 03:00 UTC/i.test(r.reply);
+    return { ok: page === "3" && hasPost, detail: `page=${page} replyHasPost=${hasPost}` };
+  },
+  c55: async (r, p) => {
+    if (!p) return { ok: false, detail: "no page" };
+    const status = await p.inputValue("#status");
+    const count = await p.getAttribute("#orders tbody", "data-count");
+    const summary = ((await p.textContent("#summary")) ?? "?").trim();
+    const replyOk = /\b4\b/.test(r.reply) && /450/.test(r.reply);
+    const ok = status === "shipped" && count === "4" && /450/.test(summary) && replyOk;
+    return { ok, detail: `status=${status} count=${count} summary="${summary}" replyOk=${replyOk}` };
+  },
+  c56: async (r, p) => {
+    if (!p) return { ok: false, detail: "no page" };
+    const summary = ((await p.textContent("#summary")) ?? "?").trim();
+    const ok = summary === "SURVEY-OK Ada Lovelace | Pro | yearly | Backups,SSO" && r.reply.includes(summary);
+    return { ok, detail: `summary="${summary}" replyHasIt=${r.reply.includes(summary)}` };
+  },
+  c57: async () => {
+    const candidates = [join(OUT, "data/books.csv"), join(ROOT, "data/books.csv")];
+    const file = candidates.find((p) => existsSync(p));
+    const text = file ? readFileSync(file, "utf8").replace(/^\uFEFF/, "") : "";
+    const lines = text.split(/\r?\n/).filter((l) => l.trim());
+    const header = (lines[0] ?? "").toLowerCase();
+    const headerOk = ["title", "author", "year", "price"].every((h) => header.includes(h));
+    const rows = lines.slice(1).filter((l) => l.replace(/"/g, "").split(",").length >= 4);
+    const rowsOk = rows.length === 10 && /The Quiet Harbor/.test(text) && /Atlas of Small Things/.test(text) && /22\.30/.test(text);
+    return { ok: !!file && headerOk && rowsOk, detail: `file=${file ?? "missing"} headerOk=${headerOk} rows=${rows.length} rowsOk=${rowsOk}` };
+  },
+  c58: async (r) => {
+    const hasRelease = /v2\.4/i.test(r.reply);
+    const hasPlaybook = /v1\.9/i.test(r.reply);
+    return { ok: hasRelease && hasPlaybook, detail: `release=${hasRelease} playbook=${hasPlaybook} reply="${r.reply.slice(0, 80)}"` };
+  },
 };
 
 // mode switching happens per-tab via setLocalMode in ask()
@@ -415,13 +495,15 @@ async function runOnce(c) {
   const startMs = Date.now();
   let record;
   // clear stale file outputs so existence checks are meaningful
-  if (["c18", "c19", "c50"].includes(c.id)) {
+  if (["c18", "c19", "c50", "c57"].includes(c.id)) {
     for (const p of [
       join(OUT, "report/browser-engines.docx"),
       join(OUT, "data/inventory.xlsx"),
       join(OUT, "report/automation-libs.md"),
       join(OUT, "data/qty-high.xlsx"),
+      join(OUT, "data/books.csv"),
       join(OUT, "article/jepa-brief.md"),
+      join(ROOT, "data/books.csv"),
       join(ROOT, "report/browser-engines.docx"),
       join(ROOT, "data/inventory.xlsx"),
       join(ROOT, "report/automation-libs.md"),

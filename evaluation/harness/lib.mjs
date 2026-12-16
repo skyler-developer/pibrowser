@@ -60,7 +60,12 @@ export const CONTAMINATION_MARKERS = [
   "mitm-capture",
 ];
 
-const SESSIONS_DIR = join(process.env.HOME, "Library", "Application Support", "PI 浏览器", "agent", "sessions", "local");
+// PI_BROWSER_USER_DATA matches packages/cli: lets an eval run use an isolated profile instead of
+// the user's live one (which may be open in another window).
+const PI_USER_DATA = process.env.PI_BROWSER_USER_DATA;
+const SESSIONS_DIR = PI_USER_DATA
+  ? join(PI_USER_DATA, "agent", "sessions", "local")
+  : join(process.env.HOME, "Library", "Application Support", "PI 浏览器", "agent", "sessions", "local");
 const WIRE_FILE = join(import.meta.dirname, "..", "evidence", "wire", "mitm.jsonl");
 
 /**

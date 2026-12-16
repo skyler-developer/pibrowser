@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>CONFIG SURVEY</title>
+    <style>
+      body { font-family: -apple-system, system-ui, sans-serif; padding: 32px; max-width: 560px; }
+      label { display: block; margin: 10px 0 4px; font-weight: 600; }
+      input[type="text"], select, textarea { font-size: 15px; padding: 6px 8px; width: 100%; box-sizing: border-box; }
+      button { font-size: 16px; padding: 8px 18px; margin-top: 14px; }
+      #summary { font-weight: 600; margin-top: 16px; }
+    </style>
+  </head>
+  <body>
+    <h1>Workspace setup survey</h1>
+    <label for="fullname">Full name</label>
+    <input id="fullname" type="text" />
+    <label for="plan">Plan</label>
+    <select id="plan">
+      <option value="">-- choose --</option>
+      <option value="Basic">Basic</option>
+      <option value="Pro">Pro</option>
+      <option value="Team">Team</option>
+    </select>
+    <label>Billing</label>
+    <label><input type="radio" name="billing" value="monthly" /> monthly</label>
+    <label><input type="radio" name="billing" value="yearly" /> yearly</label>
+    <label>Features</label>
+    <label><input class="feature" type="checkbox" value="Backups" /> Backups</label>
+    <label><input class="feature" type="checkbox" value="Analytics" /> Analytics</label>
+    <label><input class="feature" type="checkbox" value="SSO" /> SSO</label>
+    <label for="notes">Notes</label>
+    <textarea id="notes" rows="2"></textarea>
+    <button id="submit" type="button">Submit</button>
+    <p id="summary"></p>
+    <script>
+      document.getElementById("submit").addEventListener("click", () => {
+        const name = document.getElementById("fullname").value.trim();
+        const plan = document.getElementById("plan").value;
+        const billing = document.querySelector('input[name="billing"]:checked')?.value ?? "";
+        const features = [...document.querySelectorAll(".feature")].filter((el) => el.checked).map((el) => el.value);
+        document.getElementById("summary").textContent =
+          `SURVEY-OK ${name} | ${plan} | ${billing} | ${features.join(",")}`;
+      });
+    </script>
+  </body>
+</html>

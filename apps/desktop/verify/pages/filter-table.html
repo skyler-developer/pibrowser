@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <title>ORDERS</title>
+    <style>
+      body { font-family: -apple-system, system-ui, sans-serif; padding: 32px; }
+      table { border-collapse: collapse; margin-top: 12px; }
+      th, td { border: 1px solid #ccc; padding: 6px 12px; }
+      select, input { font-size: 15px; padding: 6px 8px; }
+      #summary { font-weight: 600; margin-top: 12px; }
+    </style>
+  </head>
+  <body>
+    <h1>订单列表</h1>
+    <label>状态
+      <select id="status">
+        <option value="all">全部</option>
+        <option value="pending">待发货</option>
+        <option value="shipped">已发货</option>
+        <option value="cancelled">已取消</option>
+      </select>
+    </label>
+    <table id="orders">
+      <thead>
+        <tr><th>Order</th><th>Status</th><th>Amount</th></tr>
+      </thead>
+      <tbody></tbody>
+    </table>
+    <p id="summary"></p>
+    <script>
+      const rows = [
+        { id: "A-101", status: "pending", label: "待发货", amount: 120 },
+        { id: "A-102", status: "shipped", label: "已发货", amount: 120 },
+        { id: "A-103", status: "shipped", label: "已发货", amount: 80 },
+        { id: "A-104", status: "cancelled", label: "已取消", amount: 60 },
+        { id: "A-105", status: "pending", label: "待发货", amount: 45 },
+        { id: "A-106", status: "shipped", label: "已发货", amount: 200 },
+        { id: "A-107", status: "shipped", label: "已发货", amount: 50 },
+        { id: "A-108", status: "cancelled", label: "已取消", amount: 90 },
+        { id: "A-109", status: "pending", label: "待发货", amount: 30 },
+      ];
+      const status = document.getElementById("status");
+      const tbody = document.querySelector("#orders tbody");
+      const summary = document.getElementById("summary");
+      function render() {
+        const want = status.value;
+        const shown = rows.filter((r) => want === "all" || r.status === want);
+        tbody.innerHTML = "";
+        for (const r of shown) {
+          const tr = document.createElement("tr");
+          tr.innerHTML = `<td>${r.id}</td><td>${r.label}</td><td>${r.amount}</td>`;
+          tbody.appendChild(tr);
+        }
+        const total = shown.reduce((a, r) => a + r.amount, 0);
+        tbody.dataset.count = String(shown.length);
+        summary.textContent = `共 ${shown.length} 行，合计 ¥${total}`;
+      }
+      status.addEventListener("change", render);
+      render();
+    </script>
+  </body>
+</html>
