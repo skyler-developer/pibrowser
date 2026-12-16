@@ -267,7 +267,7 @@
 .message-time { flex: none; white-space: nowrap; color: var(--muted); font-size: 12px; line-height: 16px; }
 .entry.agent { align-self: stretch; padding: 0 8px; background: none; font-size: 15px; line-height: 26px; }
 .entry.agent .md > * + * { margin-top: 8px; }
-.entry.agent.error, .entry.result.error, .entry.tool.error .tool-block, .entry.tool.error .tool-toggle, .entry.tool.error .tool-toggle .tool-state, .entry.tool.error .tool-toggle .tool-time { color: var(--danger); }
+.entry.agent.error, .entry.result.error { color: var(--danger); }
 .entry.mode { align-self: stretch; padding: 0 8px; color: var(--muted); font-size: 12px; line-height: 16px; text-align: left; }
 .entry.result { display: flex; align-items: center; justify-content: flex-start; gap: 7px; padding: 0 8px; color: var(--muted); font-size: 12px; line-height: 16px; font-variant-numeric: tabular-nums; }
 .result-dot { flex: none; width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
@@ -427,8 +427,9 @@
 .tool-toggle[aria-expanded="true"] > .panel-icon { transform: rotate(180deg); }
 /* Step rows (B-014, re-measured 2026-12-14 on Tabbit 2.0.50) use the same pill as the turn and stage
    rows: 28px, 14px, transparent at rest, the panel's common hover fill on hover and focus.
-   Error rows keep the failed step's title red like its state and time. */
-.entry.tool.error .tool-stage-body .tool-title, .entry.tool.error .tool-run-body .tool-title { color: var(--danger); }
+   A failed step is not coloured: its state word alone carries the failure, so the row keeps the
+   regular title, state and time colours, and a failed receipt's dot stays muted like a resting one. */
+.entry.tool.browser-step .dot.fail { background: var(--muted); }
 .tool-node { margin: 8px 0; padding: 12px; border-radius: 8px; background: var(--agent-inset); }
 .tool-command { margin: 0 0 8px; color: var(--muted); font-family: ui-monospace, monospace; font-size: 12px; line-height: 16px; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-all; }
 .tool-output { margin: 0; max-height: 256px; overflow: auto; overscroll-behavior: contain auto; color: var(--fg); font-family: ui-monospace, monospace; font-size: 12px; line-height: 20px; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-all; }

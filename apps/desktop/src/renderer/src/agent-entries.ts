@@ -199,12 +199,11 @@ export const STAGE_LABEL: Record<StepKind, string> = {
   other: "执行了操作",
 };
 
-/** A stage's state word from its steps; a step that never reported an end reads as 结果未记录. */
+/** A stage's state word from its steps. A failed, unconfirmed or unended step states that on its own
+ * row only, so a stage holding one gets no state word; a stage whose steps all ended well reads 已完成. */
 export function stageStatusLabel(entries: readonly Entry[]): string {
   if (entries.some((entry) => entry.running)) return "执行中";
-  if (entries.some((entry) => entry.error)) return "有失败";
-  if (entries.some((entry) => entry.receiptStatus === "uncertain")) return "结果未确认";
-  if (entries.some((entry) => entry.incomplete)) return "结果未记录";
+  if (entries.some((entry) => entry.error || entry.incomplete || entry.receiptStatus === "uncertain")) return "";
   return "已完成";
 }
 

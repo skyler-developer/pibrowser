@@ -42,11 +42,6 @@ function groupEntries(entries: Entry[]): Block[] {
   return blocks;
 }
 
-/** A step whose outcome is not confirmed: a tool row flagged incomplete, or an uncertain receipt. */
-function stepUncertain(entry: Entry): boolean {
-  return Boolean(entry.incomplete) || entry.receiptStatus === "uncertain";
-}
-
 /** 11px file badge: the extension (or a generic glyph) instead of an emoji icon. */
 function fileBadge(name: string): string {
   const ext = /\.([a-z0-9]{1,5})$/i.exec(name)?.[1];
@@ -1365,7 +1360,8 @@ export const AgentPanel = forwardRef<
             const startedAt = Math.min(...block.entries.map((entry) => entry.startedAt ?? now));
             const totalMs = block.entries.reduce((sum, entry) => sum + (entry.durationMs ?? 0), 0);
             const elapsed = groupRunning ? now - startedAt : totalMs;
-            const state = groupRunning ? "执行中" : block.entries.some((entry) => entry.error) ? "有失败" : block.entries.some(stepUncertain) ? "结果未确认" : "";
+            // A failed or unconfirmed step states that on its own row; the turn row does not repeat it.
+            const state = groupRunning ? "执行中" : "";
             const stages = runsOf(block.entries, stepKind);
             return (
               <div key={`group-${block.key}`} className="tool-group" aria-live="off">
@@ -1380,6 +1376,7 @@ export const AgentPanel = forwardRef<
                     {stages.map((stage) => {
                       const kind = stage.bucket as StepKind;
                       const stageOpen = stageOverrides.get(stage.key) ?? stage.entries.some((entry) => entry.running);
+                      const stageState = stageStatusLabel(stage.entries);
                       // Tabbit's step tree has no receipt row (2026-12-14 CDP, B-038): the request's
                       // state lives on the stage head, so receipt entries feed stageStatusLabel but
                       // render no row. A stray receipt outside any group still renders its row.
@@ -1390,7 +1387,7 @@ export const AgentPanel = forwardRef<
                             <span className="tool-toggle-main">
                               <PanelIcon name={STAGE_ICON[kind] ?? "page"} />
                               <span className="tool-title">{STAGE_LABEL[kind] ?? STAGE_LABEL.other}</span>
-                              <span className="tool-state">{stageStatusLabel(stage.entries)}</span>
+                              {stageState ? <span className="tool-state">{stageState}</span> : null}
                             </span>
                             <PanelIcon name="down" />
                           </button>
