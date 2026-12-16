@@ -79,6 +79,19 @@ test("findPiBrowserSession matches the newest prompt-matching file after sinceMs
   rmSync(dir, { recursive: true, force: true });
 });
 
+test("findPiBrowserSession matches when the user message follows a >20 KB system prompt", () => {
+  const dir = tempDir();
+  const session = join(dir, "long.jsonl");
+  const prompt = "当前标签页有一个纯文本附件下载链接（Download vault note）";
+  const head = JSON.stringify({ type: "message", message: { role: "system", content: "x".repeat(25_000) } });
+  const body = JSON.stringify({ type: "message", message: { role: "user", content: [{ type: "text", text: prompt }] } });
+  writeFileSync(session, `${head}\n${body}\n`);
+  const now = Date.now();
+  utimesSync(session, new Date(now), new Date(now));
+  assert.equal(findPiBrowserSession(prompt, now - 5000, dir).path, session);
+  rmSync(dir, { recursive: true, force: true });
+});
+
 test("wireWindowMetrics counts function_call items and flags contamination in the window", () => {
   const dir = tempDir();
   const wire = join(dir, "mitm.jsonl");

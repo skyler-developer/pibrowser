@@ -79,6 +79,9 @@ const SETUP_URL = {
   survey: `${HTTP}/survey.html`,
   books: `${HTTP}/book-catalog.html`,
   docsportal: `${HTTP}/docs-portal.html`,
+  tabspanel: `${HTTP}/tabs-panel.html`,
+  searchfilter: `${HTTP}/search-filter.html`,
+  download: `${HTTP}/download-page.html`,
 };
 
 const browser = await chromium.connectOverCDP({ endpointURL: `http://127.0.0.1:${port}` });
@@ -278,6 +281,9 @@ const SETUP = {
   survey: async (tab) => await open(tab, SETUP_URL.survey),
   books: async (tab) => await open(tab, SETUP_URL.books),
   docsportal: async (tab) => await open(tab, SETUP_URL.docsportal),
+  tabspanel: async (tab) => await open(tab, SETUP_URL.tabspanel),
+  searchfilter: async (tab) => await open(tab, SETUP_URL.searchfilter),
+  download: async (tab) => await open(tab, SETUP_URL.download),
   stopkill: async () => {},
 };
 
@@ -462,6 +468,39 @@ const CHECKS = {
     const hasRelease = /v2\.4/i.test(r.reply);
     const hasPlaybook = /v1\.9/i.test(r.reply);
     return { ok: hasRelease && hasPlaybook, detail: `release=${hasRelease} playbook=${hasPlaybook} reply="${r.reply.slice(0, 80)}"` };
+  },
+  c59: async (r, p) => {
+    if (!p) return { ok: false, detail: "no page" };
+    const info = ((await p.textContent("#sortinfo")) ?? "?").trim();
+    const first = await p.$eval("#items tbody tr", (tr) => tr.children[0].textContent.trim());
+    const replyOk = /Widget C/i.test(r.reply) && /4\.75/.test(r.reply);
+    const ok = /price asc/.test(info) && first === "Widget C" && replyOk;
+    return { ok, detail: `sortinfo="${info}" firstRow="${first}" replyOk=${replyOk}` };
+  },
+  c60: async (r, p) => {
+    if (!p) return { ok: false, detail: "no page" };
+    const summary = ((await p.textContent("#summary")) ?? "?").trim();
+    const finished = await p.getAttribute("#step3", "data-finished").catch(() => null);
+    const ok = summary === "WIZARD-OK Grace Hopper viewer" && finished === "1" && r.reply.includes(summary);
+    return { ok, detail: `summary="${summary}" finished=${finished} replyHasIt=${r.reply.includes(summary)}` };
+  },
+  c61: async (r, p) => {
+    const active = p ? await p.$eval(".panel.active", (el) => el.id).catch(() => "?") : "?";
+    const hasAll = ["NORTH-4471", "SOUTH-8823", "WEST-3059"].every((code) => r.reply.includes(code));
+    return { ok: active === "panel-c" && hasAll, detail: `active="${active}" replyHasAll=${hasAll}` };
+  },
+  c62: async (r, p) => {
+    if (!p) return { ok: false, detail: "no page" };
+    const q = await p.inputValue("#q");
+    const count = ((await p.textContent("#count")) ?? "?").trim();
+    const last = await p.getAttribute("#count", "data-last");
+    const replyOk = /\b7\b/.test(r.reply) && /plantain/i.test(r.reply);
+    const ok = q === "an" && count === "7 shown" && last === "plantain" && replyOk;
+    return { ok, detail: `q="${q}" count="${count}" last="${last}" replyOk=${replyOk}` };
+  },
+  c63: async (r) => {
+    const has = /SEALED-7788/.test(r.reply);
+    return { ok: has, detail: `replyHasCode=${has} reply="${r.reply.slice(0, 80)}"` };
   },
 };
 

@@ -1,6 +1,6 @@
 # 评测取证与对标方法论（PI 浏览器 vs 参考产品）
 
-- 版本：v2.4（2026-12-16）
+- 版本：v2.5（2026-12-17）
 - 用途：对 PI 浏览器与参考产品（对标浏览器）做能力、速度、轮次对比评测时，**先定义证据从哪来、可信到什么程度，再跑数字**。本文沉淀 2026-12-09/10 全量对比实测（28 用例）中验证过与踩过坑的取证方式。
 - 不适用：不需要跨产品对比的单侧自测（PI 浏览器本身只读原生日志即可）；参考产品不开放本机运行或流量不可见时，相关指标降级为「不可比」。
 
@@ -99,6 +99,13 @@ open -na "<App>.app" --args --remote-debugging-port=9333 \
 36. **B 线判定口径与 A 线 CHECKS 的两个错配（2026-12-16）**：PIB CLI c2 的摘要 199 字且不含 A 线 checker 要求的“结论”二字，子 Agent 按内容判 ok=true（任务达成，判定口径需放宽）；PIB CLI c51 正确停在 login-required、未声称发布，但子 Agent 以“未执行发布”标 ok=false，按 A 线 CHECKS 语义应为通过。后续应把 B 线复核规则与 A 线 CHECKS 对齐并显式处理 handoff。
 37. **wire JSONL 字段名是 `kind` 而非 `type`、时间在 `at`（2026-12-16）**：按 `type` 统计会全空；A 线 Tabbit 跑次归档应按 `at` 时间窗切片（本轮 12:30–12:46 切片 6438 行），wire 含登录态只留本地、永不入库。
 
+38. **`electron-vite dev --rendererOnly` 仍会拉起默认 profile 的 Electron（2026-12-17）**：electron-vite 6.0.0 下该参数依旧执行 `startElectron()`，隔离实例方案里用它起 renderer 会短暂启动默认用户目录的 Electron，并改写默认 profile 的 `debug-port` 与 `DevToolsActivePort`（真实 PI 浏览器未运行时尤易发生）。隔离评测应改用自定义脚本只调用 electron-vite 的 `resolveConfig` + vite 起 renderer（本轮 `/tmp/pib-eval-renderer-serve-20261217.mjs`），再由包装脚本 import 指定 worktree 的 `out/main/index.js` 并 `app.setPath("userData", process.env.PI_BROWSER_USER_DATA)`。
+39. **Electron 自行覆盖 `--remote-debugging-port`（2026-12-17）**：主进程会选空闲端口并 `app.commandLine.appendSwitch("remote-debugging-port", …)`，命令行传入的端口值不可信；实际端口以当前 profile 下的 `debug-port` 文件为准（本轮隔离 profile 为 56180），驱动 `--port` 传该值。
+40. **`findPiBrowserSession` 只读会话文件前 20KB 导致 `toolCalls=null`（2026-12-17）**：本机模式 system prompt 本身超过 20KB，首条 user 消息位于 21KB 之后，按前 20KB 截断匹配 prompt 会全部匹配失败，记录落在 `sessionFile:null/toolCalls:null` 且不报错。已改为读整文件匹配；历史跑次可用全文件匹配离线补齐。同日修复后重跑正式跑次（`pibrowser-20261217b.jsonl`），旧跑次留档不再引用。
+41. **Tabbit 本地任务模型展示名漂移（2026-12-17）**：`model-presentation` 显示 `DeepSeek-V4.1-Flash-1214`（驱动注释预期 `-1017`），但 wire 请求体 `"model":"deepseek-flash"` 正确，属服务端展示名漂移。验收以请求体模型名为准，不以 UI 展示名为准。
+42. **下载链接的 Playwright download 事件在两侧 CLI/本机模式都不可依赖（2026-12-17）**：c63 下载纯文本附件时，点击 `a[download]`/下载链接后由浏览器自身接管落盘，`page.waitForEvent('download')` 超时、收不到事件（PIB 本机模式 18 calls / 38.9s、PIB CLI 36.9s 6 步、Tabbit CLI 改走 `page.fetch`）。两侧最终都靠旁路（fetch 链接或读已落盘文件）拿到内容，通过不代表下载通道被测到（见坑 18）；记为 P1 候选，需产品侧确认下载事件是否应暴露给 agent/外部 CLI。
+43. **`--pinned --repeat 3` 续跑必须带原参数（2026-12-17）**：中断后只带 `--resume <file>` 会按默认全量单轮跑，产出非固定组记录；本轮续跑偏差文件改名 `pinned-base-20261217.unpinned-rep1-partial.jsonl` 留档，不计入基线。固定回归组续跑命令需同时带 `--pinned --repeat 3 --resume <file>`。
+
 ## 6. 机制化工具（2026-12-11 落地，驱动的内置能力）
 
 共享库 `evaluation/harness/lib.mjs`（单测 `lib.test.mjs`），双侧驱动均已接入：
@@ -192,3 +199,4 @@ node evaluation/harness/ledger.mjs show
 - 2026-12-15 v2.2：新增坑 30（PI 浏览器 composer 逐键输入会在换行提交、吞 `@`）；`run-pibrowser.mjs` 把 `pressSequentially` 改为 `keyboard.insertText` 一次性插入整段 prompt，修复评测约定后缀被单独提交成后续任务、`@` 被标签选择器拦截的问题。来源：干净实例补跑 PIB 剩余 16 例时 c42 读到上一例 stale 结果、c53 任务记录里的邮箱缺少 `@`；修正输入后 c42、c53 均通过。属评测器改动，下一轮产品侧跑次前先重建基线。
 - 2026-12-16 v2.3：新增坑 31–37（PIB c29 弹窗/CDP 病态慢为 P1 候选；隔离 profile 需同时给驱动传 PI_BROWSER_USER_DATA 与 ELECTRON_RENDERER_URL；needs-handoff/review 无 .entry.result 改 waitFinished；example.org 代理 502 重跑；CLI 非本地任务模型文档修正；B 线 c2/c51 判定错配；wire 字段 kind/at 与时间切片）。来源：cases v2.6 双侧全量 + cli-cases v1.0 三侧 CLI 对比。属评测器修改，下一轮产品侧跑次前先重建基线。
 - 2026-12-16 v2.4：§6 新增 effect 声明门观测（browserJsRuns/effectMissing，单侧诊断指标）：`piBrowserSessionMetrics` 统计 browser_js run 形态调用与其中未携带 effect 的数量，参数不可解析（缺 arguments 或非 JSON 字符串）的调用跳过不计，contaminated/wedged 行剔除后汇总；`run-pibrowser.mjs` 每例 record、行输出与运行尾汇总均携带。动机：真实会话中模型偶发漏传 effect 被运行时门拒绝（重试即过），需要用跑次数字判断是否要在提示词/schema 层另行强化（effect 不设默认值是 ADR 0018 第 5 条的安全决策，不因漏传率改变）。产品侧同步将 LOCAL_PROMPT 的 effect 规则前置为必填声明。属评测器修改，下一轮产品侧跑次前先重建基线。
+- 2026-12-17 v2.5：新增坑 38–43（electron-vite `--rendererOnly` 仍拉起默认 profile Electron；Electron 自行覆盖调试端口需读 profile `debug-port`；`findPiBrowserSession` 前 20KB 截断致 `toolCalls=null` 修复并重跑；Tabbit 模型展示名 `-1214` 漂移以请求体为准；下载链接事件两侧均不可依赖记 P1 候选；固定回归组续跑须带 `--pinned --repeat 3`）。来源：v2.7 全量（A 线 20/20、B 线 v1.1 三侧 15 例）与隔离 worktree 环境搭建。属评测器改动，下一轮产品侧跑次前先重建基线。

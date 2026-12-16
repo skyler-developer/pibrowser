@@ -69,8 +69,9 @@ const SESSIONS_DIR = PI_USER_DATA
 const WIRE_FILE = join(import.meta.dirname, "..", "evidence", "wire", "mitm.jsonl");
 
 /**
- * Find the PI 浏览器 session jsonl for one case: newest file whose first user message contains the
- * case prompt prefix and whose mtime is at or after sinceMs.
+ * Find the PI 浏览器 session jsonl for one case: newest file containing the case prompt prefix
+ * anywhere in the file (the local-mode system prompt can exceed 20 KB, so the first user message
+ * may sit past any fixed head window) and whose mtime is at or after sinceMs.
  * @returns {{path: string, mtimeMs: number}|null}
  */
 export function findPiBrowserSession(prompt, sinceMs, sessionsDir = SESSIONS_DIR) {
@@ -82,13 +83,15 @@ export function findPiBrowserSession(prompt, sinceMs, sessionsDir = SESSIONS_DIR
     const path = join(sessionsDir, name);
     const mtimeMs = statSync(path).mtimeMs;
     if (mtimeMs < sinceMs - 2000) continue;
-    let head = "";
+    let text = "";
     try {
-      head = readFileSync(path, "utf8").slice(0, 20000);
+      text = readFileSync(path, "utf8");
     } catch {
       continue;
     }
-    if (head.includes(want)) candidates.push({ path, mtimeMs });
+    // The local-mode system prompt alone can exceed 20 KB, so the first user message sits past
+    // any fixed head window; match against the whole session file.
+    if (text.includes(want)) candidates.push({ path, mtimeMs });
   }
   candidates.sort((a, b) => b.mtimeMs - a.mtimeMs);
   return candidates[0] ?? null;
