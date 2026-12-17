@@ -1,5 +1,5 @@
 # Package the desktop app for macOS (arm64 dmg + zip) and Windows (x64 NSIS + zip).
-# Pushing a `v*` tag publishes the four installers to a GitHub Release; a manual run publishes
+# Pushing a `v*` tag publishes the four installers to a GitHub Release; a manual run on `main` publishes
 # them to the rolling `nightly` prerelease so users can grab the latest build without a tag
 # and without logging in (workflow artifacts require a GitHub account and expire).
 # Both targets are unsigned: the app is ad-hoc signed on macOS and the Windows
@@ -60,8 +60,9 @@ jobs:
   publish:
     name: Publish GitHub Release
     needs: package
-    # Tag pushes publish under the tag name; manual runs roll into the fixed `nightly` prerelease.
-    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    # Tag pushes publish under the tag name; manual runs on `main` roll into the fixed `nightly`
+    # prerelease (a manual run from another branch only uploads workflow artifacts).
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -76,13 +77,18 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
+          SHA: ${{ github.sha }}
         run: |
           if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
-            # Rolling prerelease: always overwrite the same assets; recreate the release on first run.
+            # Rolling prerelease: always overwrite the same assets and move the `nightly` tag to the
+            # commit that was built, so the release page shows the source of what it hands out.
+            # `gh release edit --target` would not do that: GitHub ignores target_commitish for an
+            # existing tag, so the ref itself is updated.
             if gh release view nightly >/dev/null 2>&1; then
               gh release upload nightly release/* --clobber
+              gh api "repos/$GH_REPO/git/refs/tags/nightly" -X PATCH -f sha="$SHA" -F force=true
             else
-              gh release create nightly release/* --prerelease \
+              gh release create nightly release/* --prerelease --target "$SHA" \
                 --title "Nightly build" \
                 --notes "Latest build from the main branch, refreshed on every manual Release workflow run. Not a stable release; expect rough edges."
             fi
