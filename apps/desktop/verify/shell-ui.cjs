@@ -155,7 +155,7 @@ async function verifySurfaceColors(window, js) {
   });
   const GRADIENTS = [
     [[255, 255, 255], [250, 250, 250]],
-    [[36, 36, 36], [31, 31, 31]],
+    [[35, 35, 35], [33, 33, 33]],
   ];
   const PAGE_BGS = [[252, 252, 253], [22, 22, 22]];
   const TOPBARS = [[255, 255, 255], [38, 38, 38]];
@@ -1242,6 +1242,18 @@ async function verifyNewTabWindow(window, js) {
   assert.match(emptyCard.shadow, /rgba\(255, 255, 255, 0\.2\) 0px 0\.5px 0px 0px inset.*rgba\(255, 255, 255, 0\.08\) 0px -0\.5px 0px 0px inset/,
     `dark inset rim matches Tabbit: ${JSON.stringify(emptyCard)}`);
   assert.deepEqual([emptyCard.bar, emptyCard.trigger], [56, 32], `empty toolbar keeps 32px controls inside 56px: ${JSON.stringify(emptyCard)}`);
+  assert(await js(() => {
+    const panel = document.querySelector(".agent-panel.new-tab.empty");
+    const style = (selector) => { const cs = getComputedStyle(panel.querySelector(selector)); return { color: cs.color, background: cs.backgroundColor, shadow: cs.boxShadow }; };
+    const reference = style(".session-reference");
+    const activeMode = style('.mode-pills button[aria-pressed="true"]');
+    const idleMode = style('.mode-pills button[aria-pressed="false"]');
+    const model = style(".model-switcher .settings-select-trigger");
+    return reference.color === "rgba(255, 255, 255, 0.75)" &&
+      /rgba\(255, 255, 255, 0\.17\) 0px 0px 0px 0\.5px inset/.test(reference.shadow) &&
+      activeMode.color === "rgba(255, 255, 255, 0.75)" && activeMode.background === "rgba(0, 0, 0, 0)" &&
+      idleMode.color === "rgba(255, 255, 255, 0.45)" && model.color === "rgba(255, 255, 255, 0.6)";
+  }), "the new-tab composer toolbar follows Tabbit's neutral control colors");
   await writeWindowCapture("/tmp/pibrowser-new-tab-window-dark.png", window);
   window.setContentSize(640, 600);
   await until("narrow new-tab composer stays within the window", () => js(() => {
@@ -2258,6 +2270,34 @@ async function verifyShellUi(window, js) {
     !document.querySelector(".history-column").hasAttribute("aria-modal") && !document.querySelector(".history-backdrop") &&
     document.querySelector('.agent-head button[aria-label="收起历史会话"]').getAttribute("aria-pressed") === "true"),
   "the new-tab history column keeps the composer usable, stays nonmodal and marks the toggle");
+  const previousTheme = nativeTheme.themeSource;
+  const wasDark = await js(() => matchMedia("(prefers-color-scheme: dark)").matches);
+  if (!wasDark) {
+    nativeTheme.themeSource = "dark";
+    await until("new-tab sidebar color check switches to dark", () => js(() => matchMedia("(prefers-color-scheme: dark)").matches));
+  }
+  try {
+    assert(await js(() => {
+      const column = document.querySelector(".history-column");
+      const selected = document.querySelector('.history-nav-item[aria-current="page"]');
+      const idle = document.querySelector('.history-nav-item:not([aria-current="page"])');
+      const track = document.querySelector(".history-tabs");
+      const active = document.querySelector('.history-tab[aria-pressed="true"]');
+      const inactive = document.querySelector('.history-tab[aria-pressed="false"]');
+      const S = (element) => getComputedStyle(element);
+      return parseFloat(S(column).borderRightWidth) === 0 &&
+        S(selected).backgroundColor === "rgba(255, 255, 255, 0.15)" && S(selected).color === "rgba(255, 255, 255, 0.9)" &&
+        S(idle).color === "rgba(255, 255, 255, 0.75)" &&
+        S(track).backgroundColor === "rgba(255, 255, 255, 0.07)" &&
+        S(active).backgroundColor === "rgba(255, 255, 255, 0.12)" && S(active).color === "rgb(255, 255, 255)" &&
+        S(inactive).color === "rgba(255, 255, 255, 0.6)";
+    }), "the new-tab sidebar follows Tabbit's neutral selection, filter and seamless surface colors");
+  } finally {
+    if (!wasDark) {
+      nativeTheme.themeSource = previousTheme;
+      await until("new-tab sidebar color check restores the theme", () => js((dark) => matchMedia("(prefers-color-scheme: dark)").matches === dark, wasDark));
+    }
+  }
   assert(await js(() => {
     const nav = [...document.querySelectorAll(".history-nav .history-nav-item")].map((button) => button.textContent.trim());
     const filters = [...document.querySelectorAll(".history-tabs .history-tab")].map((button) => [button.textContent.trim(), button.getAttribute("aria-pressed")]);

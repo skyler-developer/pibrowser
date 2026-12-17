@@ -49,21 +49,25 @@
 }
 
 /* The new-tab surface paints the whole sidebar — panel and history column together — with Tabbit's
- * --workspace-page-background plus its default newtab wallpaper (--workspace-default-gradient:
- * light #fff→#fafafa, dark #242424→#1f1f1f, fully opaque), kept as the same formulas rather than
- * flat values. Children stay transparent so one gradient spans the surface without seams. On this
- * surface --agent-bg is only a fallback color; opaque floating layers use --agent-popover and row
- * action buttons hover with the translucent --agent-hover instead. */
+ * --workspace-page-background plus its new-tab page gradient (light #fff→#fafafa, dark
+ * #232323→#212121; live CDP 2026-12-17), kept as the same formulas rather than flat values.
+ * Children stay transparent so one gradient spans the surface without seams. On this surface
+ * --agent-bg is only a fallback color; opaque floating layers use --agent-popover and row action
+ * buttons hover with the translucent --agent-hover instead. */
 .sidebar.new-tab-surface {
   --agent-bg: light-dark(color-mix(in srgb, white 75%, #f4f4f6), color-mix(in srgb, #141414 85%, #232324));
-  background: linear-gradient(180deg, light-dark(#ffffff, #242424), light-dark(#fafafa, #1f1f1f)) var(--agent-bg);
+  /* Tabbit's new-tab sidebar (live CDP 2026-12-17): selected nav 15% white, active filter tab 12%
+     white. Selections stay neutral; the PIB blue accent remains on theme-colored actions only. */
+  --agent-selected: light-dark(rgb(0 0 0 / 10%), rgb(255 255 255 / 15%));
+  --agent-tab-active: light-dark(rgb(0 0 0 / 8%), rgb(255 255 255 / 12%));
+  background: linear-gradient(180deg, light-dark(#ffffff, #232323), light-dark(#fafafa, #212121)) var(--agent-bg);
 }
 
 /* A blank tab is the conversation surface itself. It never sits beside a second sidebar composer.
    The surface gradient lives on .sidebar.new-tab-surface; the panel stays transparent above it. */
 .agent-panel.new-tab {
   background: transparent;
-  --agent-surface: light-dark(#ffffff, #2d2a27);
+  --agent-surface: light-dark(#ffffff, #2b2b2b);
   /* B-045: Tabbit's new-tab card is a glass material over the wallpaper, not a solid panel:
      hsl(0 0% 35% / 35%) with a 60px backdrop blur on dark, 90% white with a 16px blur on light,
      carried by a half-pixel inset rim instead of a 1px border (2026-12-17 CDP). light-dark() only
@@ -72,10 +76,10 @@
   --agent-composer-blur: blur(16px) saturate(100%);
   --agent-composer-rim-top: inset 0 0 0 .5px rgb(0 0 0 / 8%);
   --agent-composer-rim-bottom: inset 0 0 0 0 transparent;
-  --agent-popover: light-dark(#ffffff, #2d2a27);
-  --agent-inset: light-dark(#efefec, #3a3734);
-  --agent-line: light-dark(#deded8, #514b46);
-  --agent-control-line: light-dark(#a5a5a0, #5d5751);
+  --agent-popover: light-dark(#ffffff, #282828);
+  --agent-inset: light-dark(#efefec, rgb(255 255 255 / 8%));
+  --agent-line: light-dark(#deded8, rgb(255 255 255 / 8%));
+  --agent-control-line: light-dark(#a5a5a0, rgb(255 255 255 / 17%));
   /* Tabbit keeps the session conversation in a column of about 60% of the surface; messages and
      the composer share it. The empty new-tab composer uses Tabbit's own card width instead (B-045).
      Percentages resolve against the area right of the history column. */
@@ -142,7 +146,7 @@
    toolbar padded by 12px), radius 24 (2026-12-17 CDP, B-045). */
 .agent-panel.new-tab.empty .agent-input { min-height: 120px; padding: 0; gap: 0; border-radius: 24px; }
 .agent-panel.new-tab .agent-input .composer { flex: 1; min-height: 64px; max-height: min(260px, 32vh); padding: 12px 4px 0 12px; font-size: 14px; line-height: 24px; }
-.agent-panel.new-tab .agent-input .composer-editor { min-height: 50px; max-height: min(260px, 32vh); font-size: 14px; line-height: 24px; }
+.agent-panel.new-tab .agent-input .composer-editor { min-height: 50px; max-height: min(260px, 32vh); font-size: 14px; line-height: 24px; color: light-dark(#000000, #ffffff); }
 .agent-panel.new-tab.empty .agent-input .composer-placeholder { top: 14px; left: 14px; right: 6px; font-size: 14px; line-height: 24px; }
 .agent-panel.new-tab .agent-bar { min-height: 40px; }
 .agent-panel.new-tab.empty .agent-bar { min-height: 56px; padding: 12px; }
@@ -198,6 +202,18 @@
 .session-bar .bar-pill.static:hover { background: none; color: var(--muted); }
 .session-bar .bar-at { font-size: 16px; line-height: 20px; }
 .session-bar > .send, .session-bar > .stop { width: 32px; height: 32px; }
+/* Tabbit's new-tab composer toolbar (live CDP 2026-12-17): 7% hover, reference hairline 17%,
+   mode tabs 45%/75% with no selected fill and model text 60%. Scoped to the new-tab surface so the
+   ordinary sidebar composer keeps its existing tokens. */
+.agent-panel.new-tab .session-bar .bar-pill:not(.static):not(:disabled):not([aria-disabled="true"]):hover,
+.agent-panel.new-tab .session-bar .bar-pill:not(.static):not(:disabled):not([aria-disabled="true"]):focus-visible { background: var(--agent-hover); color: var(--agent-toolbar-strong); }
+.agent-panel.new-tab .session-bar .session-reference { box-shadow: inset 0 0 0 .5px light-dark(rgb(0 0 0 / 12%), rgb(255 255 255 / 17%)); }
+.agent-panel.new-tab .session-bar .session-reference:not(:disabled):hover { background: var(--agent-hover); color: var(--agent-toolbar-strong); }
+.agent-panel.new-tab .session-bar .mode-pills .bar-pill { color: var(--agent-context-muted); }
+.agent-panel.new-tab .session-bar .mode-pills .bar-pill[aria-pressed="true"] { background: transparent; color: var(--agent-toolbar-strong); }
+.agent-panel.new-tab .session-bar .mode-pills .bar-pill:not([aria-disabled="true"]):hover,
+.agent-panel.new-tab .session-bar .mode-pills .bar-pill:not([aria-disabled="true"]):focus-visible { background: transparent; color: var(--agent-toolbar-strong); }
+.agent-panel.new-tab .session-bar .mode-pills .bar-pill[aria-disabled="true"]:hover { background: none; color: var(--muted); }
 
 /* The session surface has no page header: one control in the corner reveals the sidebar, and the
    conversation's own actions live inside that sidebar. */
@@ -248,6 +264,39 @@
 .agent-head .nav:not(:disabled):hover, .history-head .nav:hover { background: var(--agent-hover); color: var(--fg); }
 .agent-head .nav:disabled { color: var(--muted); cursor: default; opacity: .45; }
 .agent-head .nav.on { background: var(--agent-accent-soft); color: var(--agent-accent); }
+
+/* Tabbit's new-tab sidebar and its collapsed toggle (live CDP 2026-12-17): icons and nav labels
+ * sit at 75% white, nav hover stays a neutral 7% fill, selected nav is 15% white at 90% white;
+ * the filter track is 7% with a 12% white active pill and white text. The collapsed expand button
+ * is a translucent dark circle, and the header actions carry no accent fill. */
+.agent-panel.new-tab .agent-head .nav,
+.agent-panel.new-tab .sidebar-toggle,
+.sidebar.new-tab-surface .history-head .nav,
+.sidebar.new-tab-surface .history-search-trigger { color: var(--agent-toolbar-strong); }
+.agent-panel.new-tab .agent-head .nav:not(:disabled):hover,
+.agent-panel.new-tab .sidebar-toggle:hover,
+.sidebar.new-tab-surface .history-head .nav:hover,
+.sidebar.new-tab-surface .history-search-trigger:hover { color: var(--agent-toolbar-strong); }
+.agent-panel.new-tab .agent-head .nav.on { background: transparent; color: var(--agent-toolbar-strong); }
+.agent-panel.new-tab.empty .agent-head .nav[aria-expanded="false"],
+.agent-panel.new-tab.empty .agent-head .nav[aria-expanded="false"]:hover {
+  border-radius: 50%;
+  background: light-dark(rgb(0 0 0 / 5%), rgb(51 51 51 / 60%));
+  color: var(--agent-toolbar-strong);
+}
+.sidebar.new-tab-surface .history-nav-item { color: var(--agent-toolbar-strong); }
+.sidebar.new-tab-surface .history-nav-item:hover { background: var(--agent-hover); color: var(--agent-toolbar-strong); }
+.sidebar.new-tab-surface .history-nav-item[aria-current="page"] { background: var(--agent-selected); color: var(--agent-title); }
+.sidebar.new-tab-surface .history-tabs { border-radius: 999px; background: var(--agent-hover); }
+.sidebar.new-tab-surface .history-tab { border-radius: 999px; color: var(--agent-suggestion-text); }
+.sidebar.new-tab-surface .history-tab:hover { color: var(--agent-hover-solid); }
+.sidebar.new-tab-surface .history-tab[aria-pressed="true"] { background: var(--agent-tab-active); color: var(--agent-hover-solid); box-shadow: 0 4px 12px rgb(0 0 0 / 6%), 0 -1px 2px rgb(0 0 0 / 2%); }
+.sidebar.new-tab-surface .history-item-main { color: var(--agent-toolbar-strong); }
+.sidebar.new-tab-surface .history-action { color: var(--agent-toolbar-strong); }
+.sidebar.new-tab-surface .history-action:hover { background: var(--agent-hover); color: var(--agent-toolbar-strong); }
+.sidebar.new-tab-surface .history-action[aria-pressed="true"] { color: var(--agent-accent); }
+.sidebar.new-tab-surface .history-action:last-child:hover { color: var(--danger); }
+.sidebar.new-tab-surface .project-row[aria-pressed="true"] { background: var(--agent-selected); }
 .agent-search { flex: none; display: flex; align-items: center; gap: 8px; padding: 8px var(--panel-gutter); border-bottom: 1px solid var(--agent-line); animation: panel-pop var(--motion-pop) var(--ease-enter) both; }
 .agent-search input { flex: 1; min-width: 0; min-height: 36px; padding: 6px 10px; border: 1px solid var(--agent-control-line); border-radius: 10px; background: var(--agent-surface); color: var(--fg); font: inherit; font-size: 13px; }
 .agent-search .hint { flex: none; color: var(--muted); font-size: 12px; }
@@ -596,6 +645,9 @@ show. Keyboard users unbind via the menu's 不关联项目 entry; the button its
    100%` a long model name spills over the token counter next to it. */
 .model-switcher .settings-select-trigger, .project-switcher .settings-select-trigger { width: 100%; max-width: 100%; min-width: 0; min-height: 24px; padding: 3px 4px; border: 0; border-radius: 7px; background: none; color: var(--agent-suggestion-text); font-size: 11px; line-height: 16px; gap: 3px; }
 .model-switcher .settings-select-trigger:not(:disabled):hover, .model-switcher.open .settings-select-trigger { background: var(--agent-suggestion-fill); color: var(--fg); }
+.agent-panel.new-tab .model-switcher .settings-select-trigger:not(:disabled):hover { background: var(--agent-hover); color: var(--agent-suggestion-text); }
+.agent-panel.new-tab .model-switcher.open .settings-select-trigger,
+.agent-panel.new-tab .model-switcher.open .settings-select-trigger:hover { background: var(--agent-suggestion-fill); color: var(--fg); }
 .project-switcher .settings-select-trigger:not(:disabled):hover, .project-switcher.open .settings-select-trigger { background: var(--agent-hover); color: var(--fg); }
 .model-switcher.open .settings-select-trigger, .project-switcher.open .settings-select-trigger { border-color: transparent; }
 .model-switcher .settings-select-caret, .project-switcher .settings-select-caret { width: 14px; height: 14px; }
@@ -603,6 +655,16 @@ show. Keyboard users unbind via the menu's 不关联项目 entry; the button its
 .model-switcher .settings-select-menu, .project-switcher .settings-select-menu { width: min(340px, calc(100cqw - 28px)); max-width: min(340px, calc(100cqw - 28px)); border-color: var(--agent-line); border-radius: 15px; background: var(--agent-popover); box-shadow: var(--shadow-pop); }
 .project-switcher .settings-select-menu { right: auto; left: 0; width: min(340px, calc(100cqw - 96px)); max-width: min(340px, calc(100cqw - 96px)); }
 .agent-panel.new-tab .project-switcher .settings-select-menu { width: min(340px, calc(100cqw - 28px)); max-width: min(340px, calc(100cqw - 28px)); }
+/* Tabbit's floating panel surface (live CDP 2026-12-17): 40 40 40 / 66% with 30px blur, a 0.5px
+   white 20% inset rim and soft dark shadows. Menu geometry stays PIB's; the material follows Tabbit. */
+.agent-panel.new-tab .tab-picker,
+.agent-panel.new-tab .model-switcher .settings-select-menu,
+.agent-panel.new-tab .project-switcher .settings-select-menu {
+  border-color: transparent;
+  background: light-dark(#ffffff, rgb(40 40 40 / 66%));
+  backdrop-filter: blur(30px) saturate(100%);
+  box-shadow: inset 0 0 0 .5px light-dark(rgb(0 0 0 / 8%), rgb(255 255 255 / 20%)), 0 4px 12px light-dark(rgb(0 0 0 / 10%), rgb(0 0 0 / 30%)), 0 -1px 2px light-dark(rgb(0 0 0 / 4%), rgb(0 0 0 / 30%));
+}
 .model-switcher .settings-select-search, .project-switcher .settings-select-search { border-color: var(--agent-control-line); background: var(--agent-inset); }
 /* The switcher uses no accent highlight: the caret's turn marks the open state, a neutral border marks
 where typing goes, and the check mark alone marks the current model. */
@@ -764,7 +826,7 @@ where typing goes, and the check mark alone marks the current model. */
 .sidebar.new-tab-surface { --history-column-effective: min(var(--history-column-width, 300px), 45%); }
 /* Opening the column is deliberately slower than the generic panel motion: it moves the whole
    surface aside, and a 200ms slide read as a jump. The content area follows at the same pace. */
-.sidebar.new-tab-surface .history-column { inset: 0 auto 0 0; width: var(--history-column-effective); border-right: 1px solid var(--agent-line); overflow: hidden; background: transparent; animation: history-enter-left 360ms var(--ease-enter) both; }
+.sidebar.new-tab-surface .history-column { inset: 0 auto 0 0; width: var(--history-column-effective); border-right: 0; overflow: hidden; background: transparent; animation: history-enter-left 360ms var(--ease-enter) both; }
 .agent-panel.new-tab { transition: padding-left 200ms var(--ease-enter); }
 .agent-panel.new-tab.history-column-open { transition-duration: 360ms; }
 .agent-panel.new-tab.empty .agent-head { transition: left 200ms var(--ease-enter); }
