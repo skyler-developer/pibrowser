@@ -20,7 +20,10 @@ import {
   createSiteBlocklist,
   createTerminalActionGate,
   createDeliverableTools,
+  createGoalMode,
   discoverModels,
+  GOAL_TOOL,
+  goalPromptNote,
   listModelCatalog,
   salvageInterruptedReply,
   withLogSections,
@@ -28,6 +31,7 @@ import {
 import { assertConversationProject, conversationCwd } from "./working-directory.js";
 import { BROWSER_JS_TOOL, createBrowserJsTool } from "./browser-js-tool.js";
 import { BrowserRepl, settleOrphanedJournal } from "./browser-repl.js";
+import type { GoalMode } from "./goal.js";
 import { forkSessionFile, sessionDirFor } from "./fork-session.js";
 import { renderReferences, resolveReferences, referenceSources } from "./references.js";
 import { translateBatch } from "./translate.js";
@@ -88,6 +92,8 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
     providerOverride: { provider: ModelProviderSettings; apiKey: string } | null;
     /** Batched streaming channels: reply text (`text_delta`) and thinking text (`thinking_delta`). */
     deltas: Record<"text" | "thinking", { buffer: string; timer: NodeJS.Timeout | null }>;
+    /** Goal mode (ADR 0029), local conversations only; null in chat mode. */
+    goal: GoalMode | null;
   }
   const conversations = new Map<string, Conversation>();
   const sessionStarts = new Map<string, number>();
@@ -121,9 +127,10 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
 
   const event = (e: AgentEvent, promptId: number | null = null) => send({ type: "event", id: promptId, event: e });
 
-  function extensions(mode: AgentMode, cwd: string, emit: (e: AgentEvent) => void, promptId: () => number | null) {
+  function extensions(mode: AgentMode, cwd: string, emit: (e: AgentEvent) => void, promptId: () => number | null, goal: GoalMode | null) {
     const blocklist = createSiteBlocklist({ blockedSites: () => settings.blockedSites, onBlocked: ({ host }) => emit({ kind: "blocked", callId: "", host }) });
     if (mode === "chat") return [createChatBrowserTool({ adapter, refreshTabs: requestTabs, blockedSites: () => settings.blockedSites }), blocklist];
+    const goalMode = goal as GoalMode;
     return [
       createBrowserJsTool(() => {
         const id = promptId();
@@ -147,9 +154,15 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
         return readOriginal(id, readSignal);
       }, (receipt) => {
         emit({ kind: "browser-receipt", requestId: receipt.request_id, status: receipt.status, issues: receipt.issues, outcome: receipt.outcome, recovery: receipt.recovery });
+        // A page that needs the user (login, blocked site) pauses the goal: the model cannot get past it alone.
+        if (receipt.issues.some((issue) => issue.code === "AUTHENTICATION_REQUIRED" || issue.code === "SITE_ACCESS_BLOCKED")) goalMode.handoff("A page needs the user to sign in or the site is blocked.");
       }),
       createDeliverableTools({ workspaceDir: cwd, onFile: (path) => emit({ kind: "file", path }) }),
-      createTerminalActionGate({ onHandoff: (info) => emit({ kind: "handoff", callId: "", ...info }) }),
+      createTerminalActionGate({ onHandoff: (info) => {
+        goalMode.handoff(info.reason);
+        emit({ kind: "handoff", callId: "", ...info });
+      } }),
+      goalMode.extension,
       createCodemodeExtension({ mode: "on" }),
     ];
   }
@@ -190,7 +203,7 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
   }
 
   function toolNames(mode: AgentMode) {
-    return mode === "local" ? [BROWSER_JS_TOOL, ...COMPUTER_TOOL_NAMES, ...DELIVERABLE_TOOL_NAMES, "codemode"] : [CHAT_BROWSER_TOOL, "read"];
+    return mode === "local" ? [BROWSER_JS_TOOL, ...COMPUTER_TOOL_NAMES, ...DELIVERABLE_TOOL_NAMES, GOAL_TOOL, "codemode"] : [CHAT_BROWSER_TOOL, "read"];
   }
 
   /** Drops one in-memory session. The mode-switch reopen in `open` uses this directly: it
@@ -272,8 +285,11 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
       configVersion,
       providerOverride,
       deltas: { text: { buffer: "", timer: null }, thinking: { buffer: "", timer: null } },
+      goal: null,
     } as Conversation;
     const emit = (e: AgentEvent) => event(e, conversation.promptId);
+    const goal = mode === "local" ? createGoalMode({ onEvent: emit }) : null;
+    conversation.goal = goal;
     const openSession = async () => {
       conversation.session = await createBrowserAgentSession({
         cwd,
@@ -281,10 +297,13 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
         provider: conversation.providerOverride?.provider ?? settings.provider,
         apiKey: conversation.providerOverride?.apiKey ?? settings.apiKey,
         systemPrompt: withLogSections(mode === "local" ? LOCAL_PROMPT : CHAT_PROMPT, networkDir, consoleDir),
-        extensions: extensions(mode, cwd, emit, () => conversation.promptId),
+        extensions: extensions(mode, cwd, emit, () => conversation.promptId, goal),
         tools: toolNames(mode),
         sessionManager,
       });
+      // pi drops registered tools that are not in the session's allowlist, so update_goal must be
+      // listed to exist at all; a local conversation keeps it off until a goal prompt activates it.
+      if (goal) conversation.session.setActiveToolsByName(toolNames(mode).filter((name) => name !== GOAL_TOOL));
       conversation.session.subscribe((e) => {
         if (e.type === "tool_execution_start" && e.toolCallId && e.toolName) {
           sessionStarts.set(e.toolCallId, Date.now());
@@ -455,6 +474,9 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
       if (msg.mode === "local" && msg.sourcePage) sourceTabs.set(msg.id, { url: msg.sourcePage.url, title: msg.sourcePage.title });
       void (async () => {
         let conversation: Conversation | null = null;
+        // Goal mode (ADR 0029): set once the goal prompt has started its goal in the conversation.
+        let goal: GoalMode | null = null;
+        let baseTools: string[] | null = null;
         try {
           conversation = await open(msg.mode, msg.conversation, msg.projectPath, msg.provider ? { provider: msg.provider, apiKey: msg.apiKey ?? "" } : null);
           conversation.promptId = msg.id;
@@ -465,6 +487,15 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
           await salvageInterruptedReply(conversation.session);
           const continuation = msg.mode === "chat" ? "Page state may have changed; call browser with action list_tabs before acting on a tab." : "This turn has its own task browser. Check the site before repeating earlier mutations.";
           const promptText = msg.continued ? `${msg.text}\n\n(Note: this continues an earlier conversation. ${continuation})` : msg.text;
+          // Goal mode (ADR 0029): the prompt is the goal. The tool is activated for this prompt only,
+          // so a conversation without a goal never offers it.
+          if (msg.goal && msg.mode === "local") {
+            goal = conversation.goal;
+            baseTools = conversation.session.getActiveToolNames();
+            conversation.session.setActiveToolsByName([...baseTools, GOAL_TOOL]);
+            goal?.start(msg.text, msg.goal.maxTurns);
+          }
+          const goalText = goal && msg.goal ? goalPromptNote(msg.goal.maxTurns) : "";
           // Referenced pages are read here and inlined, so the model has their content without a tool call.
           const references = msg.references?.length ? await resolveReferences(adapter, msg.references, { blockedSites: settings.blockedSites, signal: cancelSignal.signal }) : [];
           if (cancelled.has(msg.id)) {
@@ -479,7 +510,7 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
               : "";
             // The citation row rides its own logged event, ahead of the reply it annotates.
             event({ kind: "sources", sources: referenceSources(references) }, msg.id);
-            const fullText = [promptText, sourceBlock, referenceBlock].filter(Boolean).join("\n\n");
+            const fullText = [promptText + goalText, sourceBlock, referenceBlock].filter(Boolean).join("\n\n");
             // pi converts unsupported formats, downscales oversized images and appends the size note to the text.
             const images = msg.images?.map((image) => ({ type: "image" as const, data: image.data, mimeType: image.mimeType }));
             await conversation.session.prompt(fullText, images?.length ? { images } : undefined);
@@ -491,7 +522,10 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
             const failure = last && last.stopReason === "error" ? last.errorMessage || "model request failed" : null;
             if (cancelled.has(msg.id)) event({ kind: "cancelled", id: msg.id, sessionFile: conversation.sessionFile }, msg.id);
             else if (failure) event({ kind: "error", id: msg.id, message: failure }, msg.id);
-            else event({ kind: "done", id: msg.id, text: (conversation.session.getLastAssistantText() ?? "").trim(), sessionFile: conversation.sessionFile }, msg.id);
+            else {
+              const goalOutcome = goal?.outcome();
+              event({ kind: "done", id: msg.id, text: (conversation.session.getLastAssistantText() ?? "").trim(), sessionFile: conversation.sessionFile, ...(goalOutcome ? { goal: goalOutcome } : {}) }, msg.id);
+            }
           }
         } catch (error) {
           await replays.get(msg.id)?.finish().catch(() => {});
@@ -502,6 +536,12 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
           if (msg.conversation && !conversations.has(msg.conversation)) send({ type: "conversations.released", sessionFiles: [msg.conversation] });
           event({ kind: "error", id: msg.id, message: String((error as Error)?.message ?? error) }, msg.id);
         } finally {
+          // A goal still active here was stopped or failed before the model reported; it ends with the
+          // task so the next prompt never inherits it. The tool set goes back to the conversation's own.
+          if (goal) {
+            goal.stop("The task stopped before the goal was reported.");
+            if (baseTools && conversation) conversation.session.setActiveToolsByName(baseTools);
+          }
           await replays.get(msg.id)?.finish().catch(() => {});
           replays.delete(msg.id);
           localTaskDirs.delete(msg.id);

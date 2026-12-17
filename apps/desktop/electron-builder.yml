@@ -1,6 +1,9 @@
 # 桌面端打包配置（macOS + Windows）。产品名与 package.json 的 productName 一致；内部标识用 @pibrowser/*。
 appId: com.pibrowser.desktop
 productName: PI 浏览器
+# 不带版本号的固定产物名：releases/latest/download/<name> 直链与 README 引用不随发版漂移；
+# 版本信息看安装后的应用与 GitHub Release 页面。
+artifactName: PI-Browser-${os}-${arch}.${ext}
 directories:
   output: dist
   buildResources: build

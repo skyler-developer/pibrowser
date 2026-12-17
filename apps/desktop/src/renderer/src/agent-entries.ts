@@ -1,5 +1,9 @@
+import { t } from "./ui-text";
 import type { AgentEvent, AgentMode, ConversationDetail, TaskOutcome } from "../../shared/ipc";
 import type { BrowserSource } from "@pibrowser/agent-core";
+
+/** The goal-mode agent event, as a type alias so the renderer speaks the contract's shape. */
+export type GoalEvent = Extract<AgentEvent, { kind: "goal" }>;
 
 // Pure entry model for the Agent panel: one entry per user message, mode line, tool call, agent
 // reply or result, built from agent events. Shared by the panel and the conversation store, so
@@ -118,7 +122,27 @@ export const TOOL_LABEL: Record<string, string> = {
   browser_type: "填写内容",
   browser_extract_text: "读取网页内容",
   browser_screenshot: "网页截图",
+  update_goal: "更新目标状态",
 };
+
+/** The goal row's text: progress while the goal runs, and how it ended when it stops. */
+export function goalLabel(event: GoalEvent): string {
+  const { status, turns, maxTurns, reason } = event;
+  switch (status) {
+    case "active":
+      return t(`目标模式 · 第 ${turns}/${maxTurns} 轮`, `Goal mode · run ${turns}/${maxTurns}`);
+    case "complete":
+      return reason ? t(`目标已完成（${turns} 轮）：${reason}`, `Goal complete (${turns} runs): ${reason}`) : t(`目标已完成（${turns} 轮）`, `Goal complete (${turns} runs)`);
+    case "blocked":
+      return reason ? t(`目标受阻，已停止（${turns} 轮）：${reason}`, `Goal blocked, stopped (${turns} runs): ${reason}`) : t(`目标受阻，已停止（${turns} 轮）`, `Goal blocked, stopped (${turns} runs)`);
+    case "budget":
+      return t(`目标未完成：已达 ${maxTurns} 轮上限`, `Goal not met: the ${maxTurns}-run limit was reached`);
+    case "handoff":
+      return t("目标已暂停：有一步需要你亲手完成，做完后可再次发送继续", "Goal paused: a step needs you; send again to continue");
+    case "unmarked":
+      return t("目标未完成：最后一轮出错", "Goal not met: the last model run failed");
+  }
+}
 
 /** The node's 命令内容: a shell call's command verbatim, any other call's arguments as readable
  * JSON. Empty when the call carried no arguments at all. */
@@ -329,9 +353,14 @@ export function entriesFor(event: AgentEvent, key: { current: number }, task: Ta
       }];
     }
     case "done": {
-      const label = resultLabel(event.completion ?? "done");
+      // A goal that did not end complete never reads as a plain 完成; a turn waiting for the user
+      // still gets no result row, as before.
+      const settled = resultLabel(event.completion ?? "done");
+      const label = !settled ? null : event.goal && event.goal.status !== "complete" ? t("目标未完成", "Goal not met") : settled;
       return label ? [{ key: ++key.current, kind: "result", text: outcomeLine(label, task) }] : [];
     }
+    case "goal":
+      return [{ key: ++key.current, kind: "mode", text: goalLabel(event) }];
     case "cancelled":
       return [{ key: ++key.current, kind: "result", text: outcomeLine(OUTCOME_LABEL.cancelled, task) }];
     case "text_delta":

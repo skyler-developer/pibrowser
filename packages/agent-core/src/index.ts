@@ -22,6 +22,7 @@ export { createPermissionGate, type NavigationPolicy } from "./permission-gate.j
 export { createSiteBlocklist } from "./site-blocklist.js";
 export { createTerminalActionGate } from "./terminal-gate.js";
 export { createDeliverableTools, DELIVERABLE_TOOL_NAMES, resolveDeliverablePath } from "./deliverables.js";
+export { createGoalMode, goalPromptNote, GOAL_TOOL, type GoalEvent, type GoalOutcome, type GoalStatus } from "./goal.js";
 export { salvageInterruptedReply } from "./interrupted-reply.js";
 export { listModelCatalog, EXCLUDED_PROVIDERS } from "./model-catalog.js";
 export { discoverModels, DISCOVER_TIMEOUT_MS } from "./model-discovery.js";

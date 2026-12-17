@@ -1,5 +1,6 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { type AgentMode, type AgentState, type ConversationDetail, type ModelSelectionUpdate, type PromptImage, type PromptReference, type TabSummary } from "../../shared/ipc";
+import { t } from "./ui-text";
 import { resolveInput } from "../../shared/address";
 import { copyText, Markdown } from "./Markdown";
 import { Composer, segmentsHtml, segmentsMarkup, type ComposerHandle, type ComposerImage, type ComposerKeyContext, type ComposerValue } from "./Composer";
@@ -130,6 +131,9 @@ export const AgentPanel = forwardRef<
   const [status, setStatus] = useState("");
   const [actionError, setActionError] = useState("");
   const [pageDetached, setPageDetached] = useState(false);
+  /** Goal mode (ADR 0029): switched on by the user for the next prompt; local mode only. It goes back
+   *  off once that prompt was accepted, so every goal is an explicit choice. */
+  const [goalMode, setGoalMode] = useState(false);
   const [initialRetry, setInitialRetry] = useState(0);
   const actionLock = useRef(false);
   const stopLock = useRef(false);
@@ -651,10 +655,11 @@ export const AgentPanel = forwardRef<
       // 取消引用 (B-020, Tabbit side-panel alignment): the detached chip revokes the implicit page
       // grant for this prompt — no sourcePage metadata and no borrowed source tab.
       ...(pageDetached ? { sourceDetached: true } : {}),
+      ...(goalMode && promptMode === "local" ? { goal: true } : {}),
       ...(images.length ? { images, markup } : {}),
       ...(references.length ? { references, ...(htmlContent ? { htmlContent } : {}) } : {}),
     })
-      .then((taskId) => { if (taskId === "queued") setStatus("已排队：将在当前任务结束后自动发送"); else conversations.attach(conversationId, taskId, promptEntryKey); })
+      .then((taskId) => { setGoalMode(false); if (taskId === "queued") setStatus("已排队：将在当前任务结束后自动发送"); else conversations.attach(conversationId, taskId, promptEntryKey); })
       .catch((error) => {
         conversations.failPrompt(conversationId);
         if (!mounted.current || conversations.activeId() !== conversationId) return;
@@ -1549,6 +1554,21 @@ export const AgentPanel = forwardRef<
                   );
                 })}
               </div>
+              {promptModeNow === "local" ? (
+                // Goal mode is a local-mode switch beside the mode pills (ADR 0029): on for the next
+                // prompt only, so a goal is never started by accident. Off in chat mode, where it hides.
+                <button
+                  type="button"
+                  className="bar-pill"
+                  aria-pressed={goalMode}
+                  aria-disabled={busy}
+                  aria-label={t("目标模式", "Goal mode")}
+                  title={busy ? t("正在读取状态或切换项目，稍后再开启目标模式", "Reading state or switching project; goal mode can be switched afterwards") : goalMode ? t("目标模式已开启：这条任务会持续执行，直到 Agent 确认目标完成、报告受阻或达到轮次上限", "Goal mode is on: the task keeps running until the agent confirms the goal, reports it blocked, or runs out of turns") : t("目标模式：开启后，下一条任务持续执行到目标完成，而不是回答一次就结束", "Goal mode: the next task keeps running until its goal is met instead of ending after one reply")}
+                  onClick={() => { if (!busy) setGoalMode((on) => !on); }}
+                >
+                  <PanelIcon name="target" />
+                </button>
+              ) : null}
             </div>
             <div className="bar-right">
               <ModelSwitcher id="agent-model-switcher" view={modelView} onOpenSettings={onOpenSettings} onSave={onModelSave} onError={setActionError} />

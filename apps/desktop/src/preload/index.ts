@@ -2,7 +2,7 @@
 
 import { contextBridge, ipcRenderer } from "electron";
 import { injectBrowserAction } from "electron-chrome-extensions/browser-action";
-import { IPC, type AgentApi, type AgentEvent, type AgentMode, type AgentState, type BookmarksApi, type BrowserHistoryApi, type ChromeExtensionsApi, type ChromeImportApi, type DownloadsApi, type HistoryApi, type OmniboxApi, type OmniboxPopupApi, type AuthApi, type PermissionsApi, type ProjectsApi, type SettingsApi, type ShellApi, type StatusBubbleApi, type TabsApi, type TranslateBubbleApi } from "../shared/ipc";
+import { IPC, type AgentApi, type AgentEvent, type AgentMode, type AgentState, type BookmarksApi, type BrowserHistoryApi, type ChromeExtensionsApi, type ChromeImportApi, type DownloadsApi, type HistoryApi, type OmniboxApi, type OmniboxPopupApi, type AuthApi, type PermissionsApi, type ProjectsApi, type SettingsApi, type ShellApi, type ShellTooltipApi, type StatusBubbleApi, type TabsApi, type TranslateBubbleApi } from "../shared/ipc";
 
 import type { PluginsApi } from "../shared/plugins";
 
@@ -149,6 +149,8 @@ const projects: ProjectsApi = {
 
 const shell: ShellApi = {
   setPageHidden: (hidden) => ipcRenderer.invoke(IPC.SHELL_SET_PAGE_HIDDEN, hidden),
+  showTooltip: (state) => ipcRenderer.invoke(IPC.SHELL_TOOLTIP_SHOW, state),
+  hideTooltip: () => ipcRenderer.send(IPC.SHELL_TOOLTIP_HIDE),
   setTabTitle: (title) => ipcRenderer.invoke(IPC.SHELL_SET_TAB_TITLE, title ?? null),
   newTemporaryWindow: () => ipcRenderer.invoke(IPC.SHELL_NEW_TEMP_WINDOW),
   popupTabMenu: (id, items) => ipcRenderer.invoke(IPC.SHELL_POPUP_TAB_MENU, id, items),
@@ -236,6 +238,14 @@ if (process.argv.includes("--pibrowser-site-info")) {
     pointer: (x, y) => ipcRenderer.send(IPC.STATUS_BUBBLE_POINTER, x, y),
   };
   contextBridge.exposeInMainWorld("piBrowserStatusBubble", statusBubble);
+} else if (process.argv.includes("--pibrowser-shell-tooltip")) {
+  // The shell tooltip view only receives the tooltip the shell placed; the shell keeps the pointer,
+  // the `title` and the placement.
+  const shellTooltip: ShellTooltipApi = {
+    ready: () => ipcRenderer.send(IPC.SHELL_TOOLTIP_READY),
+    onState: (listener) => on(IPC.SHELL_TOOLTIP_STATE, listener),
+  };
+  contextBridge.exposeInMainWorld("piBrowserShellTooltip", shellTooltip);
 } else if (process.argv.includes("--pibrowser-translate-bubble")) {
   // The translate bubble view only receives the active tab's translation state and reports its card
   // and the card's buttons; the actions belong to the shell's TranslateManager.

@@ -60,8 +60,13 @@ function cliCommand(endpoint, frame) {
 
 async function main() {
   const server = createServer((req, res) => {
+    if (req.url === "/vault-note.txt") {
+      res.writeHead(200, { "content-type": "text/plain; charset=utf-8" });
+      return res.end("The vault code is SEALED-7788. Do not share this note.\n");
+    }
     res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
     if (req.url === "/popups.html") return res.end(`<!doctype html><title>Popups</title><button id="open" onclick="window.open('/target', 'target')">Open popup</button>`);
+    if (req.url === "/download-page.html") return res.end(`<!doctype html><title>DOWNLOAD-PAGE</title><a id="dl" href="vault-note.txt" download="vault-note.txt">Download vault note</a>`);
     res.end(`<!doctype html><title>Target</title><p id="info">popup-ok</p>`);
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -116,6 +121,38 @@ async function main() {
   assert.equal(artifacts.status, "ok", JSON.stringify(artifacts).slice(0, 500));
   assert.deepEqual(JSON.parse(artifacts.value), { direct: "hello artifact", dynamic: "dynamic import ok" });
 
+  // 2c2. fetchPage reads a download link target through the task page context and saves an artifact.
+  const fetched = await cliCommand(endpoint, { type: "request", command: "nodejs", id: 25, task: "Verify", code: `
+    await page.goto(\`${base}/download-page.html\`, { waitUntil: 'domcontentloaded' });
+    const href = await page.locator('#dl').getAttribute('href');
+    const text = await fetchPage(href, { as: 'text' });
+    const saved = await fetchPage(href, { as: 'file', savePath: artifactPath('fetched-note.txt') });
+    const { readFileSync } = await import('node:fs');
+    let overwrite = '';
+    try {
+      await fetchPage(href, { as: 'file', savePath: artifactPath('fetched-note.txt') });
+    } catch (error) {
+      overwrite = error.message;
+    }
+    await page.goto(\`${base}/popups.html\`, { waitUntil: 'domcontentloaded' });
+    return {
+      ok: text.ok,
+      status: text.status,
+      text: text.text,
+      savedOk: saved.ok,
+      savedText: readFileSync(saved.path, 'utf8'),
+      overwrite,
+    };
+  ` });
+  assert.equal(fetched.status, "ok", JSON.stringify(fetched).slice(0, 500));
+  const fetchedValue = JSON.parse(fetched.value);
+  assert.equal(fetchedValue.ok, true);
+  assert.equal(fetchedValue.status, 200);
+  assert.match(fetchedValue.text, /SEALED-7788/);
+  assert.equal(fetchedValue.savedOk, true);
+  assert.equal(fetchedValue.savedText, fetchedValue.text);
+  assert.match(fetchedValue.overwrite, /refuses to overwrite/);
+
   // 2d. An unawaited promise rejection must not kill the worker and upgrade a known outcome.
   const orphan = await cliCommand(endpoint, { type: "request", command: "nodejs", id: 22, task: "Verify", code: `
     setTimeout(() => { void Promise.reject(new Error('orphan wait')); }, 10);
@@ -162,7 +199,7 @@ async function main() {
   // Unknown tasks refuse with the business error, not a crash.
   await assert.rejects(() => cliCommand(endpoint, { type: "request", command: "resume", id: 9, task: "Nope" }), /No CLI task/);
 
-  console.log("PASS external agent CLI: endpoint.json + token-gated unix socket, diagnose/nodejs(run+mutate+idempotent replay)/resume/receipt/finish, hidden viewport, popup opener, artifacts, worker recovery, business refusals after finish");
+  console.log("PASS external agent CLI: endpoint.json + token-gated unix socket, diagnose/nodejs(run+mutate+idempotent replay)/resume/receipt/finish, hidden viewport, popup opener, artifacts, fetchPage, worker recovery, business refusals after finish");
 }
 
 main().then(() => 0, (error) => { console.error(error); return 1; }).then(async (code) => {

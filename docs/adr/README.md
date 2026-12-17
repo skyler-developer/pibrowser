@@ -20,7 +20,7 @@ ADR 记录一次取舍的背景、决策与后果。它回答的是「为什么�
 
 | 主题 | 决策 |
 |---|---|
-| 仓库、Agent 与浏览器接入 | [0001 monorepo](0001-monorepo.md)、[0002 复用 pi](0002-reuse-pi-agent.md)、[0003 utility process](0003-playwright-cdp-utility-process.md)、[0018 本机 REPL](0018-local-mode-repl.md)、[0019 原标签页与结果页](0019-original-tab-and-result-pages.md)、[0021 标签页清单与认领](0021-tab-inventory-and-claim.md)、[0023 统一标识 pibrowser](0023-unified-pibrowser-identifier.md) |
+| 仓库、Agent 与浏览器接入 | [0001 monorepo](0001-monorepo.md)、[0002 复用 pi](0002-reuse-pi-agent.md)、[0003 utility process](0003-playwright-cdp-utility-process.md)、[0018 本机 REPL](0018-local-mode-repl.md)、[0029 目标模式](0029-goal-mode.md)、[0019 原标签页与结果页](0019-original-tab-and-result-pages.md)、[0021 标签页清单与认领](0021-tab-inventory-and-claim.md)、[0023 统一标识 pibrowser](0023-unified-pibrowser-identifier.md) |
 | 权限、会话持久化与日志 | [0004 M0 试用历史](0004-demo-open-permissions.md)、[0005 双模式](0005-mode-based-permissions.md)、[0006 终点动作类别门](0006-terminal-action-gate.md)、[0007 持久分区](0007-persistent-session-default.md)、[0008 标签网络日志](0008-network-log-per-tab.md)、[0025 标签控制台日志](0025-per-tab-console-log.md)；浏览器门的修订见 [0018](0018-local-mode-repl.md)；对话模式单工具见 [0024](0024-chat-single-browser-tool.md) |
 | 产品插件 | [0009 第三方命令插件](0009-external-plugins.md)、[0010 宿主边界](0010-plugin-first-product-ui.md)、[0011 独立插件包](0011-product-plugin-packages.md) |
 | 浏览器数据与迁移 | [0026 Chrome 导入（书签、历史、登录态、扩展）与书签文件夹](0026-chrome-import-and-bookmark-folders.md) |

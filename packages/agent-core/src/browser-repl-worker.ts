@@ -15,6 +15,7 @@ import {
 } from "./browser-evidence.js";
 import { tabTitle } from "./tab-title.js";
 import { PageIdentity, type WireMessage } from "./page-identity.js";
+import { fetchPageFromBrowser, parsePageFetchOptions } from "./page-fetch.js";
 import type { BrowserTrace } from "./protocol.js";
 
 interface RunMessage {
@@ -144,8 +145,14 @@ async function evaluate({ code, requestId, tabs, activeTabId, source: original, 
       // asked for here rather than sent with the run.
       if (scoped) receipts.restoreResults(((await hostCommand("PI_BROWSER.results", {})) as { results: string[] }).results, (open) => open.url());
       const selectedPage = () => server.context.page as Page | undefined;
+      const fetchPage = async (url: unknown, rawOptions?: unknown) => {
+        const { options, page: requestedPage } = parsePageFetchOptions(rawOptions);
+        const target = requestedPage === undefined ? selectedPage() : pages().find((open) => open === requestedPage);
+        if (!target) throw new Error("fetchPage expects the current page or a Page returned by pages().");
+        return fetchPageFromBrowser(target, url, options, artifactsDir);
+      };
       Object.assign(server.context, {
-        browser, context, page, pages, artifactPath, writeArtifact, assert, expect,
+        browser, context, page, pages, artifactPath, writeArtifact, fetchPage, assert, expect,
         usePage: (selected: Page) => {
           if (!pages().includes(selected)) throw new Error("usePage expects a Page returned by pages().");
           server.context.page = selected;

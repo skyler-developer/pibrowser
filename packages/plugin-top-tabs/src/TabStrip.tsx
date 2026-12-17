@@ -9,7 +9,8 @@ import { draggedAddress, TAB_DRAG_TYPE, TAB_TEAR_OFF_DISTANCE, type ProductTab, 
 // wrapping them (B-034, restyled 2026-12-15). Clicking the task tab toggles the group in place
 // like Tabbit's switch_tab (2026-12-14 CDP/AX forensics): member tabs leave the strip until the
 // next click, no page opens. The group home keeps its entry in the host tab menu. The strip
-// itself is a window drag region, the tabs are not.
+// itself is a window drag region, the tabs are not; the "+" follows the last tab, as in Chrome,
+// and the strip's remaining width is drag space.
 export function TopTabs({ tabs }: ProductUiRegions["window.topTabs"]) {
   const [dragId, setDragId] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<number | null>(null);
@@ -216,8 +217,9 @@ export function TopTabs({ tabs }: ProductUiRegions["window.topTabs"]) {
         clearDrag();
       }}
     >
-      {/* The tabs scroll inside their own row so the trailing new-tab button stays reachable and
-          a crowded strip never widens the shell document (B-042). */}
+      {/* The tabs sit in their own row that is only as wide as its tabs, so the new-tab button
+          follows the last tab (Chrome's placement) and stays reachable while crowded tabs scroll
+          inside the row, never widening the shell document (B-042). */}
       <div className="tabstrip-list" role="presentation" ref={listRef} onDoubleClick={onDoubleClick}>
         {stripEntries(tabs.items).map((entry) =>
           "group" in entry ? (

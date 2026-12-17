@@ -29,6 +29,9 @@ test("local prompt explains task pages, Playwright canvas guidance and mutation 
   assert.match(LOCAL_PROMPT, /setPageRole\('result'/);
   assert.match(LOCAL_PROMPT, /finally block/);
   assert.match(LOCAL_PROMPT, /dedicated pages/);
+  assert.match(LOCAL_PROMPT, /fetchPage\(url/);
+  assert.match(LOCAL_PROMPT, /does not emit a Playwright download event/);
+  assert.match(LOCAL_PROMPT, /do not call page\.waitForEvent\('download'\)/);
 });
 
 test("local prompt separates source reading, original-tab actions and lazy task browsing", () => {

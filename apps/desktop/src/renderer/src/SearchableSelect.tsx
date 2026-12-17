@@ -199,13 +199,21 @@ export function SearchableSelect({ id, value, options, onChange, describedBy, di
   }, [open, forceUp, searchable]);
 
   // Close on presses outside the control and on ancestor scrolling (the menu is anchored to the
-  // trigger, so scrolling would detach it).
+  // trigger, so scrolling would detach it). A press in a native page view or another window never
+  // reaches this document, so the shell window losing focus closes the menu too; the same pattern
+  // as the address bar's zoom panel.
   useEffect(() => {
     if (!open) return;
     const containsTarget = (target: EventTarget | null) => target instanceof Node && Boolean(rootRef.current?.contains(target));
     const onPointerDown = (event: PointerEvent) => {
       if (!containsTarget(event.target)) setOpen(false);
     };
+    // Focus leaving the document altogether (to a native view); focus moving between the trigger
+    // and the search field carries a relatedTarget.
+    const onFocusOut = (event: FocusEvent) => {
+      if (!event.relatedTarget) setOpen(false);
+    };
+    const onBlur = () => setOpen(false);
     const onScroll = (event: Event) => {
       if (containsTarget(event.target)) return;
       // Opening the menu can extend the settings body's scrollable overflow without moving it, and
@@ -215,9 +223,13 @@ export function SearchableSelect({ id, value, options, onChange, describedBy, di
       setOpen(false);
     };
     document.addEventListener("pointerdown", onPointerDown, true);
+    document.addEventListener("focusout", onFocusOut);
+    window.addEventListener("blur", onBlur);
     window.addEventListener("scroll", onScroll, true);
     return () => {
       document.removeEventListener("pointerdown", onPointerDown, true);
+      document.removeEventListener("focusout", onFocusOut);
+      window.removeEventListener("blur", onBlur);
       window.removeEventListener("scroll", onScroll, true);
     };
   }, [open]);

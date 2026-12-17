@@ -12,10 +12,13 @@
   user-select: none;
 }
 
-/* Many tabs scroll inside the strip instead of pushing the new-tab button or the shell document
-   past the viewport (B-042). The scrollbar stays hidden; trackpad and the active-tab reveal move it. */
+/* The list is only as wide as its tabs, so the new-tab button follows the last tab and the rest
+   of the strip stays empty window-drag space, as in Chrome. Many tabs shrink the list to the room
+   the button leaves, and the tabs then scroll inside it instead of pushing the button or the
+   shell document past the viewport (B-042). The scrollbar stays hidden; trackpad and the
+   active-tab reveal move it. */
 .tabstrip-list {
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   align-self: stretch;
   min-width: 0;
   display: flex;
@@ -35,9 +38,12 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  flex: 1 1 200px;
+  /* A tab has its full width while the list has room for every tab, and shrinks only when the
+     list itself is shrunk by the new-tab button running out of strip. The width (not a flex
+     basis) is what makes the list's intrinsic width the sum of its tabs. */
+  flex: 0 1 auto;
+  width: 240px;
   min-width: 48px;
-  max-width: 240px;
   container-type: inline-size;
   height: 34px;
   padding: 0 8px;

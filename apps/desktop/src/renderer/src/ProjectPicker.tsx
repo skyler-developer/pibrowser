@@ -72,7 +72,6 @@ export function ProjectPicker({ project, disabled, onSelected, onPendingChange, 
       value: entry.id,
       label: entry.name,
       description: entry.path,
-      keywords: entry.path,
       section: t("最近项目", "Recent projects"),
     })),
   ], [view]);
@@ -141,11 +140,14 @@ export function ProjectPicker({ project, disabled, onSelected, onPendingChange, 
         selectedLabel={pending ? t("正在选择项目…", "Choosing a project…") : project?.name ?? t("选择项目", "Choose a project")}
         options={options}
         onChange={choose}
+        // No search field: the menu lists the recent projects as they are, and the trigger keeps
+        // focus for arrow-key navigation (the quick model switcher's form).
+        searchable={false}
+        listLabel={t("项目", "Projects")}
         disabled={disabled || pending}
         status={pending ? "loading" : status}
         onRetry={retry}
-        searchPlaceholder={t("搜索项目或路径", "Search projects or paths")}
-        emptyText={t("没有匹配的项目", "No matching projects")}
+        emptyText={t("没有可选的项目", "No projects to choose")}
         loadingText={t("正在读取项目…", "Reading projects…")}
         note={project ? t("此目录固定到当前对话，交付物也写入这里", "This folder is pinned to the current chat, and deliverables are written here") : t("选择项目会用于之后的新对话", "The chosen project is used for new chats from now on")}
         footerLabel={t("打开文件夹…", "Open folder…")}

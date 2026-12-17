@@ -23,6 +23,7 @@ import { PermissionPrompt } from "./PermissionPrompt";
 import type { SettingsSectionRequest } from "./SettingsPage";
 import { SettingsPage } from "./SettingsPage";
 import { TaskGroupPage } from "./TaskGroupPage";
+import { TooltipLayer } from "./TooltipLayer";
 import type { RunPlugin } from "../../shared/plugins";
 import { usePluginView } from "./installed-plugin-ui/PluginUi";
 import { createProductUiRegistry, ProductUiSlot } from "./product-plugin-host/ProductUi";
@@ -640,6 +641,7 @@ export function App({ productPlugins }: { productPlugins: readonly ProductUiPlug
       {overlay === "browserHistory" ? <HistoryPage railWidth={railWidth} onClose={() => closeOverlay()} /> : null}
       {downloadsTabId ? <DownloadsPage key={downloadsTabId} tabId={downloadsTabId} visible={downloadsVisible} /> : null}
       {taskGroupId && !pageHidden ? <TaskGroupPage groupId={taskGroupId} tabs={tabs} /> : null}
+      <TooltipLayer />
       <PermissionPrompt railWidth={railWidth} top={stripTop} />
       <AuthPrompt railWidth={railWidth} top={stripTop} />
       {importPrompt.pending && isNewTab ? (

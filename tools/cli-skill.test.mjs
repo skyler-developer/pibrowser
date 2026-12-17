@@ -55,6 +55,13 @@ test("install without SKILL.md refuses", (t) => {
   assert.throws(() => installSkill({ source: empty, root }), /No SKILL.md/);
 });
 
+test("the shipped skill documents fetchPage and download-event guidance", () => {
+  const skill = readFileSync(join(import.meta.dirname, "../packages/cli/skill/SKILL.md"), "utf8");
+  assert.match(skill, /fetchPage\(url, \{as, savePath, maxBytes, page\?\}/);
+  assert.match(skill, /does not emit them/);
+  assert.match(skill, /artifactPath\("name"\)/);
+});
+
 test("uninstall removes ours and is safe when absent; a foreign same-name directory is refused", (t) => {
   const source = skillSource(t);
   const root = installRoot(t);

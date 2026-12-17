@@ -1,6 +1,8 @@
 # Package the desktop app for macOS (arm64 dmg + zip) and Windows (x64 NSIS + zip).
-# Pushing a `v*` tag also publishes the four installers to a GitHub Release; a manual run only uploads
-# workflow artifacts. Both targets are unsigned: the app is ad-hoc signed on macOS and the Windows
+# Pushing a `v*` tag publishes the four installers to a GitHub Release; a manual run publishes
+# them to the rolling `nightly` prerelease so users can grab the latest build without a tag
+# and without logging in (workflow artifacts require a GitHub account and expire).
+# Both targets are unsigned: the app is ad-hoc signed on macOS and the Windows
 # installer triggers SmartScreen until a certificate exists (see ARCHITECTURE.md, "Packaging").
 name: Release
 
@@ -58,7 +60,8 @@ jobs:
   publish:
     name: Publish GitHub Release
     needs: package
-    if: startsWith(github.ref, 'refs/tags/v')
+    # Tag pushes publish under the tag name; manual runs roll into the fixed `nightly` prerelease.
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -74,7 +77,16 @@ jobs:
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
         run: |
-          if gh release view "$TAG" >/dev/null 2>&1; then
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            # Rolling prerelease: always overwrite the same assets; recreate the release on first run.
+            if gh release view nightly >/dev/null 2>&1; then
+              gh release upload nightly release/* --clobber
+            else
+              gh release create nightly release/* --prerelease \
+                --title "Nightly build" \
+                --notes "Latest build from the main branch, refreshed on every manual Release workflow run. Not a stable release; expect rough edges."
+            fi
+          elif gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" release/* --clobber
           else
             gh release create "$TAG" release/* --title "$TAG" --generate-notes

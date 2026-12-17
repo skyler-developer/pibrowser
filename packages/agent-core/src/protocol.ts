@@ -3,6 +3,7 @@
 
 import type { TabInfo } from "@pibrowser/browser-adapter";
 import type { BrowserEvidence, BrowserSource, BrowserTargetSnapshot } from "./browser-evidence.js";
+import type { GoalEvent, GoalOutcome } from "./goal.js";
 
 /** chat: read-only (read pages, follow links, answer). local: everything, except terminal actions (ADR 0005/0006). */
 export type AgentMode = "chat" | "local";
@@ -251,6 +252,9 @@ export interface AgentPrompt {
   provider?: ModelProviderSettings;
   /** Key for the overriding provider; empty when it runs without one (custom keyless endpoint). */
   apiKey?: string;
+  /** Goal mode (ADR 0029), local mode only: the prompt is a goal and the task keeps running until
+   *  the model reports it complete or blocked, or `maxTurns` model runs are over. */
+  goal?: { maxTurns: number };
 }
 
 /** Releases every conversation that is not running a prompt (ADR 0020). */
@@ -392,6 +396,9 @@ export type AgentEvent =
   | { kind: "blocked"; callId: string; host: string }
   /** A file was produced for the user. */
   | { kind: "file"; path: string }
+  /** Goal mode: the goal behind the prompt started, continued or ended; `active` is emitted when it
+   *  starts, every other status once when it ends. */
+  | GoalEvent
   /** Token usage of one assistant turn, for the panel's usage badge (A4). */
   | { kind: "usage"; input: number; output: number; cacheRead: number; cacheWrite: number }
   /** The model this task actually runs with; emitted by the shell once per prompt, before it
@@ -399,7 +406,7 @@ export type AgentEvent =
   | { kind: "model"; providerId: string; providerName: string; modelId: string; modelName: string }
   /** The conversation file this task runs in, so the task record can point back to it. */
   | { kind: "session"; sessionFile: string; mode: AgentMode }
-  | { kind: "done"; id: number; text: string; sessionFile: string; completion?: TaskCompletion }
+  | { kind: "done"; id: number; text: string; sessionFile: string; completion?: TaskCompletion; goal?: GoalOutcome }
   /** The user stopped this task before it finished. */
   | { kind: "cancelled"; id: number; sessionFile: string }
   | { kind: "error"; id: number | null; message: string }

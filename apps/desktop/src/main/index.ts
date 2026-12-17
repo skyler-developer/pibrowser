@@ -28,6 +28,7 @@ import {
   type PermissionDecision,
   type PermissionKind,
   type ProjectRef,
+  parseShellTooltipState,
   type SiteInfoPopupState,
   type TabSummary,
 } from "../shared/ipc";
@@ -52,6 +53,7 @@ import { SettingsStore, isThemePreference, legacyProviderView, loadDevEnv, resol
 import { clampHistoryColumnWidth } from "../shared/history-column";
 import { HOME_URL, TabManager, type PageContextMenu } from "./tabs";
 import { StatusBubble } from "./status-bubble";
+import { ShellTooltip } from "./shell-tooltip";
 import { TranslateBubble } from "./translate-bubble";
 import { pageMatchesTarget, targetLanguageFor, TranslateManager } from "./translate";
 import { TaskStore } from "./task-store";
@@ -153,6 +155,8 @@ interface Shell {
   statusBubble?: StatusBubble;
   /** The page-translation bubble (main/translate-bubble.ts), one per window, shown above the page views. */
   translateBubble?: TranslateBubble;
+  /** The shell tooltip (main/shell-tooltip.ts), one per window, shown above the page views. */
+  tooltip?: ShellTooltip;
   /** Page translation state machine (main/translate.ts): one entry per tab, driven by the page menu. */
   translate?: TranslateManager;
 }
@@ -676,6 +680,21 @@ export class ShellApp {
       onAction: (kind) => shellRecord.translate?.bubbleAction(kind),
     });
     shellRecord.translateBubble.load();
+    shellRecord.tooltip = new ShellTooltip({
+      contentView: win.contentView,
+      preload: join(import.meta.dirname, "../preload/index.js"),
+      load: (contents) => {
+        const query = { view: "shell-tooltip" };
+        const rendererUrl = process.env.ELECTRON_RENDERER_URL;
+        if (rendererUrl) {
+          const target = new URL(rendererUrl);
+          for (const [key, value] of Object.entries(query)) target.searchParams.set(key, value);
+          return contents.loadURL(target.href);
+        }
+        return contents.loadFile(join(import.meta.dirname, "../renderer/index.html"), { query });
+      },
+    });
+    shellRecord.tooltip.load();
     let previousActiveId: string | undefined;
     const tabs = new TabManager({
       contentView: win.contentView,
@@ -752,6 +771,7 @@ export class ShellApp {
     win.on("blur", () => {
       shellRecord.siteInfo?.close();
       shellRecord.statusBubble?.hide();
+      shellRecord.tooltip?.hide();
     });
     win.on("close", () => {
       closing = true;
@@ -760,9 +780,14 @@ export class ShellApp {
     win.webContents.on("render-process-gone", () => {
       shellRecord.siteInfo?.close();
       this.hideOmniboxPopup(shellRecord);
+      // The shell tracked the tooltip; its replacement starts without one.
+      shellRecord.tooltip?.hide();
     });
     win.webContents.on("did-start-navigation", ({ isMainFrame }) => {
-      if (isMainFrame) shellRecord.siteInfo?.close();
+      if (isMainFrame) {
+        shellRecord.siteInfo?.close();
+        shellRecord.tooltip?.hide();
+      }
     });
     // Keep the window title ours; the renderer document title would otherwise overwrite it.
     win.webContents.on("page-title-updated", (event) => event.preventDefault());
@@ -818,6 +843,7 @@ export class ShellApp {
       shellRecord.siteInfo?.close();
       shellRecord.statusBubble?.destroy();
       shellRecord.translateBubble?.destroy();
+      shellRecord.tooltip?.destroy();
       this.destroyOmniboxPopup(shellRecord);
       agent.kill();
       this.shells.delete(windowId);
@@ -1834,6 +1860,7 @@ export class ShellApp {
     });
     ipcMain.handle(IPC.SHELL_SET_PAGE_HIDDEN, perWindow((s, hidden) => {
       if (hidden) {
+        s.tooltip?.hide();
         s.siteInfo?.close();
         this.hideOmniboxPopup(s);
       }
@@ -1841,6 +1868,12 @@ export class ShellApp {
       s.statusBubble?.setOverlayHidden(Boolean(hidden));
       s.translateBubble?.setOverlayHidden(Boolean(hidden));
     }));
+    ipcMain.handle(IPC.SHELL_TOOLTIP_SHOW, perWindow((s, input) => {
+      const state = parseShellTooltipState(input);
+      if (!state) console.error("shell tooltip: invalid state from the shell renderer");
+      return state ? (s.tooltip?.show(state) ?? false) : false;
+    }));
+    ipcMain.on(IPC.SHELL_TOOLTIP_HIDE, perWindow((s) => { s.tooltip?.hide(); }));
     ipcMain.handle(IPC.SHELL_SET_TAB_TITLE, perWindow((s, title) => {
       s.tabs.setSessionTitle(typeof title === "string" && title.trim() ? title : null);
     }));
@@ -1895,7 +1928,7 @@ export class ShellApp {
     ipcMain.handle(IPC.AGENT_PROMPT, async (event, text, options) => {
       const { agent } = this.shellFor(event.sender.id);
       const source = agent.captureSourceTab();
-      const raw = (options ?? {}) as { conversation?: unknown; continued?: unknown; projectId?: unknown; images?: unknown; markup?: unknown; references?: unknown; htmlContent?: unknown; model?: unknown; mode?: unknown };
+      const raw = (options ?? {}) as { conversation?: unknown; continued?: unknown; projectId?: unknown; images?: unknown; markup?: unknown; references?: unknown; htmlContent?: unknown; model?: unknown; mode?: unknown; goal?: unknown };
       if (raw.projectId !== undefined && raw.projectId !== null && typeof raw.projectId !== "string") throw new Error("无效的项目 ID");
       const conversation = typeof raw.conversation === "string" && raw.conversation ? raw.conversation : undefined;
       const project = typeof raw.projectId === "string" ? await this.resolvePromptProject(raw.projectId, conversation) : null;
@@ -1928,6 +1961,8 @@ export class ShellApp {
         ...(modelOverride ? { modelOverride } : {}),
         // The conversation's sticky mode (F5), validated above.
         ...(promptMode ? { mode: promptMode } : {}),
+        // Goal mode (ADR 0029) is a local-mode feature; in chat mode the flag is dropped here.
+        ...(raw.goal === true && promptMode === "local" ? { goal: true } : {}),
       };
       return agent.prompt(String(text), { ...promptOptions, source });
     });

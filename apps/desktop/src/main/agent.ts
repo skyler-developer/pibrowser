@@ -16,6 +16,9 @@ const require = createRequire(import.meta.url);
 const WORKER_PATH = require.resolve("@pibrowser/agent-core/worker");
 /** Grace period after a cancel before the process is killed outright. */
 const CANCEL_GRACE_MS = 2_000;
+/** Most model runs one goal-mode task may take, the user's own prompt included (ADR 0029). One run
+ *  is one pi agent run: it may hold many tool calls, and ends when the model stops. */
+const GOAL_MAX_TURNS = 8;
 /** Upper bound for one offline catalog build; without it a stuck worker leaves the settings page
  * loading forever (the renderer only gets an answer when the worker responds). */
 const CATALOG_TIMEOUT_MS = 30_000;
@@ -66,6 +69,8 @@ interface PromptOptions {
    * source-tab capture, so the worker gets no sourcePage metadata and a local task borrows no
    * user tab. */
   sourceDetached?: boolean;
+  /** Goal mode (ADR 0029), local mode only: the prompt is a goal the task keeps running towards. */
+  goal?: boolean;
 }
 
 export class AgentProcess {
@@ -84,7 +89,7 @@ export class AgentProcess {
   private readonly pendingClaims = new Map<number, string>();
   private readonly cancelTimers = new Map<number, NodeJS.Timeout>();
   private readonly taskBrowsers = new Map<number, TaskBrowser>();
-  private readonly taskProgress = new Map<number, { handoff: boolean; review: boolean; warnings: boolean }>();
+  private readonly taskProgress = new Map<number, { handoff: boolean; review: boolean; warnings: boolean; goalMissed: boolean }>();
   /** Queued follow-up prompts per session file (F5): sent while that file's task was running, they
    * fire when it ends. A queue is dropped when its task is cancelled, its session file is released
    * or the app resets. */
@@ -167,7 +172,7 @@ export class AgentProcess {
    * window at a time, and each window's agent process is separate, so only the shared claim
    * registry can see across them. */
   async prompt(text: string, options: PromptOptions = {}): Promise<string> {
-    const { project = null, images, markup, references, htmlContent, modelOverride, mode: promptMode, source = this.captureSourceTab(), sourceDetached = false, ...resume } = options;
+    const { project = null, images, markup, references, htmlContent, modelOverride, mode: promptMode, source = this.captureSourceTab(), sourceDetached = false, goal, ...resume } = options;
     // 取消引用 (B-020, Tabbit side-panel alignment): a detached prompt revokes the implicit page
     // grant — no sourcePage metadata in the model-visible prompt and no borrowed source tab for
     // the task browser. The queued replay carries the flag so a later fire stays detached.
@@ -181,7 +186,7 @@ export class AgentProcess {
     // A running task on the same session file keeps its turn: the follow-up queues behind it.
     if (resume.conversation && this.busyFor(resume.conversation)) {
       const queue = this.queued.get(resume.conversation) ?? [];
-      queue.push({ text, options: { continued: resume.continued, project, images, markup, references, htmlContent, modelOverride, mode: promptMode, source: effectiveSource, sourceDetached } });
+      queue.push({ text, options: { continued: resume.continued, project, images, markup, references, htmlContent, modelOverride, mode: promptMode, source: effectiveSource, sourceDetached, goal } });
       this.queued.set(resume.conversation, queue);
       return "queued";
     }
@@ -193,7 +198,7 @@ export class AgentProcess {
       throw new Error("该会话已在另一个窗口中打开。请在那个窗口继续使用它；要在这里使用，请在那边关闭该窗口或删除该会话后再试。");
     }
     try {
-      return await this.beginPrompt(text, { port: this.port, claimState, project, images, markup, references, htmlContent, modelOverride, promptMode, source: effectiveSource, resume, settings });
+      return await this.beginPrompt(text, { port: this.port, claimState, project, images, markup, references, htmlContent, modelOverride, promptMode, source: effectiveSource, resume, settings, goal });
     } catch (error) {
       // Nothing was sent to the worker. Only a claim this prompt created is unwound; one the
       // window already held (its worker still holds the conversation) must outlive this prompt.
@@ -216,10 +221,11 @@ export class AgentProcess {
     modelOverride?: { provider: ModelProviderSettings; apiKey: string };
     promptMode: AgentMode | undefined;
     source: SourceTab | null;
-    resume: Omit<PromptOptions, "project" | "images" | "markup" | "references" | "htmlContent" | "modelOverride" | "mode" | "source" | "sourceDetached">;
+    goal?: boolean;
+    resume: Omit<PromptOptions, "project" | "images" | "markup" | "references" | "htmlContent" | "modelOverride" | "mode" | "source" | "sourceDetached" | "goal">;
     settings: AgentSettings;
   }): string {
-    const { port, claimState, project, images, markup, references, htmlContent, modelOverride, promptMode, source, resume, settings } = parts;
+    const { port, claimState, project, images, markup, references, htmlContent, modelOverride, promptMode, source, resume, settings, goal } = parts;
     this.pushTabs();
     // The model the task actually runs with is resolved once, from the settings in effect now;
     // saving settings mid-run never rewrites this record. An override wins over the settings.
@@ -254,7 +260,7 @@ export class AgentProcess {
     if (resume.conversation && claimState === "new") this.pendingClaims.set(promptId, resume.conversation);
     const mode = promptMode ?? this.mode;
     if (mode === "local") {
-      this.taskProgress.set(promptId, { handoff: false, review: false, warnings: false });
+      this.taskProgress.set(promptId, { handoff: false, review: false, warnings: false, goalMissed: false });
       this.taskBrowsers.set(promptId, new TaskBrowser(this.options.tabs, source, () => this.options.blockedSites(), (contents) => this.options.ownTaskPage(contents, (host) => {
         if (!this.taskBrowsers.has(promptId)) return;
         const event: AgentEvent = { kind: "blocked", host, callId: "" };
@@ -266,7 +272,7 @@ export class AgentProcess {
     }
     const readableSource = source && !blockedTaskHost(source.url, this.options.blockedSites()) ? source : null;
     this.setState("running");
-    port.postMessage({ type: "prompt", id: promptId, text, mode, ...(mode === "local" ? { taskDir: this.options.tasks.receiptDirectory(task.id), ...(readableSource ? { sourcePage: { type: "webpage", tabId: readableSource.tabId, title: readableSource.title, url: readableSource.url } } : {}) } : {}), ...resume, ...(project ? { projectPath: project.path } : {}), ...(images?.length ? { images } : {}), ...(references?.length ? { references } : {}), ...(htmlContent ? { htmlContent } : {}), ...(modelOverride ? { provider: modelOverride.provider, apiKey: modelOverride.apiKey } : {}) });
+    port.postMessage({ type: "prompt", id: promptId, text, mode, ...(mode === "local" ? { taskDir: this.options.tasks.receiptDirectory(task.id), ...(readableSource ? { sourcePage: { type: "webpage", tabId: readableSource.tabId, title: readableSource.title, url: readableSource.url } } : {}), ...(goal ? { goal: { maxTurns: GOAL_MAX_TURNS } } : {}) } : {}), ...resume, ...(project ? { projectPath: project.path } : {}), ...(images?.length ? { images } : {}), ...(references?.length ? { references } : {}), ...(htmlContent ? { htmlContent } : {}), ...(modelOverride ? { provider: modelOverride.provider, apiKey: modelOverride.apiKey } : {}) });
     return task.id;
   }
 
@@ -640,6 +646,8 @@ export class AgentProcess {
         event = { ...event, tabIds: this.taskBrowsers.get(promptId)?.retainedTabIds() ?? [] };
       }
       if (promptId !== null && event.kind === "done") event = { ...event, completion: this.completion(promptId) };
+      // A goal that ended any way but complete makes the task's outcome carry a warning.
+      if (promptId !== null && event.kind === "goal" && event.status !== "active" && event.status !== "complete") this.progress(promptId).goalMissed = true;
       // Trace is log-only: no renderer snapshot work is needed for an event that renders no row.
       if (event.kind !== "browser-trace") this.options.onEvent(taskId, event);
       // Streamed text and thinking are transient: the final `message`/`thinking` events are what
@@ -676,7 +684,7 @@ export class AgentProcess {
   private progress(id: number) {
     let progress = this.taskProgress.get(id);
     if (!progress) {
-      progress = { handoff: false, review: false, warnings: false };
+      progress = { handoff: false, review: false, warnings: false, goalMissed: false };
       this.taskProgress.set(id, progress);
     }
     return progress;
@@ -686,7 +694,7 @@ export class AgentProcess {
     const progress = this.progress(id);
     if (progress.handoff) return "needs-handoff";
     if (progress.review) return "needs-review";
-    if (progress.warnings) return "done-warnings";
+    if (progress.warnings || progress.goalMissed) return "done-warnings";
     return "done";
   }
 

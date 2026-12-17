@@ -210,6 +210,55 @@ export interface StatusBubbleLimits {
   max: number;
 }
 
+/** Space (CSS px) around the tooltip inside its native view, for the drop shadow. */
+export const SHELL_TOOLTIP_MARGIN = 28;
+/** Space on the side facing the described element: enough for the arrow, which reaches about 6 px out
+ * of the tooltip box, and less than the gap to that element, which the view must not cover or the
+ * pointer would leave it. */
+export const SHELL_TOOLTIP_FACING_MARGIN = 7;
+
+export type ShellTooltipSide = "bottom" | "top" | "right" | "left";
+
+/** A tooltip the shell placed, in viewport (CSS px) coordinates; `width` and `height` are the tooltip
+ * box's, without the arrow or the shadow. */
+export interface ShellTooltipState {
+  /** Changes for each element the tooltip describes, so the view's entrance animation plays afresh. */
+  visit: number;
+  text: string;
+  side: ShellTooltipSide;
+  /** Where the arrow sits on the tooltip's long axis, from its left or top edge. */
+  arrow: number;
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+/** The shell tooltip view's bridge: the view asks for the current tooltip once subscribed, since it
+ * may have arrived before that. The view receives no keyboard input and keeps no focus. */
+export interface ShellTooltipApi {
+  ready(): void;
+  onState(listener: (state: ShellTooltipState | null) => void): () => void;
+}
+
+const SHELL_TOOLTIP_SIDES: readonly ShellTooltipSide[] = ["bottom", "top", "right", "left"];
+
+/** Validates a tooltip state as it arrives from the shell renderer; null when a field is missing or
+ * not a finite number. */
+export function parseShellTooltipState(input: unknown): ShellTooltipState | null {
+  if (typeof input !== "object" || input === null) return null;
+  const record = input as Record<string, unknown>;
+  const numbers = [record.visit, record.arrow, record.left, record.top, record.width, record.height];
+  if (typeof record.text !== "string" || !record.text.trim()) return null;
+  if (!SHELL_TOOLTIP_SIDES.includes(record.side as ShellTooltipSide)) return null;
+  if (!numbers.every((value) => typeof value === "number" && Number.isFinite(value))) return null;
+  if ((record.width as number) <= 0 || (record.height as number) <= 0) return null;
+  return {
+    visit: record.visit as number, text: record.text, side: record.side as ShellTooltipSide, arrow: record.arrow as number,
+    left: record.left as number, top: record.top as number, width: record.width as number, height: record.height as number,
+  };
+}
+
 /** The status bubble view's bridge: the main process sends the link under the pointer and where the
  * bubble sits; the view measures its text and reports the size to give the view, and when it has faded
  * out. The view receives no keyboard input and keeps no focus. */
@@ -445,7 +494,7 @@ export interface AgentApi {
    * for the replay. `sourceDetached` revokes the implicit page grant for this prompt (取消引用，B-020):
    * main skips the source-tab capture, so the model sees no sourcePage metadata and a local task
    * borrows no user tab. */
-  prompt(text: string, options?: { conversation?: string; continued?: boolean; projectId?: string | null; images?: PromptImage[]; markup?: string; references?: PromptReference[]; htmlContent?: string; model?: PromptModelSelection; mode?: AgentMode; sourceDetached?: boolean }): Promise<string>;
+  prompt(text: string, options?: { conversation?: string; continued?: boolean; projectId?: string | null; images?: PromptImage[]; markup?: string; references?: PromptReference[]; htmlContent?: string; model?: PromptModelSelection; mode?: AgentMode; sourceDetached?: boolean; goal?: boolean }): Promise<string>;
   /** Releases conversations that are not running. */
   reset(): Promise<void>;
   /** Stops the task with this id; other conversations keep running. */
@@ -794,6 +843,11 @@ export interface ShellApi {
   /** A bounded native menu for trusted product UI providers; no plugin-specific interpretation. */
   popupProductMenu(request: ProductMenuRequest): Promise<string | null>;
   layout(): Promise<LayoutState>;
+  /** Draws the shell tooltip in its native view at the placed box; resolves to whether the view was
+ * ready to show it (false right after a window opens, when the native `title` tooltip stays). */
+  showTooltip(state: ShellTooltipState): Promise<boolean>;
+  /** Removes the shell tooltip. */
+  hideTooltip(): void;
   /** Close, minimize or toggle native fullscreen for the focused window (the fullscreen stand-in lights). */
   performWindowControl(action: "close" | "minimize" | "toggleFullScreen"): Promise<void>;
   setRailCollapsed(collapsed: boolean): Promise<void>;
@@ -953,6 +1007,10 @@ export const IPC = {
   STATUS_BUBBLE_RESIZE: "status-bubble:resize",
   STATUS_BUBBLE_HIDDEN: "status-bubble:hidden",
   STATUS_BUBBLE_POINTER: "status-bubble:pointer",
+  SHELL_TOOLTIP_SHOW: "shell:tooltip-show",
+  SHELL_TOOLTIP_HIDE: "shell:tooltip-hide",
+  SHELL_TOOLTIP_STATE: "shell:tooltip-state",
+  SHELL_TOOLTIP_READY: "shell:tooltip-ready",
   TRANSLATE_BUBBLE_READY: "translate-bubble:ready",
   TRANSLATE_BUBBLE_STATE: "translate-bubble:state",
   TRANSLATE_BUBBLE_RESIZE: "translate-bubble:resize",

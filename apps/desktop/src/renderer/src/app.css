@@ -23,6 +23,10 @@
   --warning: light-dark(#92400e, #fde68a);
   --danger: light-dark(#b91c1c, #fca5a5);
   --shadow-pop: 0 8px 24px light-dark(#18181b1f, #0006);
+  --tip-bg: light-dark(#1f1f23, #2f2f35);
+  --tip-fg: light-dark(#f4f4f5, #f4f4f5);
+  --tip-line: light-dark(#1f1f23, #4b4b54);
+  --tip-shadow: 0 6px 20px light-dark(#18181b40, #00000080);
   --motion-fast: 120ms;
   --motion-pop: 160ms;
   --motion-panel: 200ms;
@@ -803,10 +807,76 @@ body.omnibox-editing .top-tabs-slot {
   gap: 8px;
 }
 
+/* ---- tooltip: the `title` of any shell element, drawn at once beside it (TooltipLayer.tsx) ---- */
+.tooltip {
+  position: fixed;
+  z-index: 1200;
+  width: max-content;
+  max-width: min(280px, calc(100vw - 16px));
+  padding: 5px 10px;
+  border: 1px solid var(--tip-line);
+  border-radius: 8px;
+  background: var(--tip-bg);
+  color: var(--tip-fg);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 18px;
+  text-align: left;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  box-shadow: var(--tip-shadow);
+  pointer-events: none;
+  animation: tooltip-in var(--motion-fast) var(--ease-enter) both;
+}
+
+.tooltip-bottom { --tip-from-y: -4px; }
+.tooltip-top { --tip-from-y: 4px; }
+.tooltip-right { --tip-from-x: -4px; }
+.tooltip-left { --tip-from-x: 4px; }
+
+@keyframes tooltip-in {
+  from { opacity: 0; transform: translate(var(--tip-from-x, 0px), var(--tip-from-y, 0px)); }
+  to { opacity: 1; transform: none; }
+}
+
+.tooltip-arrow {
+  position: absolute;
+  width: 8px;
+  height: 8px;
+  border: 0 solid var(--tip-line);
+  background: var(--tip-bg);
+  transform: rotate(45deg);
+}
+
+/* Measures a tooltip before it is handed to the native view; never seen. */
+.tooltip-ruler {
+  left: 0;
+  top: 0;
+  visibility: hidden;
+  pointer-events: none;
+  animation: none;
+}
+
+.tooltip-bottom .tooltip-arrow { left: calc(var(--tooltip-arrow) - 1px); top: -5px; margin-left: -4px; border-width: 1px 0 0 1px; }
+.tooltip-top .tooltip-arrow { left: calc(var(--tooltip-arrow) - 1px); bottom: -5px; margin-left: -4px; border-width: 0 1px 1px 0; }
+.tooltip-right .tooltip-arrow { top: calc(var(--tooltip-arrow) - 1px); left: -5px; margin-top: -4px; border-width: 1px 0 0 1px; }
+.tooltip-left .tooltip-arrow { top: calc(var(--tooltip-arrow) - 1px); right: -5px; margin-top: -4px; border-width: 0 1px 1px 0; }
+
+@media (prefers-reduced-motion: reduce) {
+  .tooltip { animation: none; }
+}
+
 /* ---- status bubble: the link under the pointer, in its own native view over the page ---- */
 body.status-bubble-view,
 html:has(body.status-bubble-view),
 body.status-bubble-view #root {
+  background: transparent;
+}
+
+/* The shell tooltip view: transparent except for the tooltip and its shadow. */
+body.shell-tooltip-view,
+html:has(body.shell-tooltip-view),
+body.shell-tooltip-view #root {
   background: transparent;
 }
 

@@ -2,6 +2,8 @@
 
 开源的 AI 原生主浏览器（对标 Tabbit）：你描述目标，它带着你的登录态完成跨网页与本地文件的任务，并交付可下载的结果。
 
+[![GitHub release](https://img.shields.io/github/v/release/skyler-developer/pibrowser.svg)](https://github.com/skyler-developer/pibrowser/releases/latest) [![Downloads](https://img.shields.io/github/downloads/skyler-developer/pibrowser/total.svg)](https://github.com/skyler-developer/pibrowser/releases)
+
 > 命名：对外产品名是 **PI 浏览器**；仓库与代码标识统一用词干 `pibrowser`（包作用域 `@pibrowser/*`、JS 标识符 `piBrowser`、内部协议 `pibrowser://`、应用 ID `com.pibrowser.*`）。旧代号 OpenAgentBrowser / `oab` 已退役。
 
 - 独立浏览器：Electron，不是 Chrome 的附属控制器
@@ -12,6 +14,19 @@
 ## 当前状态
 
 M0 技术验证已完成，当前处于 MVP 迭代。产品已具备基础浏览、登录态持久化、会话历史、BYOK 模型配置和本地交付；对话模式只读，本机模式使用任务专属浏览器执行。当前实现、限制与验证入口见 [`ARCHITECTURE.md`](ARCHITECTURE.md)；M0 基准结果是历史记录，不代表当前版本已重跑。
+
+## 下载安装
+
+安装包由 CI 打包并发布在 GitHub Releases，无需自己构建：
+
+| 平台 | 直链下载 | 说明 |
+|---|---|---|
+| macOS (Apple Silicon) | [`PI-Browser-mac-arm64.dmg`](https://github.com/skyler-developer/pibrowser/releases/latest/download/PI-Browser-mac-arm64.dmg) | 亦提供 [zip 版](https://github.com/skyler-developer/pibrowser/releases/latest/download/PI-Browser-mac-arm64.zip) |
+| Windows (x64) | [`PI-Browser-win-x64.exe`](https://github.com/skyler-developer/pibrowser/releases/latest/download/PI-Browser-win-x64.exe) | 亦提供 [zip 版](https://github.com/skyler-developer/pibrowser/releases/latest/download/PI-Browser-win-x64.zip) |
+
+- 所有版本与完整更新记录：[GitHub Releases](https://github.com/skyler-developer/pibrowser/releases)
+- [Nightly 构建](https://github.com/skyler-developer/pibrowser/releases/tag/nightly)：main 分支最新构建，随时被覆盖，仅供尝鲜
+- 安装包未做商用代码签名：macOS 为 ad-hoc 签名，首次打开若被 Gatekeeper 拦截，在「系统设置 → 隐私与安全性」点「仍要打开」；Windows 首次运行会弹 SmartScreen，点「更多信息 → 仍要运行」
 
 ## 开发环境
 
