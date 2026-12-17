@@ -1,0 +1,89 @@
+---
+name: pibrowser
+description: Drive PI 浏览器 (a real Chromium browser with the user's logins) from any agent that can run shell commands. Use it when the user asks to browse, read, fill, scrape or automate web pages with their existing sessions — the CLI takes whole Playwright JavaScript programs on stdin and returns JSON receipts.
+version: 0.1.1
+---
+
+# PI 浏览器 CLI
+
+You run `pibrowser-cli` (installed by PI 浏览器; requires the browser running on this machine).
+JavaScript goes in on stdin; one JSON receipt comes out on stdout. The browser and its logins
+belong to the user — every run has exactly the permissions of the app's own local tasks.
+
+**Quick start: a new task page**
+
+```bash
+pibrowser-cli nodejs --task "Read example" --request-id open-1 <<'JS'
+await page.goto("https://example.com/", {waitUntil: "domcontentloaded"});
+return await page.title();
+JS
+```
+
+The first script in a task runs with one blank task page already open (`page` is that page),
+like Tabbit's implicit page. Later scripts keep the same `page`, `context` and every global.
+You do not need to run `diagnose` before starting a task. Use it when you need the window's
+tabs or are picking up after a browser restart; it only reads the registry and creates no task,
+worker or blank tab.
+
+## Commands
+
+| Command | Form |
+|---|---|
+| List tabs | `pibrowser-cli diagnose` |
+| Run JavaScript | `pibrowser-cli nodejs --task NAME [--request-id ID] [--timeout-ms MS] < script.js` |
+| Finish a task | `pibrowser-cli finish --task NAME` |
+| Poll a receipt | `pibrowser-cli receipt --task NAME --request-id ID [--wait-ms MS]` |
+
+## Rules that keep the browser safe
+
+1. **Declare mutations.** Any script that changes external state — clicks, forms, submits,
+   purchases — must run with `--request-id`. Before clicking, wait for the control to be
+   visible and enabled and check that the page is not asking for login. Retrying the same ID
+   returns the original receipt without running the script again. Never re-send a mutation
+   with a new ID after an unclear outcome; check the receipt and visible page state first.
+2. **One task, one name.** `--task NAME` names a REPL whose globals persist across calls.
+   Finish it (`finish`) when done to release its thread; its pages stay open as tabs in the
+   browser (they show up as claimable tabs for other tasks afterwards).
+3. **Read `tabList()` before touching other tabs.** Inside a script, `tabList()` lists every
+   tab with whether `claimTab(tabId)` may lend it to you. The task's own pages do not appear in
+   that list — they are yours already. Claimed tabs stay the user's: closing is give-back only,
+   and their navigation by the user takes them back.
+4. **Login, captcha and payment endpoints are the user's.** The contract hands these back —
+   see references/recovery.md when a receipt says `AUTHENTICATION_REQUIRED`.
+5. **Read the receipt, not your assumptions.** A receipt with `status: "uncertain"` means the
+   outcome is unknown; a transport error means it is unknown; both times you inspect the page
+   (`page.url()`, `tabList()`) before repeating anything.
+
+Injected in every script: `page` (the task's implicit page — the first one is open when the
+first script runs), `context`, `pages()`, `usePage(page)`, `claimTab(tabId)`, `tabList()`,
+`artifactPath(name)`, `writeArtifact(name, data, encoding?)`, `fetchPage(url, options?)`,
+`assert`, `expect`, `reportIssue(code)`. `artifactPath(name)` only returns a path inside the
+task's artifact directory; `writeArtifact` creates the directory and writes the text or binary
+data there:
+
+```js
+const report = writeArtifact("report.md", "# Result\nDone.\n");
+return report;
+```
+
+`fetchPage(url, {as, savePath, maxBytes, page?})` runs a GET through the selected page's
+context, so it inherits the page's cookies and CORS/CSP rules and resolves relative URLs against
+the page. `as` is `"text"` (default), `"json"`, or `"file"`; `as: "file"` requires
+`savePath: artifactPath("name")` and never overwrites. It returns `{ok, status, url, contentType,
+bytes, headers, text | json | path}`; HTTP errors return `ok: false`, while network, parsing and
+size failures throw. Do not wait for Playwright download events after clicking a download link —
+this connection does not emit them. Read the link's `href` or the tab's network log and use
+`fetchPage`; if a one-time response cannot be fetched again, report that instead of re-clicking.
+
+```js
+const link = page.getByRole("link", {name: "Download vault note", exact: true});
+const href = await link.getAttribute("href");
+const fetched = await fetchPage(href, {as: "text"});
+assert(fetched.ok, `HTTP ${fetched.status}`);
+return fetched.text;
+```
+
+These are real Playwright objects — write ordinary Playwright code.
+
+Read `references/cli.md` when you need command semantics, exit codes or receipt fields, and
+`references/recovery.md` when a receipt's `status` is not `ok` or the socket reports errors.

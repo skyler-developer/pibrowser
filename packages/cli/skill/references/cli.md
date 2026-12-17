@@ -1,0 +1,70 @@
+# pibrowser-cli command reference
+
+Read this when command output does not match expectations, or to look up exit codes and receipt
+fields. The contract source of truth lives in the product repo (`docs/reference/external-agent-cli.md`).
+
+## Discovery and authentication
+
+The CLI reads `<userData>/LocalAgent/endpoint.json` (written by the browser at every launch):
+a random unix socket path plus a per-launch token. You never handle the token yourself — the
+CLI does. The file missing means the browser is not running; start it, then retry.
+
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | Business success — including a receipt with `status: "error"` |
+| 1 | Business refusal: bad arguments, unknown task, unknown request id |
+| 2 | Transport or credentials: browser down, token rejected, socket dropped |
+
+stdout carries the receipt JSON (exit 0) or nothing (exit 1/2); stderr carries a one-line JSON
+error for exit 1/2 (`{"error","message"}`).
+
+## Commands
+
+### `diagnose`
+
+Lists the window's tabs (id, url, title, whether the task may claim them and why not) and the
+names of CLI tasks currently open. JSON on stdout. Cheap, synchronous and read-only: it reads
+the shell's tab registry directly and creates no task, REPL worker or blank tab. An open task's
+page appears as not claimable because another task is using it. Running it before starting a
+task is unnecessary; use it to inspect the window or recover after a restart.
+
+### `nodejs --task NAME [--request-id ID] [--timeout-ms MS]`
+
+Reads the whole script from stdin and runs it in the named task's REPL. Injected values are
+real Playwright objects, including `writeArtifact(name, data, encoding?)`, which creates the
+task's artifact directory and writes a deliverable file there (`artifactPath(name)` only returns
+the path). `fetchPage(url, {as, savePath, maxBytes, page?})` fetches a URL in the selected page's
+context (cookies, CORS/CSP, relative URLs resolved against the page): `as` is `"text"` (default),
+`"json"` or `"file"`, and `"file"` needs `savePath: artifactPath("name")` and refuses to
+overwrite. It returns `{ok, status, url, contentType, bytes, headers, text | json | path}`;
+HTTP errors return `ok: false`, while network, parsing and size failures throw. Use it instead of
+waiting for Playwright download events, which this connection does not emit. Dynamic `import()`
+works inside scripts. `--request-id` is required for mutating runs and makes them idempotent.
+`--timeout-ms` only bounds how long this call waits for the receipt — the script keeps running;
+poll with `receipt`.
+
+### `receipt --task NAME --request-id ID [--wait-ms MS]`
+
+Returns the receipt for a request id without running anything again. `queued`/`running` means
+still in flight; poll again. Unknown id (task finished, browser restarted) is exit 1.
+
+### `finish --task NAME`
+
+Ends the task's REPL. Its tabs and receipts stay; globals are gone. After finish, the task
+name is free for a new task.
+
+## Receipt fields
+
+| Field | Meaning |
+|---|---|
+| `request_id` | The id this receipt belongs to (yours, or generated) |
+| `status` | `ok`, `error`, `uncertain`, `queued`, `running` |
+| `value` | `ok`: the script's returned value (stringified) |
+| `message` | `error`/`uncertain`: what happened and the next action |
+| `issues` | Structured problems (see recovery) |
+| `outcome` | Page-level facts: url, opened/closed pages, roles |
+| `recovery` | Cancellation source, responsive flag, retained tab ids |
+
+A timeout of the wait (`--timeout-ms`) is not an error: the receipt says `queued` or `running`.

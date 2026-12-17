@@ -1,0 +1,39 @@
+# Recovering from non-ok receipts and transport errors
+
+Read this when a receipt's `status` is not `ok`, or when the CLI exits 2. The rule behind every
+case is the same: an unclear outcome is never automatically retried — inspect first.
+
+## status: "uncertain"
+
+The script ran but the transport dropped before the result came back. The mutation may or may
+not have happened. Do not re-send the same request with a new id. Instead:
+
+```js
+// A fresh read-only script in the same task
+return await page.url();
+```
+
+Compare the page's visible state with what the mutation would have produced. Then decide: done
+(move on), half-done (correct it with a *new* request id), or untouched (re-plan).
+
+## issues with AUTHENTICATION_REQUIRED
+
+The page needs the user's login or a captcha. Hand it back: stop the task (or leave the page
+open), tell the user which page and what to do. Do not try passwords or verification codes.
+
+## issues with SITE_ACCESS_BLOCKED
+
+The site is on the user's AI-blocklist for this task. Do not retry and do not try another
+entry path to the same host; report it.
+
+## Exit 2 errors
+
+| Error | What to do |
+|---|---|
+| `CLI_ENDPOINT_MISSING` | The browser is not running; ask the user to start it |
+| `CLI_ENDPOINT_STALE` | The browser restarted after this token; every task died with it. Diagnose fresh tabs and rebuild state from saved results |
+| `CLI_UNAUTHORIZED` | Same as stale: a new launch rotated the token |
+| `CLI_TRANSPORT_ERROR` | Mid-request drop: outcome unknown — treat like `uncertain` |
+
+After a browser restart, globals are gone: re-open tasks with `nodejs`, re-claim tabs from a
+fresh `tabList()`, and never assume a mutation completed.
