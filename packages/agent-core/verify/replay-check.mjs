@@ -407,42 +407,66 @@ async function verify() {
     await history.locator(".history-clear").click();
     assert.equal(await allRows.count(), 3);
 
-    const pinButton = history.getByRole("button", { name: "置顶First question", exact: true }).first();
-    await pinButton.focus();
+    const rowMenu = history.getByRole("menu", { name: "会话操作", exact: true });
+    const firstMore = () => history.getByRole("button", { name: "更多操作 First question", exact: true }).first();
+    assert.equal(await history.locator(".history-item-actions, .history-action").count(), 0, "row actions live in one ellipsis menu");
+    await firstMore().click();
+    await rowMenu.waitFor();
+    assert.equal(await firstMore().getAttribute("aria-expanded"), "true");
+    assert.deepEqual(await rowMenu.getByRole("menuitem").allTextContents(), ["置顶", "分叉", "删除"]);
+    await ui.keyboard.press("Escape");
+    await rowMenu.waitFor({ state: "detached" });
+    assert.equal(await firstMore().evaluate((button) => button === document.activeElement), true, "Escape closes the row menu and returns focus to its trigger");
+
+    await firstMore().focus();
     await ui.keyboard.press("Enter");
-    const unpinButton = history.getByRole("button", { name: "取消置顶First question", exact: true }).first();
-    await unpinButton.waitFor();
-    assert.equal(await history.getByRole("button", { name: "取消置顶First question", exact: true }).count(), 2);
-    assert.equal(await unpinButton.getAttribute("aria-pressed"), "true");
-    assert.equal(await ui.evaluate((id) => document.activeElement?.getAttribute("data-pin-for") === id, conversation.id), true,
-      "keyboard pin keeps focus on the moved row's pin button");
+    await rowMenu.waitFor();
+    await rowMenu.getByRole("menuitem", { name: "置顶", exact: true }).waitFor();
+    assert.equal(await ui.evaluate(() => document.activeElement?.getAttribute("role") === "menuitem" && document.activeElement?.textContent?.trim() === "置顶"), true, "keyboard opening the row menu focuses its first action");
+    await ui.keyboard.press("Enter");
+    await rowMenu.waitFor({ state: "detached" });
+    assert.equal(await firstMore().getAttribute("data-more-for"), conversation.id);
+    assert.equal(await ui.evaluate((id) => document.activeElement?.getAttribute("data-more-for") === id, conversation.id), true,
+      "keyboard pin keeps focus on the moved row's more button");
+    assert.equal(await history.getByRole("button", { name: "更多操作 First question", exact: true }).count(), 2);
     const persistedStarred = async () => (await list()).find((item) => item.id === conversation.id)?.starred;
     for (let i = 0; i < 50 && !(await persistedStarred()); i++) await delay(20);
     assert.equal(await persistedStarred(), true, "pinning a chat persists on the task record");
-    await unpinButton.click();
-    assert.equal(await history.getByRole("button", { name: "置顶First question", exact: true }).count(), 2);
+    await firstMore().click();
+    await rowMenu.waitFor();
+    await rowMenu.getByRole("menuitem", { name: "取消置顶", exact: true }).click();
+    await rowMenu.waitFor({ state: "detached" });
+    assert.equal(await history.getByRole("button", { name: "更多操作 First question", exact: true }).count(), 2);
     for (let i = 0; i < 50 && (await persistedStarred()); i++) await delay(20);
     assert.equal(await persistedStarred(), false, "unpinning clears the persisted flag");
 
-    const deleteStandalone = history.getByRole("button", { name: "删除会话 Standalone failure", exact: true }).first();
-    await deleteStandalone.click();
+    const deleteStandalone = history.getByRole("button", { name: "更多操作 Standalone failure", exact: true }).first();
     const confirmDelete = history.locator(".history-confirm");
-    await confirmDelete.waitFor();
+    const openDeleteConfirm = async () => {
+      await deleteStandalone.click();
+      await rowMenu.waitFor();
+      await rowMenu.getByRole("menuitem", { name: "删除", exact: true }).click();
+      await rowMenu.waitFor({ state: "detached" });
+      await confirmDelete.waitFor();
+    };
+    await openDeleteConfirm();
     assert.equal(await confirmDelete.getByRole("button", { name: "取消", exact: true }).evaluate((button) => button === document.activeElement), true);
     await confirmDelete.getByRole("button", { name: "取消", exact: true }).press("Escape");
     await confirmDelete.waitFor({ state: "detached" });
-    assert.equal(await deleteStandalone.evaluate((button) => button === document.activeElement), true, "cancel returns focus to the delete trigger");
-    await deleteStandalone.click();
+    assert.equal(await deleteStandalone.evaluate((button) => button === document.activeElement), true, "cancel returns focus to the row more trigger");
+    await openDeleteConfirm();
     await confirmDelete.getByRole("button", { name: "取消", exact: true }).click();
     assert.equal(await allRows.count(), 3, "cancelling deletion keeps the conversation");
-    await deleteStandalone.click();
+    await openDeleteConfirm();
     await confirmDelete.getByRole("button", { name: "删除", exact: true }).click();
     await confirmDelete.waitFor({ state: "detached" });
     assert.equal(await relatedRows.count(), 1);
     assert.equal(await allRows.count(), 2);
     assert.equal((await list()).length, 2);
 
-    await history.getByRole("button", { name: "分叉会话 First question", exact: true }).first().click();
+    await history.getByRole("button", { name: "更多操作 First question", exact: true }).first().click();
+    await rowMenu.waitFor();
+    await rowMenu.getByRole("menuitem", { name: "分叉", exact: true }).click();
     await ui.locator(".history").waitFor({ state: "detached" });
     assert.deepEqual(await userTexts(), detail.turns.map(({ text }) => text), "history fork opens the whole conversation");
     assert.equal((await list()).length, 3);

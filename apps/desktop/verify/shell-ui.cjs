@@ -2358,6 +2358,40 @@ async function verifyShellUi(window, js) {
   } finally { gripDebugger.detach(); }
   await until("dragging the edge follows the pointer", async () => await columnWidth() === 360);
   await until("the column width persists in settings", async () => JSON.parse(await readFile(join(app.getPath("userData"), "settings.json"), "utf8")).historyColumnWidth === 360);
+  const historyFixture = [{ id: "shell-menu-row", title: "侧栏菜单测试", updatedAt: new Date().toISOString(), turnCount: 1, mode: "chat", latestOutcome: "done", starred: false, sessionFile: "/tmp/shell-menu-row.jsonl" }];
+  window.webContents.ipc.handle("history:list", () => historyFixture);
+  try {
+    await click('.history-head button[aria-label="刷新列表"]');
+    await until("a stored conversation renders the row more trigger", () => js(() => Boolean(document.querySelector(".history-column .history-item .history-more"))));
+    assert(await js(() => {
+      const more = document.querySelector(".history-column .history-more");
+      return more.getAttribute("aria-label") === "更多操作 侧栏菜单测试" &&
+        more.getAttribute("aria-haspopup") === "menu" && more.getAttribute("aria-expanded") === "false" &&
+        more.querySelectorAll("svg path").length === 3 && more.querySelectorAll("svg circle").length === 0;
+    }), "row actions collapse behind one ellipsis trigger");
+    await click(".history-column .history-more");
+    await until("the row more opens a menu", () => js(() => Boolean(document.querySelector(".history-row-menu"))));
+    assert(await js(() => {
+      const menu = document.querySelector(".history-row-menu");
+      const s = getComputedStyle(menu);
+      const r = menu.getBoundingClientRect();
+      const col = document.querySelector(".history-column").getBoundingClientRect();
+      const items = [...menu.querySelectorAll(".history-menu-item")];
+      const danger = getComputedStyle(items[2]);
+      const dark = matchMedia("(prefers-color-scheme: dark)").matches;
+      return s.width === "120px" && s.borderRadius === "28px" && s.padding === "4px" && s.rowGap === "2px" &&
+        s.backgroundColor === (dark ? "rgba(40, 40, 40, 0.66)" : "rgb(255, 255, 255)") &&
+        s.backdropFilter === "blur(30px) saturate(1)" &&
+        r.left >= col.left && r.right <= col.right && r.top >= col.top &&
+        items.map((e) => e.textContent.trim()).join(",") === "置顶,分叉,删除" &&
+        items.every((e) => Math.round(e.getBoundingClientRect().height) === 32 && getComputedStyle(e).fontSize === "13px" && Math.round(e.querySelector("svg").getBoundingClientRect().width) === 14) &&
+        danger.color === (dark ? "rgb(252, 165, 165)" : "rgb(185, 28, 28)") && document.activeElement === items[0];
+    }), "the row menu matches Tabbit's glass panel, item geometry, destructive red and keyboard focus");
+    await js(() => document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
+    await until("Escape closes the row menu and returns focus to its trigger", () => js(() => !document.querySelector(".history-row-menu") && document.activeElement?.classList.contains("history-more")));
+  } finally {
+    window.webContents.ipc.removeHandler("history:list");
+  }
   await js(() => document.querySelector('.agent-head button[aria-label="收起历史会话"]').click());
   await until("history column closes and returns focus to the toggle", () => js(() => !document.querySelector(".history-column") &&
     document.activeElement?.matches('.agent-head button[aria-label="展开历史会话"]')));

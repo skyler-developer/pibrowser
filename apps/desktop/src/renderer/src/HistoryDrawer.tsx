@@ -1,5 +1,5 @@
 import { t } from "./ui-text";
-import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
 import { HISTORY_COLUMN_WIDTH } from "../../shared/history-column";
 import type { AgentMode, ConversationDetail, ConversationSummary, TaskOutcome } from "../../shared/ipc";
@@ -114,12 +114,15 @@ export function HistoryDrawer({ variant, currentPageUrl, closing, width, onResiz
   const [collapsedGroups, setCollapsedGroups] = useState<ReadonlySet<string>>(new Set());
   const [deleting, setDeleting] = useState(false);
   const [forkingId, setForkingId] = useState<string | null>(null);
+  /** Row action menu: anchored inside the drawer so it never scrolls or clips with the row. */
+  const [rowMenu, setRowMenu] = useState<{ id: string; top: number; left: number; focusFirst: boolean } | null>(null);
   const deleteLock = useRef(false);
   const forkLock = useRef(false);
   const confirmRef = useRef<HTMLDivElement>(null);
   const confirmCancelRef = useRef<HTMLButtonElement>(null);
   const deleteTriggerRef = useRef<HTMLButtonElement | null>(null);
-  /** Conversation whose pin button should regain focus after a keyboard pin/unpin moves its row. */
+  const rowMenuRef = useRef<HTMLDivElement>(null);
+  /** Conversation whose more button should regain focus after a keyboard pin/unpin moves its row. */
   const pinFocus = useRef<string | null>(null);
   const mounted = useRef(false);
   const dismissed = useRef(false);
@@ -216,15 +219,46 @@ export function HistoryDrawer({ variant, currentPageUrl, closing, width, onResiz
   }, [confirmDelete]);
 
   // Pinning moves a row between the 置顶 and 最近 groups; when the action came from the keyboard,
-  // hand focus to the moved row's pin button instead of letting it fall to the page body.
+  // hand focus to the moved row's more button instead of letting it fall to the page body.
   useEffect(() => {
     const id = pinFocus.current;
     if (!id) return;
-    const button = dialogRef.current?.querySelector<HTMLButtonElement>(`[data-pin-for="${CSS.escape(id)}"]`);
+    const button = dialogRef.current?.querySelector<HTMLButtonElement>(`[data-more-for="${CSS.escape(id)}"]`);
     if (!button || button.disabled) return;
     pinFocus.current = null;
     button.focus({ preventScroll: true });
   }, [conversations]);
+
+  // Focus the row menu container for pointer opens (no row highlighted until hovered), or its first
+  // item for keyboard opens so Enter/arrow keys continue working immediately.
+  useLayoutEffect(() => {
+    if (!rowMenu) return;
+    const menu = rowMenuRef.current;
+    if (!menu) return;
+    const first = menu.querySelector<HTMLButtonElement>('[role="menuitem"]:not(:disabled):not([aria-disabled="true"])');
+    (rowMenu.focusFirst && first ? first : menu).focus({ preventScroll: true });
+  }, [rowMenu]);
+
+  // Menu dismissal outside its trigger, and whenever the list moves under the anchored panel.
+  useEffect(() => {
+    if (!rowMenu) return;
+    const body = bodyRef.current;
+    const closeOutside = (event: PointerEvent) => {
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+      if (rowMenuRef.current?.contains(target) || target.closest(`[data-more-for="${CSS.escape(rowMenu.id)}"]`)) return;
+      setRowMenu(null);
+    };
+    const closeOnMove = () => setRowMenu(null);
+    window.addEventListener("pointerdown", closeOutside, true);
+    window.addEventListener("resize", closeOnMove);
+    body?.addEventListener("scroll", closeOnMove, { passive: true });
+    return () => {
+      window.removeEventListener("pointerdown", closeOutside, true);
+      window.removeEventListener("resize", closeOnMove);
+      body?.removeEventListener("scroll", closeOnMove);
+    };
+  }, [rowMenu]);
 
   const close = () => {
     if (dismissed.current) return;
@@ -296,6 +330,50 @@ export function HistoryDrawer({ variant, currentPageUrl, closing, width, onResiz
       forkLock.current = false;
       if (mounted.current && !dismissed.current) setForkingId(null);
     }
+  };
+
+  const closeRowMenu = (restoreFocus = false) => {
+    const id = rowMenu?.id;
+    setRowMenu(null);
+    if (!restoreFocus || !id) return;
+    dialogRef.current?.querySelector<HTMLButtonElement>(`[data-more-for="${CSS.escape(id)}"]`)?.focus({ preventScroll: true });
+  };
+
+  /** Anchors the menu to the row's 24px trigger, clamped inside the drawer so it never clips. */
+  const openRowMenu = (conversation: ConversationSummary, trigger: HTMLButtonElement, keyboard: boolean) => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    const dialogRect = dialog.getBoundingClientRect();
+    const rect = trigger.getBoundingClientRect();
+    const MENU_WIDTH = 120;
+    const MENU_HEIGHT = 112;
+    const left = Math.min(Math.max(4, rect.left - dialogRect.left), Math.max(4, dialogRect.width - MENU_WIDTH - 4));
+    const below = rect.bottom - dialogRect.top + 4;
+    const above = rect.top - dialogRect.top - 4 - MENU_HEIGHT;
+    const top = below + MENU_HEIGHT <= dialogRect.height - 4 ? below : Math.max(4, above);
+    setRowMenu({ id: conversation.id, top, left, focusFirst: keyboard });
+  };
+
+  const onRowMenuKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if (event.key === "Escape" || event.key === "Tab") {
+      event.preventDefault();
+      event.stopPropagation();
+      closeRowMenu(true);
+      return;
+    }
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp" && event.key !== "Home" && event.key !== "End") return;
+    const items = Array.from(rowMenuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled):not([aria-disabled="true"])') ?? [])
+      .filter((element) => element.getClientRects().length > 0);
+    if (!items.length) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const current = items.indexOf(document.activeElement as HTMLButtonElement);
+    const index = event.key === "Home" ? 0
+      : event.key === "End" ? items.length - 1
+      : event.key === "ArrowDown" ? (current < 0 ? 0 : (current + 1) % items.length)
+      : (current < 0 ? items.length - 1 : (current - 1 + items.length) % items.length);
+    items[index]?.focus({ preventScroll: true });
   };
 
   const cancelDelete = () => {
@@ -390,6 +468,7 @@ export function HistoryDrawer({ variant, currentPageUrl, closing, width, onResiz
     setTitleQuery("");
   };
   const busy = openingId !== null || forkingId !== null || deleting;
+  const menuConversation = rowMenu ? conversations?.find((conversation) => conversation.id === rowMenu.id) ?? null : null;
   const inProjects = variant === "column" && section === "projects";
   const statusText = deleting ? t("正在删除会话…", "Deleting chat…") : forkingId ? t("正在分叉会话…", "Forking chat…") : openingId ? t("正在打开会话…", "Opening chat…") : loading ? t("正在加载历史会话…", "Loading chats…") : error ? error : t(`${filtered.length} 个会话`, `${filtered.length} chats`);
 
@@ -585,7 +664,7 @@ export function HistoryDrawer({ variant, currentPageUrl, closing, width, onResiz
               return (
                 <div
                   key={conversation.id}
-                  className={`history-item ${busyRow ? "opening" : ""} ${confirmDelete?.id === conversation.id ? "confirming" : ""}`}
+                  className={`history-item ${busyRow ? "opening" : ""} ${confirmDelete?.id === conversation.id ? "confirming" : ""} ${rowMenu?.id === conversation.id ? "menu-open" : ""}`}
                 >
                   <button
                     type="button"
@@ -601,46 +680,22 @@ export function HistoryDrawer({ variant, currentPageUrl, closing, width, onResiz
                     {conversation.projectName ? <span className="history-project" title={conversation.projectPath}>{conversation.projectName}</span> : null}
                     <span className="history-time">{busyRow ? pendingText : time}</span>
                   </button>
-                  <div className="history-item-actions">
-                    <button
-                      type="button"
-                      className="history-action"
-                      title={conversation.starred ? t("取消置顶", "Unpin") : t("置顶会话", "Pin chat")}
-                      aria-label={t(`${conversation.starred ? "取消置顶" : "置顶"}${conversation.title}`, `${conversation.starred ? "Unpin " : "Pin "}${conversation.title}`)}
-                      aria-pressed={conversation.starred}
-                      data-pin-for={conversation.id}
-                      disabled={busy}
-                      onClick={(event) => {
-                        pinFocus.current = event.detail === 0 ? conversation.id : null;
-                        togglePin(conversation);
-                      }}
-                    >
-                      <PanelIcon name={conversation.starred ? "pin-filled" : "pin"} />
-                    </button>
-                    <button
-                      type="button"
-                      className="history-action"
-                      title={conversation.sessionFile ? t("分叉为新会话（保留全部对话，之后独立继续）", "Fork into a new chat (keeps the whole conversation, then continues on its own)") : t("该会话未保存到会话文件，无法分叉", "This chat is not saved to a chat file, so it cannot be forked")}
-                      aria-label={t(`分叉会话 ${conversation.title}`, `Fork chat ${conversation.title}`)}
-                      disabled={busy}
-                      onClick={() => void fork(conversation)}
-                    >
-                      <PanelIcon name="fork" />
-                    </button>
-                    <button
-                      type="button"
-                      className="history-action"
-                      title={t("删除会话（含任务记录与会话文件，不可恢复）", "Delete the chat with its task records and chat file; this cannot be undone")}
-                      aria-label={t(`删除会话 ${conversation.title}`, `Delete chat ${conversation.title}`)}
-                      disabled={busy}
-                      onClick={(event) => {
-                        deleteTriggerRef.current = event.currentTarget;
-                        setConfirmDelete(conversation);
-                      }}
-                    >
-                      <PanelIcon name="trash" />
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    className="history-more"
+                    title={t("更多", "More")}
+                    aria-label={t(`更多操作 ${conversation.title}`, `More actions for ${conversation.title}`)}
+                    aria-haspopup="menu"
+                    aria-expanded={rowMenu?.id === conversation.id}
+                    data-more-for={conversation.id}
+                    disabled={busy}
+                    onClick={(event) => {
+                      if (rowMenu?.id === conversation.id) closeRowMenu(true);
+                      else openRowMenu(conversation, event.currentTarget, event.detail === 0);
+                    }}
+                  >
+                    <PanelIcon name="more" />
+                  </button>
                 </div>
               );
             })}
@@ -652,6 +707,61 @@ export function HistoryDrawer({ variant, currentPageUrl, closing, width, onResiz
       ) : (
         <ProjectList />
       )}
+      {rowMenu && !closing && menuConversation ? (
+        <div
+          ref={rowMenuRef}
+          className="history-row-menu"
+          role="menu"
+          aria-label={t("会话操作", "Chat actions")}
+          tabIndex={-1}
+          style={{ top: rowMenu.top, left: rowMenu.left }}
+          onKeyDown={onRowMenuKeyDown}
+        >
+          <button
+            type="button"
+            role="menuitem"
+            tabIndex={-1}
+            className="history-menu-item"
+            onClick={(event) => {
+              pinFocus.current = event.detail === 0 ? menuConversation.id : null;
+              closeRowMenu();
+              togglePin(menuConversation);
+            }}
+          >
+            <PanelIcon name={menuConversation.starred ? "pin-filled" : "pin"} />
+            <span>{menuConversation.starred ? t("取消置顶", "Unpin") : t("置顶", "Pin")}</span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            tabIndex={-1}
+            className="history-menu-item"
+            title={menuConversation.sessionFile ? t("分叉为新会话（保留全部对话，之后独立继续）", "Fork into a new chat (keeps the whole conversation, then continues on its own)") : t("该会话未保存到会话文件，无法分叉", "This chat is not saved to a chat file, so it cannot be forked")}
+            onClick={() => {
+              closeRowMenu();
+              void fork(menuConversation);
+            }}
+          >
+            <PanelIcon name="fork" />
+            <span>{t("分叉", "Fork")}</span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            tabIndex={-1}
+            className="history-menu-item danger"
+            title={t("删除会话（含任务记录与会话文件，不可恢复）", "Delete the chat with its task records and chat file; this cannot be undone")}
+            onClick={() => {
+              deleteTriggerRef.current = dialogRef.current?.querySelector<HTMLButtonElement>(`[data-more-for="${CSS.escape(menuConversation.id)}"]`) ?? null;
+              closeRowMenu();
+              setConfirmDelete(menuConversation);
+            }}
+          >
+            <PanelIcon name="trash" />
+            <span>{t("删除", "Delete")}</span>
+          </button>
+        </div>
+      ) : null}
       {confirmDelete ? (
         <div className="history-confirm-layer">
           <div
