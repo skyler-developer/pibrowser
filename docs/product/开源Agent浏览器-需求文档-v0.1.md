@@ -107,8 +107,8 @@
 - 明确边界：首版以「Top 20 主流扩展可用」为目标，不承诺完整复刻 Chrome 扩展运行时。
 
 ### 5.7 开放接口（P1/P2）
-- P1：MCP Server：允许 Claude Code / Codex / Cursor 等外部 Agent 接管浏览器。
-- P1：CLI：基于 CDP 的浏览器控制能力，供脚本与外部编排使用。
+- P1：MCP Server：允许 Claude Code / Codex / Cursor 等外部 Agent 接管浏览器（后续通道，一期不做，见 §10 第 52 项）。
+- P1：CLI：`pibrowser-cli` 经用户数据目录 `LocalAgent/endpoint.json` 的随机 unix socket 控制面提供浏览器能力（协议「JS 进、JSON 出」），供脚本与外部 Agent 编排使用；任务执行复用本机模式的 per-task REPL 与认领池，权限不高于面板任务。见 §10 第 52 项与 [ADR 0028](../adr/0028-external-agent-cli.md)。
 - P2：插件式工具系统：社区可贡献新工具、新交付物模板、新站点适配器。
 
 ### 5.8 主动介入式 AI 助理（P2，低优）

@@ -45,6 +45,7 @@ exec-plan/
 进行中（`active/`）：
 
 - [外部 Agent 接入：CLI 与 Skill 分发](active/2026-12-15-external-agent-cli.md)：ADR 0028 已采纳；A–F 全部落地（协议、控制面、`packages/cli`、任务接线、Skill 包与设置开关），单测 250 全绿、`verify:external-cli` 端到端 PASS、真机外部 Agent 验收 10/10 pass；余项见计划 §12 待办遗留。
+- [会话中途切换模式](active/2026-12-15-session-mode-switch.md)：实现与文档同步完成，两轮 CR 通过，typecheck / lint / test / build / replay-check 全绿；待用户确认后提交（任务外环境修复另成一个 commit）。
 - [界面语言跟随浏览器运行语言](active/2026-12-14-ui-language.md)：阶段 1 完成、阶段 2 基本完成（余 `AgentPanel.tsx` / `agent-entries.ts`），阶段 3（产品插件文案）、4（主进程剩余文案、矩阵与 PRD）待排期。
 - [从 Chrome 导入书签、历史与扩展](active/2026-12-13-chrome-import.md)：书签文件夹、书签 / 历史 / 登录态 / 扩展导入与首次启动引导已实现，自动化验证与 CR 通过，待真实 Chrome 导入验收。
 - [产品名与代码标识统一为 pibrowser](active/2026-12-12-unified-pibrowser-identifier.md)：代码与文档改名完成，验证与 CR 进行中。
@@ -64,7 +65,7 @@ exec-plan/
 - [标签页接口日志](completed/2026-11-30-network-log.md)：真实模型排查提示词未实跑。
 - [页面模型翻译（P1 MVP）](completed/2026-12-14-page-translation.md)：真实模型走查后的营销页 span 标题提取待用户复验。
 
-已完成（`completed/`）：[外部 CLI P1/P2 稳定性与效率优化](completed/2026-12-16-cli-p1-p2-optimization.md)（隐藏任务页视口、popup `openerId`、`writeArtifact` 与动态 import、orphan rejection 防护、轻量 `diagnose`；CR 通过）、[源页 CDP 分段诊断与标签清单解队列](completed/2026-12-16-source-cdp-trace-and-inventory.md)（独立宿主清单、分段 trace 与两轮 CR 完成；后续压力复现已定位并修复逻辑连接缺少既有 Runtime execution context 的问题）、[AI 全功能 UI / 交互走查与 Tabbit 对齐](completed/2026-12-09-ai-full-walkthrough.md)、[图片粘贴](completed/2026-12-06-composer-image-paste.md)、[扩展弹窗修复](completed/2026-12-05-extension-popup-invisible.md) 等；[面板 v1 设计](completed/2026-11-29-agent-panel-ui-polish-design.md) 和 [REPL 交接稿](completed/2026-12-07-local-mode-repl-handoff.md) 是历史附件。
+已完成（`completed/`）：[任务页关闭免询问与视口改写（任务页 CDP）](completed/2026-12-15-task-page-close-unload.md)（宿主统一改写视口模拟并在任务域内免原生确认关闭；两轮 CR 通过，`verify:task-browser` 与 replay-check 全绿）、[外部 CLI P1/P2 稳定性与效率优化](completed/2026-12-16-cli-p1-p2-optimization.md)（隐藏任务页视口、popup `openerId`、`writeArtifact` 与动态 import、orphan rejection 防护、轻量 `diagnose`；CR 通过）、[源页 CDP 分段诊断与标签清单解队列](completed/2026-12-16-source-cdp-trace-and-inventory.md)（独立宿主清单、分段 trace 与两轮 CR 完成；后续压力复现已定位并修复逻辑连接缺少既有 Runtime execution context 的问题）、[AI 全功能 UI / 交互走查与 Tabbit 对齐](completed/2026-12-09-ai-full-walkthrough.md)、[图片粘贴](completed/2026-12-06-composer-image-paste.md)、[扩展弹窗修复](completed/2026-12-05-extension-popup-invisible.md) 等；[面板 v1 设计](completed/2026-11-29-agent-panel-ui-polish-design.md) 和 [REPL 交接稿](completed/2026-12-07-local-mode-repl-handoff.md) 是历史附件。
 
 ## 更新节奏
 
