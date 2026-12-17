@@ -151,6 +151,7 @@ const shell: ShellApi = {
   setPageHidden: (hidden) => ipcRenderer.invoke(IPC.SHELL_SET_PAGE_HIDDEN, hidden),
   showTooltip: (state) => ipcRenderer.invoke(IPC.SHELL_TOOLTIP_SHOW, state),
   hideTooltip: () => ipcRenderer.send(IPC.SHELL_TOOLTIP_HIDE),
+  onTooltipConcealed: (listener) => on(IPC.SHELL_TOOLTIP_CONCEALED, listener),
   setTabTitle: (title) => ipcRenderer.invoke(IPC.SHELL_SET_TAB_TITLE, title ?? null),
   newTemporaryWindow: () => ipcRenderer.invoke(IPC.SHELL_NEW_TEMP_WINDOW),
   popupTabMenu: (id, items) => ipcRenderer.invoke(IPC.SHELL_POPUP_TAB_MENU, id, items),
@@ -240,10 +241,12 @@ if (process.argv.includes("--pibrowser-site-info")) {
   contextBridge.exposeInMainWorld("piBrowserStatusBubble", statusBubble);
 } else if (process.argv.includes("--pibrowser-shell-tooltip")) {
   // The shell tooltip view only receives the tooltip the shell placed; the shell keeps the pointer,
-  // the `title` and the placement.
+  // the `title` and the placement. A press that lands inside the view is reported, since the shell
+  // document never sees it.
   const shellTooltip: ShellTooltipApi = {
     ready: () => ipcRenderer.send(IPC.SHELL_TOOLTIP_READY),
     onState: (listener) => on(IPC.SHELL_TOOLTIP_STATE, listener),
+    pointer: () => ipcRenderer.send(IPC.SHELL_TOOLTIP_POINTER),
   };
   contextBridge.exposeInMainWorld("piBrowserShellTooltip", shellTooltip);
 } else if (process.argv.includes("--pibrowser-translate-bubble")) {

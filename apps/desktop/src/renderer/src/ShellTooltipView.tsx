@@ -17,6 +17,15 @@ export function ShellTooltipView() {
     return off;
   }, [bridge]);
 
+  // The view covers a few pixels of the page area around the tooltip (the shadow margin). A press
+  // there never reaches the shell document, so it is reported here and the main process hides the view,
+  // like a press on the shell does.
+  useEffect(() => {
+    const press = () => window.piBrowserShellTooltip?.pointer();
+    window.addEventListener("pointerdown", press);
+    return () => window.removeEventListener("pointerdown", press);
+  }, []);
+
   if (!state) return null;
   // On the side facing the described element the view leaves room for the arrow only (see
   // main/shell-tooltip.ts).

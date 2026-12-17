@@ -16,6 +16,8 @@ export class ShellTooltip {
     contentView: View;
     preload: string;
     load: (contents: WebContentsView["webContents"]) => Promise<void>;
+    /** Called after a press inside the view hid the tooltip; the shell then drops its shown state. */
+    concealed: () => void;
   }) {}
 
   /** Creates, attaches and loads the view. Nothing is shown until the shell places a tooltip. */
@@ -28,9 +30,10 @@ export class ShellTooltip {
     // Only the tooltip and its shadow are painted; the rest of the view lets what is below show through.
     view.setBackgroundColor("#00000000");
     view.setVisible(false);
-    // The view takes the pointer across its whole bounds, margins included. That costs nothing in
-    // practice: the margin never covers the described element, and a pointer entering it leaves that
-    // element, which hides the view before anything under the margins could be clicked.
+    // The view takes the pointer across its whole bounds, margins included. In the margin the pointer has
+    // left the described element, so the shell hides the view before anything under the margins could be
+    // clicked. A tooltip shown by keyboard focus has no such pointer, so a press inside the view is also
+    // reported by the view (SHELL_TOOLTIP_POINTER) and hides it; the press itself is lost.
     const contents = view.webContents;
     contents.setWindowOpenHandler(() => ({ action: "deny" }));
     contents.on("will-frame-navigate", (event) => event.preventDefault());
@@ -38,6 +41,10 @@ export class ShellTooltip {
     contents.ipc.on(IPC.SHELL_TOOLTIP_READY, (event) => {
       // The shell asks again for the tooltip it is holding; nothing is kept here to resend.
       if (!event.sender.isDestroyed()) event.sender.send(IPC.SHELL_TOOLTIP_STATE, null);
+    });
+    contents.ipc.on(IPC.SHELL_TOOLTIP_POINTER, () => {
+      this.hide();
+      this.options.concealed();
     });
     this.view = view;
     this.options.contentView.addChildView(view);

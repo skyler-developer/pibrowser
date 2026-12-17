@@ -693,6 +693,9 @@ export class ShellApp {
         }
         return contents.loadFile(join(import.meta.dirname, "../renderer/index.html"), { query });
       },
+      concealed: () => {
+        if (!win.webContents.isDestroyed()) win.webContents.send(IPC.SHELL_TOOLTIP_CONCEALED);
+      },
     });
     shellRecord.tooltip.load();
     let previousActiveId: string | undefined;

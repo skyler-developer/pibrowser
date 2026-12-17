@@ -227,7 +227,9 @@ and focus handling: it moves the `title` off the hovered or focused element (and
 box inside the window (`tooltip-placement.ts`) and sends it over `shell.showTooltip`; the main process
 sizes the view around that box with no margin on the side facing the element, re-attaches it above the
 page views and relays the state. `shell.hideTooltip` removes it; until the view has loaded, or when no
-side holds the box, the native `title` tooltip stays.
+side holds the box, the native `title` tooltip stays. The view takes the pointer across its shadow
+margin too, so a press inside it (which the shell document never sees) is reported by the view, hides
+the tooltip and tells the shell over `shell.onTooltipConcealed`; the press itself is not replayed.
 
 The Agent panel follows Tabbit 1.23.15's measured interaction and visual structure (ADR 0012): four
 header actions, a local conversation stream with lightweight execution-step disclosure, page context,

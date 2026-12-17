@@ -13,6 +13,8 @@ interface Held {
   text: string;
   /** This layer holds the `title`; the element does not have it. */
   borrowed: boolean;
+  /** The element's own `aria-describedby` before the tooltip stood in for it; null when it had none. */
+  describedBy: string | null;
   shown: boolean;
 }
 
@@ -21,6 +23,12 @@ const DESCRIBED_BY = "aria-describedby";
 
 function toElement(target: EventTarget | null): Element | null {
   return target instanceof Element ? target : null;
+}
+
+/** Puts back the element's own `aria-describedby` once the tooltip no longer describes it. */
+function restoreDescription(entry: Held): void {
+  if (entry.describedBy === null) entry.anchor.removeAttribute(DESCRIBED_BY);
+  else entry.anchor.setAttribute(DESCRIBED_BY, entry.describedBy);
 }
 
 export function TooltipLayer() {
@@ -40,7 +48,7 @@ export function TooltipLayer() {
     window.piBrowser.shell.hideTooltip();
   }, []);
 
-  /** Gives the `title` back and forgets the element. */
+  /** Gives the `title` and the `aria-describedby` back and forgets the element. */
   const release = useCallback(() => {
     const entry = current.current;
     if (!entry) return;
@@ -48,7 +56,7 @@ export function TooltipLayer() {
     if (entry.borrowed) {
       // While the `title` is held, the drawn tooltip stands in as the element's description.
       entry.anchor.setAttribute("title", entry.text);
-      if (entry.anchor.getAttribute(DESCRIBED_BY) === TOOLTIP_ID) entry.anchor.removeAttribute(DESCRIBED_BY);
+      restoreDescription(entry);
     }
     current.current = null;
     publish();
@@ -67,12 +75,13 @@ export function TooltipLayer() {
     const text = anchor.getAttribute("title");
     if (!text?.trim()) return;
     anchor.removeAttribute("title");
+    const describedBy = anchor.getAttribute(DESCRIBED_BY);
     anchor.setAttribute(DESCRIBED_BY, TOOLTIP_ID);
     observer.current?.disconnect();
     observer.current?.observe(anchor, { attributes: true, attributeFilter: ["title"] });
     // An element removed under the pointer (a closed tab, a re-rendered row) never reports the pointer leaving.
     observer.current?.observe(document.body, { childList: true, subtree: true });
-    current.current = { visit: ++visits.current, anchor, text, borrowed: true, shown: true };
+    current.current = { visit: ++visits.current, anchor, text, borrowed: true, describedBy, shown: true };
     publish();
   }, [publish]);
 
@@ -157,6 +166,8 @@ export function TooltipLayer() {
     document.addEventListener("scroll", conceal, true);
     window.addEventListener("resize", conceal);
     window.addEventListener("blur", conceal);
+    // A press inside the tooltip view (main/shell-tooltip.ts) hides the tooltip the same way.
+    const offConcealed = window.piBrowser.shell.onTooltipConcealed(conceal);
     return () => {
       document.removeEventListener("pointerover", over);
       document.removeEventListener("pointerout", out);
@@ -167,6 +178,7 @@ export function TooltipLayer() {
       document.removeEventListener("scroll", conceal, true);
       window.removeEventListener("resize", conceal);
       window.removeEventListener("blur", conceal);
+      offConcealed();
       withdraw();
     };
   }, [hold, release, conceal, publish, withdraw]);
@@ -187,7 +199,7 @@ export function TooltipLayer() {
       observer.current?.disconnect();
       observer.current?.observe(document.body, { childList: true, subtree: true });
       entry.anchor.setAttribute("title", entry.text);
-      entry.anchor.removeAttribute(DESCRIBED_BY);
+      restoreDescription(entry);
       entry.borrowed = false;
       entry.shown = false;
       withdraw();
@@ -199,7 +211,7 @@ export function TooltipLayer() {
       // The view is not loaded yet (right after a window opens): the native tooltip stands in for now.
       if (shown || current.current !== entry) return;
       entry.anchor.setAttribute("title", entry.text);
-      entry.anchor.removeAttribute(DESCRIBED_BY);
+      restoreDescription(entry);
       entry.borrowed = false;
       entry.shown = false;
       sent.current = false;

@@ -235,10 +235,12 @@ export interface ShellTooltipState {
 }
 
 /** The shell tooltip view's bridge: the view asks for the current tooltip once subscribed, since it
- * may have arrived before that. The view receives no keyboard input and keeps no focus. */
+ * may have arrived before that. The view receives no keyboard input and keeps no focus; it reports a
+ * pointer press that landed on it, since the shell document cannot see presses inside the view. */
 export interface ShellTooltipApi {
   ready(): void;
   onState(listener: (state: ShellTooltipState | null) => void): () => void;
+  pointer(): void;
 }
 
 const SHELL_TOOLTIP_SIDES: readonly ShellTooltipSide[] = ["bottom", "top", "right", "left"];
@@ -848,6 +850,9 @@ export interface ShellApi {
   showTooltip(state: ShellTooltipState): Promise<boolean>;
   /** Removes the shell tooltip. */
   hideTooltip(): void;
+  /** Calls `listener` when the tooltip view itself took a pointer press; the tooltip is hidden by then,
+   * and the shell drops its shown state so the tooltip can return on the next hover or focus. */
+  onTooltipConcealed(listener: () => void): () => void;
   /** Close, minimize or toggle native fullscreen for the focused window (the fullscreen stand-in lights). */
   performWindowControl(action: "close" | "minimize" | "toggleFullScreen"): Promise<void>;
   setRailCollapsed(collapsed: boolean): Promise<void>;
@@ -1011,6 +1016,8 @@ export const IPC = {
   SHELL_TOOLTIP_HIDE: "shell:tooltip-hide",
   SHELL_TOOLTIP_STATE: "shell:tooltip-state",
   SHELL_TOOLTIP_READY: "shell:tooltip-ready",
+  SHELL_TOOLTIP_POINTER: "shell:tooltip-pointer",
+  SHELL_TOOLTIP_CONCEALED: "shell:tooltip-concealed",
   TRANSLATE_BUBBLE_READY: "translate-bubble:ready",
   TRANSLATE_BUBBLE_STATE: "translate-bubble:state",
   TRANSLATE_BUBBLE_RESIZE: "translate-bubble:resize",
