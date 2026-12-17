@@ -2399,6 +2399,50 @@ async function verifyShellUi(window, js) {
   // The remaining panel checks exercise the ordinary sidebar rather than the full-page new tab.
   await js(() => window.piBrowser.tabs.navigate("data:text/html,<title>Shell UI test</title>"));
   await until("ordinary page restores the sidebar presentation", () => js(() => Boolean(document.querySelector(".agent-panel:not(.new-tab)"))));
+  await until("right panel settles after leaving the new-tab surface", () => js(() => {
+    const dark = matchMedia("(prefers-color-scheme: dark)").matches;
+    const panel = document.querySelector(".agent-panel:not(.new-tab)");
+    const color = dark ? "rgba(255, 255, 255, 0.6)" : "rgba(0, 0, 0, 0.65)";
+    return [...panel.querySelectorAll(".agent-head .nav")].every((button) => getComputedStyle(button).color === color) &&
+      Math.abs(panel.querySelector(".agent-input").getBoundingClientRect().width - panel.getBoundingClientRect().width) <= 1;
+  }));
+  assert(await js(() => {
+    const dark = matchMedia("(prefers-color-scheme: dark)").matches;
+    const sidebar = document.querySelector(".sidebar");
+    const panel = document.querySelector(".agent-panel:not(.new-tab)");
+    const head = panel.querySelector(".agent-head");
+    const buttons = [...panel.querySelectorAll(".agent-head .nav")];
+    const card = panel.querySelector(".agent-input");
+    const editor = panel.querySelector(".composer-editor");
+    const placeholder = panel.querySelector(".composer-placeholder");
+    const bar = panel.querySelector(".session-bar");
+    const reference = panel.querySelector(".session-reference");
+    const modes = panel.querySelector(".mode-pills");
+    const activeMode = modes.querySelector('.bar-pill[aria-pressed="true"]');
+    const idleMode = modes.querySelector('.bar-pill[aria-pressed="false"]');
+    const indicator = getComputedStyle(modes, "::before");
+    const model = panel.querySelector(".model-switcher .settings-select-trigger");
+    const S = (element) => getComputedStyle(element);
+    return parseFloat(S(sidebar).borderLeftWidth) === 0 &&
+      S(panel).backgroundColor === (dark ? "rgb(35, 35, 36)" : "rgb(244, 244, 246)") &&
+      Math.round(head.getBoundingClientRect().height) === 32 &&
+      buttons.length === 3 && buttons.every((button) => Math.round(button.getBoundingClientRect().width) === 28 && Math.round(button.getBoundingClientRect().height) === 28 &&
+        S(button).borderRadius === "50%" && S(button).color === (dark ? "rgba(255, 255, 255, 0.6)" : "rgba(0, 0, 0, 0.65)")) &&
+      Math.abs(card.getBoundingClientRect().width - panel.getBoundingClientRect().width) <= 1 &&
+      S(card).borderRadius === "14px 14px 12px 12px" && S(card).borderTopWidth === "0px" &&
+      S(card).backgroundColor === (dark ? "rgba(178, 178, 178, 0.35)" : "rgba(255, 255, 255, 0.9)") &&
+      S(editor).fontSize === "14px" && S(editor).lineHeight === "24px" && S(editor).color === (dark ? "rgb(255, 255, 255)" : "rgb(0, 0, 0)") &&
+      S(placeholder).fontSize === "14px" && S(placeholder).lineHeight === "24px" &&
+      Math.round(bar.getBoundingClientRect().bottom) === Math.round(card.getBoundingClientRect().bottom - 10) &&
+      reference.matches(".session-reference") && /rgba\((?:255, 255, 255, 0\.17|0, 0, 0, 0\.12)\) 0px 0px 0px 0\.5px inset/.test(S(reference).boxShadow) &&
+      Math.round(modes.getBoundingClientRect().width) === 72 && Math.round(modes.getBoundingClientRect().height) === 32 &&
+      S(modes).backgroundColor === (dark ? "rgba(0, 0, 0, 0.15)" : "rgba(0, 0, 0, 0.06)") && S(modes).padding === "0px 2px" &&
+      indicator.width === "32px" && indicator.height === "28px" &&
+      indicator.backgroundColor === (dark ? "rgba(255, 255, 255, 0.12)" : "rgba(255, 255, 255, 0.55)") &&
+      S(activeMode).backgroundColor === "rgba(0, 0, 0, 0)" && S(activeMode).color === (dark ? "rgba(255, 255, 255, 0.75)" : "rgba(0, 0, 0, 0.75)") &&
+      S(idleMode).color === (dark ? "rgba(255, 255, 255, 0.45)" : "rgba(0, 0, 0, 0.45)") &&
+      Math.round(model.getBoundingClientRect().height) === 32 && S(model).fontSize === "13px" && S(model).padding === "0px 6px 0px 8px" && S(model).borderRadius === "999px";
+  }), "the right AI panel matches Tabbit's surface, header, composer, editor, reference, segmented modes and model trigger");
 
   const search = '.agent-head button[aria-label="搜索对话"]';
   await click(search);
@@ -2416,10 +2460,10 @@ async function verifyShellUi(window, js) {
   assert(await js(() => document.querySelector(".history-overlay").getAttribute("aria-modal") === "true" &&
     Boolean(document.querySelector(".history-backdrop"))), "the sidebar history is a floating modal with a backdrop");
   // B-027: the overlay is an anchored popover, not a full-height drawer — 288px wide, 16px off the
-  // panel's right edge, opening below the 48px agent head, and never reaching the sidebar bottom.
+  // panel's right edge, opening below the 32px agent head, and never reaching the sidebar bottom.
   // 288 assumes the default sidebar width; a 280px sidebar clamps it to 248 via max-width.
   // Wait out the scale entrance animation before measuring.
-  await until("history popover anchors under the agent head at 288px", () => js(() => { const d = document.querySelector(".history-overlay"); const r = d.getBoundingClientRect(); const s = document.querySelector(".sidebar").getBoundingClientRect(); return r.width === 288 && Math.round(s.right - r.right) === 16 && r.top === s.top + 48 && r.bottom < s.bottom && getComputedStyle(d).borderRadius === "28px" && getComputedStyle(d).maxHeight === "calc(100% - 64px)"; }));
+  await until("history popover anchors under the agent head at 288px", () => js(() => { const d = document.querySelector(".history-overlay"); const r = d.getBoundingClientRect(); const s = document.querySelector(".sidebar").getBoundingClientRect(); return r.width === 288 && Math.round(s.right - r.right) === 16 && r.top === s.top + 32 && r.bottom < s.bottom && getComputedStyle(d).borderRadius === "28px" && getComputedStyle(d).maxHeight === "calc(100% - 48px)"; }));
   assert(await js(() => document.querySelectorAll(".history-tabs .history-tab").length === 2 &&
     Boolean(document.querySelector('.history-search input[aria-label="搜索项目或会话"]')) &&
     Boolean(document.querySelector(".history-live")) &&
@@ -2478,7 +2522,10 @@ async function verifyShellUi(window, js) {
       const c = card.getBoundingClientRect();
       const r = chip.getBoundingClientRect();
       return Math.round(r.top - c.top) === 6 && Math.round(r.left - c.left) === 6 && Math.round(c.right - r.right) === 6 &&
-        Math.round(r.height) === 28 && !chip.querySelector(".agent-page-label") && !chip.querySelector(".agent-page-url") &&
+        Math.round(r.height) === 28 && getComputedStyle(chip).fontSize === "13px" &&
+        getComputedStyle(chip.querySelector(".agent-page-title")).fontSize === "12px" &&
+        getComputedStyle(chip.querySelector(".agent-page-title")).fontWeight === "500" &&
+        !chip.querySelector(".agent-page-label") && !chip.querySelector(".agent-page-url") &&
         Boolean(chip.querySelector(".agent-page-favicon, .panel-icon"));
     }));
     // Unbind capability (B-020, Tabbit side-panel CDP 2026-12-13): the link button toggles the

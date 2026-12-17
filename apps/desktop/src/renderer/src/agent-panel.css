@@ -1,11 +1,11 @@
 /* Tabbit-shaped Agent surface. Geometry still belongs to the shell; these tokens are panel-local. */
 .sidebar {
   --panel-gutter: 14px;
-  /* Tabbit 2.0.47 live panel: neutral surfaces and text follow its measured tokens;
+  /* Tabbit 2.0.50 live panel: neutral surfaces and text follow its measured tokens;
      --agent-accent and the other blue PIB brand tokens intentionally stay unchanged. */
   --fg: light-dark(#000000cc, #ffffffcc);
   --muted: light-dark(#00000080, #ffffff80);
-  --agent-bg: light-dark(#f4f4f6, #343434);
+  --agent-bg: light-dark(#f4f4f6, #232324);
   --agent-surface: light-dark(#ffffff, #343434);
   --agent-composer: light-dark(#ffffff, #3f3f3f);
   --agent-popover: light-dark(#ffffff, #2e2e2e);
@@ -188,13 +188,20 @@
 .session-bar .bar-left, .session-bar .bar-right { display: flex; align-items: center; gap: 4px; min-width: 0; }
 .session-bar .bar-left { flex: 1 1 auto; }
 .session-bar .bar-right { flex: 0 1 auto; justify-content: flex-end; margin-left: auto; }
-.session-bar .mode-pills { display: flex; align-items: center; gap: 4px; flex: none; }
+.session-bar .mode-pills { position: relative; display: flex; align-items: center; gap: 4px; flex: none; height: 32px; padding: 0 2px; border-radius: 999px; background: light-dark(rgb(0 0 0 / 6%), rgb(0 0 0 / 15%)); }
+.session-bar .mode-pills::before { position: absolute; top: 2px; left: 2px; width: 32px; height: 28px; border-radius: 999px; background: light-dark(rgb(255 255 255 / 55%), rgb(255 255 255 / 12%)); box-shadow: 0 1px 3px rgb(0 0 0 / 10%), 0 -1px 2px rgb(0 0 0 / 10%), inset 0 0 1px .5px light-dark(rgb(255 255 255 / 60%), rgb(255 255 255 / 12%)); content: ""; pointer-events: none; transition: transform .3s cubic-bezier(.2, 0, 0, 1); }
+.session-bar .mode-pills[data-mode="local"]::before { transform: translateX(36px); }
 .session-bar .bar-pill { display: grid; place-items: center; flex: none; width: 32px; height: 32px; padding: 0; border-radius: 999px; color: var(--agent-toolbar-icon); font-size: 15px; line-height: 20px; }
 .session-bar .bar-pill:hover, .session-bar .bar-pill:focus-visible { background: var(--agent-toolbar-hover); color: var(--fg); }
 .session-bar .session-reference { color: var(--agent-toolbar-strong); }
 .session-bar .session-reference:hover { background: var(--agent-suggestion-fill); color: var(--agent-toolbar-strong); }
 .session-bar .bar-pill:focus-visible { outline: 2px solid var(--agent-accent); outline-offset: 1px; }
 .session-bar .bar-pill[aria-pressed="true"] { background: var(--agent-accent-soft); color: var(--agent-accent); }
+.session-bar .mode-pills .bar-pill { position: relative; z-index: 1; color: var(--agent-context-muted); background: transparent; }
+.session-bar .mode-pills .bar-pill[aria-pressed="true"] { background: transparent; color: var(--agent-toolbar-strong); }
+.session-bar .mode-pills .bar-pill:not(:disabled):not([aria-disabled="true"]):hover,
+.session-bar .mode-pills .bar-pill:not(:disabled):not([aria-disabled="true"]):focus-visible { background: transparent; color: var(--agent-toolbar-strong); }
+.session-bar .mode-pills .bar-pill[aria-disabled="true"]:hover { background: none; color: var(--muted); }
 .session-bar .bar-pill:disabled { cursor: default; opacity: .55; }
 .session-bar .bar-pill[aria-disabled="true"] { cursor: default; opacity: .55; }
 .session-bar .bar-pill[aria-disabled="true"]:hover { background: none; color: var(--muted); }
@@ -662,9 +669,12 @@ show. Keyboard users unbind via the menu's 不关联项目 entry; the button its
 /* The trigger stays content-sized while the bar has room, but must follow the switcher's shrunken
    width instead of overflowing it: a button's `width: auto` is shrink-to-fit, so without `width:
    100%` a long model name spills over the token counter next to it. */
-.model-switcher .settings-select-trigger, .project-switcher .settings-select-trigger { width: 100%; max-width: 100%; min-width: 0; min-height: 24px; padding: 3px 4px; border: 0; border-radius: 7px; background: none; color: var(--agent-suggestion-text); font-size: 11px; line-height: 16px; gap: 3px; }
-.model-switcher .settings-select-trigger:not(:disabled):hover, .model-switcher.open .settings-select-trigger { background: var(--agent-suggestion-fill); color: var(--fg); }
-.agent-panel.new-tab .model-switcher .settings-select-trigger:not(:disabled):hover { background: var(--agent-hover); color: var(--agent-suggestion-text); }
+.model-switcher .settings-select-trigger, .project-switcher .settings-select-trigger { width: 100%; max-width: 100%; min-width: 0; border: 0; background: none; color: var(--agent-suggestion-text); }
+/* Tabbit's model trigger (2.0.50 live CDP, both the new-tab page and the side panel): a 32px pill
+   with 13px/60% text, sharing the toolbar's 32px control height with the mode segment. */
+.model-switcher .settings-select-trigger { height: 32px; min-height: 32px; padding: 0 6px 0 8px; border-radius: 999px; gap: 4px; font-size: 13px; line-height: 20px; }
+.project-switcher .settings-select-trigger { min-height: 24px; padding: 3px 4px; border-radius: 7px; font-size: 11px; line-height: 16px; gap: 3px; }
+.model-switcher .settings-select-trigger:not(:disabled):hover, .model-switcher.open .settings-select-trigger { background: var(--agent-hover); color: var(--agent-suggestion-text); }
 .agent-panel.new-tab .model-switcher.open .settings-select-trigger,
 .agent-panel.new-tab .model-switcher.open .settings-select-trigger:hover { background: var(--agent-suggestion-fill); color: var(--fg); }
 .project-switcher .settings-select-trigger:not(:disabled):hover, .project-switcher.open .settings-select-trigger { background: var(--agent-hover); color: var(--fg); }
@@ -693,7 +703,6 @@ where typing goes, and the check mark alone marks the current model. */
 .model-switcher .settings-select-option[aria-selected="true"] .settings-select-option-copy strong { color: var(--fg); }
 .model-switcher .settings-select-check { color: var(--fg); }
 .project-switcher .settings-select-option-copy small { overflow-wrap: anywhere; }
-.agent-panel.new-tab .model-switcher .settings-select-trigger { font-size: 12px; }
 .jump-bottom { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); display: grid; place-items: center; width: 36px; height: 36px; padding: 0; border: 1px solid var(--agent-line); border-radius: 50%; background: var(--agent-popover); color: var(--fg); box-shadow: var(--shadow-pop); z-index: 2; }
 /* Empty chat offers the same two page actions as the reference side panel. Local tasks stay clear. */
 .agent-suggestions { display: grid; gap: 10px; margin-top: auto; padding-top: 20px; padding-bottom: 10px; }
@@ -876,6 +885,42 @@ where typing goes, and the check mark alone marks the current model. */
 @keyframes history-exit-left { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateX(-8px); } }
 @keyframes panel-pop { from { opacity: 0; } to { opacity: 1; } }
 @keyframes mode-menu-enter { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+/* Right-side AI panel on a tab — live Tabbit 2.0.50 measurements (2026-12-17): the panel shares
+ * the page's dark surface with no seam, the header is a 32px strip of 28px circular icon buttons,
+ * and the composer is a full-width bottom sheet with Tabbit's glass material and inset pill rows. */
+.sidebar:not(.new-tab-surface) {
+  --agent-head-h: 32px;
+  --agent-composer: light-dark(rgb(255 255 255 / 90%), rgb(178 178 178 / 35%));
+  border-left: 0;
+  background: var(--agent-bg);
+}
+.agent-panel:not(.new-tab) .agent-head { min-height: var(--agent-head-h); padding: 2px 0 2px 8px; gap: 4px; }
+.agent-panel:not(.new-tab) .agent-head .head-actions { gap: 4px; }
+.agent-panel:not(.new-tab) .agent-head .nav { width: 28px; height: 28px; border-radius: 50%; color: var(--agent-suggestion-text); }
+.agent-panel:not(.new-tab) .agent-head .nav .panel-icon { width: 16px; height: 16px; }
+.agent-panel:not(.new-tab) .agent-head .nav:not(:disabled):hover { background: var(--agent-hover); color: var(--agent-suggestion-text); }
+.agent-panel:not(.new-tab) .agent-head .nav:disabled { color: var(--agent-suggestion-text); opacity: .45; }
+.agent-panel:not(.new-tab) .agent-composer { padding: 0; }
+.agent-panel:not(.new-tab) .agent-composer > :not(.agent-input) { margin-inline: var(--panel-gutter); }
+.agent-panel:not(.new-tab) .agent-input { border: 0; border-radius: 14px 14px 12px 12px; padding: 0 0 10px; gap: 0; background: var(--agent-composer); box-shadow: inset 0 .5px 0 light-dark(rgb(0 0 0 / 8%), rgb(255 255 255 / 20%)), inset 0 -.5px 0 light-dark(rgb(0 0 0 / 4%), rgb(255 255 255 / 12%)); }
+.agent-panel:not(.new-tab) .agent-page { width: auto; margin: 6px 6px 0; min-height: 28px; padding: 2px 2px 2px 8px; gap: 8px; border-radius: 8px 8px 6px 6px; background: light-dark(rgb(0 0 0 / 5%), rgb(255 255 255 / 5%)); font-size: 13px; line-height: 18px; }
+.agent-panel:not(.new-tab) .agent-page > .panel-icon { color: var(--agent-context-muted); }
+.agent-panel:not(.new-tab) .agent-page-title { font-size: 12px; line-height: 18px; font-weight: 500; }
+.agent-panel:not(.new-tab) .agent-input .composer { width: auto; margin: 6px 10px 0; }
+.agent-panel:not(.new-tab) .composer .composer-editor { min-height: 50px; padding: 0; font-size: 14px; line-height: 24px; color: light-dark(#000000, #ffffff); }
+.agent-panel:not(.new-tab) .composer-placeholder { top: 0; left: 0; right: 0; font-size: 14px; line-height: 24px; }
+.agent-panel:not(.new-tab) .agent-bar.session-bar { min-height: 32px; margin: 18px 10px 0; }
+.agent-panel:not(.new-tab) .composer-actions { margin: 6px 10px 0; }
+.agent-panel:not(.new-tab) .session-bar .session-reference { box-shadow: inset 0 0 0 .5px light-dark(rgb(0 0 0 / 12%), rgb(255 255 255 / 17%)); }
+.agent-panel:not(.new-tab) .session-bar .session-reference:not(:disabled):hover { background: var(--agent-hover); color: var(--agent-toolbar-strong); }
+.agent-panel:not(.new-tab) .session-bar .bar-left > .bar-pill:not(.session-reference):not([aria-pressed="true"]) { color: var(--agent-toolbar-strong); }
+.agent-panel:not(.new-tab) .session-bar .bar-left > .bar-pill:not(.session-reference):not([aria-pressed="true"]):not(:disabled):not([aria-disabled="true"]):hover { background: var(--agent-hover); color: var(--agent-toolbar-strong); }
+.agent-panel:not(.new-tab) .model-switcher .settings-select-trigger { height: 32px; min-height: 32px; padding: 0 6px 0 8px; border-radius: 999px; gap: 4px; color: var(--agent-suggestion-text); font-size: 13px; line-height: 20px; }
+.agent-panel:not(.new-tab) .model-switcher .settings-select-trigger:not(:disabled):hover { background: var(--agent-hover); color: var(--agent-suggestion-text); }
+.agent-panel:not(.new-tab) .model-switcher.open .settings-select-trigger,
+.agent-panel:not(.new-tab) .model-switcher.open .settings-select-trigger:hover { background: var(--agent-suggestion-fill); color: var(--fg); }
+.agent-panel:not(.new-tab) .model-switcher .settings-select-caret,
+.agent-panel:not(.new-tab) .model-switcher .settings-select-caret svg { width: 14px; height: 14px; }
 @container panel (max-width: 340px) {
   /* The nested groups become direct grid tracks at 280px: reference and modes stay beside Send;
      the model and its real token meter move to a second row instead of disappearing. The project

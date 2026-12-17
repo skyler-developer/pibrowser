@@ -262,7 +262,7 @@ async function verify() {
     for (const [width, colorScheme] of [[280, "dark"], [560, "light"]]) {
       await ui.emulateMedia({ colorScheme });
       await ui.evaluate((next) => window.piBrowser.shell.setPanelWidth(next), width);
-      await ui.waitForFunction((expected) => document.querySelector(".sidebar").clientWidth === expected - 1, width);
+      await ui.waitForFunction((expected) => document.querySelector(".sidebar").clientWidth === expected, width);
       assert.equal(await ui.locator(".agent-input").evaluate((card) => card.scrollWidth <= card.clientWidth), true);
       assert.equal(await ui.locator(".agent-page").evaluate((row) => row.scrollWidth <= row.clientWidth), true);
       const firstSuggestion = chatSuggestions.locator(".agent-suggestion").first();
@@ -282,8 +282,8 @@ async function verify() {
         };
       });
       const expected = colorScheme === "dark"
-        ? { panel: "rgb(52, 52, 52)", composer: "rgb(63, 63, 63)", suggestion: "rgba(255, 255, 255, 0.07)", title: "rgba(255, 255, 255, 0.9)", suggestionIcon: "rgb(96, 165, 250)", accent: "light-dark(#1d4ed8, #60a5fa)" }
-        : { panel: "rgb(244, 244, 246)", composer: "rgb(255, 255, 255)", suggestion: "rgba(0, 0, 0, 0.05)", title: "rgb(0, 0, 0)", suggestionIcon: "rgb(29, 78, 216)", accent: "light-dark(#1d4ed8, #60a5fa)" };
+        ? { panel: "rgb(35, 35, 36)", composer: "rgba(178, 178, 178, 0.35)", suggestion: "rgba(255, 255, 255, 0.07)", title: "rgba(255, 255, 255, 0.9)", suggestionIcon: "rgb(96, 165, 250)", accent: "light-dark(#1d4ed8, #60a5fa)" }
+        : { panel: "rgb(244, 244, 246)", composer: "rgba(255, 255, 255, 0.9)", suggestion: "rgba(0, 0, 0, 0.05)", title: "rgb(0, 0, 0)", suggestionIcon: "rgb(29, 78, 216)", accent: "light-dark(#1d4ed8, #60a5fa)" };
       assert.deepEqual(palette, expected, `Tabbit neutral palette with the PIB accent in ${colorScheme} mode`);
       await capture(`04-empty-${colorScheme}-${width}`);
       await firstSuggestion.hover();
@@ -375,9 +375,9 @@ async function verify() {
     assert.equal(await ui.locator(".history-backdrop").count(), 1);
     assert.equal(await history.evaluate((dialog) => {
       // B-027: the overlay is an anchored popover — 288px wide, 16px off the panel's right edge,
-      // opening under the 48px agent head. Offset metrics ignore the in-flight entrance transform.
+      // opening under the 32px agent head. Offset metrics ignore the in-flight entrance transform.
       const parent = dialog.offsetParent.clientWidth;
-      return dialog.offsetWidth === 288 && dialog.offsetTop === 48 && parent - dialog.offsetLeft - dialog.offsetWidth === 16;
+      return dialog.offsetWidth === 288 && dialog.offsetTop === 32 && parent - dialog.offsetLeft - dialog.offsetWidth === 16;
     }), true, "the history popover keeps its anchored 288px geometry");
     const relatedToggle = relatedHistory.getByRole("button", { name: "与当前页面相关对话", exact: true });
     await relatedToggle.click();
