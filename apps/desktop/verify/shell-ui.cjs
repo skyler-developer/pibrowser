@@ -2493,7 +2493,9 @@ async function verifyShellUi(window, js) {
           document.querySelector('[role="dialog"]').textContent.includes("site.example") &&
           !window.piBrowser && document.querySelector('[role="dialog"]').scrollHeight <= innerHeight`);
       });
-      return floatingView();
+      const popup = floatingView();
+      await until("site information popup holds the keyboard focus", () => popup.webContents.isFocused());
+      return popup;
     };
     const pageBounds = page.getBounds();
     const popup = await openSite();
