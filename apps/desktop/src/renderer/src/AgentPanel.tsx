@@ -1665,15 +1665,16 @@ export const AgentPanel = forwardRef<
               </button>
               <div className="mode-pills" role="group" aria-label="权限模式" data-mode={stickyMode ?? mode}>
                 {(["chat", "local"] as const).map((value) => {
-                  // The pills say which mode this conversation runs in next, and stay reachable when
-                  // they cannot change it, so the reason is readable without hovering a dead control.
+                  // The pills say which mode this conversation runs in next. While a task runs (or the
+                  // state is still loading) they are truly disabled — no focus, no click; the running
+                  // status line explains why without hovering a dead control.
                   const locked = busy || running;
                   return (
                     <button
                       key={value}
                       type="button"
                       aria-pressed={(stickyMode ?? mode) === value}
-                      aria-disabled={locked}
+                      disabled={locked}
                       className="bar-pill"
                       title={running ? "任务运行中不能切换模式" : busy ? "正在读取状态或切换项目，稍后再切换模式" : stickyMode && stickyMode !== value ? `切换后，本会话从下一条任务起以「${MODE_LABEL[value]}」模式执行` : value === "chat" ? "问答搜索，快速浏览或跳转网页" : "本机执行，处理文件、代码并操作浏览器"}
                       aria-label={MODE_LABEL[value]}

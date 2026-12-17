@@ -201,9 +201,8 @@
 .session-bar .bar-left > .bar-pill:not(.session-reference):not([aria-pressed="true"]):not(:disabled):not([aria-disabled="true"]):hover { background: var(--agent-hover); color: var(--agent-toolbar-strong); }
 .session-bar .mode-pills .bar-pill { position: relative; z-index: 1; color: var(--agent-context-muted); background: transparent; }
 .session-bar .mode-pills .bar-pill[aria-pressed="true"] { background: transparent; color: var(--agent-toolbar-strong); }
-.session-bar .mode-pills .bar-pill:not(:disabled):not([aria-disabled="true"]):hover,
-.session-bar .mode-pills .bar-pill:not(:disabled):not([aria-disabled="true"]):focus-visible { background: transparent; color: var(--agent-toolbar-strong); }
-.session-bar .mode-pills .bar-pill[aria-disabled="true"]:hover { background: none; color: var(--muted); }
+.session-bar .mode-pills .bar-pill:not(:disabled):hover,
+.session-bar .mode-pills .bar-pill:not(:disabled):focus-visible { background: transparent; color: var(--agent-toolbar-strong); }
 .session-bar .bar-pill:disabled { cursor: default; opacity: .55; }
 .session-bar .bar-pill[aria-disabled="true"] { cursor: default; opacity: .55; }
 .session-bar .bar-pill[aria-disabled="true"]:hover { background: none; color: var(--muted); }
@@ -220,9 +219,8 @@
 .agent-panel.new-tab .session-bar .session-reference:not(:disabled):hover { background: var(--agent-hover); color: var(--agent-toolbar-strong); }
 .agent-panel.new-tab .session-bar .mode-pills .bar-pill { color: var(--agent-context-muted); }
 .agent-panel.new-tab .session-bar .mode-pills .bar-pill[aria-pressed="true"] { background: transparent; color: var(--agent-toolbar-strong); }
-.agent-panel.new-tab .session-bar .mode-pills .bar-pill:not([aria-disabled="true"]):hover,
-.agent-panel.new-tab .session-bar .mode-pills .bar-pill:not([aria-disabled="true"]):focus-visible { background: transparent; color: var(--agent-toolbar-strong); }
-.agent-panel.new-tab .session-bar .mode-pills .bar-pill[aria-disabled="true"]:hover { background: none; color: var(--muted); }
+.agent-panel.new-tab .session-bar .mode-pills .bar-pill:not(:disabled):hover,
+.agent-panel.new-tab .session-bar .mode-pills .bar-pill:not(:disabled):focus-visible { background: transparent; color: var(--agent-toolbar-strong); }
 
 /* The session surface has no page header: one control in the corner reveals the sidebar, and the
    conversation's own actions live inside that sidebar. */

@@ -1337,7 +1337,7 @@ async function verifyNewTabMarkMotion(js) {
 async function verifyLiveBingSuggestions(js) {
   await js(() => window.piBrowser.tabs.create());
   const field = ".agent-panel.new-tab.empty .agent-input " + COMPOSER;
-  await until("new tab ready for a live Bing request", () => js((field) => window.__piBrowserComposerText(field) === "" && Boolean(document.querySelector('.agent-panel.new-tab .mode-pills button[aria-label="对话"]:not([aria-disabled="true"])')), field));
+  await until("new tab ready for a live Bing request", () => js((field) => window.__piBrowserComposerText(field) === "" && Boolean(document.querySelector('.agent-panel.new-tab .mode-pills button[aria-label="对话"]:not(:disabled)')), field));
   const originalFetch = globalThis.fetch;
   const attempts = [];
   globalThis.fetch = async (url, options) => {
@@ -1449,7 +1449,7 @@ async function verifyNewTabComposerActions(window, js) {
         return active?.title === "Bing fixture";
       }));
       await js(() => window.piBrowser.tabs.create());
-      await until("another new tab is ready", () => js(() => Boolean(document.querySelector('.agent-panel.new-tab.empty .mode-pills button[aria-label="对话"]:not([aria-disabled="true"])'))));
+      await until("another new tab is ready", () => js(() => Boolean(document.querySelector('.agent-panel.new-tab.empty .mode-pills button[aria-label="对话"]:not(:disabled)'))));
     }
     assert.deepEqual(prompts, [query, "用回车发送"], "Bing click and shortcut do not submit a prompt");
 
@@ -1467,7 +1467,7 @@ async function verifyNewTabComposerActions(window, js) {
     }));
     assert.deepEqual(prompts, [query, "用回车发送"], "Enter on a URL draft never submits a prompt");
     await js(() => window.piBrowser.tabs.create());
-    await until("another new tab is ready", () => js(() => Boolean(document.querySelector('.agent-panel.new-tab.empty .mode-pills button[aria-label="对话"]:not([aria-disabled="true"])'))));
+    await until("another new tab is ready", () => js(() => Boolean(document.querySelector('.agent-panel.new-tab.empty .mode-pills button[aria-label="对话"]:not(:disabled)'))));
   } finally {
     protocol.unhandle("https");
     window.webContents.ipc.removeHandler("agent:prompt");
@@ -2580,7 +2580,10 @@ async function verifyShellUi(window, js) {
       // The main process focuses the popup when it opens; the harness window can still lose OS focus,
       // so focus it explicitly before the key events below are sent to this view.
       popup.webContents.focus();
-      await until("site information popup holds the keyboard focus", () => popup.webContents.isFocused());
+      // webContents.isFocused() also reports false when the harness window is not the frontmost application;
+      // the popup's own document focus is the condition the key events below depend on.
+      await until("site information popup holds the keyboard focus", () => popup.webContents.executeJavaScript(`
+        document.hasFocus() && document.activeElement?.matches('[role="dialog"]')`));
       return popup;
     };
     const pageBounds = page.getBounds();
@@ -3481,13 +3484,19 @@ async function verifyOmniboxSuggestions(window, js) {
     }, [text, held ?? {}]);
     await addressEnter("pibrowser://settings");
     await until("Enter opens the settings page", () => js(async () => (await window.piBrowser.tabs.list()).some((tab) => tab.active && tab.internalPage === "settings")));
-    assert(await window.webContents.isFocused(), "an internal page keeps the keyboard with the shell surface that draws it");
+    // Like the site information popup, these views are asked for their own document focus: webContents.isFocused()
+    // also reports false when the harness window is not the frontmost application.
+    const docFocused = (webContents) => webContents.executeJavaScript("document.hasFocus()");
+    const tabViewFocused = (contentsId) => {
+      const view = window.contentView.children.find((child) => child.webContents?.id === contentsId);
+      return view ? docFocused(view.webContents) : false;
+    };
+    assert(await docFocused(window.webContents), "an internal page keeps the keyboard with the shell surface that draws it");
     const internalContentsId = await js(async () => (await window.piBrowser.tabs.list()).find((tab) => tab.active)?.webContentsId);
-    const internalViewFocused = window.contentView.children.find((child) => child.webContents?.id === internalContentsId)?.webContents.isFocused() ?? false;
-    assert.equal(internalViewFocused, false, "no hidden native view holds the keyboard");
+    assert.equal(await tabViewFocused(internalContentsId), false, "no hidden native view holds the keyboard");
     await addressEnter("localhost:1");
     await until("a failed navigation shows the error page", () => js(() => Boolean(document.querySelector(".navigation-error"))));
-    assert(await window.webContents.isFocused(), "the error page keeps the keyboard with the shell surface that draws it");
+    assert(await docFocused(window.webContents), "the error page keeps the keyboard with the shell surface that draws it");
     // The same holds for a failed navigation opened as a foreground tab: its view stays hidden, so
     // not even the page-ready keyboard grant that followed it may leave the shell without a keyboard.
     await addressEnter("localhost:1/fg", { altKey: true });
@@ -3496,8 +3505,8 @@ async function verifyOmniboxSuggestions(window, js) {
       return tabs.some((tab) => tab.active && tab.url === "https://localhost:1/fg" && tab.navigationError);
     }));
     const failedContentsId = await js(async () => (await window.piBrowser.tabs.list()).find((tab) => tab.active)?.webContentsId);
-    assert(await window.webContents.isFocused(), "a failed foreground navigation keeps the keyboard with the shell");
-    assert.equal(window.contentView.children.find((child) => child.webContents?.id === failedContentsId)?.webContents.isFocused() ?? false, false, "the failed tab's hidden view holds no keyboard");
+    assert(await docFocused(window.webContents), "a failed foreground navigation keeps the keyboard with the shell");
+    assert.equal(await tabViewFocused(failedContentsId), false, "the failed tab's hidden view holds no keyboard");
     // The most common start is the new-tab page, which the shell draws itself: Enter there must still
     // hand the keyboard to the page once that page has loaded.
     await js(() => window.piBrowser.tabs.create());
@@ -3505,7 +3514,7 @@ async function verifyOmniboxSuggestions(window, js) {
     await addressEnter(pageUrl);
     await until("Enter on the new-tab page hands the keyboard to the page", async () => {
       const opened = await js(async (url) => (await window.piBrowser.tabs.list()).find((tab) => tab.active && tab.url === url), pageUrl);
-      return Boolean(opened) && Boolean(window.contentView.children.find((child) => child.webContents?.id === opened.webContentsId)?.webContents.isFocused());
+      return Boolean(opened) && await tabViewFocused(opened.webContentsId);
     });
     // Leave only tabs at the fixture page, so later narrow layout checks do not see the tabs these
     // focus checks opened.
