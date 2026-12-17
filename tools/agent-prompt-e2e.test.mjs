@@ -48,6 +48,9 @@ test("local prompt separates source reading, original-tab actions and lazy task 
   assert.match(LOCAL_PROMPT, /filled form/);
   assert.match(LOCAL_PROMPT, /pages\(\)\[0\] \?\? await context\.newPage\(\)/);
   assert.match(LOCAL_PROMPT, /verify the expected result in the same page first/);
+  assert.match(LOCAL_PROMPT, /nohup \.\.\. > log 2>&1 &/);
+  assert.match(LOCAL_PROMPT, /timeout well above the loop's worst case/);
+  assert.match(LOCAL_PROMPT, /never pipe a long-running command into tail\/head/);
 });
 
 /** Tool calls the echo extension executed, shared per session. */
