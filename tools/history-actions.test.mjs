@@ -3,7 +3,7 @@
 // session file, and forkCopy replays a prefix of turns onto the forked session file. Run: pnpm test
 
 import assert from "node:assert/strict";
-import { mkdtempSync, existsSync, rmSync } from "node:fs";
+import { mkdtempSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -106,6 +106,32 @@ test("conversationSessionFile finds the session of any retained turn", async () 
     const tasks = store.readConversation(id).turns;
     assert.equal(store.conversationSessionFile(tasks[tasks.length - 1].id), sessionFile, "the newest turn also resolves the conversation");
     assert.equal(store.conversationSessionFile("missing"), null);
+  } finally {
+    rmSync(userData, { recursive: true, force: true });
+  }
+});
+
+test("a corrupt task.json is quarantined instead of breaking history, finish and prune", async () => {
+  const userData = mkdtempSync(join(tmpdir(), "pibrowser-tasks-"));
+  try {
+    const store = new TaskStore(userData);
+    const good = store.begin({ text: "正常任务", mode: "local" });
+    store.finish(good.id, "done");
+    const foreign = join(userData, "tasks", "broken-task");
+    mkdirSync(foreign, { recursive: true });
+    writeFileSync(join(foreign, "task.json"), "{");
+
+    assert.deepEqual(store.listConversations().map((item) => item.id), [good.id], "a corrupt record is skipped; the other tasks still list");
+    assert.ok(existsSync(join(foreign, "task.json.corrupt")), "the corrupt file is moved aside, not deleted");
+    assert.equal(existsSync(join(foreign, "task.json")), false);
+
+    const next = store.begin({ text: "下一轮", mode: "local" });
+    store.finish(next.id, "done");
+    assert.equal(store.listConversations().length, 2, "finish and its prune run with the corrupt record present");
+
+    const damaged = store.begin({ text: "本轮损坏", mode: "local" });
+    writeFileSync(join(userData, "tasks", damaged.id, "task.json"), "not json");
+    assert.doesNotThrow(() => store.finish(damaged.id, "failed"), "finishing a task whose own record is corrupt does not throw");
   } finally {
     rmSync(userData, { recursive: true, force: true });
   }

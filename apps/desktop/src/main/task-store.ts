@@ -2,7 +2,7 @@
 // task.jsonl (every agent event of that task, one JSON object per line). The history is pruned to a
 // fixed number of tasks, oldest first.
 
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync, appendFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync, appendFileSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import type { AgentEvent, AgentMode, ConversationDetail, ConversationSummary, ProjectRef, PromptImage, TaskMeta, TaskOutcome } from "../shared/ipc";
@@ -86,7 +86,8 @@ export class TaskStore {
   attachSession(id: string, sessionFile: string): void {
     const file = join(this.dir(id), "task.json");
     if (!existsSync(file)) return;
-    const meta = JSON.parse(readFileSync(file, "utf8")) as TaskMeta;
+    const meta = this.readMeta(file);
+    if (!meta) return;
     const starred = this.list().find((task) => task.sessionFile === sessionFile && task.starred)?.starred;
     writeFileSync(file, JSON.stringify({ ...meta, sessionFile, ...(starred ? { starred } : {}) } satisfies TaskMeta));
   }
@@ -94,9 +95,24 @@ export class TaskStore {
   finish(id: string, outcome: TaskOutcome, extra: { sessionFile?: string } = {}): void {
     const file = join(this.dir(id), "task.json");
     if (!existsSync(file)) return;
-    const meta = JSON.parse(readFileSync(file, "utf8")) as TaskMeta;
+    const meta = this.readMeta(file);
+    if (!meta) {
+      this.prune();
+      return;
+    }
     writeFileSync(file, JSON.stringify({ ...meta, ...extra, outcome, endedAt: new Date().toISOString() } satisfies TaskMeta));
     this.prune();
+  }
+
+  /** Reads one task.json as data. A truncated or hand-corrupted file must not break the history
+   * listing, finish() or prune(), so it is moved aside like settings.json and skipped. */
+  private readMeta(file: string): TaskMeta | null {
+    try {
+      return JSON.parse(readFileSync(file, "utf8")) as TaskMeta;
+    } catch {
+      try { renameSync(file, `${file}.corrupt`); } catch { /* unreadable file stays; it is skipped next time too */ }
+      return null;
+    }
   }
 
   /** Most recently active conversations first. Tasks without a session remain independent. */
@@ -267,10 +283,14 @@ export class TaskStore {
   private list(): TaskMeta[] {
     const root = join(this.userData, "tasks");
     if (!existsSync(root)) return [];
-    return readdirSync(root)
-      .filter((name) => existsSync(join(root, name, "task.json")))
-      .map((name) => JSON.parse(readFileSync(join(root, name, "task.json"), "utf8")) as TaskMeta)
-      .sort((a, b) => b.startedAt.localeCompare(a.startedAt) || b.id.localeCompare(a.id));
+    const tasks: TaskMeta[] = [];
+    for (const name of readdirSync(root)) {
+      const file = join(root, name, "task.json");
+      if (!existsSync(file)) continue;
+      const meta = this.readMeta(file);
+      if (meta) tasks.push(meta);
+    }
+    return tasks.sort((a, b) => b.startedAt.localeCompare(a.startedAt) || b.id.localeCompare(a.id));
   }
 
   private writeMeta(meta: TaskMeta): void {

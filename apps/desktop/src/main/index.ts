@@ -1926,7 +1926,10 @@ export class ShellApp {
 
     ipcMain.handle(IPC.AGENT_STATE, perWindow((s) => s.agent.currentState()));
     ipcMain.handle(IPC.AGENT_MODE, perWindow((s) => s.agent.currentMode()));
-    ipcMain.handle(IPC.AGENT_SET_MODE, perWindow((s, mode) => s.agent.setMode(mode as AgentMode)));
+    ipcMain.handle(IPC.AGENT_SET_MODE, perWindow((s, mode) => {
+      if (mode !== "chat" && mode !== "local") throw new Error("无效的模式");
+      s.agent.setMode(mode);
+    }));
     ipcMain.handle(IPC.AGENT_RESET, perWindow((s) => s.agent.reset()));
     ipcMain.handle(IPC.AGENT_PROMPT, async (event, text, options) => {
       const { agent } = this.shellFor(event.sender.id);
