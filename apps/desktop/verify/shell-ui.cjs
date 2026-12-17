@@ -2480,9 +2480,11 @@ async function verifyShellUi(window, js) {
       const { left, bottom } = document.querySelector(".omnibox input").getBoundingClientRect();
       return { x: Math.round(left), y: Math.round(bottom + 4) };
     });
-    // The omnibox suggestions view stays attached but hidden between uses; the floating view is the visible one.
+    // The omnibox suggestions and shell tooltip views stay attached and may also be visible while the
+    // site info popup is open; the host query marker identifies the site info view.
     const floatingView = () => window.contentView.children.find((child) => child.webContents &&
-      child.webContents !== window.webContents && !views.includes(child) && child.getVisible());
+      child.webContents !== window.webContents && !views.includes(child) && child.getVisible() &&
+      child.webContents.getURL().includes("host="));
     const openSite = async () => {
       await click(site);
       await until("site information takes focus in a separate native view", async () => {
@@ -2494,6 +2496,9 @@ async function verifyShellUi(window, js) {
           !window.piBrowser && document.querySelector('[role="dialog"]').scrollHeight <= innerHeight`);
       });
       const popup = floatingView();
+      // The main process focuses the popup when it opens; the harness window can still lose OS focus,
+      // so focus it explicitly before the key events below are sent to this view.
+      popup.webContents.focus();
       await until("site information popup holds the keyboard focus", () => popup.webContents.isFocused());
       return popup;
     };
