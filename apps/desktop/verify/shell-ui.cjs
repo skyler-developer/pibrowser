@@ -1099,7 +1099,10 @@ async function verifyProjectSelection(window, js, profile) {
     }, trigger));
 
     await click(trigger);
-    await until("project menu focuses its search field", () => js(() => document.activeElement?.getAttribute("aria-label") === "搜索项目或路径"));
+    await until("project menu opens without a search field and focus stays on the trigger", () => js((trigger) => {
+      const menu = document.querySelector(".project-switcher .settings-select-menu");
+      return Boolean(menu && !menu.querySelector(".settings-select-search") && document.activeElement === document.querySelector(trigger));
+    }, trigger));
     await key("Escape");
     await until("Escape returns focus to the project trigger", () => js((trigger) => document.activeElement === document.querySelector(trigger) && !document.querySelector(".project-switcher .settings-select-menu"), trigger));
 
@@ -1202,7 +1205,7 @@ async function verifyProjectSelection(window, js, profile) {
     const button = document.querySelector(trigger);
     return Boolean(button && button.offsetParent === null);
   }, trigger));
-  console.log("PASS: project picker cancel/persist/search/focus, id-only prompt binding and non-destructive project switching");
+  console.log("PASS: project picker cancel/persist/focus, id-only prompt binding and non-destructive project switching");
 }
 
 async function verifyNewTabWindow(window, js) {
