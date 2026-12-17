@@ -93,6 +93,11 @@ function vaultHandler(req, res) {
     res.end("67890");
     return;
   }
+  if (req.url === "/no-content") {
+    res.writeHead(204);
+    res.end();
+    return;
+  }
   res.writeHead(404, { "content-type": "text/plain" });
   res.end("unknown");
 }
@@ -196,6 +201,37 @@ test("fetchPage enforces maxBytes for declared and chunked response sizes", asyn
     () => fetchPageFromBrowser(page, "/big", { as: "text", maxBytes: PAGE_FETCH_MAX_BYTES + 1 }, dir),
     /maxBytes must be an integer/,
   );
+});
+
+test("fetchPage stops reading a response that keeps sending instead of buffering it to the end", { timeout: 10_000 }, async (t) => {
+  const state = { endlessClosed: false };
+  const base = await fixture(t, (_req, res) => {
+    res.writeHead(200, { "content-type": "text/plain" });
+    res.write("1234");
+    const timer = setInterval(() => res.write("abcd"), 10);
+    res.on("close", () => {
+      clearInterval(timer);
+      state.endlessClosed = true;
+    });
+  });
+  const page = fakePage(`${base}/page.html`);
+  await assert.rejects(() => fetchPageFromBrowser(page, "/endless", { as: "text", maxBytes: 6 }, artifactsDir(t)), /above maxBytes \(6\)/);
+  // The reader cancels the stream, so the server sees the connection close rather than a client
+  // that keeps draining an endless response.
+  const deadline = Date.now() + 2_000;
+  while (!state.endlessClosed && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.equal(state.endlessClosed, true, "the server-side response was closed");
+});
+
+test("fetchPage reads a response without a body as zero bytes", async (t) => {
+  const base = await fixture(t, vaultHandler);
+  const page = fakePage(`${base}/page.html`);
+  const result = await fetchPageFromBrowser(page, "/no-content", { as: "text" }, artifactsDir(t));
+  assert.equal(result.status, 204);
+  assert.equal(result.bytes, 0);
+  assert.equal(result.text, "");
 });
 
 test("fetchPage parses model options and rejects unsupported requests", async (t) => {

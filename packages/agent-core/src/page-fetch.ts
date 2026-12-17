@@ -70,11 +70,31 @@ async function runInPageFetch(request: PageFetchRequest): Promise<PageFetchReply
   if (Number.isFinite(declared) && declared > request.maxBytes) {
     throw new Error(`fetchPage response is ${declared} bytes, above maxBytes (${request.maxBytes}).`);
   }
-  const buffer = await response.arrayBuffer();
-  if (buffer.byteLength > request.maxBytes) {
-    throw new Error(`fetchPage response is ${buffer.byteLength} bytes, above maxBytes (${request.maxBytes}).`);
+  // Stream and count instead of arrayBuffer(): a response without content-length, or one that
+  // lies about it, would otherwise be buffered in full before the size check ran. A 204, 205 or 304
+  // has no body at all, which reads as zero bytes.
+  const reader = response.body?.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  if (reader) {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > request.maxBytes) {
+        await reader.cancel().catch(() => undefined);
+        throw new Error(`fetchPage response passed ${request.maxBytes} bytes before it ended, above maxBytes (${request.maxBytes}).`);
+      }
+      chunks.push(value);
+    }
   }
-  const bytes = new Uint8Array(buffer);
+  const buffer = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    buffer.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  const bytes = buffer;
   const reply: PageFetchReply = {
     ok: response.ok,
     status: response.status,
