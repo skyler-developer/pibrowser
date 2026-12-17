@@ -407,11 +407,22 @@ async function verify() {
     await history.locator(".history-clear").click();
     assert.equal(await allRows.count(), 3);
 
-    await history.getByRole("button", { name: "收藏First question", exact: true }).first().click();
-    assert.equal(await history.getByRole("button", { name: "取消收藏First question", exact: true }).count(), 2);
-    assert.equal(await history.getByRole("button", { name: "取消收藏First question", exact: true }).first().getAttribute("aria-pressed"), "true");
-    await history.getByRole("button", { name: "取消收藏First question", exact: true }).first().click();
-    assert.equal(await history.getByRole("button", { name: "收藏First question", exact: true }).count(), 2);
+    const pinButton = history.getByRole("button", { name: "置顶First question", exact: true }).first();
+    await pinButton.focus();
+    await ui.keyboard.press("Enter");
+    const unpinButton = history.getByRole("button", { name: "取消置顶First question", exact: true }).first();
+    await unpinButton.waitFor();
+    assert.equal(await history.getByRole("button", { name: "取消置顶First question", exact: true }).count(), 2);
+    assert.equal(await unpinButton.getAttribute("aria-pressed"), "true");
+    assert.equal(await ui.evaluate((id) => document.activeElement?.getAttribute("data-pin-for") === id, conversation.id), true,
+      "keyboard pin keeps focus on the moved row's pin button");
+    const persistedStarred = async () => (await list()).find((item) => item.id === conversation.id)?.starred;
+    for (let i = 0; i < 50 && !(await persistedStarred()); i++) await delay(20);
+    assert.equal(await persistedStarred(), true, "pinning a chat persists on the task record");
+    await unpinButton.click();
+    assert.equal(await history.getByRole("button", { name: "置顶First question", exact: true }).count(), 2);
+    for (let i = 0; i < 50 && (await persistedStarred()); i++) await delay(20);
+    assert.equal(await persistedStarred(), false, "unpinning clears the persisted flag");
 
     const deleteStandalone = history.getByRole("button", { name: "删除会话 Standalone failure", exact: true }).first();
     await deleteStandalone.click();
@@ -572,8 +583,8 @@ async function verify() {
     assert.equal(await ui.locator(".agent-panel.new-tab.empty .agent-thread").isVisible(), false);
     const emptyComposer = await ui.locator(".agent-panel.new-tab.empty .agent-input").boundingBox();
     const surface = await ui.locator(".sidebar.new-tab-surface").boundingBox();
-    const expectedWidth = Math.min(Math.max(560, surface.width * 0.6), 1120, surface.width - 48);
-    assert.ok(Math.abs(emptyComposer.width - expectedWidth) <= 1, `empty composer follows the 60% column contract: ${emptyComposer.width} vs ${expectedWidth}`);
+    const expectedWidth = Math.min(824, surface.width - 48);
+    assert.ok(Math.abs(emptyComposer.width - expectedWidth) <= 1, `empty composer follows the 824px Tabbit card contract: ${emptyComposer.width} vs ${expectedWidth}`);
     await ui.emulateMedia({ colorScheme: "dark" });
     await capture("09-new-tab-empty-dark");
     await send("New tab full-page question", "done");

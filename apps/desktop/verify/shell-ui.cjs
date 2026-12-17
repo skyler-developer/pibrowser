@@ -2248,6 +2248,9 @@ async function verifyShellUi(window, js) {
   "the blank tab has one full-page composer and no sidebar composer or Chat toggle");
   assert(await js(() => Boolean(document.querySelector('.agent-panel.new-tab.empty button[aria-label="新对话"]'))),
     "the blank tab header always offers the new-conversation action");
+  assert(await js(() => !document.querySelector(".history-column") &&
+    Boolean(document.querySelector('.agent-head button[aria-label="展开历史会话"]'))),
+  "the new-tab conversation sidebar starts collapsed");
   // Tabbit-shaped history on the new-tab surface: one toggle opens a left column; the composer stays usable.
   await js(() => document.querySelector('.agent-head button[aria-label="展开历史会话"]').click());
   await until("history column opens on the blank tab", () => js(() => Boolean(document.querySelector(".history-column"))));
@@ -2255,6 +2258,20 @@ async function verifyShellUi(window, js) {
     !document.querySelector(".history-column").hasAttribute("aria-modal") && !document.querySelector(".history-backdrop") &&
     document.querySelector('.agent-head button[aria-label="收起历史会话"]').getAttribute("aria-pressed") === "true"),
   "the new-tab history column keeps the composer usable, stays nonmodal and marks the toggle");
+  assert(await js(() => {
+    const nav = [...document.querySelectorAll(".history-nav .history-nav-item")].map((button) => button.textContent.trim());
+    const filters = [...document.querySelectorAll(".history-tabs .history-tab")].map((button) => [button.textContent.trim(), button.getAttribute("aria-pressed")]);
+    return JSON.stringify(nav) === JSON.stringify(["对话", "项目"]) &&
+      JSON.stringify(filters) === JSON.stringify([["对话", "true"], ["本机", "false"]]);
+  }), "the history column puts 对话/项目 on top and keeps only 对话/本机 filters");
+  await click(".history-nav-item:nth-child(2)");
+  await until("the projects view opens with its folder action", () => js(() =>
+    document.querySelector(".history-nav-item:nth-child(2)")?.getAttribute("aria-current") === "page" &&
+    Boolean(document.querySelector(".project-view .project-action")) && !document.querySelector(".history-filters")));
+  await click(".history-nav-item:nth-child(1)");
+  await until("the chats view returns with its mode filters", () => js(() =>
+    document.querySelector(".history-nav-item:nth-child(1)")?.getAttribute("aria-current") === "page" &&
+    Boolean(document.querySelector(".history-filters")) && !document.querySelector(".project-view")));
   const columnWidth = () => js(() => document.querySelector(".history-column").getBoundingClientRect().width);
   const keyOn = (selector, key) => js((selector, key) => document.querySelector(selector).dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })), selector, key);
   // Tabbit keeps search behind a trigger that swaps the field in place; Esc collapses it and the
@@ -2326,7 +2343,7 @@ async function verifyShellUi(window, js) {
   // 288 assumes the default sidebar width; a 280px sidebar clamps it to 248 via max-width.
   // Wait out the scale entrance animation before measuring.
   await until("history popover anchors under the agent head at 288px", () => js(() => { const d = document.querySelector(".history-overlay"); const r = d.getBoundingClientRect(); const s = document.querySelector(".sidebar").getBoundingClientRect(); return r.width === 288 && Math.round(s.right - r.right) === 16 && r.top === s.top + 48 && r.bottom < s.bottom && getComputedStyle(d).borderRadius === "28px" && getComputedStyle(d).maxHeight === "calc(100% - 64px)"; }));
-  assert(await js(() => document.querySelectorAll(".history-tabs .history-tab").length === 3 &&
+  assert(await js(() => document.querySelectorAll(".history-tabs .history-tab").length === 2 &&
     Boolean(document.querySelector('.history-search input[aria-label="搜索项目或会话"]')) &&
     Boolean(document.querySelector(".history-live")) &&
     Boolean(document.querySelector(".history-empty"))), "history shows mode filters, title search and an empty state");

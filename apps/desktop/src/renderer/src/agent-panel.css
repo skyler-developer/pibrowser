@@ -228,9 +228,12 @@
 }
 .sidebar { --agent-head-h: 48px; } /* on .sidebar so the history popover (a sidebar child) inherits it too */
 .agent-head { min-height: var(--agent-head-h); }
-.history-head { justify-content: flex-start; border-bottom: 1px solid var(--agent-line); color: var(--fg); }
-.history-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; line-height: 22px; font-weight: 600; }
-.history-head .nav:last-child { margin-left: auto; }
+.history-head { justify-content: flex-start; color: var(--fg); }
+.history-nav { flex: none; display: flex; flex-direction: column; gap: 2px; padding: 2px 8px 6px; }
+.history-nav-item { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 34px; padding: 0 10px; border-radius: 10px; color: var(--muted); font-size: 13px; line-height: 18px; text-align: left; }
+.history-nav-item .panel-icon { width: 16px; height: 16px; }
+.history-nav-item:hover { background: var(--agent-hover); color: var(--fg); }
+.history-nav-item[aria-current="page"] { background: var(--agent-inset); color: var(--fg); font-weight: 500; }
 .panel-icon { display: block; flex: none; width: 18px; height: 18px; }
 .agent-head .head-actions { flex: none; display: flex; align-items: center; gap: 5px; margin-left: auto; }
 .agent-head .nav, .history-head .nav {
@@ -704,6 +707,24 @@ where typing goes, and the check mark alone marks the current model. */
 .history-mode svg { width: 14px; height: 14px; }
 .history-time { flex: none; color: var(--muted); font-size: 12px; line-height: 16px; font-variant-numeric: tabular-nums; }
 
+/* Sidebar 项目 view (B-051): recent project folders with the one used for the next chat marked. */
+.project-view { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 2px; padding: 2px var(--panel-gutter) 16px; }
+.project-view .history-empty { padding: 20px 10px; }
+.project-group-title { margin: 2px 0 4px; padding: 0 10px; color: var(--muted); font-size: 11px; line-height: 16px; font-weight: 500; }
+.project-list { display: grid; gap: 1px; margin: 0; padding: 0; list-style: none; }
+.project-row { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; padding: 6px 10px; border-radius: 12px; color: var(--fg); text-align: left; }
+.project-row:hover { background: var(--agent-hover); }
+.project-row[aria-pressed="true"] { background: var(--agent-inset); }
+.project-row > .panel-icon { width: 14px; height: 14px; color: var(--muted); }
+.project-row[aria-pressed="true"] > .panel-icon { color: var(--agent-accent); }
+.project-row-text { display: grid; min-width: 0; gap: 1px; }
+.project-row-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; line-height: 18px; }
+.project-row-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 11px; line-height: 15px; }
+.project-action { display: flex; align-items: center; gap: 8px; min-height: 34px; margin-top: 6px; padding: 0 10px; border-radius: 10px; color: var(--fg); font-size: 13px; line-height: 18px; text-align: left; }
+.project-action:hover { background: var(--agent-hover); }
+.project-action > .panel-icon { width: 14px; height: 14px; color: var(--muted); }
+.project-note { margin: 6px 10px 0; color: var(--muted); font-size: 12px; line-height: 18px; }
+
 /* B-026: the overlay drawer aligns Tabbit's in-panel history popover — folding section headers
  * (28px row, 12px label, chevron), 12px row radius, 13px row title, centered empty state. */
 .history-overlay .history-group-title { margin: 2px 0 1px; padding: 0; }
@@ -753,7 +774,7 @@ where typing goes, and the check mark alone marks the current model. */
 .agent-panel.new-tab.empty.history-column-open .agent-head { left: var(--history-column-effective); }
 .history-column .history-head { padding-left: 14px; }
 .history-mark { flex: none; width: 24px; height: 24px; }
-.history-column .history-title { flex: none; margin-right: auto; }
+.history-column .history-mark { margin-right: auto; }
 .history-resizer { position: absolute; top: 0; right: 0; z-index: 2; width: 6px; height: 100%; cursor: col-resize; touch-action: none; -webkit-app-region: no-drag; }
 .history-resizer::after { position: absolute; inset: 0 auto 0 2px; width: 2px; background: var(--agent-accent); content: ""; opacity: 0; transition: opacity var(--motion-fast) ease-out; }
 .history-resizer:is(:hover, :focus-visible, :active)::after { opacity: .6; }

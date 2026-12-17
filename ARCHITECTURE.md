@@ -246,9 +246,10 @@ history popover has collapsible 与当前页面相关对话 / 全部对话 group
 the HTTP(S) source page of each prompt; a conversation is related when any retained turn matches the
 current URL ignoring its hash, and related rows also appear under all chats. Detached and legacy turns
 have no source URL and stay in all chats. Search, mode filters and row actions apply to both groups.
-The new-tab history column keeps its starred/date groups (今天/昨天/近 7 天/更早). Rows carry only
-title and relative time; no colored outcome dots (Tabbit 2.0.50 DOM). On the new-tab surface the
-drawer is a left column behind the single
+The new-tab sidebar starts collapsed. Its top-level navigation offers 对话 and 项目; 对话 keeps only
+the 对话/本机 mode filter and groups pinned chats above 最近, while 项目 lists recent projects and can
+select, unlink or open one. Rows carry only title and relative time; no colored outcome dots
+(Tabbit 2.0.50 DOM). On the new-tab surface the drawer is a left column behind the single
 top-left 展开侧边栏 control (the composer stays usable beside it); its edge drags between 240 and 480px (capped at 45% of
 the surface) and the width persists in settings; the narrow sidebar keeps the full overlay with a
 back button. In native macOS fullscreen the system hides the traffic lights
@@ -441,7 +442,7 @@ Everything lives under Electron's `userData` (`~/Library/Application Support/PI 
 | `tasks/<id>/browser-receipts.jsonl` + `browser-artifacts/` | the task's browser journal (one line per receipt; an unfinished record settles as `uncertain + transport_closed` after a process restart) and REPL artifacts | with the task record, newest 500 |
 
 - Settings opens as an ordinary tab at `pibrowser://settings`; opening it again activates that tab instead of creating a duplicate. Its native view loads only a CSP-locked, script-free stub so Chromium has a history entry, while the renderer draws `SettingsPage` (left section nav) over the hidden native views. Page-initiated navigation, redirects and `window.open` to this URL are intercepted, and the agent-facing tab list excludes it. `ModelSettings` searches pi's offline single-key provider/catalog DTO and manages a separate key per provider; `CustomProviderDialog` manages multiple OpenAI Completions / Anthropic Messages endpoints and manual or discovered model lists. The composer's `ModelSwitcher` lists only configured models and changes the default for later prompts, never a running prompt.
-- Selecting a row in the history drawer opens the conversation and restores the stored mode and project. The next prompt resumes that session file. Task turns and individual answers retain their actual provider/model metadata. Drawer rows carry per-conversation actions — star (persisted on `task.json`; a starred conversation inherits the star when turns are pruned), fork into a new conversation, and delete — and the drawer's title search covers persisted conversations by title substring.
+- Selecting a row in the history drawer opens the conversation and restores the stored mode and project. The next prompt resumes that session file. Task turns and individual answers retain their actual provider/model metadata. Drawer rows carry per-conversation actions — pin (persisted as the existing `starred` flag on `task.json`; a pinned conversation inherits the flag when turns are pruned), fork into a new conversation, and delete — and the drawer's title search covers persisted conversations by title substring.
 - If `safeStorage` is unavailable the key is not stored and the page says so; `DEEPSEEK_API_KEY` from the environment (or the repo's `.env` in development) is the DeepSeek-only fallback. Custom keyless local endpoints use pi's placeholder-credential convention; built-in providers still require their key.
 - The app takes Electron's single-instance lock: a second launch on the same profile quits immediately (two instances would fight over the profile's databases).
 - The persistent partition is named after the product identifier (ADR 0023). A profile created under the earlier name `Partitions/oab-main` is moved to `Partitions/pibrowser-main` on the first launch, after the single-instance lock and before any session opens it, so logins, site storage and installed extensions carry over. A deliverables directory still set to the earlier default `~/Downloads/OpenAgentBrowser` follows the new default; any other directory is the user's choice and stays. Files already written to the earlier directory are not moved.

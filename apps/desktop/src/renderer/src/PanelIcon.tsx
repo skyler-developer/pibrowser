@@ -60,20 +60,20 @@ export const ICON_PATH = {
   back: ["m12 19-7-7 7-7", "M19 12H5"],
   /** Lucide `trash-2`. */
   trash: ["M10 11v6", "M14 11v6", "M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6", "M3 6h18", "M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"],
-  /** Lucide `star` (single path; if it ever gains subpaths, give `star-filled` a branch of its own). */
-  star: ["M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.12 2.12 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.12 2.12 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.12 2.12 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.12 2.12 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.12 2.12 0 0 0 1.597-1.16z"],
+  /** Lucide `pin`; the history row's pin-to-top action (B-051). */
+  pin: ["M12 17v5", "M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"],
   /** The token meter in the composer's toolbar; PIB-specific, no Lucide counterpart. */
   gauge: ["M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm0-9 4.5-4.5"],
 } as const;
 
 export type PanelIconName = keyof typeof ICON_PATH;
 
-/** One stroke icon; `stop` and `star-filled` are the only filled ones. */
-export function PanelIcon({ name, children }: { name: PanelIconName | "stop" | "star-filled"; children?: ReactNode }) {
+/** One stroke icon; `stop` and `pin-filled` are the only filled ones. */
+export function PanelIcon({ name, children }: { name: PanelIconName | "stop" | "pin-filled"; children?: ReactNode }) {
   return (
     <svg className="panel-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       {name === "stop" ? <rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none" />
-        : name === "star-filled" ? <path d={ICON_PATH.star[0]} fill="currentColor" />
+        : name === "pin-filled" ? <><path d={ICON_PATH.pin[0]} /><path d={ICON_PATH.pin[1]} fill="currentColor" /></>
         : ICON_PATH[name].map((d) => <path key={d} d={d} />)}
       {children}
     </svg>

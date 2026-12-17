@@ -65,7 +65,6 @@ export function App({ productPlugins }: { productPlugins: readonly ProductUiPlug
   };
   const [{ tabs, settingsTabId, downloadsTabId }, setTabState] = useState<{ tabs: TabSummary[]; settingsTabId?: string; downloadsTabId?: string }>({ tabs: [] });
   const [overlay, setOverlay] = useState<Overlay>("none");
-  const [tabsReady, setTabsReady] = useState(false);
   const [tabLayout, setTabLayout] = useState<TabLayout>("horizontal");
   const [railCollapsed, setRailCollapsed] = useState(false);
   const [showFullUrls, setShowFullUrls] = useState(false);
@@ -193,18 +192,8 @@ export function App({ productPlugins }: { productPlugins: readonly ProductUiPlug
   // Tabbit's new tab owns the whole page area, including its history drawer. The sidebar preference
   // still applies to ordinary web pages, but must never create a second composer beside this one.
   const newTabSurface = isNewTab && (overlay === "none" || overlay === "taskHistory");
-  // Tabbit's new tab keeps the conversation list resident (B-019, 2026-12-13 user decision): the
-  // history drawer opens itself on the session surface once. An explicit close stays closed — the
-  // toolbar toggle is the way back — so the auto-open never fights the user's own overlay choice.
-  // It waits for the first tab list: before that `active` is null and the surface only looks like
-  // a new tab, and opening here would pin the drawer over a real page that activates next. The
-  // first-launch import offer comes first; the drawer opens once that is answered.
-  const historyAutoOpened = useRef(false);
-  useEffect(() => {
-    if (historyAutoOpened.current || !tabsReady || !newTabSurface || overlay !== "none" || !importPrompt.known || importPrompt.pending) return;
-    historyAutoOpened.current = true;
-    openOverlay("taskHistory");
-  }, [tabsReady, newTabSurface, overlay, importPrompt, openOverlay]);
+  // The new-tab conversation sidebar starts collapsed (2026-12-17 user decision): the corner toggle
+  // is the way in. Navigating away still closes a leftover history overlay on the session surface.
   // The drawer belongs to the session surface: navigating away (address bar, a link from history,
   // the fixture flows) leaves it behind as an overlay that only an explicit close would lift, so
   // the surface transition closes it, exactly like submitting a prompt does.
@@ -225,8 +214,8 @@ export function App({ productPlugins }: { productPlugins: readonly ProductUiPlug
       downloadsTabId: next.find((tab) => tab.active && tab.internalPage === "downloads")?.id ??
         next.find((tab) => tab.id === current.downloadsTabId && tab.internalPage === "downloads")?.id,
     }));
-    const off = window.piBrowser.tabs.onChanged((next) => { useInitial = false; setTabsReady(true); setTabs(next); });
-    void window.piBrowser.tabs.list().then((initial) => { if (useInitial) { setTabsReady(true); setTabs(initial); } }).catch(() => undefined);
+    const off = window.piBrowser.tabs.onChanged((next) => { useInitial = false; setTabs(next); });
+    void window.piBrowser.tabs.list().then((initial) => { if (useInitial) setTabs(initial); }).catch(() => undefined);
     return () => { useInitial = false; off(); };
   }, []);
 
