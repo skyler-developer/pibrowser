@@ -111,18 +111,19 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
   const pendingTranslations = new Map<string, AbortController>();
 
   // The shell pushes the tab registry on every change; a tool that needs it can also ask for a fresh copy.
-  let tabsArrived: (() => void) | null = null;
+  // Every caller waiting for that copy shares the response: one arrival settles all of them.
+  let tabsWaiters: (() => void)[] = [];
   const requestTabs = () =>
     new Promise<void>((resolve) => {
-      tabsArrived = resolve;
-      send({ type: "tabs.request" });
+      tabsWaiters.push(resolve);
+      if (tabsWaiters.length === 1) send({ type: "tabs.request" });
     });
 
   const event = (e: AgentEvent, promptId: number | null = null) => send({ type: "event", id: promptId, event: e });
 
   function extensions(mode: AgentMode, cwd: string, emit: (e: AgentEvent) => void, promptId: () => number | null) {
     const blocklist = createSiteBlocklist({ blockedSites: () => settings.blockedSites, onBlocked: ({ host }) => emit({ kind: "blocked", callId: "", host }) });
-    if (mode === "chat") return [createChatBrowserTool({ adapter, refreshTabs: requestTabs }), blocklist];
+    if (mode === "chat") return [createChatBrowserTool({ adapter, refreshTabs: requestTabs, blockedSites: () => settings.blockedSites }), blocklist];
     return [
       createBrowserJsTool(() => {
         const id = promptId();
@@ -381,8 +382,9 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
       pendingInventories.get(msg.requestId)?.(msg.result);
     } else if (msg.type === "tabs") {
       adapter.setTabs(msg.tabs, msg.activeTabId);
-      tabsArrived?.();
-      tabsArrived = null;
+      const waiters = tabsWaiters;
+      tabsWaiters = [];
+      for (const resolve of waiters) resolve();
     } else if (msg.type === "settings") {
       settings = msg.settings;
       configVersion++;

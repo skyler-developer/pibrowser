@@ -49,7 +49,7 @@ async function readPage(adapter: BrowserAdapter, reference: AgentReference, opti
   const title = reference.title || reference.url;
   const url = URL.parse(reference.url);
   if (url?.protocol === "chrome-extension:") return { kind: "unavailable", title, url: reference.url, reason: EXTENSION_ISOLATION };
-  if (url?.host && isBlockedHost(url.host, options.blockedSites ?? [])) return { kind: "unavailable", title, url: reference.url, reason: "the site is on the blocklist" };
+  if (url?.hostname && isBlockedHost(url.hostname, options.blockedSites ?? [])) return { kind: "unavailable", title, url: reference.url, reason: "the site is on the blocklist" };
   if (options.signal?.aborted) return null;
   const reading = (async (): Promise<ResolvedReference> => {
     // Resolving a page goes over CDP and may throw when the tab is gone or the shell is reconnecting;
@@ -62,7 +62,7 @@ async function readPage(adapter: BrowserAdapter, reference: AgentReference, opti
     const currentUrl = URL.parse(context.url);
     if (currentUrl?.protocol === "chrome-extension:") return { kind: "unavailable", title, url: context.url, reason: EXTENSION_ISOLATION };
     if (!currentUrl || (currentUrl.protocol !== "http:" && currentUrl.protocol !== "https:")) return { kind: "unavailable", title, url: context.url || reference.url, reason: "this page type cannot be read" };
-    if (currentUrl.host && isBlockedHost(currentUrl.host, options.blockedSites ?? [])) return { kind: "unavailable", title, url: context.url, reason: "the site is on the blocklist" };
+    if (currentUrl.hostname && isBlockedHost(currentUrl.hostname, options.blockedSites ?? [])) return { kind: "unavailable", title, url: context.url, reason: "the site is on the blocklist" };
     return {
       kind: "page",
       title: context.title || title,

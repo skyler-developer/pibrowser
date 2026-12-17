@@ -32,7 +32,7 @@ async function main() {
 
   // The browser tool registers through its extension; the adapter is only reached on execute, which
   // this check never does.
-  const browserTool = createChatBrowserTool({ adapter: { activeTab: () => null, tabs: () => [] }, refreshTabs: async () => {} });
+  const browserTool = createChatBrowserTool({ adapter: { activeTab: () => null, tabs: () => [] }, refreshTabs: async () => {}, blockedSites: () => [] });
   const session = await createBrowserAgentSession({
     cwd,
     agentDir,

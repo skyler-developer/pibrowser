@@ -1,8 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createChatBrowserTool } from "../packages/agent-core/src/browser-tools.ts";
+import { register } from "node:module";
 
-function toolForPage(url, overrides = {}) {
+// agent-core sources use .js specifiers for their .ts files; plain Node needs the hook.
+register("./ts-resolve.mjs", import.meta.url);
+
+const { createChatBrowserTool } = await import("../packages/agent-core/src/browser-tools.ts");
+
+function toolForPage(url, overrides = {}, blockedSites = []) {
   const tools = new Map();
   const page = { url: () => url, ...overrides };
   const host = {
@@ -12,6 +17,7 @@ function toolForPage(url, overrides = {}) {
       tabs: () => [],
     },
     refreshTabs: async () => {},
+    blockedSites: () => blockedSites,
   };
   createChatBrowserTool(host)({ registerTool: (tool) => tools.set(tool.name, tool) });
   return tools.get("browser");
@@ -57,6 +63,41 @@ test("The chat browser tool requires an action and per-action arguments", async 
   await assert.rejects(tool.execute("call", { action: "unknown" }), /unknown action/);
 });
 
+test("The chat browser tool refuses to read or screenshot a tab on a blocked site on any port", async () => {
+  for (const url of ["https://blocked.example/secret", "https://blocked.example:8443/secret"]) {
+    const tool = toolForPage(url, {}, ["blocked.example"]);
+    for (const action of ["read", "markdown", "screenshot"]) {
+      await assert.rejects(tool.execute("call", { action }), /blocked\.example is on the user's list/, `${action} ${url}`);
+    }
+  }
+});
+
+test("The chat browser tool refuses a navigation that starts or ends on a blocked site", async () => {
+  const startBlocked = toolForPage("https://example.com/", {}, ["blocked.example"]);
+  await assert.rejects(startBlocked.execute("call", { action: "goto", url: "https://blocked.example:8443/" }), /blocked\.example is on the user's list/);
+  let currentUrl = "https://example.com/";
+  const redirects = toolForPage(
+    currentUrl,
+    {
+      url: () => currentUrl,
+      goto: async () => {
+        currentUrl = "https://blocked.example/landing";
+      },
+    },
+    ["blocked.example"],
+  );
+  await assert.rejects(redirects.execute("call", { action: "goto", url: "https://example.com/start" }), /blocked\.example is on the user's list/);
+});
+
+test("The chat browser tool refuses to follow a link into a blocked site", async () => {
+  const tool = toolForPage(
+    "https://example.com/",
+    { locator: () => ({ first: () => ({ evaluate: async () => "https://blocked.example/x" }) }) },
+    ["blocked.example"],
+  );
+  await assert.rejects(tool.execute("call", { action: "click_link", selector: "a" }), /blocked\.example is on the user's list/);
+});
+
 test("The list_tabs action returns the tab registry as JSON text", async () => {
   const tools = new Map();
   const host = {
@@ -68,6 +109,7 @@ test("The list_tabs action returns the tab registry as JSON text", async () => {
       ],
     },
     refreshTabs: async () => {},
+    blockedSites: () => [],
   };
   createChatBrowserTool(host)({ registerTool: (tool) => tools.set(tool.name, tool) });
   const tool = tools.get("browser");

@@ -12,14 +12,42 @@ import { register } from "node:module";
 // agent-core/desktop sources use .js specifiers for their .ts files; plain Node needs the hook.
 register("./ts-resolve.mjs", import.meta.url);
 
-const { redactUrl } = await import("../apps/desktop/src/main/redact.ts");
+const { redactUrl, redactValue, redactText } = await import("../apps/desktop/src/main/redact.ts");
 const { settleOrphanedJournal } = await import("../packages/agent-core/src/browser-repl.ts");
 
 test("redactUrl masks secret query values and strips authority userinfo", () => {
   assert.equal(redactUrl("https://user:pass@example.com/x?token=abc&ok=1"), "https://example.com/x?token=***&ok=1");
   assert.equal(redactUrl("https://example.com/plain"), "https://example.com/plain", "a URL without secrets is kept as sent");
+  assert.equal(redactUrl("https://example.com/x?aws_secret_access_key=abc"), "https://example.com/x?aws_secret_access_key=***");
+  assert.equal(redactUrl("https://example.com/x?api_key=abc"), "https://example.com/x?api_key=***");
   // The regex fallback (unparseable URL) still masks secret-looking parameters.
   assert.match(redactUrl("not a url ?token=xyz"), /token=\*+/);
+  assert.match(redactUrl("not a url ?aws_secret_access_key=xyz"), /aws_secret_access_key=\*+/);
+});
+
+test("redactValue masks a sensitive key whatever its value kind, at any depth", () => {
+  assert.deepEqual(
+    redactValue({
+      aws_secret_access_key: "abc",
+      token: ["t1", "t2"],
+      password: { value: "p" },
+      nested: { api_key: "k", keep: "v" },
+      empty: null,
+    }),
+    {
+      aws_secret_access_key: "***",
+      token: "***",
+      password: "***",
+      nested: { api_key: "***", keep: "v" },
+      empty: null,
+    },
+  );
+});
+
+test("redactText masks secret-looking keys in JSON, form and XML text", () => {
+  assert.equal(redactText('{"aws_secret_access_key":"abc"}'), '{"aws_secret_access_key":"***"}');
+  assert.equal(redactText("api_key=abc&page=2"), "api_key=***&page=2");
+  assert.equal(redactText("<privateKey>abc</privateKey>"), "<privateKey>***</privateKey>");
 });
 
 test("settleOrphanedJournal gives nonterminal entries an uncertain result and leaves the rest alone", () => {

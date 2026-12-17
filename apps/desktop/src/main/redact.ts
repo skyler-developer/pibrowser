@@ -3,7 +3,9 @@
 // bodies, plain text bodies and form bodies.
 
 /** Key names whose values are secrets wherever they appear (compared without punctuation). */
-const SENSITIVE_KEYS = ["password", "token", "secret", "apikey", "authorization"];
+const SENSITIVE_KEYS = ["password", "passwd", "token", "secret", "apikey", "accesskey", "privatekey", "authorization"];
+/** The same names as they appear in raw text, where punctuation and case have not been normalised. */
+const SECRET_KEY_PATTERN = ["password", "passwd", "token", "secret", "api[_-]?key", "access[_-]?key", "private[_-]?key", "authorization"].join("|");
 export const MASK = "***";
 /** Single string values inside JSON bodies are cut here so that every line of a detail file stays short. */
 const MAX_VALUE_CHARS = 16 * 1024;
@@ -27,7 +29,7 @@ export function redactUrl(url: string): string {
   } catch {
     // An unparseable string has no reliable authority to strip userinfo from; only the
     // secret-looking parameter values are masked here.
-    return url.replace(/([?&][^=&#]*(?:password|token|secret|apikey|authorization)[^=&#]*=)[^&#]*/gi, `$1${MASK}`);
+    return url.replace(new RegExp(`([?&][^=&#]*(?:${SECRET_KEY_PATTERN})[^=&#]*=)[^&#]*`, "gi"), `$1${MASK}`);
   }
 }
 
@@ -36,7 +38,9 @@ export function redactValue(value: unknown): unknown {
   if (value && typeof value === "object") {
     const out: Record<string, unknown> = {};
     for (const [key, inner] of Object.entries(value as Record<string, unknown>)) {
-      out[key] = isSensitive(key) && (typeof inner === "string" || typeof inner === "number") ? MASK : redactValue(inner);
+      // A secret-looking key hides its whole value: a credential sent as a list or a nested
+      // object (`{"token": ["…"]}`, `{"password": {"value": "…"}}`) is as secret as a string one.
+      out[key] = isSensitive(key) && inner !== null && inner !== undefined ? MASK : redactValue(inner);
     }
     return out;
   }
@@ -46,9 +50,9 @@ export function redactValue(value: unknown): unknown {
 
 /** Masks the value of secret-looking keys in plain text: `key: "v"`, `key='v'`, `key=v`, `<key>v</key>`. */
 export function redactText(text: string): string {
-  const pairs = text.replace(/(["']?[\w-]*(?:password|token|secret|apikey|authorization)["']?\s*[:=]\s*)(?:"([^"]*)"|'([^']*)'|([^\s&,;}\]]+))/gi, (_match: string, lead: string, double: string | undefined, single: string | undefined, bare: string | undefined) => {
+  const pairs = text.replace(new RegExp(`(["']?[\\w-]*(?:${SECRET_KEY_PATTERN})["']?\\s*[:=]\\s*)(?:"([^"]*)"|'([^']*)'|([^\\s&,;}\\]]+))`, "gi"), (_match: string, lead: string, double: string | undefined, single: string | undefined, bare: string | undefined) => {
     if (bare !== undefined) return `${lead}${MASK}`;
     return `${lead}${double !== undefined ? `"${MASK}"` : `'${MASK}'`}`;
   });
-  return pairs.replace(/(<[\w-]*(?:password|token|secret|apikey|authorization)>)[^<]*(<\/[\w-]+>)/gi, `$1${MASK}$2`);
+  return pairs.replace(new RegExp(`(<[\\w-]*(?:${SECRET_KEY_PATTERN})>)[^<]*(<\\/[\\w-]+>)`, "gi"), `$1${MASK}$2`);
 }

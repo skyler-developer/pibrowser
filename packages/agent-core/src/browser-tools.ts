@@ -5,12 +5,15 @@
 
 import { extractPageContext, type BrowserAdapter, type FrameLocator, type Locator, type Page } from "@pibrowser/browser-adapter";
 import type { ExtensionFactory } from "@earendil-works/pi-coding-agent";
+import { isBlockedHost } from "./site-blocklist.js";
 
 export interface BrowserToolsHost {
   /** The adapter that owns the CDP connection to the shell. */
   adapter: BrowserAdapter;
   /** Re-reads the tab registry from the shell (tab list plus which tab is active). */
   refreshTabs(): Promise<void>;
+  /** User-declared off-limits domains; read on every call so settings changes apply immediately. */
+  blockedSites(): readonly string[];
 }
 
 /** pi's built-in computer tools, enabled only in local mode. */
@@ -63,7 +66,7 @@ async function resolveTarget(host: BrowserToolsHost, input: ToolInput): Promise<
   if (!tabId) throw new Error("no tab available; call list_tabs");
   const page = await host.adapter.pageFor(tabId);
   if (!page) throw new Error(`tab ${tabId} is not reachable`);
-  assertAgentPageUrl(page.url());
+  assertAllowedUrl(host, page.url());
   let scope: Page | FrameLocator = page;
   for (const selector of input.frame ?? []) {
     scope = scope.frameLocator(selector);
@@ -117,11 +120,11 @@ export function createChatBrowserTool(host: BrowserToolsHost): ExtensionFactory 
           }
           case "goto": {
             if (!input.url) throw new Error("action goto requires url");
-            assertAgentPageUrl(input.url);
+            assertAllowedUrl(host, input.url);
             const { page } = await resolveTarget(host, input);
             await page.goto(input.url, { waitUntil: "load" });
             const url = page.url();
-            assertAgentPageUrl(url);
+            assertAllowedUrl(host, url);
             return text(`navigated to ${url}`);
           }
           case "click_link": {
@@ -130,9 +133,9 @@ export function createChatBrowserTool(host: BrowserToolsHost): ExtensionFactory 
             const link = locator(target, selector).first();
             const href = await link.evaluate((element) => element.closest<HTMLAnchorElement>("a[href]")?.href ?? null);
             if (!href) throw new Error(`${selector} is not inside a link; click_link only follows anchors`);
-            assertAgentPageUrl(href);
+            assertAllowedUrl(host, href);
             await link.click();
-            assertAgentPageUrl(target.page.url());
+            assertAllowedUrl(host, target.page.url());
             return text(`followed link ${href}`);
           }
           case "scroll": {
@@ -195,6 +198,12 @@ export function createChatBrowserTool(host: BrowserToolsHost): ExtensionFactory 
 
 const EXTENSION_ISOLATION_ERROR = "Chrome extension pages are isolated from Agent tools";
 
-function assertAgentPageUrl(url: string): void {
-  if (URL.parse(url)?.protocol === "chrome-extension:") throw new Error(EXTENSION_ISOLATION_ERROR);
+// Every target and every URL the tool is about to reach or has just reached: extension documents
+// stay isolated, and a site the user put on the blocklist is refused wherever it appears.
+function assertAllowedUrl(host: BrowserToolsHost, url: string): void {
+  const parsed = URL.parse(url);
+  if (parsed?.protocol === "chrome-extension:") throw new Error(EXTENSION_ISOLATION_ERROR);
+  if (parsed?.hostname && isBlockedHost(parsed.hostname, host.blockedSites())) {
+    throw new Error(`${parsed.hostname} is on the user's list of sites the agent may not access. Tell the user and stop.`);
+  }
 }

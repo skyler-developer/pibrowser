@@ -758,9 +758,13 @@ export class AgentProcess {
       const taskId = await this.prompt(next.text, { conversation, ...next.options });
       if (taskId !== "queued") this.options.onEvent(taskId, { kind: "queued", sessionFile: conversation });
     } catch (error) {
-      // The queued prompt could not be sent (the agent process died): the queue behind it keeps
-      // waiting for a retry, and the renderer still shows the user bubble it recorded.
       console.warn("[agent] queued follow-up was not sent:", error instanceof Error ? error.message : error);
+      // Sending failed, so the queue stops here. The failed follow-up and the ones still waiting
+      // behind it are dropped together and the panel takes their bubbles back; a process death
+      // already cleared and reported the rest, which leaves only the failed one to drop here.
+      const rest = this.queued.get(conversation) ?? [];
+      this.queued.delete(conversation);
+      this.options.onEvent(null, { kind: "queued-dropped", sessionFile: conversation, count: rest.length + 1 });
     }
   }
 
