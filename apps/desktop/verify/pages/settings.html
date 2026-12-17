@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>SETTINGS-PAGE</title>
+    <style>
+      body { font-family: -apple-system, system-ui, sans-serif; padding: 32px; }
+      label { display: block; margin: 10px 0; font-size: 16px; }
+      select { font-size: 16px; padding: 4px 8px; }
+      button { font-size: 16px; padding: 6px 14px; margin-top: 12px; }
+      #summary { margin-top: 16px; font-weight: 600; }
+    </style>
+  </head>
+  <body>
+    <h1>Preferences</h1>
+    <label><input id="notify" type="checkbox" checked /> Notifications</label>
+    <label>Theme
+      <select id="theme">
+        <option value="light">Light</option>
+        <option value="dark">Dark</option>
+      </select>
+    </label>
+    <button id="save">Save</button>
+    <div id="summary" data-saved="0">not saved yet</div>
+    <script>
+      document.getElementById("save").addEventListener("click", () => {
+        const notify = document.getElementById("notify").checked ? "on" : "off";
+        const theme = document.getElementById("theme").value;
+        const summary = document.getElementById("summary");
+        summary.dataset.saved = "1";
+        summary.textContent = `SETTINGS-SAVED notify=${notify} theme=${theme}`;
+      });
+    </script>
+  </body>
+</html>

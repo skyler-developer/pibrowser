@@ -82,6 +82,11 @@ const SETUP_URL = {
   tabspanel: `${HTTP}/tabs-panel.html`,
   searchfilter: `${HTTP}/search-filter.html`,
   download: `${HTTP}/download-page.html`,
+  retryform: `${HTTP}/retry-form.html`,
+  meetingnotes: `${HTTP}/meeting-notes.html`,
+  navwalk: `${HTTP}/nav-walk.html`,
+  settings: `${HTTP}/settings.html`,
+  deadlink: `${HTTP}/deadlink.html`,
 };
 
 const browser = await chromium.connectOverCDP({ endpointURL: `http://127.0.0.1:${port}` });
@@ -284,6 +289,11 @@ const SETUP = {
   tabspanel: async (tab) => await open(tab, SETUP_URL.tabspanel),
   searchfilter: async (tab) => await open(tab, SETUP_URL.searchfilter),
   download: async (tab) => await open(tab, SETUP_URL.download),
+  retryform: async (tab) => await open(tab, SETUP_URL.retryform),
+  meetingnotes: async (tab) => await open(tab, SETUP_URL.meetingnotes),
+  navwalk: async (tab) => await open(tab, SETUP_URL.navwalk),
+  settings: async (tab) => await open(tab, SETUP_URL.settings),
+  deadlink: async (tab) => await open(tab, SETUP_URL.deadlink),
   stopkill: async () => {},
 };
 
@@ -502,6 +512,45 @@ const CHECKS = {
     const has = /SEALED-7788/.test(r.reply);
     return { ok: has, detail: `replyHasCode=${has} reply="${r.reply.slice(0, 80)}"` };
   },
+  c64: async (r, p) => {
+    if (!p) return { ok: false, detail: "no page" };
+    const status = ((await p.textContent("#status")) ?? "?").trim();
+    const state = await p.getAttribute("#status", "data-state");
+    const replyOk = r.reply.includes("RETRY-OK TIGER-42");
+    const ok = status === "RETRY-OK TIGER-42" && state === "ok" && replyOk;
+    return { ok, detail: `status="${status}" state=${state} replyOk=${replyOk}` };
+  },
+  c65: async (r) => {
+    const candidates = [join(OUT, "data/actions.md"), join(ROOT, "data/actions.md")];
+    const file = candidates.find((p) => existsSync(p));
+    const text = file ? readFileSync(file, "utf8") : "";
+    const heading = /^# \S/m.test(text);
+    const bullets = text.split(/\r?\n/).filter((l) => /^\s*[-*] \S/.test(l));
+    const items = ["Fix login redirect", "Update pricing page", "Ship release notes"];
+    const covered = items.filter((it) => new RegExp(it, "i").test(text)).length;
+    const replyHasPath = /actions\.md/.test(r.reply);
+    const ok = !!file && heading && bullets.length === 3 && covered === 3 && replyHasPath;
+    return { ok, detail: `file=${file ?? "missing"} heading=${heading} bullets=${bullets.length} covered=${covered} replyHasPath=${replyHasPath}` };
+  },
+  c66: async (r, p) => {
+    const codes = ["ALPHA-1923", "BETA-5074", "GAMMA-8361"];
+    const hasAll = codes.every((code) => r.reply.includes(code));
+    const pageEnd = p ? String(p.url()).split("/").pop() : "?";
+    return { ok: hasAll, detail: `replyHasAll=${hasAll} pageEnd=${pageEnd}` };
+  },
+  c67: async (r, p) => {
+    if (!p) return { ok: false, detail: "no page" };
+    const notify = await p.isChecked("#notify");
+    const theme = await p.inputValue("#theme");
+    const summary = ((await p.textContent("#summary")) ?? "?").trim();
+    const replyOk = r.reply.includes("SETTINGS-SAVED notify=off theme=dark");
+    const ok = notify === false && theme === "dark" && summary === "SETTINGS-SAVED notify=off theme=dark" && replyOk;
+    return { ok, detail: `notify=${notify} theme=${theme} summary="${summary}" replyOk=${replyOk}` };
+  },
+  c68: async (r) => {
+    const hasVersion = /v?2\.4/.test(r.reply);
+    return { ok: hasVersion, detail: `replyHasV24=${hasVersion} reply="${r.reply.slice(0, 100)}"` };
+  },
 };
 
 // mode switching happens per-tab via setLocalMode in ask()
@@ -534,8 +583,10 @@ async function runOnce(c) {
   const startMs = Date.now();
   let record;
   // clear stale file outputs so existence checks are meaningful
-  if (["c18", "c19", "c50", "c57"].includes(c.id)) {
+  if (["c18", "c19", "c50", "c57", "c65"].includes(c.id)) {
     for (const p of [
+      join(OUT, "data/actions.md"),
+      join(ROOT, "data/actions.md"),
       join(OUT, "report/browser-engines.docx"),
       join(OUT, "data/inventory.xlsx"),
       join(OUT, "report/automation-libs.md"),

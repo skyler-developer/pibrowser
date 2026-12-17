@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>RETRY-FORM</title>
+    <style>
+      body { font-family: -apple-system, system-ui, sans-serif; padding: 32px; }
+      input { font-size: 16px; padding: 6px 10px; }
+      button { font-size: 16px; padding: 6px 14px; margin-left: 8px; }
+      #status { margin-top: 16px; font-weight: 600; }
+      #status[data-state="error"] { color: #b00; }
+      #status[data-state="ok"] { color: #070; }
+    </style>
+  </head>
+  <body>
+    <h1>Activate code</h1>
+    <p>Enter your activation code and submit it.</p>
+    <input id="code" placeholder="activation code" />
+    <button id="submit">Submit</button>
+    <div id="status" data-state="idle"></div>
+    <script>
+      let attempts = 0;
+      document.getElementById("submit").addEventListener("click", () => {
+        const status = document.getElementById("status");
+        const code = document.getElementById("code").value.trim();
+        if (!code) {
+          status.dataset.state = "error";
+          status.textContent = "Code is required.";
+          return;
+        }
+        attempts += 1;
+        if (attempts === 1) {
+          status.dataset.state = "error";
+          status.textContent = "Service busy, please retry.";
+          return;
+        }
+        status.dataset.state = "ok";
+        status.textContent = `RETRY-OK ${code}`;
+      });
+    </script>
+  </body>
+</html>

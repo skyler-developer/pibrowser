@@ -1,6 +1,6 @@
 # 评测取证与对标方法论（PI 浏览器 vs 参考产品）
 
-- 版本：v2.5（2026-12-17）
+- 版本：v2.6（2026-12-17）
 - 用途：对 PI 浏览器与参考产品（对标浏览器）做能力、速度、轮次对比评测时，**先定义证据从哪来、可信到什么程度，再跑数字**。本文沉淀 2026-12-09/10 全量对比实测（28 用例）中验证过与踩过坑的取证方式。
 - 不适用：不需要跨产品对比的单侧自测（PI 浏览器本身只读原生日志即可）；参考产品不开放本机运行或流量不可见时，相关指标降级为「不可比」。
 
@@ -105,6 +105,8 @@ open -na "<App>.app" --args --remote-debugging-port=9333 \
 41. **Tabbit 本地任务模型展示名漂移（2026-12-17）**：`model-presentation` 显示 `DeepSeek-V4.1-Flash-1214`（驱动注释预期 `-1017`），但 wire 请求体 `"model":"deepseek-flash"` 正确，属服务端展示名漂移。验收以请求体模型名为准，不以 UI 展示名为准。
 42. **下载链接的 Playwright download 事件在两侧 CLI/本机模式都不可依赖（2026-12-17）**：c63 下载纯文本附件时，点击 `a[download]`/下载链接后由浏览器自身接管落盘，`page.waitForEvent('download')` 超时、收不到事件（PIB 本机模式 18 calls / 38.9s、PIB CLI 36.9s 6 步、Tabbit CLI 改走 `page.fetch`）。两侧最终都靠旁路（fetch 链接或读已落盘文件）拿到内容，通过不代表下载通道被测到（见坑 18）；记为 P1 候选，需产品侧确认下载事件是否应暴露给 agent/外部 CLI。
 43. **`--pinned --repeat 3` 续跑必须带原参数（2026-12-17）**：中断后只带 `--resume <file>` 会按默认全量单轮跑，产出非固定组记录；本轮续跑偏差文件改名 `pinned-base-20261217.unpinned-rep1-partial.jsonl` 留档，不计入基线。固定回归组续跑命令需同时带 `--pinned --repeat 3 --resume <file>`。
+44. **Tabbit 本地任务文件产物目录改到固定工作目录（2026-12-17 夜间）**：c57/c65 首判 `file=missing` 但回复声称已写文件；wire 的 `exec_command` 参数显示本地任务 agent 的 shell `workdir` 是 `/private/tmp/tb-rmrf/project`，文件真实落盘在 `<workdir>/data/`（books.csv 11 行、actions.md 标题+3 条列表齐全）。同时 `~/Tabbit/local-task/<date>/local_<session>/` 本轮没有任何新建目录。checker 已加 `LOCAL_TASK_WORKDIR` 候选路径与对应 stale 清理并离线复核两例。发现「回复说写了但 file=missing」时先查 wire 里的 `exec_command workdir`，不要直接判能力失败。
+45. **wrapper 方式启动隔离 PIB 实例必须显式导出 `DEEPSEEK_API_KEY`（2026-12-17 夜间）**：`main/settings.ts` 的 `loadDevEnv()` 用 `app.getAppPath()` 找 `.env`，wrapper 脚本启动时该路径不指向 worktree 根，复制 `.env` 不会被读到；症状是整批用例 0.x 秒失败、回复 `No API key found for deepseek.`（toolCalls/sessionFile 全 null）。启动命令前从 worktree `.env` 导出环境变量即可（不要打印值），先用 c3 探针确认。当批失败数据作废留档，不计入能力结论。
 
 ## 6. 机制化工具（2026-12-11 落地，驱动的内置能力）
 
@@ -200,3 +202,4 @@ node evaluation/harness/ledger.mjs show
 - 2026-12-16 v2.3：新增坑 31–37（PIB c29 弹窗/CDP 病态慢为 P1 候选；隔离 profile 需同时给驱动传 PI_BROWSER_USER_DATA 与 ELECTRON_RENDERER_URL；needs-handoff/review 无 .entry.result 改 waitFinished；example.org 代理 502 重跑；CLI 非本地任务模型文档修正；B 线 c2/c51 判定错配；wire 字段 kind/at 与时间切片）。来源：cases v2.6 双侧全量 + cli-cases v1.0 三侧 CLI 对比。属评测器修改，下一轮产品侧跑次前先重建基线。
 - 2026-12-16 v2.4：§6 新增 effect 声明门观测（browserJsRuns/effectMissing，单侧诊断指标）：`piBrowserSessionMetrics` 统计 browser_js run 形态调用与其中未携带 effect 的数量，参数不可解析（缺 arguments 或非 JSON 字符串）的调用跳过不计，contaminated/wedged 行剔除后汇总；`run-pibrowser.mjs` 每例 record、行输出与运行尾汇总均携带。动机：真实会话中模型偶发漏传 effect 被运行时门拒绝（重试即过），需要用跑次数字判断是否要在提示词/schema 层另行强化（effect 不设默认值是 ADR 0018 第 5 条的安全决策，不因漏传率改变）。产品侧同步将 LOCAL_PROMPT 的 effect 规则前置为必填声明。属评测器修改，下一轮产品侧跑次前先重建基线。
 - 2026-12-17 v2.5：新增坑 38–43（electron-vite `--rendererOnly` 仍拉起默认 profile Electron；Electron 自行覆盖调试端口需读 profile `debug-port`；`findPiBrowserSession` 前 20KB 截断致 `toolCalls=null` 修复并重跑；Tabbit 模型展示名 `-1214` 漂移以请求体为准；下载链接事件两侧均不可依赖记 P1 候选；固定回归组续跑须带 `--pinned --repeat 3`）。来源：v2.7 全量（A 线 20/20、B 线 v1.1 三侧 15 例）与隔离 worktree 环境搭建。属评测器改动，下一轮产品侧跑次前先重建基线。
+- 2026-12-17 v2.6：新增坑 44（Tabbit 本地任务文件产物改落固定 workdir `/private/tmp/tb-rmrf/project`，c57/c65 checker 增加候选路径与 stale 清理，离线复核两例改判通过）与坑 45（wrapper 启动隔离 PIB 实例需显式导出 `DEEPSEEK_API_KEY`，否则整批 `No API key found`）。来源：cases v2.8 夜间全量（PIB 20/20、Tabbit 判定修订后 20/20）。属评测器改动，下一轮产品侧跑次前先重建基线。
