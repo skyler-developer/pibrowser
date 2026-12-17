@@ -262,6 +262,7 @@ async function verify() {
     for (const [width, colorScheme] of [[280, "dark"], [560, "light"]]) {
       await ui.emulateMedia({ colorScheme });
       await ui.evaluate((next) => window.piBrowser.shell.setPanelWidth(next), width);
+      // No left border on the right-panel sidebar, so the measured width is the full panel width.
       await ui.waitForFunction((expected) => document.querySelector(".sidebar").clientWidth === expected, width);
       assert.equal(await ui.locator(".agent-input").evaluate((card) => card.scrollWidth <= card.clientWidth), true);
       assert.equal(await ui.locator(".agent-page").evaluate((row) => row.scrollWidth <= row.clientWidth), true);

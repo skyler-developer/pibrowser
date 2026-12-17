@@ -197,6 +197,8 @@
 .session-bar .session-reference:hover { background: var(--agent-suggestion-fill); color: var(--agent-toolbar-strong); }
 .session-bar .bar-pill:focus-visible { outline: 2px solid var(--agent-accent); outline-offset: 1px; }
 .session-bar .bar-pill[aria-pressed="true"] { background: var(--agent-accent-soft); color: var(--agent-accent); }
+.session-bar .bar-left > .bar-pill:not(.session-reference):not([aria-pressed="true"]) { color: var(--agent-toolbar-strong); }
+.session-bar .bar-left > .bar-pill:not(.session-reference):not([aria-pressed="true"]):not(:disabled):not([aria-disabled="true"]):hover { background: var(--agent-hover); color: var(--agent-toolbar-strong); }
 .session-bar .mode-pills .bar-pill { position: relative; z-index: 1; color: var(--agent-context-muted); background: transparent; }
 .session-bar .mode-pills .bar-pill[aria-pressed="true"] { background: transparent; color: var(--agent-toolbar-strong); }
 .session-bar .mode-pills .bar-pill:not(:disabled):not([aria-disabled="true"]):hover,
@@ -913,8 +915,6 @@ where typing goes, and the check mark alone marks the current model. */
 .agent-panel:not(.new-tab) .composer-actions { margin: 6px 10px 0; }
 .agent-panel:not(.new-tab) .session-bar .session-reference { box-shadow: inset 0 0 0 .5px light-dark(rgb(0 0 0 / 12%), rgb(255 255 255 / 17%)); }
 .agent-panel:not(.new-tab) .session-bar .session-reference:not(:disabled):hover { background: var(--agent-hover); color: var(--agent-toolbar-strong); }
-.agent-panel:not(.new-tab) .session-bar .bar-left > .bar-pill:not(.session-reference):not([aria-pressed="true"]) { color: var(--agent-toolbar-strong); }
-.agent-panel:not(.new-tab) .session-bar .bar-left > .bar-pill:not(.session-reference):not([aria-pressed="true"]):not(:disabled):not([aria-disabled="true"]):hover { background: var(--agent-hover); color: var(--agent-toolbar-strong); }
 .agent-panel:not(.new-tab) .model-switcher .settings-select-trigger { height: 32px; min-height: 32px; padding: 0 6px 0 8px; border-radius: 999px; gap: 4px; color: var(--agent-suggestion-text); font-size: 13px; line-height: 20px; }
 .agent-panel:not(.new-tab) .model-switcher .settings-select-trigger:not(:disabled):hover { background: var(--agent-hover); color: var(--agent-suggestion-text); }
 .agent-panel:not(.new-tab) .model-switcher.open .settings-select-trigger,
