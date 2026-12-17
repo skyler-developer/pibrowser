@@ -538,6 +538,28 @@
 .agent-status-row { display: flex; align-items: center; min-height: 20px; padding: 0 4px; }
 .agent-status { color: var(--agent-accent); font-size: 12px; line-height: 18px; }
 .agent-action-error { margin: 0; color: var(--danger); font-size: 12px; line-height: 18px; overflow-wrap: anywhere; }
+/* Queued follow-ups (Tabbit 2.0.50 local mode, 2026-12-17 CDP): a transparent hairline-bordered
+   section above the composer, capped at 160px and scrolling inside itself; rows keep their text
+   clamped to two lines, with 立即追问 and a trash action at the right. Tabbit's intensity tokens
+   map to the panel's existing tokens: intensity-8 line → --agent-line, intensity-5 hover →
+   --agent-hover, intensity-50/60 text → --muted. */
+.agent-queue { display: flex; flex-direction: column; min-width: 0; max-height: 160px; overflow-y: auto; overscroll-behavior: contain; padding: 8px 12px; border: 1px solid var(--agent-line); border-radius: 16px; background: transparent; }
+.agent-queue-head { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; color: var(--muted); font-size: 12px; line-height: 16px; }
+.agent-queue-head .panel-icon { flex: none; width: 14px; height: 14px; }
+.agent-queue-item { flex: none; min-width: 0; }
+.agent-queue-row { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 6px 0; }
+.agent-queue-thumbs { display: inline-flex; flex: none; gap: 2px; }
+.agent-queue-thumbs img { width: 18px; height: 18px; border-radius: 3px; object-fit: cover; }
+.agent-queue-text { flex: 1; min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; color: var(--fg); font-size: 14px; line-height: 20px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.agent-queue-advance { flex: none; display: inline-flex; align-items: center; gap: 4px; padding: 4px 8px; border: 0; border-radius: 8px; background: transparent; color: var(--muted); font-size: 12px; line-height: 16px; cursor: pointer; }
+.agent-queue-advance .panel-icon { flex: none; width: 14px; height: 14px; }
+.agent-queue-advance[aria-busy="true"] .panel-icon { animation: panel-spin .8s linear infinite; }
+.agent-queue-advance:not(:disabled):hover, .agent-queue-remove:not(:disabled):hover { background: var(--agent-hover); }
+.agent-queue-advance:disabled, .agent-queue-remove:disabled { opacity: .4; cursor: default; }
+.agent-queue-remove { flex: none; display: grid; place-items: center; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--muted); cursor: pointer; }
+.agent-queue-remove .panel-icon { width: 14px; height: 14px; }
+.agent-queue-advance:focus-visible, .agent-queue-remove:focus-visible { outline: 2px solid var(--agent-accent); outline-offset: 1px; }
+@media (prefers-reduced-motion: reduce) { .agent-queue-advance[aria-busy="true"] .panel-icon { animation: none; } }
 /* Page-attachment chip inside the input card top (Tabbit side-panel CDP, 2026-12-12): a full-width
    tinted row 6px inside the card edge — favicon (glyph fallback) plus the page title only; the URL
    stays in the tooltip. Radius 8/8/6/6 as measured. The fill maps to --agent-context (Tabbit

@@ -1931,7 +1931,7 @@ export class ShellApp {
     ipcMain.handle(IPC.AGENT_PROMPT, async (event, text, options) => {
       const { agent } = this.shellFor(event.sender.id);
       const source = agent.captureSourceTab();
-      const raw = (options ?? {}) as { conversation?: unknown; continued?: unknown; projectId?: unknown; images?: unknown; markup?: unknown; references?: unknown; htmlContent?: unknown; model?: unknown; mode?: unknown; goal?: unknown };
+      const raw = (options ?? {}) as { conversation?: unknown; continued?: unknown; projectId?: unknown; images?: unknown; markup?: unknown; references?: unknown; htmlContent?: unknown; model?: unknown; mode?: unknown; goal?: unknown; queueId?: unknown };
       if (raw.projectId !== undefined && raw.projectId !== null && typeof raw.projectId !== "string") throw new Error("无效的项目 ID");
       const conversation = typeof raw.conversation === "string" && raw.conversation ? raw.conversation : undefined;
       const project = typeof raw.projectId === "string" ? await this.resolvePromptProject(raw.projectId, conversation) : null;
@@ -1966,9 +1966,13 @@ export class ShellApp {
         ...(promptMode ? { mode: promptMode } : {}),
         // Goal mode (ADR 0029) is a local-mode feature; in chat mode the flag is dropped here.
         ...(raw.goal === true && promptMode === "local" ? { goal: true } : {}),
+        // Renderer id of a queued follow-up; opaque and only echoed back on its events.
+        ...(typeof raw.queueId === "string" && raw.queueId ? { queueId: raw.queueId } : {}),
       };
       return agent.prompt(String(text), { ...promptOptions, source });
     });
+    ipcMain.handle(IPC.AGENT_DEQUEUE, perWindow((s, conversation, queueId) => s.agent.dequeue(String(conversation), String(queueId))));
+    ipcMain.handle(IPC.AGENT_STEER, perWindow((s, conversation, queueId) => s.agent.steerQueued(String(conversation), String(queueId))));
     ipcMain.handle(IPC.AGENT_CANCEL, perWindow((s, taskId) => s.agent.cancel(String(taskId))));
     ipcMain.handle(IPC.AGENT_REVEAL, perWindow((s, requested) => {
       const roots = [this.settings.workspaceDir, ...this.projects.directories()];

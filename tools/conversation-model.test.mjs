@@ -105,52 +105,60 @@ test("two tab-local snapshots cannot submit into the same running session file",
   assert.equal(store.sessionRunningElsewhere("shared.jsonl"), false);
 });
 
-test("queueing a follow-up keeps the running task id available to Stop", () => {
+test("a follow-up queued while running stays out of the log and keeps Stop on the running task", () => {
   const store = new ConversationStore();
   const id = store.beginPrompt("正在执行");
   store.attach(id, "task-running");
-  store.beginPrompt("排队追问");
-  store.beginPrompt("第二条排队追问");
+  assert.equal(store.enqueuePrompt("q-1", "排队追问"), id);
+  assert.equal(store.enqueuePrompt("q-2", "第二条排队追问"), id);
   assert.equal(store.get(id).taskId, "task-running");
   assert.equal(store.owns("task-running"), true);
-  assert.deepEqual(store.get(id).entries.map((entry) => entry.text), ["正在执行", "排队追问", "第二条排队追问"]);
+  assert.deepEqual(store.get(id).queue.map((item) => item.text), ["排队追问", "第二条排队追问"]);
   emit("task-running", { kind: "message", text: "排队期间继续输出" });
+  assert.deepEqual(store.get(id).entries.map((entry) => entry.text), ["正在执行", "排队期间继续输出"], "queued items never enter the transcript while the task streams");
+  store.dropQueueItem(id, "q-1");
+  assert.deepEqual(store.get(id).queue.map((item) => item.text), ["第二条排队追问"]);
   emit("task-running", { kind: "cancelled", id: 1, text: "已停止", sessionFile: "" });
-  emit("task-running", { kind: "queued-dropped", sessionFile: "", count: 2 });
+  emit("task-running", { kind: "queued-dropped", sessionFile: "", count: 1 });
+  assert.equal(store.get(id).queue.length, 0);
   assert.deepEqual(store.get(id).entries.map((entry) => entry.kind), ["user", "agent", "result"]);
-  assert.equal(store.get(id).entries[0].text, "正在执行", "marked queued bubbles are removed even when later output follows them");
 });
 
-test("a queued prompt that starts becomes running and keeps Stop attached to its new task", () => {
+test("a queued follow-up that fires becomes the running task and logs its user row then", () => {
   const store = new ConversationStore();
   const id = store.beginPrompt("先执行");
   store.attach(id, "task-first");
-  emit("task-first", { kind: "session", sessionFile: "queue.jsonl", mode: "chat" });
-  store.beginPrompt("随后执行");
+  emit("task-first", { kind: "session", sessionFile: "queue.jsonl", mode: "local" });
+  store.enqueuePrompt("q-next", "随后执行", [{ src: "data:image/png;base64,AA", name: "shot.png" }], "随后执行 @shot.png");
   emit("task-first", { kind: "done", id: 1, text: "完成", sessionFile: "queue.jsonl" });
   assert.equal(store.get(id).running, false);
-  emit("task-next", { kind: "queued", sessionFile: "queue.jsonl" });
+  assert.deepEqual(store.get(id).queue.map((item) => item.text), ["随后执行"], "the item waits in the queue until its task actually starts");
+  emit("task-next", { kind: "queued", sessionFile: "queue.jsonl", queueId: "q-next" });
   const snapshot = store.get(id);
   assert.equal(snapshot.taskId, "task-next");
   assert.equal(snapshot.running, true);
   assert.equal(snapshot.outcome, null);
-  assert.equal(snapshot.entries.find((entry) => entry.text === "随后执行").queued, false);
+  assert.equal(snapshot.queue.length, 0);
+  const user = snapshot.entries.find((entry) => entry.text === "随后执行");
+  assert.deepEqual(user.images, ["data:image/png;base64,AA"]);
+  assert.equal(user.markup, "随后执行 @shot.png");
   assert.equal(store.owns("task-next"), true);
 });
 
-test("a direct prompt clears only its own stale queue mark after a completion race", () => {
+test("立即追问 moves a queued follow-up into the running turn without ending the task", () => {
   const store = new ConversationStore();
-  const id = store.beginPrompt("第一轮");
-  store.attach(id, "task-first");
-  store.beginPrompt("直接开始的第二轮");
-  const directEntryKey = store.get(id).lastKey;
-  emit("task-first", { kind: "done", id: 1, text: "完成", sessionFile: "" });
-  store.attach(id, "task-second", directEntryKey);
-  assert.equal(store.get(id).entries.find((entry) => entry.key === directEntryKey).queued, false);
-  store.beginPrompt("真正排队的第三轮");
-  emit("task-second", { kind: "cancelled", id: 2, text: "已停止", sessionFile: "" });
-  emit("task-second", { kind: "queued-dropped", sessionFile: "", count: 1 });
-  assert.deepEqual(store.get(id).entries.filter((entry) => entry.kind === "user").map((entry) => entry.text), ["第一轮", "直接开始的第二轮"]);
+  const id = store.beginPrompt("正在执行");
+  store.attach(id, "task-running");
+  store.enqueuePrompt("q-1", "马上追问");
+  store.setQueueSteering(id, "q-1", true);
+  assert.equal(store.get(id).queue[0].steering, true);
+  emit("task-running", { kind: "steered", queueId: "q-1", text: "马上追问" });
+  const snapshot = store.get(id);
+  assert.equal(snapshot.queue.length, 0);
+  assert.equal(snapshot.running, true);
+  assert.equal(snapshot.taskId, "task-running", "the running task keeps the same id after a steer");
+  assert.equal(snapshot.entries.at(-1).kind, "user");
+  assert.equal(snapshot.entries.at(-1).text, "马上追问");
 });
 
 test("model events that beat the task id are buffered and replayed like any other event", () => {
@@ -275,19 +283,20 @@ test("dropSession removes every snapshot of a deleted conversation and falls bac
   assert.equal(store.active().entries.length, 0, "dropping an unknown session is a no-op");
 });
 
-test("a process death drops queued bubbles in their owning conversation, even off screen", () => {
+test("a process death drops queued items in their owning conversation, even off screen", () => {
   const store = new ConversationStore();
   const bg = store.beginPrompt("后台任务");
   store.attach(bg, "task-bg");
   emit("task-bg", { kind: "session", sessionFile: "/tmp/sessions/chat/bg.jsonl", mode: "chat" });
-  store.beginPrompt("排队的追问");
-  assert.equal(store.get(bg).entries.some((entry) => entry.kind === "user" && entry.queued), true, "the follow-up sits queued while the task runs");
+  store.enqueuePrompt("q-bg", "排队的追问");
+  assert.deepEqual(store.get(bg).queue.map((item) => item.text), ["排队的追问"], "the follow-up waits in the queue while the task runs");
   // The user is looking at another conversation when the agent process dies.
   const fg = store.startDraft();
   store.activate(fg);
   store.beginPrompt("前台任务");
   emit(null, { kind: "queued-dropped", sessionFile: "/tmp/sessions/chat/bg.jsonl", count: 1 });
-  assert.equal(store.get(bg).entries.some((entry) => entry.kind === "user" && entry.queued), false, "the queued bubble is dropped in its owner");
+  assert.equal(store.get(bg).queue.length, 0, "the queued item is dropped in its owner");
   assert.equal(store.get(bg).running, false);
+  assert.deepEqual(store.get(bg).entries.map((entry) => entry.text), ["后台任务"], "dropping the queue leaves the task's rows alone");
   assert.deepEqual(store.get(fg).entries.filter((entry) => entry.kind === "user").map((entry) => entry.text), ["前台任务"], "the on-screen conversation keeps its entries");
 });

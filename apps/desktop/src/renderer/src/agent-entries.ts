@@ -12,8 +12,6 @@ export interface Entry {
   key: number;
   kind: "user" | "agent" | "thinking" | "tool" | "handoff" | "mode" | "file" | "result" | "blocked" | "browser";
   text: string;
-  /** User rows: submitted behind a running task and not yet started; never persisted to history. */
-  queued?: boolean;
   /** User rows: data URLs of the images pasted with the prompt, in attachment order. */
   images?: string[];
   /** User rows: the prompt's text form with each image as `@name` where it sat; absent when unknown. */
@@ -363,6 +361,15 @@ export function entriesFor(event: AgentEvent, key: { current: number }, task: Ta
       return [{ key: ++key.current, kind: "mode", text: goalLabel(event) }];
     case "cancelled":
       return [{ key: ++key.current, kind: "result", text: outcomeLine(OUTCOME_LABEL.cancelled, task) }];
+    case "steered":
+      // A queued follow-up the user added to the running turn (立即追问): its user row lands mid-turn.
+      return [{
+        key: ++key.current,
+        kind: "user",
+        text: event.text,
+        at: Date.now(),
+        ...(event.images?.length ? { images: event.images, ...(event.imageNames?.length ? { imageNames: event.imageNames } : {}), ...(event.markup ? { markup: event.markup } : {}) } : {}),
+      }];
     case "text_delta":
     case "thinking_delta":
     case "usage":

@@ -9,6 +9,21 @@ import { applyBrowserReceipt, entriesFor, replayEntries, type BrowserReceiptStat
 
 export type Outcome = TaskOutcome;
 
+/** One follow-up waiting behind the conversation's running task (Tabbit's 待发送消息). It lives
+ * outside the log until it starts or is added to the current turn (立即追问). */
+export interface QueuedPrompt {
+  id: string;
+  text: string;
+  /** Data URLs of the pasted images, in attachment order. */
+  images?: string[];
+  imageNames?: string[];
+  /** The draft's text form with each image as `@name` where it sat; absent when unknown. */
+  markup?: string;
+  at: number;
+  /** True while the 立即追问 request is in flight; the row's buttons disable until it settles. */
+  steering?: boolean;
+}
+
 export interface Snapshot {
   entries: Entry[];
   /** Entry keys are unique within a conversation. */
@@ -48,6 +63,8 @@ export interface Snapshot {
    * updated in place whenever the user switches modes for this conversation; null until the first
    * prompt (the global switch is the fallback). */
   mode: AgentMode | null;
+  /** Follow-ups queued behind the running task, oldest first; empty when idle. */
+  queue: QueuedPrompt[];
 }
 
 /** Upper bound on events buffered for a task whose id the panel has not learned yet. */
@@ -75,11 +92,12 @@ const fresh = (project: ProjectRef | null = null, projectReady = false, projectE
   fromHistory: false,
   continued: false,
   mode: null,
+  queue: [],
 });
 
 /** Snapshots are replaced, never mutated: React compares the snapshot to decide what to re-render. */
 function revise(snapshot: Snapshot): Snapshot {
-  return { ...snapshot, task: { ...snapshot.task }, pendingStarts: new Map(snapshot.pendingStarts), browserReceipts: new Map(snapshot.browserReceipts) };
+  return { ...snapshot, task: { ...snapshot.task }, pendingStarts: new Map(snapshot.pendingStarts), browserReceipts: new Map(snapshot.browserReceipts), queue: [...snapshot.queue] };
 }
 
 /** Applies one agent event to a conversation and returns the revised snapshot, mirroring what the
@@ -200,27 +218,30 @@ function reduce(current: Snapshot, event: AgentEvent): Snapshot {
       break;
     }
     case "queued":
-      // Routing-only: the panel attaches the conversation by the session file before this event
-      // reaches a snapshot; it changes nothing here.
+      // Routing-only: the store moves the started item out of the queue before this event reaches
+      // a snapshot (`startQueuedPrompt`); it changes nothing here.
       break;
-    case "queued-dropped": {
-      // The executing task may keep streaming after a follow-up was queued, so queued bubbles are
-      // marked by identity rather than position. Remove exactly those prompts, wherever they sit.
-      let remaining = event.count;
-      snapshot.entries = snapshot.entries.filter((entry) => {
-        if (remaining > 0 && entry.kind === "user" && entry.queued) {
-          remaining -= 1;
-          return false;
-        }
-        return true;
-      });
+    case "steered": {
+      // A queued follow-up joined the running turn (立即追问): it leaves the queue and its user row
+      // lands in the log where the model receives it, without ending the running task. A late
+      // notice after the task was stopped adds no row, matching the "not sent" error shown.
+      snapshot.queue = snapshot.queue.filter((item) => item.id !== event.queueId);
+      if (snapshot.running) {
+        if (!snapshot.title) snapshot.title = event.text;
+        snapshot.entries = [...snapshot.entries, ...entriesFor(event, key, snapshot.task)];
+      }
+      break;
+    }
+    case "queued-dropped":
+      // The queue is oldest-first and the shell drops from the front, so the first `count` items
+      // go; the executing task's own log rows stay untouched.
+      snapshot.queue = snapshot.queue.slice(event.count);
       snapshot.running = false;
       snapshot.taskId = null;
       snapshot.pendingStarts.clear();
       snapshot.streamingKey = null;
       snapshot.thinkingKey = null;
       break;
-    }
     default:
       snapshot.entries = [
         ...snapshot.entries,
@@ -415,16 +436,11 @@ export class ConversationStore {
    * `mode` is the prompt's mode; recorded here it becomes the conversation's sticky mode. */
   beginPrompt = (text: string, images: { src: string; name: string }[] = [], markup?: string, mode?: AgentMode): string => {
     const snapshot = revise(this.active());
-    // A follow-up submitted while running joins this task's queue; keeping its id leaves Stop
-    // connected to the task that is still executing until the queued prompt receives its own id.
-    const runningTaskId = snapshot.running ? snapshot.taskId : null;
-    const queued = snapshot.running;
     snapshot.entries = [...snapshot.entries, {
       key: ++snapshot.lastKey,
       kind: "user",
       text,
       at: Date.now(),
-      ...(queued ? { queued: true } : {}),
       ...(images.length ? { images: images.map((image) => image.src), imageNames: images.map((image) => image.name), ...(markup ? { markup } : {}) } : {}),
     }];
     snapshot.title ||= text;
@@ -436,7 +452,7 @@ export class ConversationStore {
     snapshot.pendingSources = [];
     snapshot.outcome = null;
     snapshot.running = true;
-    snapshot.taskId = runningTaskId;
+    snapshot.taskId = null;
     // The next task announces its own model; until then the footer falls back to the default.
     snapshot.model = null;
     if (mode) snapshot.mode = mode;
@@ -445,17 +461,83 @@ export class ConversationStore {
     return this.current;
   };
 
-  /** Learns the task id of a prompt sent from a conversation; events that beat it are replayed.
-   * A direct prompt passes its entry key to clear a stale queue mark left by a completion race;
-   * a prompt fired by the main queue passes "earliest" to clear the oldest pending entry. */
-  attach = (conversationId: string, taskId: string, queuedEntry?: number | "earliest"): void => {
+  /** Adds a follow-up to the active conversation's queue while its task runs (Tabbit's 待发送消息).
+   * The item stays outside the log until its task starts or the user adds it to the current turn.
+   * Returns the conversation's id so the caller can address it after an await. */
+  enqueuePrompt = (queueId: string, text: string, images: { src: string; name: string }[] = [], markup?: string, mode?: AgentMode): string => {
+    const snapshot = revise(this.active());
+    snapshot.queue = [...snapshot.queue, {
+      id: queueId,
+      text,
+      at: Date.now(),
+      ...(images.length ? { images: images.map((image) => image.src), imageNames: images.map((image) => image.name), ...(markup ? { markup } : {}) } : {}),
+    }];
+    if (mode) snapshot.mode = mode;
+    this.snapshots.set(this.current, snapshot);
+    this.emit();
+    return this.current;
+  };
+
+  /** Withdraws one queued follow-up (delete button or a refused send). */
+  dropQueueItem = (conversationId: string, queueId: string): void => {
+    const current = this.snapshots.get(conversationId);
+    if (!current || !current.queue.some((item) => item.id === queueId)) return;
+    this.snapshots.set(conversationId, { ...current, queue: current.queue.filter((item) => item.id !== queueId) });
+    this.emit();
+  };
+
+  /** Marks one queued follow-up as being added to the current turn (立即追问) or clears the mark
+   * when the request is refused. */
+  setQueueSteering = (conversationId: string, queueId: string, steering: boolean): void => {
+    const current = this.snapshots.get(conversationId);
+    if (!current || !current.queue.some((item) => item.id === queueId && Boolean(item.steering) !== steering)) return;
+    this.snapshots.set(conversationId, { ...current, queue: current.queue.map((item) => item.id === queueId ? { ...item, steering } : item) });
+    this.emit();
+  };
+
+  /** Moves a queued follow-up into the log as the task that just started (`queued` event): removes
+   * it from the queue by id, records its user row and routes the new task id to the conversation. */
+  startQueuedPrompt = (conversationId: string, queueId: string, taskId: string): void => {
+    this.routes.set(taskId, conversationId);
+    const current = this.snapshots.get(conversationId);
+    if (current) {
+      const item = current.queue.find((candidate) => candidate.id === queueId);
+      const snapshot = revise(current);
+      snapshot.queue = snapshot.queue.filter((candidate) => candidate.id !== queueId);
+      if (item) {
+        snapshot.entries = [...snapshot.entries, {
+          key: ++snapshot.lastKey,
+          kind: "user",
+          text: item.text,
+          at: Date.now(),
+          ...(item.images?.length ? { images: item.images, ...(item.imageNames?.length ? { imageNames: item.imageNames } : {}), ...(item.markup ? { markup: item.markup } : {}) } : {}),
+        }];
+        snapshot.title ||= item.text;
+      }
+      snapshot.task = { startedAt: Date.now() };
+      snapshot.pendingStarts.clear();
+      snapshot.streamingKey = null;
+      snapshot.thinkingKey = null;
+      snapshot.browserReceipts.clear();
+      snapshot.pendingSources = [];
+      snapshot.outcome = null;
+      snapshot.running = true;
+      snapshot.taskId = taskId;
+      // The next task announces its own model; until then the footer falls back to the default.
+      snapshot.model = null;
+      this.snapshots.set(conversationId, snapshot);
+    }
+    const buffered = this.unrouted.get(taskId) ?? [];
+    this.unrouted.delete(taskId);
+    for (const [id, event] of buffered) this.apply(id, event);
+    this.emit();
+  };
+
+  /** Learns the task id of a prompt sent from a conversation; events that beat it are replayed. */
+  attach = (conversationId: string, taskId: string): void => {
     this.routes.set(taskId, conversationId);
     const snapshot = this.snapshots.get(conversationId);
-    if (snapshot) {
-      const queuedIndex = queuedEntry === undefined ? -1 : snapshot.entries.findIndex((entry) => entry.kind === "user" && entry.queued && (queuedEntry === "earliest" || entry.key === queuedEntry));
-      const entries = queuedIndex < 0 ? snapshot.entries : snapshot.entries.map((entry, index) => index === queuedIndex ? { ...entry, queued: false } : entry);
-      this.snapshots.set(conversationId, { ...snapshot, entries, taskId, running: true, outcome: null });
-    }
+    if (snapshot) this.snapshots.set(conversationId, { ...snapshot, taskId, running: true, outcome: null });
     const buffered = this.unrouted.get(taskId) ?? [];
     this.unrouted.delete(taskId);
     for (const [id, event] of buffered) this.apply(id, event);
@@ -503,11 +585,11 @@ export class ConversationStore {
       this.emit();
       return;
     }
-    // A queued follow-up just fired: attach the conversation that owns its session file, so the
-    // events of the new task land in the conversation the bubble was recorded in (F5).
+    // A queued follow-up just fired: start it in the conversation that owns its session file, so
+    // its user row and the new task's events land where it was queued (F5).
     if (event.kind === "queued") {
       const owner = [...this.snapshots].find(([, snapshot]) => snapshot.sessionFile === event.sessionFile)?.[0];
-      if (owner) this.attach(owner, taskId, "earliest");
+      if (owner) this.startQueuedPrompt(owner, event.queueId, taskId);
       return;
     }
     const id = this.routes.get(taskId);

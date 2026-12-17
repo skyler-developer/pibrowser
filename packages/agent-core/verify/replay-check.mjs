@@ -33,7 +33,7 @@ async function verify() {
   const { chromium } = createRequire(require.resolve("@pibrowser/browser-adapter"))("playwright");
   const profile = mkdtempSync(join(tmpdir(), "pibrowser-history-"));
   const requests = [];
-  const slowResponse = Promise.withResolvers();
+  let slowResponse = Promise.withResolvers();
   let slowRequest = Promise.withResolvers();
   let stoppedRequests = 0;
   const closeRequest = Promise.withResolvers();
@@ -50,15 +50,18 @@ async function verify() {
       typeof content === "string" ? content : content.map((part) => part.text ?? "").join(""),
     );
     requests.push(users);
+    // Local-mode prompts carry the source-tab metadata block after the typed text, so the slow
+    // scenarios match by prefix rather than equality.
     const question = users.at(-1);
-    if (question === "Keep running until stopped" || question === "Keep running until window closes") {
-      const streamDuringQueue = question === "Keep running until stopped" && ++stoppedRequests > 1;
+    const slowQuestion = question.startsWith("Keep running until stopped");
+    if (slowQuestion || question.startsWith("Keep running until window closes")) {
+      const streamDuringQueue = slowQuestion && ++stoppedRequests > 1;
       const chunk = { id: "mock-response", object: "chat.completion.chunk", created: 1, model: "history-fixture" };
       if (streamDuringQueue) {
         res.writeHead(200, { "Content-Type": "text/event-stream" });
         res.write(`data: ${JSON.stringify({ ...chunk, choices: [{ index: 0, delta: { role: "assistant", content: "Still streaming" } }] })}\n\n`);
       }
-      (question === "Keep running until stopped" ? slowRequest : closeRequest).resolve();
+      (slowQuestion ? slowRequest : closeRequest).resolve();
       await slowResponse.promise;
       if (res.destroyed) return;
       if (streamDuringQueue) {
@@ -575,6 +578,9 @@ async function verify() {
     await send("Follow up after switching tabs", "done");
     assert.ok(requests.at(-1).includes("Fresh question\nSecond line"), "selecting an existing blank tab preserves the model conversation");
 
+    // Tabbit parity (2026-12-17 CDP): follow-ups while generating are a local-mode feature; switch
+    // the conversation to local for the queue scenarios and back to chat when they finish.
+    await selectMode("local");
     const stoppedBeforeQueue = await result.filter({ hasText: "已暂停生成" }).count();
     slowRequest = Promise.withResolvers();
     await composer.fill("Keep running until stopped");
@@ -583,21 +589,61 @@ async function verify() {
     await Promise.race([slowRequest.promise, delay(5_000, false, { ref: false }).then(() => assert.fail("mock model did not receive the queued scenario's slow request"))]);
     await composer.fill(draft);
     await composer.press("Enter");
-    await ui.locator(".agent-status").filter({ hasText: "已排队" }).waitFor();
+    const queue = ui.locator(".agent-queue");
+    await queue.waitFor();
+    assert.match(await queue.textContent(), /将在本轮结束后发送/);
     assert.equal(await draftText(), "", "a running task accepts the follow-up into its queue");
-    assert.equal(await ui.locator(".agent-log .entry.user .user-bubble").last().innerText(), draft);
+    assert.equal(await queue.locator(".agent-queue-item").count(), 1);
+    assert.equal((await userTexts()).includes(draft), false, "a queued follow-up stays out of the transcript while the task streams");
     await ui.evaluate((id) => window.piBrowser.tabs.activate(id), blankOpenedWhileRunning.id);
     await ui.locator(".agent-panel.new-tab.empty").waitFor();
     assert.equal(await draftText(), "", "a queued message does not appear in another tab");
+    assert.equal(await ui.locator(".agent-queue").count(), 0, "a queued message does not appear in another tab");
     await ui.evaluate((id) => window.piBrowser.tabs.activate(id), fixtureTab.id);
     await pageTitle.waitFor();
     await ui.locator(".entry.agent").filter({ hasText: "Still streaming" }).waitFor();
+    await queue.waitFor();
+    await composer.fill("Second queued");
+    await composer.press("Enter");
+    await ui.waitForFunction(() => document.querySelectorAll(".agent-queue-item").length === 2);
+    await ui.emulateMedia({ colorScheme: "dark" });
+    await capture("12-local-queue-dark");
+    await ui.emulateMedia({ colorScheme: null });
+    await queue.locator(".agent-queue-item").nth(1).getByRole("button", { name: "删除待发送消息" }).click();
+    await ui.waitForFunction(() => document.querySelectorAll(".agent-queue-item").length === 1);
+    assert.equal(await draftText(), "", "deleting a queued message does not put it back into the composer");
+    assert.equal((await userTexts()).includes("Second queued"), false);
     await stopButton.click();
     await stopButton.waitFor({ state: "detached" });
     assert.equal(await result.filter({ hasText: "已暂停生成" }).count(), stoppedBeforeQueue + 1);
     await ui.locator(".agent-action-error").filter({ hasText: "排队中的消息未发送" }).waitFor();
-    assert.deepEqual(await userTexts(), ["Standalone failure", "Fresh question\nSecond line", "Keep running until stopped", "Follow up after switching tabs", "Keep running until stopped"], "stopping withdraws the queued bubble instead of marking it sent");
+    await queue.waitFor({ state: "detached" });
+    assert.deepEqual(await userTexts(), ["Standalone failure", "Fresh question\nSecond line", "Keep running until stopped", "Follow up after switching tabs", "Keep running until stopped"], "stopping withdraws the queued follow-up instead of logging it");
     await composer.fill(draft);
+
+    // 立即追问 adds the queued follow-up to the running turn (pi steering): the user row appears at
+    // once, the queue row disappears and the same task continues until the follow-up is answered.
+    slowRequest = Promise.withResolvers();
+    await composer.fill("Keep running until stopped");
+    await sendButton.click();
+    await stopButton.waitFor();
+    await Promise.race([slowRequest.promise, delay(5_000, false, { ref: false }).then(() => assert.fail("mock model did not receive the steer scenario's slow request"))]);
+    await composer.fill(draft);
+    await composer.press("Enter");
+    await queue.waitFor();
+    await queue.getByRole("button", { name: "立即追问" }).click();
+    await ui.waitForFunction((expected) => [...document.querySelectorAll(".agent-log .entry.user .user-bubble")].some((node) => node.innerText.trim() === expected), draft);
+    await queue.waitFor({ state: "detached" });
+    assert.equal(await draftText(), "", "立即追问 does not restore the queued text into the composer");
+    // Release the stream so pi finishes the current turn, receives the steered message and answers.
+    const resultsBeforeSteer = await result.count();
+    slowResponse.resolve();
+    slowResponse = Promise.withResolvers();
+    await ui.waitForFunction((count) => document.querySelectorAll(".agent-log .entry.result").length === count + 1, resultsBeforeSteer);
+    assert.match(await result.last().textContent(), /完成/);
+    assert.ok(requests.at(-1).some((text) => text.startsWith(draft)), "the steered message reaches the model in the same task");
+    assert.equal(await stopButton.count(), 0);
+    await selectMode("chat");
 
     await ui.evaluate(() => window.piBrowser.tabs.create());
     await ui.locator(".agent-panel.new-tab.empty").waitFor();
@@ -627,6 +673,13 @@ async function verify() {
     await composer.fill("Keep running until window closes");
     await sendButton.click();
     await Promise.race([closeRequest.promise, delay(5_000, false, { ref: false }).then(() => assert.fail("mock model did not receive the closing window's request"))]);
+    // Tabbit chat-mode busy contract: Enter during generation keeps the draft and hints to wait;
+    // no queue section exists in chat mode.
+    await composer.fill("Chat draft while generating");
+    await composer.press("Enter");
+    await ui.locator(".agent-status").filter({ hasText: "正在生成中，请稍后尝试" }).waitFor();
+    assert.equal(await draftText(), "Chat draft while generating", "chat mode keeps the draft while the task is still generating");
+    assert.equal(await ui.locator(".agent-queue").count(), 0, "chat mode does not queue follow-ups");
     await ui.evaluate(() => window.piBrowser.shell.newTemporaryWindow());
     const isOtherShell = (page) => page !== ui && page.url().endsWith("/renderer/index.html");
     const otherWindow = context.pages().find(isOtherShell) ?? await context.waitForEvent("page", { predicate: isOtherShell, timeout: 5_000 });

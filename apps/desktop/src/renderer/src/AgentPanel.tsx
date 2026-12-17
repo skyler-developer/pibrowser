@@ -1,10 +1,10 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent } from "react";
-import { type AgentMode, type AgentState, type ConversationDetail, type ModelSelectionUpdate, type PromptImage, type PromptReference, type TabSummary } from "../../shared/ipc";
+import { type AgentMode, type AgentState, type ConversationDetail, type ModelSelectionUpdate, type ProjectRef, type PromptImage, type PromptReference, type TabSummary } from "../../shared/ipc";
 import { t } from "./ui-text";
 import { resolveInput } from "../../shared/address";
 import { copyText, Markdown } from "./Markdown";
 import { Composer, segmentsHtml, segmentsMarkup, type ComposerHandle, type ComposerImage, type ComposerKeyContext, type ComposerValue } from "./Composer";
-import { conversations } from "./conversations";
+import { conversations, type QueuedPrompt } from "./conversations";
 import { browserPhaseLabel, formatClock, formatDuration, formatTokens, IMAGE_ONLY_TEXT, MODE_LABEL, OUTCOME_LABEL, recentOutput, runLabel, runsOf, STAGE_LABEL, stageStatusLabel, stepKind, toolCommand, toolStatusLabel, type Entry, type StepKind } from "./agent-entries";
 import { modelAcceptsImages, resolveModelName, useModelCatalog } from "./ModelCatalogClient";
 import { ModelSwitcher, type ModelSelectionView } from "./ModelSwitcher";
@@ -15,6 +15,9 @@ import productLogo from "./assets/product-logo.png";
 
 const SEARCH_MODIFIER = navigator.platform.startsWith("Mac") ? "Meta" : "Control";
 const SEARCH_SUGGEST_DELAY_MS = 250;
+/** How long the chat-mode "still generating" hint stays in the status row (Tabbit's transient toast). */
+const BUSY_HINT_MS = 3_000;
+const BUSY_HINT_TEXT = "正在生成中，请稍后尝试";
 const CHAT_SUGGESTIONS = [
   { label: "总结", icon: "summary", prompt: "请阅读当前网页内容，扮演一位高效的信息分析师进行总结。请输出：1. 核心主旨；2. 关键要点；3. 结论与行动建议。" },
   { label: "解释", icon: "explain", prompt: "请用通俗易懂、简单直白的语言解释当前选中的内容；如果未选中文本，则解释当前网页。" },
@@ -130,6 +133,7 @@ export const AgentPanel = forwardRef<
   const [stopPending, setStopPending] = useState(false);
   const [status, setStatus] = useState("");
   const [actionError, setActionError] = useState("");
+  const busyHintTimer = useRef<number | null>(null);
   const [pageDetached, setPageDetached] = useState(false);
   /** Goal mode (ADR 0029): switched on by the user for the next prompt; local mode only. It goes back
    *  off once that prompt was accepted, so every goal is an explicit choice. */
@@ -357,10 +361,10 @@ export const AgentPanel = forwardRef<
     // to the conversation on screen (ADR 0020).
     const offEvent = window.piBrowser.agent.onEvent((taskId, event) => {
       if (event.kind === "handoff" && conversations.owns(taskId)) setStatus("需要接管");
-      // The queued message just fired ("queued") or was dropped with a cancelled task
-      // ("queued-dropped"): either way the "已排队" note is over, and the next task starts
-      // without the previous task's browser phase.
-      if (event.kind === "queued" || event.kind === "queued-dropped") {
+      // The queued message just fired ("queued"), joined the running turn ("steered") or was
+      // dropped with a cancelled task ("queued-dropped"): the previous task's browser phase no
+      // longer describes the status line.
+      if (event.kind === "queued" || event.kind === "steered" || event.kind === "queued-dropped") {
         setStatus("");
       }
       if (event.kind === "queued-dropped" && conversations.owns(taskId)) setActionError("任务已停止，排队中的消息未发送。");
@@ -374,6 +378,7 @@ export const AgentPanel = forwardRef<
     return () => {
       cancelled = true;
       mounted.current = false;
+      if (busyHintTimer.current !== null) window.clearTimeout(busyHintTimer.current);
       offState();
       offMode();
       offEvent();
@@ -598,8 +603,56 @@ export const AgentPanel = forwardRef<
     else submit();
   };
 
-  /** Sends a prompt, queueing it behind the conversation's running task (F5). The user bubble is
-   * recorded now, and the renderer keeps showing "任务执行中" until the queued prompt fires. */
+  /** Tabbit's chat-mode busy hint: the draft stays in the editor and the status row says to try
+   * later; the note clears itself unless a newer status replaced it meanwhile. */
+  const showBusyHint = () => {
+    setStatus(BUSY_HINT_TEXT);
+    if (busyHintTimer.current !== null) window.clearTimeout(busyHintTimer.current);
+    busyHintTimer.current = window.setTimeout(() => {
+      busyHintTimer.current = null;
+      if (mounted.current) setStatus((current) => current === BUSY_HINT_TEXT ? "" : current);
+    }, BUSY_HINT_MS);
+  };
+
+  /** Chips become references the agent reads before the prompt runs: a tab chip names a page, a
+   * selection quote names its text and the page it came from. */
+  const draftContext = (snapshot: ReturnType<ComposerHandle["snapshot"]>) => {
+    const markup = segmentsMarkup(snapshot);
+    const references: PromptReference[] = snapshot.flatMap((segment): PromptReference[] => {
+      if (segment.type === "reference") return [{ type: "webpage", tabId: segment.reference.tabId, title: segment.reference.title, url: segment.reference.url }];
+      if (segment.type === "quote" && segment.quote.tabId && segment.quote.url) return [{ type: "selection", tabId: segment.quote.tabId, title: segment.quote.origin, url: segment.quote.url, text: segment.quote.text }];
+      return [];
+    });
+    return { markup, references, htmlContent: references.length ? segmentsHtml(snapshot) : undefined };
+  };
+
+  /** Puts a refused prompt's draft back in front of anything typed meanwhile. Only typed text goes
+   * back into the composer (the image-only placeholder is not something the user wrote); pasted
+   * images return with it when the composer holds none. */
+  const restoreFailedDraft = (conversationId: string, typed: string, snapshot: ReturnType<ComposerHandle["snapshot"]>, project: ProjectRef | null, error: unknown, fallback: string) => {
+    if (!mounted.current || conversations.activeId() !== conversationId) return;
+    const current = composerRef.current?.getValue() ?? { text: "", images: [] };
+    const kept = current.text || current.images.length ? composerRef.current!.snapshot() : [];
+    const sentChips = current.images.length ? [] : snapshot.filter((segment) => segment.type === "image");
+    if (composerRef.current && (typed || sentChips.length)) {
+      composerRef.current.restore([{ type: "text", text: typed ? (current.text ? `${typed}\n\n` : typed) : "" }, ...sentChips, ...kept]);
+      const text = typed ? (current.text ? `${typed}\n\n${current.text}` : typed) : current.text;
+      inputRef.current = text;
+      setInput(text);
+    }
+    const projectFailed = project && error instanceof Error && error.message.includes("项目");
+    // The cross-window refusal names its cause; the generic text would hide it.
+    const elsewhere = error instanceof Error && error.message.includes("另一个窗口");
+    setActionError(projectFailed
+      ? "项目目录不可用，输入已保留。请重新选择项目或不关联项目后再发送。"
+      : elsewhere
+        ? "该会话已在另一个窗口中打开。请在那个窗口继续使用它；要在这里使用，请在那边关闭该窗口或删除该会话后再试。"
+        : fallback);
+  };
+
+  /** Sends a prompt, or queues it behind the conversation's running task (Tabbit's 待发送消息,
+   * local mode only). The user row is recorded when the queued prompt actually starts — the queue
+   * itself lives above the composer so it can never overwrite the reply still streaming in. */
   const submit = () => {
     // Images alone are a valid prompt; the placeholder keeps the task record and the model in sync.
     const typed = input.trim();
@@ -613,83 +666,116 @@ export const AgentPanel = forwardRef<
       setActionError("当前模型不支持图片输入，请切换到支持图片的模型，或移除图片后再发送。输入已保留。");
       return;
     }
-    actionLock.current = true;
-    setActionPending("submit");
-    setActionError("");
-    setStatus("");
-    setQuery("");
-    setSearchOpen(false);
     // A conversation with a file continues it (with the history note only on its first prompt after
     // being loaded from the task list); anything else starts a new conversation.
     const { sessionFile, continued, project } = active;
     // The conversation's sticky mode (F5): a running task's mode carries to follow-up prompts; a
     // fresh conversation starts with the switch's current position.
     const promptMode = active.mode ?? mode;
-    const sent = attachments;
     const snapshot = composerRef.current?.snapshot() ?? [];
-    const markup = segmentsMarkup(snapshot);
-    // Chips become references the agent reads before the prompt runs: a tab chip names a page, a
-    // selection quote names its text and the page it came from.
-    const references: PromptReference[] = snapshot.flatMap((segment): PromptReference[] => {
-      if (segment.type === "reference") return [{ type: "webpage", tabId: segment.reference.tabId, title: segment.reference.title, url: segment.reference.url }];
-      if (segment.type === "quote" && segment.quote.tabId && segment.quote.url) return [{ type: "selection", tabId: segment.quote.tabId, title: segment.quote.origin, url: segment.quote.url, text: segment.quote.text }];
-      return [];
-    });
-    const htmlContent = references.length ? segmentsHtml(snapshot) : undefined;
-    const images: PromptImage[] = sent.map((image) => ({ name: image.name, mimeType: image.mimeType, data: image.dataUrl.slice(image.dataUrl.indexOf(",") + 1) }));
-    const conversationId = conversations.beginPrompt(text, sent.map((image) => ({ src: image.dataUrl, name: image.name })), markup, promptMode);
-    const promptEntryKey = conversations.get(conversationId)!.lastKey;
-    // The draft goes back as it was — chips in their places — if the prompt is refused.
-    inputRef.current = "";
-    setInput("");
-    setAttachments([]);
-    composerRef.current?.clear();
+    const { markup, references, htmlContent } = draftContext(snapshot);
+    const images: PromptImage[] = attachments.map((image) => ({ name: image.name, mimeType: image.mimeType, data: image.dataUrl.slice(image.dataUrl.indexOf(",") + 1) }));
+    const draftImages = attachments.map((image) => ({ src: image.dataUrl, name: image.name }));
+    // 取消引用 (B-020, Tabbit side-panel alignment): the detached chip revokes the implicit page
+    // grant for this prompt — no sourcePage metadata and no borrowed source tab.
+    const sharedOptions = {
+      projectId: project?.id ?? null,
+      mode: promptMode,
+      ...(pageDetached ? { sourceDetached: true } : {}),
+      ...(images.length ? { images, markup } : {}),
+      ...(references.length ? { references, ...(htmlContent ? { htmlContent } : {}) } : {}),
+    };
+    if (running) {
+      // Tabbit parity (2026-12-17 CDP): a running task takes follow-ups only in local mode, as a
+      // queue section above the composer; chat mode keeps the draft and asks the user to try later.
+      if (promptMode !== "local" || !sessionFile) {
+        showBusyHint();
+        return;
+      }
+      actionLock.current = true;
+      const queueId = crypto.randomUUID();
+      const conversationId = conversations.enqueuePrompt(queueId, text, draftImages, markup, promptMode);
+      clearDraft();
+      atBottomRef.current = true;
+      setAtBottom(true);
+      onPromptSent();
+      void window.piBrowser.agent.prompt(text, {
+        conversation: sessionFile,
+        ...(continued ? { continued: true } : {}),
+        ...(goalMode && promptMode === "local" ? { goal: true } : {}),
+        ...sharedOptions,
+        queueId,
+      })
+        .then((taskId) => { setGoalMode(false); if (taskId !== "queued") conversations.startQueuedPrompt(conversationId, queueId, taskId); })
+        .catch((error) => {
+          conversations.dropQueueItem(conversationId, queueId);
+          restoreFailedDraft(conversationId, typed, snapshot, project, error, "消息未能加入待发送列表，输入已保留，请重试。");
+        })
+        .finally(() => { actionLock.current = false; });
+      return;
+    }
+    actionLock.current = true;
+    setActionPending("submit");
+    setActionError("");
+    setStatus("");
+    setQuery("");
+    setSearchOpen(false);
+    const conversationId = conversations.beginPrompt(text, draftImages, markup, promptMode);
+    clearDraft();
     atBottomRef.current = true;
     setAtBottom(true);
     // The history drawer covers the panel; it must not hide the running task or its Stop button.
     onPromptSent();
     void window.piBrowser.agent.prompt(text, {
       ...(sessionFile ? { conversation: sessionFile, ...(continued ? { continued: true } : {}) } : {}),
-      projectId: project?.id ?? null,
-      mode: promptMode,
-      // 取消引用 (B-020, Tabbit side-panel alignment): the detached chip revokes the implicit page
-      // grant for this prompt — no sourcePage metadata and no borrowed source tab.
-      ...(pageDetached ? { sourceDetached: true } : {}),
       ...(goalMode && promptMode === "local" ? { goal: true } : {}),
-      ...(images.length ? { images, markup } : {}),
-      ...(references.length ? { references, ...(htmlContent ? { htmlContent } : {}) } : {}),
+      ...sharedOptions,
     })
-      .then((taskId) => { setGoalMode(false); if (taskId === "queued") setStatus("已排队：将在当前任务结束后自动发送"); else conversations.attach(conversationId, taskId, promptEntryKey); })
+      .then((taskId) => { setGoalMode(false); if (taskId !== "queued") conversations.attach(conversationId, taskId); })
       .catch((error) => {
         conversations.failPrompt(conversationId);
-        if (!mounted.current || conversations.activeId() !== conversationId) return;
-        // Only typed text goes back into the composer (the image-only placeholder is not something the
-        // user wrote); pasted images return with it when the composer holds none. One write puts both
-        // back, so neither step can erase the other.
-        const current = composerRef.current?.getValue() ?? { text: "", images: [] };
-        // Whatever the user typed or pasted meanwhile stays as it is (its chips in place); the sent
-        // text goes in front of it and the sent chips only come back when the composer holds no image.
-        const kept = current.text || current.images.length ? composerRef.current!.snapshot() : [];
-        const sentChips = current.images.length ? [] : snapshot.filter((segment) => segment.type === "image");
-        if (composerRef.current && (typed || sentChips.length)) {
-          composerRef.current.restore([{ type: "text", text: typed ? (current.text ? `${typed}\n\n` : typed) : "" }, ...sentChips, ...kept]);
-          const text = typed ? (current.text ? `${typed}\n\n${current.text}` : typed) : current.text;
-          inputRef.current = text;
-          setInput(text);
-        }
-        const projectFailed = project && error instanceof Error && error.message.includes("项目");
-        // The cross-window refusal names its cause; the generic text would hide it.
-        const elsewhere = error instanceof Error && error.message.includes("另一个窗口");
-        setActionError(projectFailed
-          ? "项目目录不可用，输入已保留。请重新选择项目或不关联项目后再发送。"
-          : elsewhere
-            ? "该会话已在另一个窗口中打开。请在那个窗口继续使用它；要在这里使用，请在那边关闭该窗口或删除该会话后再试。"
-            : "任务提交失败，输入已保留，请重试。");
+        restoreFailedDraft(conversationId, typed, snapshot, project, error, "任务提交失败，输入已保留，请重试。");
       })
       .finally(() => {
         actionLock.current = false;
         if (mounted.current) setActionPending(null);
       });
+  };
+
+  /** Withdraws one queued follow-up (Tabbit's trash action): the main-process queue drops it first so
+   * it can never fire; the draft stays empty, exactly like Tabbit. */
+  const removeQueued = (item: QueuedPrompt) => {
+    const sessionFile = active.sessionFile;
+    const conversationId = activeId;
+    if (!sessionFile || item.steering) return;
+    setActionError("");
+    void window.piBrowser.agent.dequeue(sessionFile, item.id).then(() => {
+      conversations.dropQueueItem(conversationId, item.id);
+    }).catch(() => {
+      if (mounted.current) setActionError("删除待发送消息失败，请重试。");
+    });
+  };
+
+  /** Adds one queued follow-up to the running turn (立即追问): pi injects it after the current
+   * assistant turn, and the worker's `steered` event moves the row from the queue into the log. */
+  const steerQueued = (item: QueuedPrompt) => {
+    const sessionFile = active.sessionFile;
+    const conversationId = activeId;
+    if (!sessionFile || item.steering) return;
+    setActionError("");
+    conversations.setQueueSteering(conversationId, item.id, true);
+    void window.piBrowser.agent.steer(sessionFile, item.id).catch((error) => {
+      const snapshot = conversations.get(conversationId);
+      if (!mounted.current || !snapshot?.queue.some((candidate) => candidate.id === item.id)) return;
+      const message = error instanceof Error ? error.message : "";
+      // A second click while the first request is in flight tells the user nothing new; the
+      // spinner belongs to that request and must stay until it settles.
+      if (message.includes("请稍候")) return;
+      conversations.setQueueSteering(conversationId, item.id, false);
+      setActionError(message.includes("任务已结束")
+        ? "任务已结束，无法追加到当前轮次；消息仍在待发送列表。"
+        : "立即追问失败，消息仍在待发送列表，请重试。");
+    });
   };
 
   /** Opens a typed URL in this tab, replacing the new-tab page (Tabbit navigates in place). */
@@ -1444,6 +1530,50 @@ export const AgentPanel = forwardRef<
         {actionError ? <p className="agent-action-error" role="alert">{actionError}</p> : null}
         {actionError && (state === null || !modeReady) ? (
           <button className="chip" onClick={() => { setActionError(""); setInitialRetry((seq) => seq + 1); }}>重试读取状态</button>
+        ) : null}
+        {/* Queued follow-ups (Tabbit 2.0.50 local mode, 2026-12-17 CDP): a section above the
+            composer, outside the transcript, so a waiting message never sits among the running
+            task's rows. Each row can be added to the current turn (立即追问) or withdrawn. */}
+        {active.queue.length ? (
+          <section className="agent-queue" aria-label={t("待发送消息", "Messages to send")}>
+            <div className="agent-queue-head" role="status">
+              <PanelIcon name="listEnd" />
+              <span>{t("将在本轮结束后发送", "Will be sent after this turn")}</span>
+            </div>
+            {active.queue.map((item) => (
+              <div key={item.id} className="agent-queue-item" data-queued-message-id={item.id}>
+                <div className="agent-queue-row">
+                  {item.images?.length ? (
+                    <span className="agent-queue-thumbs" aria-hidden="true">
+                      {item.images.map((src, index) => <img key={index} src={src} alt="" />)}
+                    </span>
+                  ) : null}
+                  <div className="agent-queue-text" title={item.text}>{item.text}</div>
+                  <button
+                    type="button"
+                    className="agent-queue-advance"
+                    title={t("立即追加到当前轮次", "Add to the current turn now")}
+                    aria-busy={item.steering || undefined}
+                    disabled={item.steering}
+                    onClick={() => steerQueued(item)}
+                  >
+                    <PanelIcon name="spinner" />
+                    <span>{t("立即追问", "Ask now")}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="agent-queue-remove"
+                    aria-label={t("删除待发送消息", "Delete queued message")}
+                    title={t("删除待发送消息", "Delete queued message")}
+                    disabled={item.steering}
+                    onClick={() => removeQueued(item)}
+                  >
+                    <PanelIcon name="trash" />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </section>
         ) : null}
         {/* Project strip attached above the input card (Tabbit's form, B-013): a transparent row on
             the panel background 6px above the card, not inside it — the card's border wraps only

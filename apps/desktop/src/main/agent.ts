@@ -4,6 +4,7 @@
 // carries the prompt it belongs to, and this class maps prompts to task records.
 
 import { MessageChannelMain, utilityProcess, type MessagePortMain, type UtilityProcess, type WebContents } from "electron";
+import { randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import { type AgentEvent, type AgentFork, type AgentMode, type AgentSettings, type AgentToHost, type BrowserInventoryResult, type BrowserInventoryTab, type BrowserTrace, type HostToAgent, type DiscoverModelsRequest, type DiscoverModelsResult, type ModelCatalogProvider, type ModelProviderSettings, type TaskCompletion } from "@pibrowser/agent-core";
 import type { AgentState, ProjectRef, PromptImage, PromptReference, TaskOutcome, TranslateBatchOutcome, TranslateBatchRequest, TranslateBatchResult } from "../shared/ipc";
@@ -27,6 +28,9 @@ const CATALOG_TIMEOUT_MS = 30_000;
 const DISCOVER_TIMEOUT_MS = 15_000;
 /** Upper bound for a session-file fork; it is local file I/O, so anything longer is a stuck worker. */
 const FORK_TIMEOUT_MS = 10_000;
+/** Upper bound for adding a queued follow-up to the running prompt (立即追问); reading referenced
+ * pages happens before pi queues the message, so a stuck worker is reported instead of hanging. */
+const STEER_TIMEOUT_MS = 30_000;
 /** Upper bound for one page-translation batch on the shell side, above the worker's own 60 s limit;
  * the host reports a timeout only when the worker is stuck past its own bound. */
 const TRANSLATE_TIMEOUT_MS = 70_000;
@@ -71,6 +75,15 @@ interface PromptOptions {
   sourceDetached?: boolean;
   /** Goal mode (ADR 0029), local mode only: the prompt is a goal the task keeps running towards. */
   goal?: boolean;
+  /** Renderer id of a queued follow-up, so `queued`/`steered` events name the item they move. */
+  queueId?: string;
+}
+
+/** One follow-up waiting behind a running task; `id` is the renderer's queueId. */
+interface QueuedPrompt {
+  id: string;
+  text: string;
+  options: Omit<PromptOptions, "conversation" | "queueId">;
 }
 
 export class AgentProcess {
@@ -91,14 +104,19 @@ export class AgentProcess {
   private readonly taskBrowsers = new Map<number, TaskBrowser>();
   private readonly taskProgress = new Map<number, { handoff: boolean; review: boolean; warnings: boolean; goalMissed: boolean }>();
   /** Queued follow-up prompts per session file (F5): sent while that file's task was running, they
-   * fire when it ends. A queue is dropped when its task is cancelled, its session file is released
-   * or the app resets. */
-  private readonly queued = new Map<string, Array<{ text: string; options: Omit<PromptOptions, "conversation"> }>>();
+   * fire when it ends unless the user withdraws them or adds one to the current turn (立即追问). A
+   * queue is dropped when its task is cancelled, its session file is released or the app resets. */
+  private readonly queued = new Map<string, QueuedPrompt[]>();
+  /** Queued ids whose steer request is in flight; the drain skips them and they stay in the queue
+   * until the worker accepts them, so a cancel meanwhile still counts them in `queued-dropped`. */
+  private readonly steering = new Set<string>();
+  /** Session files whose drain is starting a queued prompt; a concurrent drain waits for the next end. */
+  private readonly draining = new Set<string>();
   /** In-flight start, so two quick prompts share one process launch. */
   private starting: Promise<void> | null = null;
   /** Pending modelCatalog/fork requests by requestId; resolved by the matching worker response,
    * rejected by a process exit so no caller is left waiting. */
-  private readonly pendingRequests = new Map<number, { kind: "catalog" | "discover" | "fork"; settle: (message: AgentToHost) => void }>();
+  private readonly pendingRequests = new Map<number, { kind: "catalog" | "discover" | "fork" | "steer"; settle: (message: AgentToHost) => void }>();
   private nextRequestId = 1;
   /** External CLI tasks (ADR 0028): task name -> CLI task state. Ids are negative so they never
    * collide with prompt ids in the worker's replays map. */
@@ -172,7 +190,7 @@ export class AgentProcess {
    * window at a time, and each window's agent process is separate, so only the shared claim
    * registry can see across them. */
   async prompt(text: string, options: PromptOptions = {}): Promise<string> {
-    const { project = null, images, markup, references, htmlContent, modelOverride, mode: promptMode, source = this.captureSourceTab(), sourceDetached = false, goal, ...resume } = options;
+    const { project = null, images, markup, references, htmlContent, modelOverride, mode: promptMode, source = this.captureSourceTab(), sourceDetached = false, goal, queueId, ...resume } = options;
     // 取消引用 (B-020, Tabbit side-panel alignment): a detached prompt revokes the implicit page
     // grant — no sourcePage metadata in the model-visible prompt and no borrowed source tab for
     // the task browser. The queued replay carries the flag so a later fire stays detached.
@@ -186,7 +204,7 @@ export class AgentProcess {
     // A running task on the same session file keeps its turn: the follow-up queues behind it.
     if (resume.conversation && this.busyFor(resume.conversation)) {
       const queue = this.queued.get(resume.conversation) ?? [];
-      queue.push({ text, options: { continued: resume.continued, project, images, markup, references, htmlContent, modelOverride, mode: promptMode, source: effectiveSource, sourceDetached, goal } });
+      queue.push({ id: queueId ?? randomUUID(), text, options: { continued: resume.continued, project, images, markup, references, htmlContent, modelOverride, mode: promptMode, source: effectiveSource, sourceDetached, goal } });
       this.queued.set(resume.conversation, queue);
       return "queued";
     }
@@ -276,12 +294,102 @@ export class AgentProcess {
     return task.id;
   }
 
+  /** The prompt id of the task running against this session file, or null when none is. */
+  private runningPromptFor(conversation: string): number | null {
+    for (const [promptId, file] of this.conversationsByPrompt) {
+      if (file === conversation && this.tasksByPrompt.has(promptId)) return promptId;
+    }
+    return null;
+  }
+
   /** True when a task is running against this session file. */
   private busyFor(conversation: string): boolean {
-    for (const [promptId, file] of this.conversationsByPrompt) {
-      if (file === conversation && this.tasksByPrompt.has(promptId)) return true;
+    return this.runningPromptFor(conversation) !== null;
+  }
+
+  /** Removes a queued follow-up by id from whichever queue holds it (a late-accepted steer after
+   * the shell already gave up waiting). */
+  private forgetQueued(queueId: string): void {
+    for (const [conversation, queue] of this.queued) {
+      const index = queue.findIndex((item) => item.id === queueId);
+      if (index < 0) continue;
+      queue.splice(index, 1);
+      if (queue.length === 0) this.queued.delete(conversation);
+      return;
     }
-    return false;
+  }
+
+  /** Withdraws one queued follow-up (the queue row's trash button). One that already fired, was
+   * dropped or is being steered is a no-op; the renderer removes its own copy by the same id. */
+  dequeue(conversation: string, queueId: string): void {
+    const queue = this.queued.get(conversation);
+    if (!queue) return;
+    const index = queue.findIndex((item) => item.id === queueId);
+    if (index >= 0) queue.splice(index, 1);
+    if (queue.length === 0) this.queued.delete(conversation);
+  }
+
+  /** Adds one queued follow-up to the conversation's running prompt (立即追问): pi delivers it after
+   * the current assistant turn finishes its tool calls, before the next model call. The item stays
+   * in the queue until the worker accepts it, so a cancel meanwhile still drops it with its
+   * neighbours; a refusal leaves it queued and rejects with the worker's reason. */
+  async steerQueued(conversation: string, queueId: string): Promise<void> {
+    await this.start();
+    const port = this.port;
+    if (!port) throw new Error("agent process unavailable");
+    const promptId = this.runningPromptFor(conversation);
+    const item = this.queued.get(conversation)?.find((candidate) => candidate.id === queueId);
+    if (promptId === null || !item) throw new Error("任务已结束，无法追加到当前轮次。");
+    if (this.steering.has(queueId)) throw new Error("这条消息正在追加到当前轮次，请稍候。");
+    this.steering.add(queueId);
+    const requestId = this.nextRequestId++;
+    let drainAfter = false;
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => {
+          this.pendingRequests.delete(requestId);
+          reject(new Error("立即追问请求超时"));
+        }, STEER_TIMEOUT_MS);
+        timer.unref();
+        this.pendingRequests.set(requestId, {
+          kind: "steer",
+          settle: (message) => {
+            clearTimeout(timer);
+            if (message.type === "steer.result" && message.ok) resolve();
+            else reject(new Error(message.type === "steer.result" ? message.error ?? "立即追问失败" : "立即追问失败"));
+          },
+        });
+        const source = item.options.source;
+        const sourcePage = source && !item.options.sourceDetached && !blockedTaskHost(source.url, this.options.blockedSites())
+          ? { type: "webpage" as const, tabId: source.tabId, title: source.title, url: source.url }
+          : undefined;
+        port.postMessage({
+          type: "steer",
+          requestId,
+          promptId,
+          queueId,
+          conversation,
+          text: item.text,
+          ...(item.options.images?.length ? { images: item.options.images, ...(item.options.markup ? { markup: item.options.markup } : {}) } : {}),
+          ...(item.options.references?.length ? { references: item.options.references } : {}),
+          ...(sourcePage ? { sourcePage } : {}),
+        });
+      });
+      const queue = this.queued.get(conversation);
+      if (queue) {
+        const index = queue.findIndex((candidate) => candidate.id === queueId);
+        if (index >= 0) queue.splice(index, 1);
+        if (queue.length === 0) this.queued.delete(conversation);
+      }
+    } catch (error) {
+      // The item stays queued: when the task already ended, it is the next one to fire. The flag is
+      // cleared first so that drain can pick it up.
+      drainAfter = !this.busyFor(conversation);
+      throw error;
+    } finally {
+      this.steering.delete(queueId);
+      if (drainAfter) void this.drainQueue(conversation);
+    }
   }
 
   /** Best-effort display name: the cached catalog's model name, else the custom config's, else the id. */
@@ -630,7 +738,7 @@ export class AgentProcess {
         this.pendingCliResults.delete(msg.id);
         pending.resolve(msg.receipt);
       }
-    } else if (msg.type === "fork.result" || msg.type === "fork.failure" || msg.type === "modelCatalog.result" || msg.type === "modelCatalog.failure" || msg.type === "modelCatalog.discoverResult") {
+    } else if (msg.type === "fork.result" || msg.type === "fork.failure" || msg.type === "modelCatalog.result" || msg.type === "modelCatalog.failure" || msg.type === "modelCatalog.discoverResult" || msg.type === "steer.result") {
       const pending = this.pendingRequests.get(msg.requestId);
       if (pending) {
         this.pendingRequests.delete(msg.requestId);
@@ -650,6 +758,9 @@ export class AgentProcess {
       if (promptId !== null && event.kind === "goal" && event.status !== "active" && event.status !== "complete") this.progress(promptId).goalMissed = true;
       // Trace is log-only: no renderer snapshot work is needed for an event that renders no row.
       if (event.kind !== "browser-trace") this.options.onEvent(taskId, event);
+      // A steer the worker accepted is no longer waiting in this window's queue, even when the
+      // shell's request already timed out and a late answer may still arrive.
+      if (event.kind === "steered") this.forgetQueued(event.queueId);
       // Streamed text and thinking are transient: the final `message`/`thinking` events are what
       // the history replays.
       if (taskId && event.kind !== "text_delta" && event.kind !== "thinking_delta") this.options.tasks.append(taskId, event);
@@ -758,21 +869,27 @@ export class AgentProcess {
    * The task id of a fired follow-up reaches the renderer with a "queued" event keyed by the
    * session file — that is how the panel attaches the conversation it recorded the bubble in. */
   private async drainQueue(conversation: string): Promise<void> {
+    if (this.draining.has(conversation)) return;
     const queue = this.queued.get(conversation);
     if (!queue || queue.length === 0) return;
-    const next = queue.shift()!;
+    const index = queue.findIndex((item) => !this.steering.has(item.id));
+    if (index < 0) return;
+    const next = queue.splice(index, 1)[0]!;
     if (queue.length === 0) this.queued.delete(conversation);
+    this.draining.add(conversation);
     try {
-      const taskId = await this.prompt(next.text, { conversation, ...next.options });
-      if (taskId !== "queued") this.options.onEvent(taskId, { kind: "queued", sessionFile: conversation });
+      const taskId = await this.prompt(next.text, { conversation, ...next.options, queueId: next.id });
+      if (taskId !== "queued") this.options.onEvent(taskId, { kind: "queued", sessionFile: conversation, queueId: next.id });
     } catch (error) {
       console.warn("[agent] queued follow-up was not sent:", error instanceof Error ? error.message : error);
       // Sending failed, so the queue stops here. The failed follow-up and the ones still waiting
-      // behind it are dropped together and the panel takes their bubbles back; a process death
+      // behind it are dropped together and the panel removes them from its queue; a process death
       // already cleared and reported the rest, which leaves only the failed one to drop here.
       const rest = this.queued.get(conversation) ?? [];
       this.queued.delete(conversation);
       this.options.onEvent(null, { kind: "queued-dropped", sessionFile: conversation, count: rest.length + 1 });
+    } finally {
+      this.draining.delete(conversation);
     }
   }
 
@@ -795,6 +912,7 @@ export class AgentProcess {
     for (const pending of this.pendingRequests.values()) {
       if (pending.kind === "catalog") pending.settle({ type: "modelCatalog.failure", requestId: 0, message: "agent process stopped" });
       else if (pending.kind === "fork") pending.settle({ type: "fork.failure", requestId: 0, message: "agent process stopped" });
+      else if (pending.kind === "steer") pending.settle({ type: "steer.result", requestId: 0, ok: false, error: "agent process stopped" });
       else pending.settle({ type: "modelCatalog.discoverResult", requestId: 0, result: { status: "network", message: "agent process 已退出" } });
     }
     this.pendingRequests.clear();

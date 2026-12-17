@@ -495,12 +495,19 @@ export interface AgentApi {
    * `htmlContent` is the draft's structured form (reference chips keep their data-* attributes), kept
    * for the replay. `sourceDetached` revokes the implicit page grant for this prompt (取消引用，B-020):
    * main skips the source-tab capture, so the model sees no sourcePage metadata and a local task
-   * borrows no user tab. */
-  prompt(text: string, options?: { conversation?: string; continued?: boolean; projectId?: string | null; images?: PromptImage[]; markup?: string; references?: PromptReference[]; htmlContent?: string; model?: PromptModelSelection; mode?: AgentMode; sourceDetached?: boolean; goal?: boolean }): Promise<string>;
+   * borrows no user tab. `queueId` is the renderer's id of a queued follow-up: when the prompt goes
+   * behind a running task, the item stays out of the log and its `queued`/`steered` events name it. */
+  prompt(text: string, options?: { conversation?: string; continued?: boolean; projectId?: string | null; images?: PromptImage[]; markup?: string; references?: PromptReference[]; htmlContent?: string; model?: PromptModelSelection; mode?: AgentMode; sourceDetached?: boolean; goal?: boolean; queueId?: string }): Promise<string>;
   /** Releases conversations that are not running. */
   reset(): Promise<void>;
   /** Stops the task with this id; other conversations keep running. */
   cancel(taskId: string): Promise<void>;
+  /** Withdraws one queued follow-up of the conversation's running task (`conversation` is the
+   * session file, `queueId` the renderer's item id). A no-op once it already fired or was dropped. */
+  dequeue(conversation: string, queueId: string): Promise<void>;
+  /** Adds one queued follow-up to the running task's current turn (立即追问). Rejects when the task
+   * already ended or pi refused; the message then stays in the queue. */
+  steer(conversation: string, queueId: string): Promise<void>;
   /** `taskId` is null only for events raised outside any prompt. */
   onEvent(listener: (taskId: string | null, event: AgentEvent) => void): () => void;
   onState(listener: (state: AgentState) => void): () => void;
@@ -938,6 +945,8 @@ export const IPC = {
   AGENT_PROMPT: "agent:prompt",
   AGENT_RESET: "agent:reset",
   AGENT_CANCEL: "agent:cancel",
+  AGENT_DEQUEUE: "agent:dequeue",
+  AGENT_STEER: "agent:steer",
   AGENT_EVENT: "agent:event",
   AGENT_STATE_CHANGED: "agent:state-changed",
   AGENT_MODE_CHANGED: "agent:mode-changed",

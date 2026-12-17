@@ -33,9 +33,9 @@ import { BROWSER_JS_TOOL, createBrowserJsTool } from "./browser-js-tool.js";
 import { BrowserRepl, settleOrphanedJournal } from "./browser-repl.js";
 import type { GoalMode } from "./goal.js";
 import { forkSessionFile, sessionDirFor } from "./fork-session.js";
-import { renderReferences, resolveReferences, referenceSources } from "./references.js";
+import { renderReferences, resolveReferences, referenceSources, type ResolvedReference } from "./references.js";
 import { translateBatch } from "./translate.js";
-import type { AgentEvent, AgentMode, AgentSettings, AgentToHost, AgentTranslateBatch, BrowserInventoryResult, DiscoverModelsRequest, HostToAgent, ModelProviderSettings, TaskBrowserScope } from "./protocol.js";
+import type { AgentEvent, AgentMode, AgentPrompt, AgentSettings, AgentSteer, AgentToHost, AgentTranslateBatch, BrowserInventoryResult, DiscoverModelsRequest, HostToAgent, ModelProviderSettings, TaskBrowserScope } from "./protocol.js";
 
 /** The subset of Electron's MessagePortMain / parentPort that this worker relies on, declared structurally. */
 export interface PortLike {
@@ -427,6 +427,8 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
         .catch((error) => send({ type: "modelCatalog.failure", requestId: msg.requestId, message: String((error as Error)?.message ?? error) }));
     } else if (msg.type === "modelCatalog.discover") {
       answerDiscover(msg.requestId, msg.request);
+    } else if (msg.type === "steer") {
+      answerSteer(msg);
     } else if (msg.type === "translate.batch") {
       answerTranslate(msg);
     } else if (msg.type === "translate.cancel") {
@@ -504,10 +506,7 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
             await replays.get(msg.id)?.finish();
             event({ kind: "cancelled", id: msg.id, sessionFile: conversation.sessionFile }, msg.id);
           } else {
-            const referenceBlock = renderReferences(references);
-            const sourceBlock = msg.sourcePage
-              ? `Original tab for this turn (metadata): ${JSON.stringify({ title: msg.sourcePage.title, url: msg.sourcePage.url })}. The user's wording like 当前页面 or 'this page' names this tab, never a page the task opened; when this tab can serve the request instead of a task page, do it in this tab.`
-              : "";
+            const { referenceBlock, sourceBlock } = contextBlocks(msg.sourcePage, references);
             // The citation row rides its own logged event, ahead of the reply it annotates.
             event({ kind: "sources", sources: referenceSources(references) }, msg.id);
             const fullText = [promptText + goalText, sourceBlock, referenceBlock].filter(Boolean).join("\n\n");
@@ -565,6 +564,54 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
   port.start();
   send({ type: "ready" });
 
+  /** Queues one follow-up into the conversation's running prompt (立即追问). pi delivers it after the
+   * assistant turn in flight finishes its tool calls, before the next model call, so the message
+   * needs the exact prompt that is still streaming; a stale prompt id or a settled session is
+   * refused instead of starting another turn. */
+  function answerSteer(request: AgentSteer): void {
+    const reject = (error: string) => send({ type: "steer.result", requestId: request.requestId, ok: false, error });
+    const live = () => {
+      const conversation = conversations.get(request.conversation);
+      return conversation && conversation.promptId === request.promptId && !cancelled.has(request.promptId) && conversation.session.isStreaming ? conversation : null;
+    };
+    const conversation = live();
+    if (!conversation) {
+      reject("任务已结束，无法追加到当前轮次。");
+      return;
+    }
+    void (async () => {
+      try {
+        const references = request.references?.length
+          ? await resolveReferences(adapter, request.references, { blockedSites: settings.blockedSites, signal: cancelSignals.get(request.promptId)?.signal })
+          : [];
+        // Resolving references yields; the run may have settled or been cancelled meanwhile.
+        if (!live()) {
+          reject("任务已结束，无法追加到当前轮次。");
+          return;
+        }
+        const { referenceBlock, sourceBlock } = contextBlocks(request.sourcePage, references);
+        const fullText = [request.text, sourceBlock, referenceBlock].filter(Boolean).join("\n\n");
+        const images = request.images?.map((image) => ({ type: "image" as const, data: image.data, mimeType: image.mimeType }));
+        const result = await conversation.session.steer(fullText, images?.length ? images : undefined);
+        if (result !== "queued") throw new Error("这条消息没有加入当前轮次");
+        // The citation row joins the log only once pi accepted the message.
+        if (references.length) event({ kind: "sources", sources: referenceSources(references) }, request.promptId);
+        // Logged so the mid-turn user row replays from the task record like it rendered live.
+        event({
+          kind: "steered",
+          queueId: request.queueId,
+          text: request.text,
+          ...(request.images?.length
+            ? { images: request.images.map((image) => `data:${image.mimeType};base64,${image.data}`), imageNames: request.images.map((image) => image.name), ...(request.markup ? { markup: request.markup } : {}) }
+            : {}),
+        }, request.promptId);
+        send({ type: "steer.result", requestId: request.requestId, ok: true });
+      } catch (error) {
+        reject(String((error as Error)?.message ?? error));
+      }
+    })();
+  }
+
   /** Fetches a custom endpoint's model list. Every request is answered, including superseded ones
    * (their fetch is aborted and reported as cancelled), so no requester is left waiting. */
   function answerDiscover(requestId: number, request: DiscoverModelsRequest): void {
@@ -591,6 +638,16 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
       .then(send)
       .finally(() => pendingTranslations.delete(request.requestId));
   }
+}
+
+/** Page-context blocks appended to one user message: the source tab's metadata and the resolved
+ * referenced pages. Shared by prompts and steered follow-ups so both carry the same context. */
+function contextBlocks(sourcePage: AgentPrompt["sourcePage"], references: readonly ResolvedReference[]): { referenceBlock: string; sourceBlock: string } {
+  const referenceBlock = renderReferences(references);
+  const sourceBlock = sourcePage
+    ? `Original tab for this turn (metadata): ${JSON.stringify({ title: sourcePage.title, url: sourcePage.url })}. The user's wording like 当前页面 or 'this page' names this tab, never a page the task opened; when this tab can serve the request instead of a task page, do it in this tab.`
+    : "";
+  return { referenceBlock, sourceBlock };
 }
 
 /** Display caps for one execution node: the panel shows the command and the tool's own output in

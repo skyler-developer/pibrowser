@@ -257,6 +257,37 @@ export interface AgentPrompt {
   goal?: { maxTurns: number };
 }
 
+/** Adds a queued follow-up to the conversation's running prompt (立即追问). pi injects the message
+ * after the current assistant turn finishes its tool calls, before the next model call; a stale
+ * prompt id or a session that is no longer streaming is refused instead of starting a turn. */
+export interface AgentSteer {
+  type: "steer";
+  requestId: number;
+  /** The prompt currently running in the conversation; a stale id is refused. */
+  promptId: number;
+  /** Id of the queued follow-up the shell holds; echoed in the `steered` event. */
+  queueId: string;
+  /** Session file of the running conversation. */
+  conversation: string;
+  text: string;
+  images?: AgentImage[];
+  /** The draft's structured text form with each image as `@name` where it sat, kept for the replay. */
+  markup?: string;
+  /** Pages the composer referenced; resolved to inline content before the message joins the run. */
+  references?: AgentReference[];
+  /** User's original page at send time, for the same page-context block a prompt carries. */
+  sourcePage?: Extract<AgentReference, { type: "webpage" }>;
+}
+
+/** Answer to one `steer`. `ok` false when the prompt already ended or pi refused; the shell then
+ * keeps the message in its queue and reports `error`. */
+export interface AgentSteerResult {
+  type: "steer.result";
+  requestId: number;
+  ok: boolean;
+  error?: string;
+}
+
 /** Releases every conversation that is not running a prompt (ADR 0020). */
 export interface AgentReset {
   type: "reset";
@@ -339,6 +370,7 @@ export type HostToAgent =
   | AgentSettingsUpdate
   | AgentTabsUpdate
   | AgentPrompt
+  | AgentSteer
   | AgentReset
   | AgentRelease
   | AgentCancel
@@ -411,10 +443,15 @@ export type AgentEvent =
   | { kind: "cancelled"; id: number; sessionFile: string }
   | { kind: "error"; id: number | null; message: string }
   /** Shell-synthetic, never sent by the worker: a prompt queued behind a running task just fired,
-   * and this event carries the task id its events will arrive under, keyed by the session file. */
-  | { kind: "queued"; sessionFile: string }
+   * and this event attaches its new task id to the conversation owning the session file. `queueId`
+   * names the queued follow-up that started, so the panel moves it from its queue into the log. */
+  | { kind: "queued"; sessionFile: string; queueId: string }
+  /** Emitted by the worker once pi accepted a queued follow-up into the running prompt (立即追问).
+   * Persisted with the task so the mid-turn user message replays like it rendered live; `images` are
+   * data URLs in attachment order. */
+  | { kind: "steered"; queueId: string; text: string; images?: string[]; imageNames?: string[]; markup?: string }
   /** Shell-synthetic: the running task was cancelled, so its queued follow-up prompts are dropped
-   * with it — the panels take their `count` queued bubbles back out of those conversations. */
+   * with it — the panels remove their first `count` queued items from that conversation. */
   | { kind: "queued-dropped"; sessionFile: string; count: number };
 
 /** Reports session files the worker just dropped from memory (idle release, settings change,
@@ -442,6 +479,7 @@ export type AgentToHost =
   | { type: "modelCatalog.result"; requestId: number; providers: ModelCatalogProvider[] }
   | { type: "modelCatalog.failure"; requestId: number; message: string }
   | { type: "modelCatalog.discoverResult"; requestId: number; result: DiscoverModelsResult }
+  | AgentSteerResult
   | AgentTranslateBatchResult
   | AgentConversationsReleased
   /** `id` is the prompt the event belongs to (ADR 0020); null only outside any prompt. */
