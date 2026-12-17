@@ -2,7 +2,7 @@
 
 - 状态：已采纳（2026-12-15 用户确认对齐 Tabbit 形态；已登记 PRD §10 第 52 项）
 - 日期：2026-12-15
-- 关联：[ADR 0003](0003-playwright-cdp-utility-process.md)（通道与进程模型不变）、[ADR 0018](0018-local-mode-repl.md)（执行运行时复用）、[ADR 0021](0021-tab-inventory-and-claim.md)（认领与归属复用）、[ADR 0023](0023-unified-pibrowser-identifier.md)（命名）、[ADR 0009–0011](0009-external-plugins.md)（插件优先边界，一期不做项的依据）；调研依据：[Tabbit 生态与扩展调研](../research/tabbit/07-生态与扩展.md)、[执行范式调研](../research/tabbit/03-页面操作与执行范式.md)
+- 关联：[ADR 0003](0003-playwright-cdp-utility-process.md)（通道与进程模型不变）、[ADR 0018](0018-local-mode-repl.md)（执行运行时复用）、[ADR 0021](0021-tab-inventory-and-claim.md)（认领与归属复用）、[ADR 0023](0023-unified-pibrowser-identifier.md)（命名）、[ADR 0009–0011](0009-external-plugins.md)（插件优先边界，一期不做项的依据）；调研依据：`docs/research/tabbit/07-生态与扩展.md`（未随库分发）、[执行范式调研](../research/tabbit/03-页面操作与执行范式.md)
 
 ## 背景
 

@@ -58,12 +58,13 @@ apps/desktop/            Electron shell
     page-menu.ts         Chrome page context menu variants (matrix E1) plus the Translate item; Electron-free so
                          tools/page-menu.test.mjs checks every context and both UI languages
   src/preload/           Sandboxed preload exposing window.piBrowser.{tabs,omnibox,agent,history,browserHistory,
-                         bookmarks,downloads,permissions,auth,settings,projects,shell,plugins,chromeExtensions};
-                         window.piBrowserUiLanguage carries the UI language to the renderer once (synchronous
-                         `ui:language`); four standalone globals (window.piBrowserSiteInfo, window.piBrowserOmniboxPopup,
-                         window.piBrowserStatusBubble, window.piBrowserTranslateBubble) feed the site-info panel,
-                         omnibox suggestions, the status bubble and the translation bubble; extension-compat.ts
-                         aligns browser.* with the enhanced chrome.* APIs
+                         bookmarks,downloads,permissions,auth,settings,projects,shell,plugins,chromeExtensions,
+                         chromeImport}; window.piBrowserUiLanguage carries the UI language to the renderer once
+                         (synchronous `ui:language`); five standalone globals (window.piBrowserSiteInfo,
+                         window.piBrowserOmniboxPopup, window.piBrowserStatusBubble, window.piBrowserShellTooltip,
+                         window.piBrowserTranslateBubble) feed the site-info panel, omnibox suggestions, the status
+                         bubble, the shell tooltip and the translation bubble; extension-compat.ts aligns browser.*
+                         with the enhanced chrome.* APIs
   src/renderer/src/      React shell and UI composition
     main.tsx, App.tsx     app assembly, window snapshot, slot geometry and capability injection
     AgentPanel.tsx       conversation, task events, shared session-bar toolbar (reference, mode pills, project, model); mirrors the composer draft and sends it; Markdown.tsx renders safe Markdown
