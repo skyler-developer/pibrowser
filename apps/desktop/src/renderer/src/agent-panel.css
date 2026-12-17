@@ -64,16 +64,30 @@
 .agent-panel.new-tab {
   background: transparent;
   --agent-surface: light-dark(#ffffff, #2d2a27);
-  --agent-composer: light-dark(#ffffff, #2d2a27);
+  /* B-045: Tabbit's new-tab card is a glass material over the wallpaper, not a solid panel:
+     hsl(0 0% 35% / 35%) with a 60px backdrop blur on dark, 90% white with a 16px blur on light,
+     carried by a half-pixel inset rim instead of a 1px border (2026-12-17 CDP). light-dark() only
+     returns colors, so the blur and rim geometry switch in the dark media block below. */
+  --agent-composer: light-dark(rgb(255 255 255 / 90%), rgb(89 89 89 / 35%));
+  --agent-composer-blur: blur(16px) saturate(100%);
+  --agent-composer-rim-top: inset 0 0 0 .5px rgb(0 0 0 / 8%);
+  --agent-composer-rim-bottom: inset 0 0 0 0 transparent;
   --agent-popover: light-dark(#ffffff, #2d2a27);
   --agent-inset: light-dark(#efefec, #3a3734);
   --agent-line: light-dark(#deded8, #514b46);
   --agent-control-line: light-dark(#a5a5a0, #5d5751);
-  --agent-composer-border: var(--agent-control-line);
-  /* Tabbit keeps the conversation in a column of about 60% of the surface; messages and the composer
-     share it. Percentages resolve against the area right of the history column. */
+  /* Tabbit keeps the session conversation in a column of about 60% of the surface; messages and
+     the composer share it. The empty new-tab composer uses Tabbit's own card width instead (B-045).
+     Percentages resolve against the area right of the history column. */
   --conversation-column: min(max(560px, 60%), 1120px, calc(100% - 48px));
   position: relative;
+}
+@media (prefers-color-scheme: dark) {
+  .agent-panel.new-tab {
+    --agent-composer-blur: blur(60px) saturate(100%);
+    --agent-composer-rim-top: inset 0 .5px 0 rgb(255 255 255 / 20%);
+    --agent-composer-rim-bottom: inset 0 -.5px 0 rgb(255 255 255 / 8%);
+  }
 }
 .agent-panel.new-tab .agent-head { min-height: 56px; padding: 10px 22px; }
 .new-tab-title {
@@ -99,7 +113,7 @@
 .agent-panel.new-tab .head-actions { margin-left: 0; }
 .agent-panel.new-tab.empty .agent-thread { display: none; }
 .agent-panel.new-tab.empty .agent-composer {
-  width: var(--conversation-column);
+  width: min(824px, calc(100% - 48px));
   margin: auto;
   padding: 32px 0;
   --composer-gap: 30px;
@@ -123,10 +137,21 @@
   64% { transform: translateY(0) rotate(360deg); }
   100% { transform: translateY(0) rotate(360deg); }
 }
-.agent-panel.new-tab .agent-input { min-height: 164px; padding: 16px 18px 14px; border-radius: 28px; }
-.agent-panel.new-tab .agent-input .composer { flex: 1; min-height: 82px; max-height: min(260px, 32vh); font-size: 15px; line-height: 24px; }
-.agent-panel.new-tab .agent-input .composer-editor { min-height: 82px; max-height: min(260px, 32vh); font-size: 15px; line-height: 24px; }
+.agent-panel.new-tab .agent-input { border: 0; background: var(--agent-composer); backdrop-filter: var(--agent-composer-blur); box-shadow: var(--agent-composer-rim-top), var(--agent-composer-rim-bottom); }
+/* Tabbit's empty new-tab card is at most 824px wide and 120px tall (a 64px editor row over a 56px
+   toolbar padded by 12px), radius 24 (2026-12-17 CDP, B-045). */
+.agent-panel.new-tab.empty .agent-input { min-height: 120px; padding: 0; gap: 0; border-radius: 24px; }
+.agent-panel.new-tab .agent-input .composer { flex: 1; min-height: 64px; max-height: min(260px, 32vh); padding: 12px 4px 0 12px; font-size: 14px; line-height: 24px; }
+.agent-panel.new-tab .agent-input .composer-editor { min-height: 50px; max-height: min(260px, 32vh); font-size: 14px; line-height: 24px; }
+.agent-panel.new-tab.empty .agent-input .composer-placeholder { top: 14px; left: 14px; right: 6px; font-size: 14px; line-height: 24px; }
 .agent-panel.new-tab .agent-bar { min-height: 40px; }
+.agent-panel.new-tab.empty .agent-bar { min-height: 56px; padding: 12px; }
+/* Tabbit's toolbar keeps 32px controls inside the 56px bar; the base trigger height of 36px would
+   push the empty card past its 120px height (B-045). */
+.agent-panel.new-tab.empty .model-switcher .settings-select-trigger { height: 32px; }
+/* The empty card has no padding of its own, so the draft action menu keeps its own 12px inset like
+   Tabbit's 800px rows inside the 824px card (B-045/B-048). */
+.agent-panel.new-tab.empty .composer-actions { margin: 0 12px 12px; padding: 6px 0 0; }
 .composer-actions { flex: none; display: grid; gap: 2px; padding-top: 6px; border-top: 1px solid var(--agent-line); }
 .composer-action { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; min-height: 32px; padding: 4px 8px; border-radius: 8px; color: var(--fg); font-size: 13px; line-height: 20px; text-align: left; }
 .composer-action .panel-icon { width: 16px; height: 16px; color: var(--muted); }
@@ -759,9 +784,6 @@ where typing goes, and the check mark alone marks the current model. */
 @container panel (max-width: 700px) {
   .agent-panel.new-tab.empty .agent-composer { width: calc(100% - 32px); --composer-gap: 20px; }
   .agent-panel.new-tab:not(.empty) .agent-composer { width: calc(100% - 32px); }
-  .agent-panel.new-tab .agent-input { min-height: 144px; border-radius: 22px; }
-  .agent-panel.new-tab .agent-input .composer { min-height: 66px; }
-  .agent-panel.new-tab .agent-input .composer-editor { min-height: 66px; }
   .new-tab-title { max-width: 44%; }
 }
 @media (prefers-reduced-motion: reduce) {

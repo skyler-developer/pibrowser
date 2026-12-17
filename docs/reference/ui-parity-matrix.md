@@ -189,7 +189,7 @@
 - A14：@ 引用弹层无搜索框、无范围页签、无添加引用分节（Tabbit 有；PI 浏览器标签数少时够用，随标签数增多再评估）
 - B-048（候选，2026-12-17）：草稿操作/建议菜单形态差异——Tabbit 行高 36 / radius 20（纯文本 999）/ 14px / 无分隔线、URL 行首地球 + 尾随「切换到这个标签页」；PIB 行高 32 / radius 8 / 13px / 顶部 1px 分隔线。行为一致（默认高亮 + hover 同色、未回车不提交）
 - B-049/B-050（候选，2026-12-17）：历史搜索输入框缺 `aria-expanded/aria-controls` 且 Esc 只清空 vs 栏内 Esc 收起整栏；历史列展开态切换标签页后丢失
-- W-visual-newtab-surface：B-045 深取证（2026-12-17）——Tabbit 橙主题由 `html` 内联主题注入 `--newtab-page-gradient`（`#232323→#212121`）；其 CSS 回退 `--workspace-default-gradient: linear-gradient(180deg,#242424,#1f1f1f)` 与 `--workspace-page-background: color-mix(in srgb,#141414 85%,#232324)` 与 PIB 实现一致（页面底色不漂移）。输入卡材质/几何候选差异待用户决策：Tabbit 透明容器 + `::after rgba(89,89,89,.35)` + `blur(60px) saturate(1)` + `span[data-home-input-rim]` 白色 inset 细边（上 0.5px 20% / 下 0.5px 8%）、radius 24、824×120、合成 `#353535`；PIB 实底 `#2d2a27` + 1px `rgb(93,87,81)`、radius 28、640.2×164、无模糊无阴影（1400×865 深色实测）。未改视觉，改 `tools/tabbit-visual-baseline.mjs` 前需先定夺
+- W-visual-newtab-surface：页面渐变与 Tabbit CSS 回退层一致（`#242424→#1f1f1f`，页面底色不漂移）。B-045 已对齐（2026-12-17，用户决策）：新标签页输入卡改玻璃材质与 Tabbit 几何——空态 824×120、radius 24、编辑区行 64px、工具条 56px（32px 控件）；深色 `rgb(89 89 89 / 35%)` + `blur(60px) saturate(100%)` + 上 0.5px 白 20% / 下 0.5px 白 8% 内描边，浅色 `rgb(255 255 255 / 90%)` + `blur(16px) saturate(100%)` + 0.5px 黑 8% 内描边；无 1px 边框/噪声/投影；空态草稿操作菜单左右与底各内缩 12px；会话态输入卡沿用同一玻璃材质。PIB 深浅主题 computed 与 1400×868/dpr2 实测（历史列展开 438px 时卡 x=507；窄 640 窗高仍 120），`shell-ui` 27 PASS（含新增几何/材质/菜单内缩断言）、`composer-images` PASS（证据 `evidence/C-composer-empty/pib-1217-b045.json`，未随库分发）
 - A7：空态 chip 仅填充提示词，不自动提交
 - D6：清缓存硬刷新是**会话级**清缓存（Electron 无按 origin 清缓存）
 - D7：站点面板的站点设置与 Cookie 行置灰

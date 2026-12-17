@@ -1214,13 +1214,41 @@ async function verifyNewTabWindow(window, js) {
   window.setContentSize(1280, 800);
   await until("full new-tab window ready", () => js(() => matchMedia("(prefers-color-scheme: dark)").matches &&
     Boolean(document.querySelector(".agent-panel.new-tab.empty") && document.querySelector(".top-tabs-slot"))));
+  // B-045: the empty new-tab card follows Tabbit's 824x120 glass geometry (dark: rgb(89 89 89 / 35%),
+  // 60px backdrop blur, half-pixel inset rim; 32px toolbar controls inside the 56px bar).
+  const emptyCard = await js(() => {
+    const panel = document.querySelector(".agent-panel.new-tab.empty");
+    const input = panel.querySelector(".agent-input");
+    const bar = panel.querySelector(".agent-bar");
+    const trigger = panel.querySelector(".model-switcher .settings-select-trigger");
+    const rect = input.getBoundingClientRect();
+    const style = getComputedStyle(input);
+    return {
+      size: [Math.round(rect.width), Math.round(rect.height)],
+      radius: style.borderRadius,
+      border: style.borderTopWidth,
+      background: style.backgroundColor,
+      backdrop: style.backdropFilter,
+      shadow: style.boxShadow,
+      bar: Math.round(bar.getBoundingClientRect().height),
+      trigger: Math.round(trigger.getBoundingClientRect().height),
+    };
+  });
+  assert.deepEqual(emptyCard.size, [824, 120], `empty new-tab card keeps Tabbit's 824x120 geometry: ${JSON.stringify(emptyCard)}`);
+  assert.equal(emptyCard.radius, "24px", `empty new-tab card keeps Tabbit's 24px radius: ${JSON.stringify(emptyCard)}`);
+  assert.equal(emptyCard.border, "0px", `empty new-tab card drops the 1px border: ${JSON.stringify(emptyCard)}`);
+  assert.equal(emptyCard.background, "rgba(89, 89, 89, 0.35)", `dark glass fill matches Tabbit: ${JSON.stringify(emptyCard)}`);
+  assert.match(emptyCard.backdrop, /blur\(60px\).*saturate\(1/, `dark backdrop blur matches Tabbit: ${JSON.stringify(emptyCard)}`);
+  assert.match(emptyCard.shadow, /rgba\(255, 255, 255, 0\.2\) 0px 0\.5px 0px 0px inset.*rgba\(255, 255, 255, 0\.08\) 0px -0\.5px 0px 0px inset/,
+    `dark inset rim matches Tabbit: ${JSON.stringify(emptyCard)}`);
+  assert.deepEqual([emptyCard.bar, emptyCard.trigger], [56, 32], `empty toolbar keeps 32px controls inside 56px: ${JSON.stringify(emptyCard)}`);
   await writeWindowCapture("/tmp/pibrowser-new-tab-window-dark.png", window);
   window.setContentSize(640, 600);
   await until("narrow new-tab composer stays within the window", () => js(() => {
     const composer = document.querySelector(".agent-panel.new-tab.empty .agent-input");
     const rect = composer.getBoundingClientRect();
     return rect.left >= 0 && rect.right <= innerWidth && composer.scrollWidth <= composer.clientWidth &&
-      document.documentElement.scrollWidth === innerWidth;
+      Math.round(rect.height) === 120 && document.documentElement.scrollWidth === innerWidth;
   }));
   await writeWindowCapture("/tmp/pibrowser-new-tab-window-narrow-dark.png", window);
   console.log("PASS: new tab full-window and narrow layouts keep one composer without overflow");
@@ -1337,6 +1365,12 @@ async function verifyNewTabComposerActions(window, js) {
     return composer.querySelectorAll(".composer-action:enabled").length === 2 && composer.scrollWidth <= composer.clientWidth;
   }));
   assert.deepEqual(await actionLabels(), ["发送对话", "Microsoft Bing 搜索"]);
+  const actionInset = await js(() => {
+    const card = document.querySelector(".agent-panel.new-tab .agent-input").getBoundingClientRect();
+    const menu = document.querySelector(".agent-panel.new-tab .composer-actions").getBoundingClientRect();
+    return { left: Math.round(menu.left - card.left), right: Math.round(card.right - menu.right) };
+  });
+  assert.deepEqual(actionInset, { left: 12, right: 12 }, `the empty new-tab draft menu keeps a 12px inset inside the card: ${JSON.stringify(actionInset)}`);
   await key("ArrowDown");
   assert(await js(() => document.activeElement.matches(".composer-action:last-child")), "Down from the end of the draft selects Bing");
   await key("ArrowUp");
