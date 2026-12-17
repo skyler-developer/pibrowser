@@ -25,7 +25,7 @@ ADR 记录一次取舍的背景、决策与后果。它回答的是「为什么�
 | 产品插件 | [0009 第三方命令插件](0009-external-plugins.md)、[0010 宿主边界](0010-plugin-first-product-ui.md)、[0011 独立插件包](0011-product-plugin-packages.md) |
 | 浏览器数据与迁移 | [0026 Chrome 导入（书签、历史、登录态、扩展）与书签文件夹](0026-chrome-import-and-bookmark-folders.md) |
 | 许可与治理 | [0027 Apache-2.0 许可证](0027-apache-2.0-license.md) |
-| 界面、模型与会话 | [0012 面板对齐](0012-agent-panel-tabbit-parity.md)、[0015 模型目录](0015-model-provider-catalog.md)、[0016 本地项目](0016-project-selection.md)、[0020 会话面板与输入框](0020-conversation-panel-and-composer.md)、[0022 会话流对齐](0022-conversation-stream-tabbit-alignment.md)（取代并删除了 0013 并行会话、0014 会话归属标签、0017 Lexical） |
+| 界面、模型与会话 | [0012 面板对齐](0012-agent-panel-tabbit-parity.md)、[0015 模型目录](0015-model-provider-catalog.md)、[0016 本地项目](0016-project-selection.md)、[0031 项目规则文件注入](0031-project-context-files.md)、[0020 会话面板与输入框](0020-conversation-panel-and-composer.md)、[0022 会话流对齐](0022-conversation-stream-tabbit-alignment.md)（取代并删除了 0013 并行会话、0014 会话归属标签、0017 Lexical） |
 
 ## 命名
 

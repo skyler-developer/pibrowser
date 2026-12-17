@@ -24,6 +24,7 @@ import {
   GOAL_TOOL,
   goalPromptNote,
   listModelCatalog,
+  loadProjectRuleFiles,
   salvageInterruptedReply,
   withLogSections,
 } from "./index.js";
@@ -286,6 +287,10 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
     const goal = mode === "local" ? createGoalMode({ onEvent: emit }) : null;
     conversation.goal = goal;
     const openSession = async () => {
+      // Project rule files ride along only for local-mode conversations with a selected project;
+      // chat mode keeps its read-only persona, and no-project conversations keep the old behavior
+      // (ADR 0031). Loaded here so a conversation reloaded from its file picks up current rules.
+      const projectRuleFiles = mode === "local" && projectPath ? loadProjectRuleFiles(projectPath, agentDir) : null;
       conversation.session = await createBrowserAgentSession({
         cwd,
         agentDir,
@@ -295,6 +300,7 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
         extensions: extensions(mode, cwd, emit, () => conversation.promptId, goal),
         tools: toolNames(mode),
         sessionManager,
+        ...(projectRuleFiles && projectRuleFiles.length > 0 ? { projectContextFiles: projectRuleFiles } : {}),
       });
       // pi drops registered tools that are not in the session's allowlist, so update_goal must be
       // listed to exist at all; a local conversation keeps it off until a goal prompt activates it.

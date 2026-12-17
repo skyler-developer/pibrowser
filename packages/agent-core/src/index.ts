@@ -26,6 +26,7 @@ export { salvageInterruptedReply } from "./interrupted-reply.js";
 export { listModelCatalog, EXCLUDED_PROVIDERS } from "./model-catalog.js";
 export { discoverModels, DISCOVER_TIMEOUT_MS } from "./model-discovery.js";
 export { CHAT_PROMPT, LOCAL_PROMPT, networkLogSection, consoleLogSection, withLogSections } from "./prompt.js";
+export { loadProjectRuleFiles } from "./project-context.js";
 export type {
   BrowserCancellationSource,
   BrowserEvidence,
@@ -97,6 +98,10 @@ export interface BrowserAgentSessionOptions {
   extensions: ExtensionFactory[];
   /** Names of the tools that stay active. Everything else, including pi's defaults, is off. */
   tools: string[];
+  /** Project rule files (AGENTS.md/CLAUDE.md chain) rendered as pi's <project_context> prompt
+   * section. Omitted for conversations without a selected project and for chat mode; pi's own
+   * context-file discovery stays off in every case (ADR 0031). */
+  projectContextFiles?: Array<{ path: string; content: string }>;
   /** File-backed to persist the conversation, in-memory otherwise. */
   sessionManager?: SessionManager;
 }
@@ -180,6 +185,9 @@ export async function createBrowserAgentSession(options: BrowserAgentSessionOpti
   const { modelRuntime, model } = await resolveModelRuntime(options.provider, options.apiKey);
 
   const settingsManager = SettingsManager.inMemory();
+  // Context files stay discovered-off; a project conversation supplies its rule files through the
+  // override instead, so nothing outside the selected project's directory chain reaches the prompt.
+  const projectContextFiles = options.projectContextFiles ?? [];
   const resourceLoader = new DefaultResourceLoader({
     cwd: options.cwd,
     agentDir: options.agentDir,
@@ -188,6 +196,9 @@ export async function createBrowserAgentSession(options: BrowserAgentSessionOpti
     noPromptTemplates: true,
     noThemes: true,
     noContextFiles: true,
+    ...(projectContextFiles.length > 0
+      ? { agentsFilesOverride: () => ({ agentsFiles: projectContextFiles }) }
+      : {}),
     systemPrompt: options.systemPrompt,
     extensionFactories: options.extensions,
   });

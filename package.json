@@ -19,6 +19,7 @@
     "test:evaluation": "node --test \"evaluation/harness/*.test.mjs\"",
     "electron:install": "node apps/desktop/node_modules/electron/install.js",
     "verify:pi": "node packages/agent-core/verify/pi-integration.mjs",
+    "verify:project-context": "pnpm build && node packages/agent-core/verify/project-context.mjs",
     "verify:cdp": "pnpm --filter @pibrowser/desktop verify:cdp",
     "verify:task-browser": "pnpm build && pnpm --filter @pibrowser/desktop verify:task-browser",
     "verify:external-cli": "pnpm build && pnpm --filter @pibrowser/desktop verify:external-cli",
