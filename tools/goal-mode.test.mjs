@@ -112,7 +112,7 @@ test("a failed run, a handoff and a stop each end the goal without continuing", 
   assert.equal(failed.events.at(-1).status, "unmarked");
 
   const handed = setup();
-  handed.mode.handoff("This shell command is in the destructive-command list.");
+  handed.mode.handoff("A page needs the user to sign in.");
   assert.equal(handed.settle(), undefined);
   assert.equal(handed.mode.outcome().status, "handoff");
   assert.equal(handed.events.at(-1).status, "handoff");

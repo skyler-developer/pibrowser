@@ -18,7 +18,6 @@ import {
   createBrowserAgentSession,
   createChatBrowserTool,
   createSiteBlocklist,
-  createTerminalActionGate,
   createDeliverableTools,
   createGoalMode,
   discoverModels,
@@ -158,10 +157,6 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
         if (receipt.issues.some((issue) => issue.code === "AUTHENTICATION_REQUIRED" || issue.code === "SITE_ACCESS_BLOCKED")) goalMode.handoff("A page needs the user to sign in or the site is blocked.");
       }),
       createDeliverableTools({ workspaceDir: cwd, onFile: (path) => emit({ kind: "file", path }) }),
-      createTerminalActionGate({ onHandoff: (info) => {
-        goalMode.handoff(info.reason);
-        emit({ kind: "handoff", callId: "", ...info });
-      } }),
       goalMode.extension,
       createCodemodeExtension({ mode: "on" }),
     ];

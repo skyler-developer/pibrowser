@@ -551,14 +551,14 @@ export function SettingsPage({ tabId, visible, productPluginOptions, sectionRequ
 
                 <section className="settings-group" aria-labelledby="settings-agent-group">
                   <div className="settings-group-heading"><h4 id="settings-agent-group">Agent</h4><p>{t("这些默认值用于新任务，不会改变正在运行的任务。", "These defaults apply to new tasks; running tasks are not changed.")}</p></div>
-                  <SettingRow id="settings-default-mode" title={t("默认模式", "Default mode")} description={t("对话模式只读；本机模式仍保留登录、支付和破坏性操作等终点动作限制。", "Chat mode is read-only; local mode still stops at sign-in, payment and destructive actions.")}>
+                  <SettingRow id="settings-default-mode" title={t("默认模式", "Default mode")} description={t("对话模式只读；本机模式可操作本机文件与浏览器，登录、支付等终点动作按行为契约交给你处理。", "Chat mode is read-only; local mode can act on local files and the browser and hands sign-in, payment and similar end actions back to you.")}>
                     <SettingsSelect
                       id="settings-default-mode"
                       describedBy="settings-default-mode-description"
                       value={draft.defaultMode}
                       options={[
                         { value: "chat", label: t("对话（只读）", "Chat (read-only)"), description: t("问答与搜索，只读浏览网页", "Questions and search; browses pages read-only") },
-                        { value: "local", label: t("本机", "Local"), description: t("可操作本机文件与浏览器，终点动作仍会拦截", "Can use local files and the browser; end actions are still stopped") },
+                        { value: "local", label: t("本机", "Local"), description: t("可操作本机文件与浏览器，登录、支付等终点动作交给你处理", "Can use local files and the browser; sign-in and payment are left to you") },
                       ]}
                       onChange={(defaultMode) => updateDraft({ defaultMode }, true)}
                     />

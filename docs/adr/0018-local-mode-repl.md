@@ -2,7 +2,7 @@
 
 - 状态：已采纳
 - 日期：2026-12-07
-- 阅读提示：初版决策的第 6、8 条已被「专用页与黑名单修订」替换；回执与恢复以 2026-12-08 修订为准。当前实现见 [源码地图](../../ARCHITECTURE.md#browser-tools)。
+- 阅读提示：初版决策的第 6、8 条已被「专用页与黑名单修订」替换；回执与恢复以 2026-12-08 修订为准；第 4 条中的「bash 破坏性命令门保留」已被 [ADR 0030](0030-remove-bash-destructive-gate.md) 取消。当前实现见 [源码地图](../../ARCHITECTURE.md#browser-tools)。
 - 关联：修订 [ADR 0002](0002-reuse-pi-agent.md) 第 3、4 项（浏览器代码生成范式）、[ADR 0006](0006-terminal-action-gate.md)（浏览器类终点门的实施方式）；[ADR 0003](0003-playwright-cdp-utility-process.md)（通道不变）、[ADR 0005](0005-mode-based-permissions.md)（双模式不变）；[Tabbit 执行范式调研](../research/tabbit/03-页面操作与执行范式.md)、[权限与安全调研](../research/tabbit/05-权限与安全.md)
 
 ## 背景
