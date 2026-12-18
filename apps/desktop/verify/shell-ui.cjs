@@ -1159,14 +1159,10 @@ async function verifyProjectSelection(window, js, profile) {
       if (id > 1) window.webContents.send("agent:event", taskId, { kind: "done", id, text: "完成", sessionFile });
       return Promise.resolve(taskId);
     });
-    await js(composerSet, ".agent-panel.new-tab " + COMPOSER, "读取当前项目");
-    await until("project task send enables", () => js(() => !document.querySelector(".agent-panel.new-tab button.send")?.disabled));
-    await click(".agent-panel.new-tab button.send");
-    await until("project prompt reaches main with the selected id", () => calls.length === 1 && js(() => document.querySelector(".agent-log")?.textContent.includes("项目任务已收到")));
+    // The pristine draft keeps the chip's hover-gated clear control (Tabbit B-013). Exercise it
+    // before the send below: f2f03d6 locks the picker from a conversation's first send on, so
+    // clearing/rebinding only ever happens on empty drafts now (ADR 0016).
     const saved = JSON.parse(await readFile(projectsFile, "utf8"));
-    assert.equal(calls[0].options.projectId, saved.projects[0].id);
-    assert.equal(calls[0].options.conversation, undefined);
-
     await until("the project chip shows its clear control", () => js(() => {
       const btn = document.querySelector(".composer-project-clear");
       return Boolean(btn && !btn.disabled && btn.getAttribute("aria-label")?.startsWith("取消关联项目"));
@@ -1182,20 +1178,52 @@ async function verifyProjectSelection(window, js, profile) {
         getComputedStyle(document.querySelector(".project-switcher .settings-select-leading")).opacity === "1";
     }));
     await click(".composer-project-clear");
-    await until("clearing a running conversation opens an unassociated empty draft", () => js((trigger) =>
+    await until("clearing the pristine draft unbinds the project in place", () => js((trigger) =>
       document.querySelector(trigger)?.textContent === "选择项目" && Boolean(document.querySelector(".agent-panel.new-tab.empty")) &&
-      document.querySelector(".background-note")?.textContent.includes("1 个会话在后台回复"), trigger));
+      !document.querySelector(".background-note"), trigger));
 
     await click(trigger);
     await js((id) => document.querySelector(`.project-switcher [role="option"][data-value="${CSS.escape(id)}"]`)?.click(), saved.projects[0].id);
     await until("rebinding from the menu restores the chip", () => js((trigger) => document.querySelector(trigger)?.textContent === "selected-project", trigger));
     await click(trigger);
     await js(() => document.querySelector('.project-switcher [role="option"][data-value="__no_project__"]')?.click());
-    await until("switching a running conversation opens an unassociated empty draft", () => js((trigger) =>
+    await until("switching the pristine draft unbinds without juggling drafts", () => js((trigger) =>
       document.querySelector(trigger)?.textContent === "选择项目" && Boolean(document.querySelector(".agent-panel.new-tab.empty")) &&
-      document.querySelector(".background-note")?.textContent.includes("1 个会话在后台回复"), trigger));
+      !document.querySelector(".background-note"), trigger));
+    await click(trigger);
+    await js((id) => document.querySelector(`.project-switcher [role="option"][data-value="${CSS.escape(id)}"]`)?.click(), saved.projects[0].id);
+    await until("rebinding again restores the chip before the first send", () => js((trigger) => document.querySelector(trigger)?.textContent === "selected-project", trigger));
+
+    await js(composerSet, ".agent-panel.new-tab " + COMPOSER, "读取当前项目");
+    await until("project task send enables", () => js(() => !document.querySelector(".agent-panel.new-tab button.send")?.disabled));
+    await click(".agent-panel.new-tab button.send");
+    await until("project prompt reaches main with the selected id", () => calls.length === 1 && js(() => document.querySelector(".agent-log")?.textContent.includes("项目任务已收到")));
+    assert.equal(calls[0].options.projectId, saved.projects[0].id);
+    assert.equal(calls[0].options.conversation, undefined);
+
+    // f2f03d6: the first send fixes the conversation's project — the trigger disables and the
+    // clear control disappears; changing projects now means starting a new conversation.
+    await until("the first prompt locks the project picker", () => js((trigger) => {
+      const button = document.querySelector(trigger);
+      return Boolean(!document.querySelector(".composer-project-clear") && button && button.disabled && button.textContent === "selected-project");
+    }, trigger));
+    // The session surface has no page header (AgentPanel comment: the conversation's own actions
+    // live in the history column), so the real user path is: reveal the column, then 新对话 there.
+    await click(".agent-panel.new-tab .sidebar-toggle");
+    await until("the history column opens with the conversation actions", () => js(() =>
+      Boolean(document.querySelector('.history-head button[aria-label="新对话"]'))));
+    await click('.history-head button[aria-label="新对话"]');
+    await until("a new conversation opens while the locked one runs in the background", () => js((trigger) => {
+      const button = document.querySelector(trigger);
+      return Boolean(document.querySelector(".agent-panel.new-tab.empty")) &&
+        document.querySelector(".background-note")?.textContent.includes("1 个会话在后台回复") &&
+        button && !button.disabled;
+    }, trigger));
     window.webContents.send("agent:event", "project-1", { kind: "done", id: 1, text: "完成", sessionFile: "project-session-1.jsonl" });
     await until("finishing the old task clears only the background indicator", () => js(() => !document.querySelector(".background-note") && Boolean(document.querySelector(".agent-panel.new-tab.empty"))));
+    // The column's exit animation keeps .history-column mounted briefly after the 新对话 click;
+    // wait it out so the next section starts from a collapsed sidebar.
+    await until("the history column collapses behind the new conversation", () => js(() => !document.querySelector(".history-column")));
   } finally {
     dialog.showOpenDialog = originalShowOpenDialog;
     nativeTheme.themeSource = originalTheme;
@@ -2377,13 +2405,13 @@ async function verifyShellUi(window, js) {
       const r = menu.getBoundingClientRect();
       const col = document.querySelector(".history-column").getBoundingClientRect();
       const items = [...menu.querySelectorAll(".history-menu-item")];
-      const danger = getComputedStyle(items[2]);
+      const danger = getComputedStyle(items[3]);
       const dark = matchMedia("(prefers-color-scheme: dark)").matches;
       return s.width === "120px" && s.borderRadius === "28px" && s.padding === "4px" && s.rowGap === "2px" &&
         s.backgroundColor === (dark ? "rgba(40, 40, 40, 0.66)" : "rgb(255, 255, 255)") &&
         s.backdropFilter === "blur(30px) saturate(1)" &&
         r.left >= col.left && r.right <= col.right && r.top >= col.top &&
-        items.map((e) => e.textContent.trim()).join(",") === "置顶,分叉,删除" &&
+        items.map((e) => e.textContent.trim()).join(",") === "置顶,重命名,分叉,删除" &&
         items.every((e) => Math.round(e.getBoundingClientRect().height) === 32 && getComputedStyle(e).fontSize === "13px" && Math.round(e.querySelector("svg").getBoundingClientRect().width) === 14) &&
         danger.color === (dark ? "rgb(252, 165, 165)" : "rgb(185, 28, 28)") && document.activeElement === items[0];
     }), "the row menu matches Tabbit's glass panel, item geometry, destructive red and keyboard focus");

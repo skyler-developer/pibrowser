@@ -417,7 +417,7 @@ async function verify() {
     await firstMore().click();
     await rowMenu.waitFor();
     assert.equal(await firstMore().getAttribute("aria-expanded"), "true");
-    assert.deepEqual(await rowMenu.getByRole("menuitem").allTextContents(), ["置顶", "分叉", "删除"]);
+    assert.deepEqual(await rowMenu.getByRole("menuitem").allTextContents(), ["置顶", "重命名", "分叉", "删除"]);
     await ui.keyboard.press("Escape");
     await rowMenu.waitFor({ state: "detached" });
     assert.equal(await firstMore().evaluate((button) => button === document.activeElement), true, "Escape closes the row menu and returns focus to its trigger");
@@ -495,6 +495,10 @@ async function verify() {
     await toolRow.locator(".tool-toggle").press("Space");
     assert.equal(await toolRow.locator(".tool-toggle").getAttribute("aria-expanded"), "true");
     // The node keeps the raw tool name verifiable and shows the call as command / return / exit code.
+    // TooltipLayer borrows the focused toggle's `title` while it is focused; blur first so the
+    // attribute is given back before reading (reading it focused races the borrow and flakes).
+    await toolRow.locator(".tool-toggle").blur();
+    await ui.waitForFunction(() => /list_tabs/.test(document.querySelector(".agent-log .entry.tool .tool-toggle")?.getAttribute("title") ?? ""));
     assert.match(await toolRow.locator(".tool-toggle").getAttribute("title"), /list_tabs/);
     assert.equal(await toolRow.locator(".tool-command").count(), 1);
     assert.match(await toolRow.locator(".tool-output").innerText(), /\S/);
@@ -552,7 +556,7 @@ async function verify() {
     const stopButton = ui.getByRole("button", { name: "停止当前任务" });
     await stopButton.waitFor();
     await Promise.race([slowRequest.promise, delay(5_000, false, { ref: false }).then(() => assert.fail("mock model did not receive the slow request"))]);
-    assert.equal(await modeGroup.locator("button").evaluateAll((buttons) => buttons.every((button) => button.getAttribute("aria-disabled") === "true")), true);
+    assert.equal(await modeGroup.locator("button").evaluateAll((buttons) => buttons.every((button) => button.disabled === true)), true);
     const draft = "Draft\nSecond line\nThird line\nFourth line";
     const shortHeight = (await composer.boundingBox()).height;
     await composer.fill(draft);
@@ -616,6 +620,9 @@ async function verify() {
     assert.equal((await userTexts()).includes("Second queued"), false);
     await stopButton.click();
     await stopButton.waitFor({ state: "detached" });
+    // The stop result row renders after the stop button detaches (state flips before the cancelled
+    // result entry mounts), so wait for the row instead of racing it (same pattern as the tooltip title).
+    await ui.waitForFunction((n) => [...document.querySelectorAll(".agent-log .entry.result")].filter((row) => row.textContent?.includes("已暂停生成")).length >= n, stoppedBeforeQueue + 1);
     assert.equal(await result.filter({ hasText: "已暂停生成" }).count(), stoppedBeforeQueue + 1);
     await ui.locator(".agent-action-error").filter({ hasText: "排队中的消息未发送" }).waitFor();
     await queue.waitFor({ state: "detached" });
