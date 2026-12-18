@@ -30,5 +30,5 @@
 - 技能正文不进入系统提示，只有 name/description/location 列表；模型按需用 `read` 加载 SKILL.md。
 - 发现只发生在会话创建/重载时；运行期间向共享目录新增扩展或技能不会热加载。
 - `BrowserAgentSessionOptions.tools` 从必填改为可选；`discoverExtensionsAndSkills` 默认 false，现有调用方与测试行为不变。
-- 本决策之前录制的本机会话，transcript 里记录的是旧静态工具名单；pi 重开会话时按 transcript 恢复工具集，所以这些旧会话重新打开后不会自动获得 bash/edit 等内置工具，新建会话才有。接受：不做旧会话迁移。
+- 旧会话兼容：以本机模式重开旧会话时，pi 按 transcript 里记录的 `toolsAdded`/`toolsRemoved` 净结果恢复工具集，本决策之前录制的本机会话（旧静态白名单含 bash/read/write/edit）重开后内置工具原样恢复，发现扩展注册的工具（默认注册激活的）作为新注册工具激活；已对 2026-12-17 录制的真实会话副本验证，无需迁移。
 - 验证：`tools/agent-resource-discovery.test.mjs` 覆盖共享目录扩展加载、其注册工具的端到端执行、技能渲染进系统提示、项目级 `.pi/` 不加载，以及发现关闭时前三者全不发生。
