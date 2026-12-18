@@ -643,7 +643,8 @@
 .send:not(:disabled):hover, .stop:not([aria-disabled="true"]):hover { background: color-mix(in srgb, var(--agent-accent) 88%, var(--fg)); }
 .agent-panel .stop[aria-disabled="true"] { cursor: default; opacity: .65; }
 /* Quick project/model switchers: settings searchable selects restyled as quiet panel controls. Menus
-open upward (forceUp) and share the panel's surface tokens. */
+share the panel's surface tokens; the model menu opens upward (forceUp), the project dialog below
+the chip and flips up only where the panel runs out of room. */
 .model-switcher, .project-switcher { width: auto; flex: 0 1 auto; align-self: center; min-width: 0; max-width: 100%; }
 /* The project strip sits ABOVE the input card (Tabbit's composer header, B-013): a transparent row
 on the panel background 6px above the card — not inside it. Unselected a full
@@ -662,14 +663,18 @@ project even though the UI offers no way to change it here. */
 .composer-project-row .project-switcher .settings-select-leading { display: grid; place-items: center; flex: none; transition: opacity var(--motion-fast, 120ms) ease; }
 .composer-project-row .project-switcher .settings-select-leading svg { width: 14px; height: 14px; }
 .composer-project-row .project-switcher .settings-select-caret { display: none; }
-/* Hover swaps the folder icon for a clear ×, Tabbit CDP (B-013 三轮)： the button overlays the icon
-slot at the chip's left edge (24px wide centered on the 14px icon's center, i.e. left 3px) and
-fades in only while the chip is hovered — same trigger as Tabbit's opacity 0→1; the label keeps
-its position. Gated on a non-disabled clear so a busy panel never loses its icon with no × to
-show. Keyboard users unbind via the menu's 不关联项目 entry; the button itself is tabIndex -1. */
-.composer-project-row:hover:has(.composer-project-clear:not(:disabled)) .project-switcher.has-project .settings-select-leading { opacity: 0; }
+/* Hover (or keyboard focus on the × itself) swaps the folder icon for the clear ×, Tabbit CDP
+(B-013 三轮)： the button overlays the icon slot at the chip's left edge (24px wide centered on
+the 14px icon's center, i.e. left 3px) and fades in only while the chip is hovered or the × is
+tab-focused — Tabbit 2.1.39.0 removed the menu's unbind row, so the × is the only unbind path and
+stays tab-reachable; the label keeps its position. The trigger's own focus never reveals the ×
+(a focused chip is not a hovering one). Gated on a non-disabled clear so a busy panel never loses
+its icon with no × to show. */
+.composer-project-row:hover:has(.composer-project-clear:not(:disabled)) .project-switcher.has-project .settings-select-leading,
+.composer-project-row:has(.composer-project-clear:focus-visible) .project-switcher.has-project .settings-select-leading { opacity: 0; }
 .composer-project-clear { position: absolute; left: 3px; top: 0; display: grid; place-items: center; width: 24px; height: 28px; padding: 0; border-radius: 999px; color: var(--muted); opacity: 0; pointer-events: none; }
-.composer-project-row:hover .composer-project-clear:not(:disabled) { opacity: 1; pointer-events: auto; }
+.composer-project-row:hover .composer-project-clear:not(:disabled),
+.composer-project-clear:focus-visible { opacity: 1; pointer-events: auto; }
 .composer-project-clear:not(:disabled):hover { color: var(--fg); }
 /* The trigger stays content-sized while the bar has room, but must follow the switcher's shrunken
    width instead of overflowing it: a button's `width: auto` is shrink-to-fit, so without `width:
@@ -687,8 +692,10 @@ show. Keyboard users unbind via the menu's 不关联项目 entry; the button its
 .model-switcher .settings-select-caret, .project-switcher .settings-select-caret { width: 14px; height: 14px; }
 .model-switcher .settings-select-caret svg, .project-switcher .settings-select-caret svg { width: 10px; height: 10px; }
 .model-switcher .settings-select-menu, .project-switcher .settings-select-menu { width: min(340px, calc(100cqw - 28px)); max-width: min(340px, calc(100cqw - 28px)); border-color: var(--agent-line); border-radius: 15px; background: var(--agent-popover); box-shadow: var(--shadow-pop); }
-.project-switcher .settings-select-menu { right: auto; left: 0; width: min(340px, calc(100cqw - 96px)); max-width: min(340px, calc(100cqw - 96px)); }
-.agent-panel.new-tab .project-switcher .settings-select-menu { width: min(340px, calc(100cqw - 28px)); max-width: min(340px, calc(100cqw - 28px)); }
+/* The project dropdown follows Tabbit 2.1.39.0's dialog (live CDP 2026-12-18, B-056): 304px wide,
+   28px radius, opening below the chip; single-line 32px rows and a pill search field inside. */
+.project-switcher .settings-select-menu { right: auto; left: 0; width: min(304px, calc(100cqw - 96px)); max-width: min(304px, calc(100cqw - 96px)); border: 0; border-radius: 28px; }
+.agent-panel.new-tab .project-switcher .settings-select-menu { width: min(304px, calc(100cqw - 28px)); max-width: min(304px, calc(100cqw - 28px)); }
 /* Tabbit's floating panel surface (live CDP 2026-12-17): 40 40 40 / 66% with 30px blur, a 0.5px
    white 20% inset rim and soft dark shadows. Menu geometry stays PIB's; the material follows Tabbit. */
 .agent-panel.new-tab .tab-picker,
@@ -699,7 +706,25 @@ show. Keyboard users unbind via the menu's 不关联项目 entry; the button its
   backdrop-filter: blur(30px) saturate(100%);
   box-shadow: inset 0 0 0 .5px light-dark(rgb(0 0 0 / 8%), rgb(255 255 255 / 20%)), 0 4px 12px light-dark(rgb(0 0 0 / 10%), rgb(0 0 0 / 30%)), 0 -1px 2px light-dark(rgb(0 0 0 / 4%), rgb(0 0 0 / 30%));
 }
-.model-switcher .settings-select-search, .project-switcher .settings-select-search { border-color: var(--agent-control-line); background: var(--agent-inset); }
+/* Tabbit's project dialog content (2026-12-18 live CDP): a pill 搜索项目 field (28px, 999px radius,
+   7% fill, 0 10px padding, 4/4/2 margins), a 12px/400 muted 最近项目 heading, 32px single-line
+   rows (12px radius, 0 8px padding, 2px gaps, hover 7% white) and footer actions in the same row
+   shape with no divider. */
+.project-switcher .settings-select-search { height: 28px; margin: 4px 4px 2px; padding: 0 10px; border-color: transparent; border-radius: 999px; background: light-dark(rgb(0 0 0 / 5%), rgb(255 255 255 / 7%)); }
+.project-switcher .settings-select-search input { height: 26px; font-size: 13px; line-height: 18px; }
+.project-switcher .settings-select-search input::placeholder { color: light-dark(rgb(0 0 0 / 35%), rgb(255 255 255 / 35%)); }
+.project-switcher .settings-select-search:focus-within { outline: none; border-color: var(--muted); }
+.project-switcher .settings-select-group-label { padding: 6px 8px 8px; font-size: 12px; line-height: 16px; font-weight: 400; }
+.project-switcher .settings-select-option { min-height: 32px; margin-bottom: 2px; padding: 0 8px; gap: 8px; border-radius: 12px; }
+.project-switcher .settings-select-option:hover, .project-switcher .settings-select-option.active { background: var(--agent-hover); }
+.project-switcher .settings-select-option[aria-selected="true"]:not(:hover):not(.active) { background: transparent; }
+.project-switcher .settings-select-option[aria-selected="true"] .settings-select-option-copy strong { color: var(--fg); }
+.project-switcher .settings-select-option-copy strong { font-weight: 400; line-height: 18px; }
+.project-switcher .settings-select-check { color: var(--fg); }
+.project-switcher .settings-select-footer { margin-top: 4px; padding: 0; border-top: 0; }
+.project-switcher .settings-select-footer button { min-height: 32px; margin-bottom: 2px; padding: 0 8px; border-radius: 12px; color: var(--fg); font-size: 13px; line-height: 18px; }
+.project-switcher .settings-select-footer button:hover, .project-switcher .settings-select-footer button.active { background: var(--agent-hover); }
+.model-switcher .settings-select-search { border-color: var(--agent-control-line); background: var(--agent-inset); }
 /* The switcher uses no accent highlight: the caret's turn marks the open state, a neutral border marks
 where typing goes, and the check mark alone marks the current model. */
 .model-switcher.open .settings-select-caret { color: var(--muted); }
@@ -707,7 +732,6 @@ where typing goes, and the check mark alone marks the current model. */
 .model-switcher .settings-select-option[aria-selected="true"]:not(:hover):not(.active) { background: transparent; }
 .model-switcher .settings-select-option[aria-selected="true"] .settings-select-option-copy strong { color: var(--fg); }
 .model-switcher .settings-select-check { color: var(--fg); }
-.project-switcher .settings-select-option-copy small { overflow-wrap: anywhere; }
 .jump-bottom { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); display: grid; place-items: center; width: 36px; height: 36px; padding: 0; border: 1px solid var(--agent-line); border-radius: 50%; background: var(--agent-popover); color: var(--fg); box-shadow: var(--shadow-pop); z-index: 2; }
 /* Empty chat offers the same two page actions as the reference side panel. Local tasks stay clear. */
 .agent-suggestions { display: grid; gap: 10px; margin-top: auto; padding-top: 20px; padding-bottom: 10px; }

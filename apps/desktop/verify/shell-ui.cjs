@@ -1099,9 +1099,11 @@ async function verifyProjectSelection(window, js, profile) {
     }, trigger));
 
     await click(trigger);
-    await until("project menu opens without a search field and focus stays on the trigger", () => js((trigger) => {
+    // B-056 (Tabbit 2.1.39.0): the dropdown is a dialog with a 搜索项目 pill; opening it focuses
+    // the search field, and the trigger keeps its focus-return contract on Escape.
+    await until("project dialog opens with focus in the 搜索项目 pill", () => js((trigger) => {
       const menu = document.querySelector(".project-switcher .settings-select-menu");
-      return Boolean(menu && !menu.querySelector(".settings-select-search") && document.activeElement === document.querySelector(trigger));
+      return Boolean(menu && document.activeElement === menu.querySelector(".settings-select-search input"));
     }, trigger));
     await key("Escape");
     await until("Escape returns focus to the project trigger", () => js((trigger) => document.activeElement === document.querySelector(trigger) && !document.querySelector(".project-switcher .settings-select-menu"), trigger));
@@ -1130,10 +1132,46 @@ async function verifyProjectSelection(window, js, profile) {
     await until("picked project settles the composer refocus before reopening the menu", () => js(() =>
       document.activeElement?.classList.contains("composer-editor") === true));
     await click(trigger);
-    await until("recent project exposes its name and canonical path", () => js((canonical) => {
+    await until("recent project rows are single-line names under the 搜索项目 pill", () => js((canonical) => {
       const menu = document.querySelector(".project-switcher .settings-select-menu");
-      return Boolean(menu && menu.textContent.includes("最近项目") && menu.textContent.includes("selected-project") && menu.textContent.includes(canonical));
+      if (!menu) return false;
+      const input = menu.querySelector(".settings-select-search input");
+      const row = menu.querySelector('.settings-select-option[role="option"]');
+      return Boolean(input?.getAttribute("aria-label") === "搜索项目" &&
+        menu.textContent.includes("最近项目") && menu.textContent.includes("selected-project") &&
+        // The path never renders (Tabbit's single-line rows); it stays searchable via keywords.
+        !menu.textContent.includes(canonical) && row && !row.querySelector("small"));
     }, canonical));
+    // B-056 geometry (Tabbit 2.1.39.0 live CDP): a 304x-high dialog with 28px radius, 28px pill
+    // search, 32px single-line rows with 12px radius, and no unbind row — clearing is the chip's ×.
+    const dialogGeometry = await js(() => {
+      const menu = document.querySelector(".project-switcher .settings-select-menu");
+      const search = menu.querySelector(".settings-select-search");
+      const row = menu.querySelector('.settings-select-option[role="option"]');
+      const footer = menu.querySelector(".settings-select-footer button");
+      const rect = (n) => { const r = n.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height)]; };
+      const label = getComputedStyle(row.querySelector("strong"));
+      return {
+        menu: rect(menu), radius: getComputedStyle(menu).borderRadius,
+        search: rect(search), searchRadius: getComputedStyle(search).borderRadius,
+        row: rect(row), rowRadius: getComputedStyle(row).borderRadius,
+        rowLineHeight: label.lineHeight,
+        footer: rect(footer),
+        footerColor: getComputedStyle(footer).color,
+        rowColor: label.color,
+        unbindRow: Boolean(menu.querySelector('[data-value="__no_project__"]')),
+      };
+    });
+    assert.equal(Math.round(dialogGeometry.menu[0]), 304, `project dialog keeps Tabbit's 304px width: ${JSON.stringify(dialogGeometry)}`);
+    assert.equal(dialogGeometry.radius, "28px", `project dialog keeps Tabbit's 28px radius: ${JSON.stringify(dialogGeometry)}`);
+    assert.deepEqual(dialogGeometry.search, [288, 28], `搜索项目 pill keeps Tabbit's 288x28 shape: ${JSON.stringify(dialogGeometry)}`);
+    assert.equal(dialogGeometry.searchRadius, "999px", `搜索项目 pill keeps Tabbit's pill radius: ${JSON.stringify(dialogGeometry)}`);
+    assert.deepEqual(dialogGeometry.row, [296, 32], `project rows keep Tabbit's 296x32 single-line shape: ${JSON.stringify(dialogGeometry)}`);
+    assert.equal(dialogGeometry.rowRadius, "12px", `project rows keep Tabbit's 12px radius: ${JSON.stringify(dialogGeometry)}`);
+    assert.equal(dialogGeometry.rowLineHeight, "18px", `project rows keep Tabbit's 13px/18px single-line text: ${JSON.stringify(dialogGeometry)}`);
+    assert.deepEqual(dialogGeometry.footer, [296, 32], `the footer action keeps the project row shape: ${JSON.stringify(dialogGeometry)}`);
+    assert.equal(dialogGeometry.footerColor, dialogGeometry.rowColor, `the footer action uses the row text color, not the accent: ${JSON.stringify(dialogGeometry)}`);
+    assert.equal(dialogGeometry.unbindRow, false, `the dialog offers no unbind row (Tabbit clears through the chip ×): ${JSON.stringify(dialogGeometry)}`);
     nativeTheme.themeSource = "light";
     await until("project picker light screenshot", () => js(() => matchMedia("(prefers-color-scheme: light)").matches));
     await settle();
@@ -1177,22 +1215,39 @@ async function verifyProjectSelection(window, js, profile) {
       return cs.opacity === "0" && cs.pointerEvents === "none" &&
         getComputedStyle(document.querySelector(".project-switcher .settings-select-leading")).opacity === "1";
     }));
-    await click(".composer-project-clear");
-    await until("clearing the pristine draft unbinds the project in place", () => js((trigger) =>
-      document.querySelector(trigger)?.textContent === "选择项目" && Boolean(document.querySelector(".agent-panel.new-tab.empty")) &&
-      !document.querySelector(".background-note"), trigger));
+    // The × is the only clear path now that the dialog has no 不关联项目 row, so keyboard users must
+    // reach it: tabbing from the chip lands on the × (the next control in the strip), :focus-visible
+    // reveals it, and Enter unbinds and returns focus to the chip (Tabbit's own × is hover only).
+    await js((trigger) => document.querySelector(trigger)?.focus(), trigger);
+    window.webContents.sendInputEvent({ type: "keyDown", keyCode: "Tab" });
+    window.webContents.sendInputEvent({ type: "keyUp", keyCode: "Tab" });
+    await until("tabbing from the chip lands on the clear ×", () => js(() =>
+      document.activeElement === document.querySelector(".composer-project-clear")));
+    // The harness window may not be the frontmost app, so force the keyboard-focus pseudo-class the
+    // way the panel-resizer check does; the rules under test only react to :focus-visible.
+    window.webContents.debugger.attach("1.3");
+    try {
+      const { root } = await window.webContents.debugger.sendCommand("DOM.getDocument");
+      const { nodeId } = await window.webContents.debugger.sendCommand("DOM.querySelector", { nodeId: root.nodeId, selector: ".composer-project-clear" });
+      await window.webContents.debugger.sendCommand("CSS.enable");
+      await window.webContents.debugger.sendCommand("CSS.forcePseudoState", { nodeId, forcedPseudoClasses: ["focus-visible"] });
+      await until("focus on the clear × reveals it in place of the folder icon", () => js(() => {
+        const btn = document.querySelector(".composer-project-clear");
+        const cs = getComputedStyle(btn);
+        return btn.matches(":focus-visible") && cs.opacity === "1" && cs.pointerEvents === "auto" &&
+          getComputedStyle(document.querySelector(".project-switcher .settings-select-leading")).opacity === "0";
+      }));
+      await window.webContents.debugger.sendCommand("CSS.forcePseudoState", { nodeId, forcedPseudoClasses: [] });
+    } finally { window.webContents.debugger.detach(); }
+    await js(() => document.querySelector(".composer-project-clear").dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 0 })));
+    // A selection refocuses the composer (AgentPanel's focus contract); the cleared draft lands there.
+    await until("keyboard activation of the clear × unbinds the project and focuses the composer", () => js((trigger) =>
+      document.querySelector(trigger)?.textContent === "选择项目" && document.activeElement?.classList.contains("composer-editor") === true &&
+      Boolean(document.querySelector(".agent-panel.new-tab.empty")) && !document.querySelector(".background-note"), trigger));
 
     await click(trigger);
     await js((id) => document.querySelector(`.project-switcher [role="option"][data-value="${CSS.escape(id)}"]`)?.click(), saved.projects[0].id);
     await until("rebinding from the menu restores the chip", () => js((trigger) => document.querySelector(trigger)?.textContent === "selected-project", trigger));
-    await click(trigger);
-    await js(() => document.querySelector('.project-switcher [role="option"][data-value="__no_project__"]')?.click());
-    await until("switching the pristine draft unbinds without juggling drafts", () => js((trigger) =>
-      document.querySelector(trigger)?.textContent === "选择项目" && Boolean(document.querySelector(".agent-panel.new-tab.empty")) &&
-      !document.querySelector(".background-note"), trigger));
-    await click(trigger);
-    await js((id) => document.querySelector(`.project-switcher [role="option"][data-value="${CSS.escape(id)}"]`)?.click(), saved.projects[0].id);
-    await until("rebinding again restores the chip before the first send", () => js((trigger) => document.querySelector(trigger)?.textContent === "selected-project", trigger));
 
     await js(composerSet, ".agent-panel.new-tab " + COMPOSER, "读取当前项目");
     await until("project task send enables", () => js(() => !document.querySelector(".agent-panel.new-tab button.send")?.disabled));
