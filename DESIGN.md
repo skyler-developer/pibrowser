@@ -1,6 +1,6 @@
 ---
 name: PI 浏览器 Design System
-version: "2.29"
+version: "2.32"
 description: 克制、清晰、可访问的桌面浏览器与 Agent 工作区视觉系统。
 colors:
   window:

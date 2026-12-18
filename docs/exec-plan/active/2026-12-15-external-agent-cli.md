@@ -10,7 +10,7 @@
 
 ## 2. 范围（Scope）
 
-- 做：主进程回环鉴权 HTTP 控制面；`packages/cli` 可执行物（六命令）；外部任务接入既有 per-task REPL 与认领池；`~/.agents/skills/pibrowser` Skill 包与显式安装；1–2 站点 playbook 验证收益。
+- 做：主进程 unix socket 鉴权控制面（用户数据目录 `LocalAgent/endpoint.json`，随机 socket 路径 + 每次启动轮换的 token；§4 已定稿为非回环 HTTP）；`packages/cli` 可执行物（六命令，另增 `skill install/uninstall`）；外部任务接入既有 per-task REPL 与认领池；`~/.agents/skills/pibrowser` Skill 包与显式安装（复制安装，不建软链）；1–2 站点 playbook 验证收益。
 - 不做（一期）：MCP Server、WebMCP、create-magic-app 式自举 Skill、大规模站点 playbook 包、Windows 平台适配（macOS 先行，命令行接口设计留出兼容）。
 
 ## 3. 背景（Context）
@@ -36,7 +36,7 @@
 | B | 主进程控制面：随机 unix socket 监听、endpoint.json 生成与轮换、token 校验、路由到既有 MessagePort；浏览器未运行 / 无 endpoint / 错 token 的 CLI 侧错误文案 | 控制面实现 + 单测（鉴权拒绝、转发、关闭时序） |
 | C | `packages/cli` 脚手架：命令解析、stdin 读 JS、JSON 输出、退出码约定、`--timeout-ms`/`--wait-ms` 预算参数 | CLI 可执行物 + 单测 |
 | D | 任务生命周期打通：`diagnose/nodejs/claim/resume/receipt/finish` 映射到 REPL 任务源；外部任务与面板任务共认领池；90 秒空闲过期对外语义 | 全命令端到端 + verify 脚本 |
-| E | Skill 包与安装：SKILL.md（短主文档）+ `references/{cli,recovery}.md` + `agents/openai.yaml`；`pibrowser-cli skill install` 建软链；设置页开关 | Skill 包 + 安装命令 + 单测 |
+| E | Skill 包与安装：SKILL.md（短主文档）+ `references/{cli,recovery}.md` + `agents/openai.yaml`；`pibrowser-cli skill install` 复制安装到 `~/.agents/skills/pibrowser`（整体替换 + `.pibrowser-managed` 标记）；设置页开关 | Skill 包 + 安装命令 + 单测 |
 | F | 站点 playbook 试点（1–2 站点，MIT 来源带 NOTICE）与真实外部 Agent 验收、文档回写 | 验收记录 + ARCHITECTURE / PRD 回写 |
 
 ## 6. 验证（Verification）
@@ -47,7 +47,7 @@
 | B | 单测：无 endpoint / 错 token 拒绝；跨进程转发回执一致；主进程崩溃时 CLI 收到明确错误 | 全绿 |
 | C | 单测：参数、stdin、退出码（0 成功 / 业务失败 / 传输失败区分） | 全绿 |
 | D | `apps/desktop/verify/` 新增 external-cli 脚本：起浏览器 → CLI 全链路六命令 → 认领冲突（外部任务认领后面板任务不可再认领同页） | 脚本可重复执行、全绿 |
-| E | 单测软链创建与卸载；真实 Codex 或 CatPaw 宿主发现 Skill | 软链落 `~/.agents/skills/pibrowser` |
+| E | 单测复制安装、整体替换与卸载（拒绝删非托管同名目录）；真实 Codex 或 CatPaw 宿主发现 Skill | 安装落 `~/.agents/skills/pibrowser` |
 | F | 真实外部 Agent（Codex / CatPaw）手工跑通「装 Skill → finish 全链路」；对照 Tabbit 同任务 token 消耗可选 | 验收记录登记本计划 |
 
 ## 7. 风险（Risks）

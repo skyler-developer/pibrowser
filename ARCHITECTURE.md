@@ -52,7 +52,9 @@ apps/desktop/            Electron shell
     prompt-references.ts trust-boundary validation of the page-reference payloads a prompt IPC carries
     prompt-images.ts     validation of the images a prompt IPC carries, and their task-directory file names
     redact.ts            redaction helpers the network log stores through: secret-looking keys and URL userinfo never reach a log file
-    project-store.ts     canonical local projects, recent order and default selection (projects.json, newest 24)
+    project-store.ts     canonical local projects, recent order, pinned and removed records and default selection
+                         (projects.json: 24 visible entries plus 24 removed ones parked behind them; selecting
+                         a removed folder again revives its id, pin and local task count)
     network-log.ts       per-tab API log (ADR 0008): CDP Network session per page view -> index.jsonl + <seq>.json / .jsonl
     console-log.ts       per-tab console log (ADR 0025): webContents console-message -> index.jsonl + <seq>.json, same lifecycle
     page-menu.ts         Chrome page context menu variants (matrix E1) plus the Translate item; Electron-free so
@@ -75,7 +77,14 @@ apps/desktop/            Electron shell
     Composer.tsx         the composer: Lexical plain-text editor; pasted images become inline atomic chips in the text flow (ImageChipNode, the same mechanism as the reference/quote chips); reports the draft
     TaskGroupPage.tsx    internal task-group home (`pibrowser://task-group/<id>`): member cards with close and activate, bookmark-all and a new-tab entry
     PanelIcon.tsx        the panel's stroke icons
-    ProjectPicker.tsx    recent-project/native-folder menu; ConversationStore fixes the project per conversation
+    ProjectPicker.tsx    project chip and search dialog over the 24 recent projects, with 管理项目 / 创建项目
+                         actions and no unbind row (the chip's × and the sidebar's 不关联项目 clear the default);
+                         locked once the conversation's first prompt is sent (PRD §10 第 36 项);
+                         ConversationStore fixes the project per conversation
+    ProjectManagerPage.tsx internal 我的项目 page (`pibrowser://projects`): card grid with local task counts,
+                         search, seven-way sort, pinned section, open / new local task, remove with confirmation
+    ProjectTrustDialog.tsx 信任此文件夹吗？ modal shared by every project-creation entry
+    project-creation.ts  the shared folder picker -> trust dialog -> register-and-select flow behind those entries
     agent-panel.css      Tabbit-aligned panel tokens and layouts; loaded after app.css
     product-plugin-host/ bundled provider selection, slot mounting and desktop-to-SDK capability adapter
     product-plugins/     static registration list; imports plugin packages and their CSS by package name
@@ -119,8 +128,17 @@ packages/agent-core/     Agent core on the pi SDK. No Electron, no Playwright.
                          also dispatches stateless `translate.batch` / `translate.cancel` requests (page
                          translation for the shell; no session, nothing persisted)
   src/working-directory.ts Resolves one conversation's validated project cwd or legacy mode fallback
+  src/bundled-skills.ts  installs the skills bundled with the package (skill-creator, ADR 0033) into the agent
+                         skills directory on first boot; an installed copy is never overwritten
+  src/goal.ts            goal mode (ADR 0029): the pi extension that appends one continuation message while the
+                         goal is active and a continuation is still expected
+  src/page-fetch.ts      page-context fetch for REPL scripts: reads a URL with the page's cookies, CORS/CSP rules
+                         and origin (8 MB cap; text, JSON or file output)
+  src/page-identity.ts   joins the shell's per-target ids to the scoped REPL's Playwright pages over their shared
+                         CDP wire
   verify/                Phase 1 script, the network-log session check, the daily replay-check / scroll-check gates,
-                         the pi integration check (pi-integration.mjs) and the capability benchmark driver (bench.mjs)
+                         the pi integration check (pi-integration.mjs), the project-context check (project-context.mjs)
+                         and the capability benchmark driver (bench.mjs)
 
 packages/cli/           pibrowser-cli: the external Agent entry point (ADR 0028). JS in on stdin, JSON receipts
                          out on stdout, over the desktop's token-gated unix socket.
@@ -253,17 +271,23 @@ another tab's conversation. Each conversation owns its composer snapshot across 
 regeneration and deletion-driven switches. Choosing a mode returns focus to the composer; Escape
 closes the reference picker from either the toolbar or editor and returns focus there. 新对话 lives
 in the sidebar header in every state, including the empty new tab; the session surface itself has no
-page header (guidelines §4.3) — its only control is the top-left 展开侧边栏 toggle, and 新对话 / 历史 / 搜索 sit inside the collapsible sidebar's own header. The composer also has a project menu (ADR 0016): open a native folder or search the 24
-recent projects, with a no-project fallback. Empty drafts change in place; choosing another project in
-an existing conversation opens a new draft and leaves running work in the background. At 280px the
+page header (guidelines §4.3) — its only control is the top-left 展开侧边栏 toggle, and 新对话 / 历史 / 搜索 sit inside the collapsible sidebar's own header. The composer also has a project chip (ADR 0016): it opens a search dialog over the 24 recent projects
+with 管理项目 (`pibrowser://projects`) and 创建项目 (native folder picker, then the trust confirmation)
+footers, and offers no unbind row — the chip's × clears the default instead. The renderer names a
+project by id, or by the canonical folder the native picker just returned for its window; main refuses
+any other path as a project directory (ADR 0016 decision 2). Empty drafts change in
+place; the first prompt fixes the conversation's project, so the picker and × disable (PRD §10 第 36
+项) and changing projects means starting a new conversation while running work continues in the
+background. At 280px the
 project stays beside mode/send and the model/token row wraps below instead of overflowing. The sidebar
 history popover has collapsible 与当前页面相关对话 / 全部对话 groups. `TaskMeta.sourceUrl` records
 the HTTP(S) source page of each prompt; a conversation is related when any retained turn matches the
 current URL ignoring its hash, and related rows also appear under all chats. Detached and legacy turns
 have no source URL and stay in all chats. Search, mode filters and row actions apply to both groups.
 The new-tab sidebar starts collapsed. Its top-level navigation offers 对话 and 项目; 对话 keeps only
-the 对话/本机 mode filter and groups pinned chats above 最近, while 项目 lists recent projects and can
-select, unlink or open one. Rows carry only title and relative time; no colored outcome dots
+the 对话/本机 mode filter and groups pinned chats above 最近, while 项目 lists recent projects (one row
+selects a project) and ends with 不关联项目 when one is selected, 管理项目 and 创建项目. Rows carry only
+title and relative time; no colored outcome dots
 (Tabbit 2.0.50 DOM). On the new-tab surface the drawer is a left column behind the single
 top-left 展开侧边栏 control (the composer stays usable beside it); its edge drags between 240 and 480px (capped at 45% of
 the surface) and the width persists in settings; the narrow sidebar keeps the full overlay with a
@@ -317,7 +341,7 @@ User-visible text follows the browser's own UI language, as Chrome's does (ExecP
 |---|---|---|
 | `packages/agent-core` | `electron`, `playwright`, `@pibrowser/desktop` | Agent core must stay embeddable; browser access goes through `@pibrowser/browser-adapter` |
 | `packages/browser-adapter` | `electron` (type imports allowed), `@pibrowser/agent-core`, `@pibrowser/desktop` | Lowest layer; it runs inside Electron's utility process through globals, not the module |
-| `apps/desktop` | `playwright`, `@pibrowser/agent-core` (type imports allowed) | Playwright lives in the agent process; the shell only locates the worker and talks over a MessagePort |
+| `apps/desktop` | `playwright`, `@pibrowser/agent-core` (type imports allowed), `@pibrowser/cli` (and `**/apps/desktop/**` deep imports) | Playwright lives in the agent process; the shell only locates the worker and talks over a MessagePort, and ships its own control plane instead of using the CLI package |
 | `packages/plugin-*` | `electron`, `@pibrowser/desktop`, imports into `apps/desktop` (including type imports) | Plugins and SDK must be consumable without private desktop source |
 | `packages/cli` | `electron`, imports into `apps/desktop` | The CLI must run standalone in any agent host; it talks to the browser only through the token-gated socket |
 
@@ -332,7 +356,7 @@ Run from the repository root with Node 24 (`.nvmrc`) and the pnpm version pinned
 | `pnpm install` | Installs dependencies from the official registry, then downloads the Electron binary (warns if GitHub is unreachable; retry with `pnpm electron:install`) |
 | `pnpm dev` | Compiles workspace packages, then builds main/preload, starts the Vite dev server and launches Electron |
 | `pnpm build` | `tsc -b` for packages, `electron-vite build` for the shell |
-| `pnpm dist:mac` | `pnpm build`, then electron-builder packages `apps/desktop/dist/PI 浏览器-<version>-arm64.dmg` and `-mac.zip` (arm64 only, ad-hoc signed) |
+| `pnpm dist:mac` | `pnpm build`, then electron-builder packages `apps/desktop/dist/PI-Browser-mac-arm64.dmg` and `.zip` (unversioned artifact name, arm64 only, ad-hoc signed) |
 | `pnpm dist:win` | Same build, then packages an NSIS installer and zip into `apps/desktop/dist/` (x64, unsigned); must run on Windows |
 | `pnpm typecheck` | Type-checks packages and both shell tsconfigs |
 | `pnpm lint` | ESLint over the whole repo, including boundary rules |
@@ -452,7 +476,7 @@ Everything lives under Electron's `userData` (`~/Library/Application Support/PI 
 | Path | What | Cleared by |
 |---|---|---|
 | `settings.json` | selected provider/model, model memory per provider, custom providers, default mode, workspace dir (deliverables fallback), blocked sites, history drawer width (`historyColumnWidth`), quit warning, search engine, full-URL display, bookmarks bar, tab layout, theme, panel width, whether the first-launch Chrome import offer was answered, the last Chrome import | — |
-| `projects.json` | stable project ids, canonical paths, names, recent order and default for new conversations (max 24; retained task history re-registers an evicted project on resume) | 选择「不关联项目」只清默认，不删除最近记录 |
+| `projects.json` | stable project ids, canonical paths, names, recent order, `addedAt`, `pinned`, `removed` and the default for new conversations (24 visible entries; up to 24 removed records stay parked in the file so re-picking the same folder revives its id, pin and local task count; retained task history re-registers an evicted project on resume) | 项目 chip 的 × 或侧栏「不关联项目」只清默认选中、不删除最近记录；「移除项目」在确认后隐藏记录，保留电脑上的文件与会话 |
 | `secrets.json` | API keys by provider id, encrypted with Electron `safeStorage` (OS keychain); saved keys never return to the renderer | 保存新 Key / 清除 Key / 删除自定义供应商 |
 | `Partitions/pibrowser-main` | the persistent browser profile (logins, storage, cache); temporary windows use in-memory `pibrowser-temp-*` partitions | 设置 → 清除浏览数据 |
 | `tasks/<id>/task.json` + `task.jsonl` | one record per task: the prompt, mode, outcome, model/project snapshots, optional source-page URL, conversation file, and every agent event as a JSON line; newest 500 kept. Pasted prompt images are stored beside them as `attachment-<n>.<ext>` | — |
@@ -467,7 +491,7 @@ Everything lives under Electron's `userData` (`~/Library/Application Support/PI 
 | `plugins-v1.json` | installed third-party plugin catalog: package sources, enabled state, incompatibilities | 设置 → 插件 → 移除 |
 | `tasks/<id>/browser-receipts.jsonl` + `browser-artifacts/` | the task's browser journal (one line per receipt; an unfinished record settles as `uncertain + transport_closed` after a process restart) and REPL artifacts | with the task record, newest 500 |
 
-- Settings opens as an ordinary tab at `pibrowser://settings`; opening it again activates that tab instead of creating a duplicate. Its native view loads only a CSP-locked, script-free stub so Chromium has a history entry, while the renderer draws `SettingsPage` (left section nav) over the hidden native views. Page-initiated navigation, redirects and `window.open` to this URL are intercepted, and the agent-facing tab list excludes it. `ModelSettings` searches pi's offline single-key provider/catalog DTO and manages a separate key per provider; `CustomProviderDialog` manages multiple OpenAI Completions / Anthropic Messages endpoints and manual or discovered model lists. The composer's `ModelSwitcher` lists only configured models and changes the default for later prompts, never a running prompt.
+- Settings opens as an ordinary tab at `pibrowser://settings`; opening it again activates that tab instead of creating a duplicate. Its native view loads only a CSP-locked, script-free stub so Chromium has a history entry, while the renderer draws `SettingsPage` (left section nav) over the hidden native views. Page-initiated navigation, redirects and `window.open` to this URL are intercepted, and the agent-facing tab list excludes it. A second internal page, `pibrowser://projects` (我的项目, DESIGN §7.10), opens from the project dialog's 管理项目 or the sidebar's 项目 view and renders `ProjectManagerPage` over the hidden native views the same way. `ModelSettings` searches pi's offline single-key provider/catalog DTO and manages a separate key per provider; `CustomProviderDialog` manages multiple OpenAI Completions / Anthropic Messages endpoints and manual or discovered model lists. The composer's `ModelSwitcher` lists only configured models and changes the default for later prompts, never a running prompt.
 - Selecting a row in the history drawer opens the conversation and restores the stored mode and project. The next prompt resumes that session file. Task turns and individual answers retain their actual provider/model metadata. Drawer rows carry per-conversation actions — pin (persisted as the existing `starred` flag on `task.json`; a pinned conversation inherits the flag when turns are pruned), fork into a new conversation, and delete — and the drawer's title search covers persisted conversations by title substring.
 - If `safeStorage` is unavailable the key is not stored and the page says so; `DEEPSEEK_API_KEY` from the environment (or the repo's `.env` in development) is the DeepSeek-only fallback. Custom keyless local endpoints use pi's placeholder-credential convention; built-in providers still require their key.
 - The app takes Electron's single-instance lock: a second launch on the same profile quits immediately (two instances would fight over the profile's databases).
@@ -528,7 +552,7 @@ Every tab records its console messages (`debug`, `info`, `warning`, `error`) thr
 
 ## Packaging
 
-`apps/desktop/electron-builder.yml` owns the desktop packaging: `appId` `com.pibrowser.desktop`, `productName` PI 浏览器, `files` limited to `out/**` plus production dependencies, `asarUnpack` for `**/*.wasm` (quickjs-wasi reads its `.wasm` from disk), and `build/icon.icns` / `build/icon.ico` as the platform icons. `../dist/` is the output directory, so packaged artifacts never mix with `out/`. `artifactName` is fixed to `PI-Browser-${os}-${arch}.${ext}` without the version, so `releases/latest/download/...` links in the README stay stable across releases.
+`apps/desktop/electron-builder.yml` owns the desktop packaging: `appId` `com.pibrowser.desktop`, `productName` PI 浏览器, `files` limited to `out/**` plus production dependencies, `asarUnpack` for `**/*.wasm` (quickjs-wasi reads its `.wasm` from disk), and `build/icon.icns` / `build/icon.ico` as the platform icons. `dist` (that is, `apps/desktop/dist/`) is the output directory, so packaged artifacts never mix with `out/`. `artifactName` is fixed to `PI-Browser-${os}-${arch}.${ext}` without the version, so `releases/latest/download/...` links in the README stay stable across releases.
 
 There is no Apple Developer certificate on this project, so `mac.identity` is `null` and `scripts/after-pack.mjs` ad-hoc signs the bundle before the DMG is built. Ad-hoc signing lets the app launch on Apple Silicon but does not satisfy Gatekeeper: a copy downloaded from the internet is quarantined, and the recipient must right-click → Open once, or run `xattr -dr com.apple.quarantine "/Applications/PI 浏览器.app"`. Removing that step needs a Developer ID certificate plus notarization.
 
