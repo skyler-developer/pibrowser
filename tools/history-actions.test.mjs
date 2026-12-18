@@ -49,6 +49,38 @@ test("setStarred flags every turn of one conversation and listConversations surf
   }
 });
 
+test("renameConversation titles every turn, is inherited by later turns and kept by forks", async () => {
+  const userData = mkdtempSync(join(tmpdir(), "pibrowser-tasks-"));
+  try {
+    const store = new TaskStore(userData);
+    const sessionFile = join(userData, "sessions", "chat", "a.jsonl");
+    const id = await seedConversation(store, { turns: ["一", "二"], sessionFile });
+    const plain = store.begin({ text: "独立任务", mode: "chat" });
+    store.finish(plain.id, "done");
+
+    assert.equal(store.renameConversation(id, "  周报  "), "周报", "the title is trimmed and returned");
+    const listed = store.listConversations();
+    assert.equal(listed.find((c) => c.id === id)?.title, "周报", "the conversation lists under the new title");
+    assert.equal(listed.find((c) => c.id === plain.id)?.title, "独立任务", "other conversations keep their prompt title");
+    assert.deepEqual(store.readConversation(id).turns.map((turn) => turn.title), ["周报", "周报"], "every turn carries the title");
+
+    // A turn that starts after the rename joins the conversation and inherits the title.
+    await delay(2);
+    const next = store.begin({ text: "三", mode: "chat" });
+    store.attachSession(next.id, sessionFile);
+    assert.equal(store.readConversation(id).turns.at(-1).title, "周报", "a later turn inherits the title");
+
+    const forkId = store.forkCopy(sessionFile, join(userData, "sessions", "chat", "b.jsonl"));
+    assert.equal(store.listConversations().find((c) => c.id === forkId)?.title, "周报", "a fork keeps the title");
+
+    assert.throws(() => store.renameConversation(id, "   "), /会话名称/, "a blank title is refused");
+    assert.throws(() => store.renameConversation(id, "长".repeat(101)), /会话名称/, "an over-long title is refused");
+    assert.equal(store.renameConversation("missing", "任意"), "任意", "an unknown conversation is a no-op");
+  } finally {
+    rmSync(userData, { recursive: true, force: true });
+  }
+});
+
 test("deleteConversation refuses a running conversation and reports the session file", async () => {
   const userData = mkdtempSync(join(tmpdir(), "pibrowser-tasks-"));
   try {

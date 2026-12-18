@@ -602,6 +602,7 @@ export function App({ productPlugins }: { productPlugins: readonly ProductUiPlug
               closeOverlay(false);
             }}
             onDeleted={(sessionFile) => panel.current?.dropSession(sessionFile)}
+            onRenamed={(conversation, title) => panel.current?.retitle(conversation.sessionFile, title)}
           />
         ) : null}
       </aside>

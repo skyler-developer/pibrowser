@@ -518,6 +518,9 @@ export interface AgentApi {
 
 export type TaskOutcome = "done" | "done-warnings" | "needs-handoff" | "needs-review" | "cancelled" | "failed";
 
+/** Longest conversation title the user can set; longer input is refused, never truncated on disk. */
+export const CONVERSATION_TITLE_MAX = 100;
+
 export interface TaskMeta {
   id: string;
   startedAt: string;
@@ -534,6 +537,9 @@ export interface TaskMeta {
   sessionFile?: string;
   /** Starred state of the conversation; written onto every task of the conversation together. */
   starred?: boolean;
+  /** Title the user gave the conversation; written onto every task of the conversation together and
+   * inherited by later turns. Absent while the conversation is titled by its first prompt. */
+  title?: string;
   /** Project directory snapshot; absent on tasks recorded before project selection existed. */
   projectId?: string;
   projectName?: string;
@@ -571,6 +577,7 @@ export interface TaskDetail extends TaskMeta {
 export interface ConversationSummary {
   /** ID of the oldest retained task in this conversation. */
   id: string;
+  /** The user's title when one was set, otherwise the oldest retained turn's prompt. */
   title: string;
   updatedAt: string;
   turnCount: number;
@@ -607,6 +614,9 @@ export interface HistoryApi {
   get(id: string): Promise<ConversationDetail | null>;
   /** Stars or unstars one conversation (the id of any of its retained turns works). */
   setStarred(id: string, starred: boolean): Promise<void>;
+  /** Sets the title of one conversation (the id of any of its retained turns works). Resolves to the
+   * title that was saved; rejects when it is blank or longer than `CONVERSATION_TITLE_MAX`. */
+  rename(id: string, title: string): Promise<string>;
   /** Deletes one conversation's task records and its session file; refuses while a turn runs.
    * Resolves to the removed conversation's session file (null when it had none) so open views can
    * drop it, or null when the conversation no longer exists. */
@@ -954,6 +964,7 @@ export const IPC = {
   HISTORY_LIST: "history:list",
   HISTORY_GET: "history:get",
   HISTORY_SET_STARRED: "history:set-starred",
+  HISTORY_RENAME: "history:rename",
   HISTORY_DELETE: "history:delete",
   HISTORY_FORK: "history:fork",
   SETTINGS_GET: "settings:get",

@@ -108,6 +108,8 @@ export interface AgentPanelHandle {
   showConversation(id: string): void;
   /** Drops the deleted session file's conversation from view and starts a fresh draft. */
   dropSession(sessionFile: string): void;
+  /** Applies a title set in the history list to the in-memory conversation of that session file. */
+  retitle(sessionFile: string | null | undefined, title: string): void;
   /** Focus after the parent has dismissed any overlay. */
   focusComposer(): void;
   /** Starts a fresh draft; the session surface keeps this action inside its sidebar. */
@@ -319,6 +321,9 @@ export const AgentPanel = forwardRef<
     dropSession(sessionFile) {
       conversations.dropSession(sessionFile);
       switchDraft(conversations.activeId(), "会话已删除");
+    },
+    retitle(sessionFile, title) {
+      conversations.retitle(sessionFile, title);
     },
     newConversation() { newConversation(); },
     openSearch() { openSearch(); },
@@ -917,7 +922,10 @@ export const AgentPanel = forwardRef<
   const page = activeTab?.url && activeTab.url !== "about:blank" ? activeTab : undefined;
   const pageTitle = page?.title || page?.url;
   const newTabEmpty = variant === "newTab" && entries.length === 0;
-  const conversationTitle = entries.find((entry) => entry.kind === "user")?.text ?? "新对话";
+  // The store's title is the first prompt, or the name the user gave the conversation in history; a
+  // failed first prompt leaves the title behind without a user row, which keeps the plain title.
+  const firstPrompt = entries.find((entry) => entry.kind === "user");
+  const conversationTitle = (firstPrompt && active.title) || firstPrompt?.text || "新对话";
 
   // Any key or pointer press on the page counts as the user starting to work: the mark listens for the
   // first one only while it is idle on this tab.

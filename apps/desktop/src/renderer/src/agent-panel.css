@@ -806,6 +806,10 @@ where typing goes, and the check mark alone marks the current model. */
 .history .history-menu-item.danger:focus-visible, .history .history-menu-item.danger:active { background: color-mix(in srgb, var(--danger) 16%, transparent); color: var(--danger); }
 .history-menu-item:disabled { opacity: .4; cursor: default; }
 .history-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; line-height: 20px; }
+/* Inline rename: the row's main button gives way to a field of the same height (32px row less its
+   2px margin) with the title's font size; Enter saves, Esc reverts, blur saves. */
+.history-rename { flex: 1; min-width: 0; height: 28px; margin: 2px 4px; padding: 0 8px; border: 1px solid var(--agent-accent); border-radius: 8px; background: var(--agent-popover); color: var(--fg); font: inherit; font-size: 14px; line-height: 20px; text-overflow: ellipsis; outline: none; }
+.history-overlay .history-rename { font-size: 13px; line-height: 18px; }
 .history-project { flex: 0 1 auto; max-width: 88px; overflow: hidden; color: var(--muted); font-size: 11px; line-height: 16px; text-overflow: ellipsis; white-space: nowrap; }
 /* Mode glyph, same icons and vocabulary as the pills; both modes share the muted colour so it
    distinguishes by glyph, not by status colour (ui-interaction-guidelines: no colour dots). */

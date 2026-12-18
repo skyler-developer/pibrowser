@@ -2,7 +2,7 @@ import { t } from "./ui-text";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
 import { HISTORY_COLUMN_WIDTH } from "../../shared/history-column";
-import type { AgentMode, ConversationDetail, ConversationSummary, TaskOutcome } from "../../shared/ipc";
+import { CONVERSATION_TITLE_MAX, type AgentMode, type ConversationDetail, type ConversationSummary, type TaskOutcome } from "../../shared/ipc";
 import productLogo from "./assets/product-logo.png";
 import { PanelIcon } from "./PanelIcon";
 import { ProjectList } from "./ProjectList";
@@ -73,10 +73,10 @@ function outcomeLabel(outcome?: TaskOutcome): string {
 }
 
 /** Task history, shaped like Tabbit's: top-level 对话/项目 navigation, a 对话/本机 mode filter,
- * title search and rows of "标题 + 相对时间" plus per-row actions (pin / fork / delete). The sidebar
+ * title search and rows of "标题 + 相对时间" plus per-row actions (pin / rename / fork / delete). The sidebar
  * overlay separates current-page conversations from all conversations; the new-tab column keeps
  * pinned chats above its 最近 group. `overlay` is modal; `column` stays nonmodal. */
-export function HistoryDrawer({ variant, currentPageUrl, closing, width, onResize, live, onSwitchLive, onClose, onOpenConversation, onDeleted, actions }: {
+export function HistoryDrawer({ variant, currentPageUrl, closing, width, onResize, live, onSwitchLive, onClose, onOpenConversation, onDeleted, onRenamed, actions }: {
   variant: "overlay" | "column";
   /** Active page used only by the overlay's related-conversations group. */
   currentPageUrl?: string;
@@ -92,6 +92,8 @@ export function HistoryDrawer({ variant, currentPageUrl, closing, width, onResiz
   onOpenConversation: (conversation: ConversationDetail) => void;
   /** Notified with the session file of a deleted conversation so open views drop it. */
   onDeleted: (sessionFile: string) => void;
+  /** Notified when a title was set, so conversations still in memory show the new name. */
+  onRenamed: (conversation: ConversationSummary, title: string) => void;
   /** The conversation's own actions, shown in the column's header instead of a page header. */
   actions?: ReactNode;
 }) {
@@ -114,6 +116,11 @@ export function HistoryDrawer({ variant, currentPageUrl, closing, width, onResiz
   const [collapsedGroups, setCollapsedGroups] = useState<ReadonlySet<string>>(new Set());
   const [deleting, setDeleting] = useState(false);
   const [forkingId, setForkingId] = useState<string | null>(null);
+  /** The conversation whose title is being edited in place, with the field's current text. */
+  const [renaming, setRenaming] = useState<{ id: string; value: string } | null>(null);
+  const renameInputRef = useRef<HTMLInputElement>(null);
+  /** The row whose more button regains focus after a rename ended from the keyboard. */
+  const renameFocus = useRef<string | null>(null);
   /** Row action menu: anchored inside the drawer so it never scrolls or clips with the row. */
   const [rowMenu, setRowMenu] = useState<{ id: string; top: number; left: number; focusFirst: boolean } | null>(null);
   const deleteLock = useRef(false);
@@ -217,6 +224,24 @@ export function HistoryDrawer({ variant, currentPageUrl, closing, width, onResiz
   useEffect(() => {
     if (confirmDelete) confirmCancelRef.current?.focus({ preventScroll: true });
   }, [confirmDelete]);
+
+  // The rename field takes the whole current title, selected, so typing replaces it.
+  const renamingId = renaming?.id;
+  useLayoutEffect(() => {
+    if (!renamingId) return;
+    renameInputRef.current?.focus({ preventScroll: true });
+    renameInputRef.current?.select();
+  }, [renamingId]);
+
+  // The field is gone once the rename ends; a keyboard-ended one hands focus to the row's more
+  // button, or to the list when the new title no longer matches the search.
+  useEffect(() => {
+    if (renaming) return;
+    const id = renameFocus.current;
+    if (!id) return;
+    renameFocus.current = null;
+    (dialogRef.current?.querySelector<HTMLButtonElement>(`[data-more-for="${CSS.escape(id)}"]`) ?? bodyRef.current)?.focus({ preventScroll: true });
+  }, [renaming]);
 
   // Pinning moves a row between the 置顶 and 最近 groups; when the action came from the keyboard,
   // hand focus to the moved row's more button instead of letting it fall to the page body.
@@ -332,6 +357,27 @@ export function HistoryDrawer({ variant, currentPageUrl, closing, width, onResiz
     }
   };
 
+  /** Saves the edited title: the list updates optimistically and reverts on a failed save. A blank
+   * or unchanged field only closes it. */
+  const commitRename = () => {
+    const edit = renaming;
+    if (!edit) return;
+    setRenaming(null);
+    const conversation = conversations?.find((item) => item.id === edit.id);
+    const title = edit.value.trim();
+    if (!conversation || !title || title === conversation.title) return;
+    setError("");
+    const titled = (items: ConversationSummary[] | null, next: string) => items?.map((item) => item.id === edit.id ? { ...item, title: next } : item) ?? items;
+    setConversations((items) => titled(items, title));
+    onRenamed(conversation, title);
+    void window.piBrowser.history.rename(edit.id, title).catch((error: unknown) => {
+      if (!mounted.current || dismissed.current) return;
+      setConversations((items) => titled(items, conversation.title));
+      onRenamed(conversation, conversation.title);
+      setError(messageOf(error) || t("名称保存失败，请重试。", "The name could not be saved. Try again."));
+    });
+  };
+
   const closeRowMenu = (restoreFocus = false) => {
     const id = rowMenu?.id;
     setRowMenu(null);
@@ -346,7 +392,7 @@ export function HistoryDrawer({ variant, currentPageUrl, closing, width, onResiz
     const dialogRect = dialog.getBoundingClientRect();
     const rect = trigger.getBoundingClientRect();
     const MENU_WIDTH = 120;
-    const MENU_HEIGHT = 112;
+    const MENU_HEIGHT = 144;
     const left = Math.min(Math.max(4, rect.left - dialogRect.left), Math.max(4, dialogRect.width - MENU_WIDTH - 4));
     const below = rect.bottom - dialogRect.top + 4;
     const above = rect.top - dialogRect.top - 4 - MENU_HEIGHT;
@@ -666,6 +712,35 @@ export function HistoryDrawer({ variant, currentPageUrl, closing, width, onResiz
                   key={conversation.id}
                   className={`history-item ${busyRow ? "opening" : ""} ${confirmDelete?.id === conversation.id ? "confirming" : ""} ${rowMenu?.id === conversation.id ? "menu-open" : ""}`}
                 >
+                  {renaming?.id === conversation.id ? (
+                    <input
+                      ref={renameInputRef}
+                      className="history-rename"
+                      value={renaming.value}
+                      maxLength={CONVERSATION_TITLE_MAX}
+                      aria-label={t("会话名称", "Chat name")}
+                      spellCheck={false}
+                      onChange={(event) => setRenaming({ id: conversation.id, value: event.target.value })}
+                      onBlur={commitRename}
+                      onKeyDown={(event) => {
+                        if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+                        if (event.key === "Escape") {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          renameFocus.current = conversation.id;
+                          setRenaming(null);
+                        } else if (event.key === "Enter") {
+                          event.preventDefault();
+                          if (!renaming.value.trim()) {
+                            setError(t("会话名称不能为空。", "The chat name cannot be empty."));
+                            return;
+                          }
+                          renameFocus.current = conversation.id;
+                          commitRename();
+                        }
+                      }}
+                    />
+                  ) : (
                   <button
                     type="button"
                     className="history-item-main"
@@ -680,6 +755,8 @@ export function HistoryDrawer({ variant, currentPageUrl, closing, width, onResiz
                     {conversation.projectName ? <span className="history-project" title={conversation.projectPath}>{conversation.projectName}</span> : null}
                     <span className="history-time">{busyRow ? pendingText : time}</span>
                   </button>
+                  )}
+                  {renaming?.id === conversation.id ? null : (
                   <button
                     type="button"
                     className="history-more"
@@ -696,6 +773,7 @@ export function HistoryDrawer({ variant, currentPageUrl, closing, width, onResiz
                   >
                     <PanelIcon name="more" />
                   </button>
+                  )}
                 </div>
               );
             })}
@@ -730,6 +808,21 @@ export function HistoryDrawer({ variant, currentPageUrl, closing, width, onResiz
           >
             <PanelIcon name={menuConversation.starred ? "pin-filled" : "pin"} />
             <span>{menuConversation.starred ? t("取消置顶", "Unpin") : t("置顶", "Pin")}</span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            tabIndex={-1}
+            className="history-menu-item"
+            title={t("重命名会话（列表与标签页标题随之更新）", "Rename the chat (the list and the tab title follow)")}
+            onClick={() => {
+              closeRowMenu();
+              setError("");
+              setRenaming({ id: menuConversation.id, value: menuConversation.title.slice(0, CONVERSATION_TITLE_MAX) });
+            }}
+          >
+            <PanelIcon name="edit" />
+            <span>{t("重命名", "Rename")}</span>
           </button>
           <button
             type="button"

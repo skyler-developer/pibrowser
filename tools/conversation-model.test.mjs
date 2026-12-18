@@ -283,6 +283,41 @@ test("dropSession removes every snapshot of a deleted conversation and falls bac
   assert.equal(store.active().entries.length, 0, "dropping an unknown session is a no-op");
 });
 
+test("retitle renames every in-memory snapshot of a session file and history replay restores a custom title", () => {
+  const store = new ConversationStore();
+  const id = store.beginPrompt("第一段提问");
+  store.attach(id, "task-rename-1");
+  emit("task-rename-1", { kind: "session", sessionFile: "/tmp/sessions/chat/a.jsonl", mode: "chat" });
+  const other = store.startDraft();
+  store.beginPrompt("无关任务");
+  store.attach(other, "task-rename-2");
+  emit("task-rename-2", { kind: "session", sessionFile: "/tmp/sessions/chat/b.jsonl", mode: "chat" });
+
+  store.retitle("/tmp/sessions/chat/a.jsonl", "周报");
+  assert.equal(store.get(id).title, "周报", "the renamed conversation shows the new title");
+  assert.equal(store.get(other).title, "无关任务", "other conversations keep their titles");
+  store.retitle("/tmp/sessions/chat/missing.jsonl", "无");
+  store.retitle(null, "无");
+  assert.equal(store.get(other).title, "无关任务", "an unknown session or no session file changes nothing");
+
+  // A later prompt in the renamed conversation keeps the name instead of its own first prompt.
+  const resumed = store.loadFromHistory({
+    sessionFile: "/tmp/sessions/chat/c.jsonl",
+    turns: [
+      { id: "t-old", startedAt: "2026-12-01T00:00:00.000Z", text: "旧提问", mode: "chat", title: "项目复盘", events: [] },
+      { id: "t-new", startedAt: "2026-12-02T00:00:00.000Z", text: "新提问", mode: "chat", title: "项目复盘", events: [] },
+    ],
+  });
+  assert.equal(store.get(resumed).title, "项目复盘", "a renamed conversation replays under its custom title");
+  const unnamed = store.loadFromHistory({
+    turns: [{ id: "t-plain", startedAt: "2026-12-01T00:00:00.000Z", text: "普通提问", mode: "chat", events: [] }],
+  });
+  assert.equal(store.get(unnamed).title, "普通提问", "a conversation without a custom title replays under its first prompt");
+  store.activate(resumed);
+  store.beginPrompt("追问");
+  assert.equal(store.get(resumed).title, "项目复盘", "a later prompt keeps the custom title");
+});
+
 test("a process death drops queued items in their owning conversation, even off screen", () => {
   const store = new ConversationStore();
   const bg = store.beginPrompt("后台任务");

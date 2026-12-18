@@ -1993,6 +1993,10 @@ export class ShellApp {
     ipcMain.handle(IPC.HISTORY_SET_STARRED, (_e, id: unknown, starred: unknown) => {
       this.tasks.setStarred(String(id), starred === true);
     });
+    ipcMain.handle(IPC.HISTORY_RENAME, (_e, id: unknown, title: unknown) => {
+      if (typeof title !== "string") throw new Error("会话名称须为文本。");
+      return this.tasks.renameConversation(String(id), title);
+    });
     ipcMain.handle(IPC.HISTORY_DELETE, perWindow((s, id) => this.deleteConversation(String(id))));
     ipcMain.handle(IPC.HISTORY_FORK, perWindow((s, sessionFile, turnIndex) =>
       this.forkConversation(s.agent, String(sessionFile), typeof turnIndex === "number" ? turnIndex : undefined)));

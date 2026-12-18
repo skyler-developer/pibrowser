@@ -404,7 +404,7 @@ export class ConversationStore {
       sessionFile: conversation.sessionFile || null,
       fromHistory: !conversation.sessionFile,
       continued: Boolean(conversation.sessionFile),
-      title: conversation.turns[0]?.text ?? "",
+      title: conversation.turns.find((turn) => turn.title)?.title ?? conversation.turns[0]?.text ?? "",
       model: replayed.model,
       mode: lastMode,
       project,
@@ -428,6 +428,20 @@ export class ConversationStore {
     if (!snapshot || snapshot.mode === null || snapshot.mode === mode) return;
     this.snapshots.set(conversationId, { ...snapshot, mode });
     this.emit();
+  };
+
+  /** Applies a title the user set in the history list to every in-memory snapshot of that session
+   * file, so the tab title and the running list show it without reopening the conversation. A
+   * conversation without a session file has no shared key and keeps its in-memory title. */
+  retitle = (sessionFile: string | null | undefined, title: string): void => {
+    if (!sessionFile) return;
+    let changed = false;
+    for (const [id, snapshot] of this.snapshots) {
+      if (snapshot.sessionFile !== sessionFile || snapshot.title === title) continue;
+      this.snapshots.set(id, { ...snapshot, title });
+      changed = true;
+    }
+    if (changed) this.emit();
   };
 
   /** Records the user's message and marks the conversation running before the prompt is sent.

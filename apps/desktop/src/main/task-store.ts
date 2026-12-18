@@ -5,7 +5,7 @@
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync, appendFileSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
-import type { AgentEvent, AgentMode, ConversationDetail, ConversationSummary, ProjectRef, PromptImage, TaskMeta, TaskOutcome } from "../shared/ipc";
+import { CONVERSATION_TITLE_MAX, type AgentEvent, type AgentMode, type ConversationDetail, type ConversationSummary, type ProjectRef, type PromptImage, type TaskMeta, type TaskOutcome } from "../shared/ipc";
 import { attachmentFor } from "./prompt-images";
 
 /** New tasks are kept, oldest removed beyond this count. */
@@ -87,14 +87,17 @@ export class TaskStore {
   }
 
   /** Records which conversation file the task ran in, so it can be continued later. A new turn of
-   * a starred conversation inherits the star, so pruning old turns never silently loses it. */
+   * a starred or renamed conversation inherits the star and the title, so pruning old turns never
+   * silently loses them. */
   attachSession(id: string, sessionFile: string): void {
     const file = join(this.dir(id), "task.json");
     if (!existsSync(file)) return;
     const meta = this.readMeta(file);
     if (!meta) return;
-    const starred = this.list().find((task) => task.sessionFile === sessionFile && task.starred)?.starred;
-    writeFileSync(file, JSON.stringify({ ...meta, sessionFile, ...(starred ? { starred } : {}) } satisfies TaskMeta));
+    const earlier = this.list().find((task) => task.sessionFile === sessionFile);
+    const starred = earlier?.starred;
+    const title = meta.title ?? earlier?.title;
+    writeFileSync(file, JSON.stringify({ ...meta, sessionFile, ...(starred ? { starred } : {}), ...(title ? { title } : {}) } satisfies TaskMeta));
   }
 
   finish(id: string, outcome: TaskOutcome, extra: { sessionFile?: string } = {}): void {
@@ -138,14 +141,14 @@ export class TaskStore {
       if (existing) {
         // The oldest retained turn supplies the title and ID; the newest supplies status and ordering.
         existing.id = task.id;
-        existing.title = task.text;
+        existing.title = task.title ?? task.text;
         existing.turnCount += 1;
         existing.starred ||= Boolean(task.starred);
         if (task.sourceUrl) existing.sourceUrls = [...new Set([...(existing.sourceUrls ?? []), task.sourceUrl])];
       } else {
         conversations.set(key, {
           id: task.id,
-          title: task.text,
+          title: task.title ?? task.text,
           updatedAt: task.startedAt,
           turnCount: 1,
           mode: task.mode,
@@ -228,6 +231,20 @@ export class TaskStore {
       if (Boolean(task.starred) === starred) continue;
       this.writeMeta({ ...task, starred });
     }
+  }
+
+  /** Sets the user's title on every task of one conversation, so a new turn inherits it and the
+   * title survives per-turn pruning. Refuses a blank title or one longer than the limit. */
+  renameConversation(id: string, title: string): string {
+    const name = title.trim();
+    if (!name || name.length > CONVERSATION_TITLE_MAX) throw new Error(`会话名称须为 1–${CONVERSATION_TITLE_MAX} 个字符。`);
+    const tasks = this.tasksOfConversation(id);
+    if (!tasks) return name;
+    for (const task of tasks) {
+      if (task.title === name) continue;
+      this.writeMeta({ ...task, title: name });
+    }
+    return name;
   }
 
   /** Removes one conversation's task records. Refuses only while one of its turns is genuinely in
