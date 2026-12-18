@@ -18,7 +18,10 @@ let snapshot: ProjectCreationState | null = null;
 let resolveFlow: ((view: ProjectsView | null) => void) | null = null;
 let picking = false;
 let returnFocus: HTMLElement | null = null;
+let restoreSeq = 0;
 const listeners = new Set<() => void>();
+/** The trust dialog only; the manager's remove confirmation shares `.project-modal`. */
+const TRUST_MODAL = ".project-trust-modal";
 
 function publish(next: ProjectCreationState | null): void {
   snapshot = next;
@@ -47,6 +50,8 @@ export async function requestProjectCreation(): Promise<ProjectsView | null> {
     picking = false;
   }
   if (!path) return null;
+  // A new flow takes over focus restoration; any previous flow's retry loop must stop.
+  restoreSeq += 1;
   returnFocus = origin?.isConnected ? origin : null;
   return new Promise<ProjectsView | null>((resolve) => {
     resolveFlow = resolve;
@@ -60,9 +65,27 @@ function finish(view: ProjectsView | null): void {
   resolveFlow = null;
   returnFocus = null;
   publish(null);
-  // The modal unmounts with the publish; hand focus back to the control that started the flow.
-  if (restore?.isConnected) restore.focus({ preventScroll: true });
   resolve?.(view);
+  // Every surface disables its create trigger while the flow is pending and clears that state when
+  // the returned promise settles; the modal itself unmounts a render after publish. Wait until both
+  // have drained before handing focus back, otherwise a disabled trigger silently drops it onto the
+  // page body. A caller that already moved focus deliberately (the composer refocus after selecting
+  // a project) keeps it.
+  let attempts = 0;
+  const seq = ++restoreSeq;
+  const restoreFocus = () => {
+    if (seq !== restoreSeq || !restore?.isConnected) return;
+    const active = document.activeElement;
+    if (active && active !== document.body && active.isConnected && !active.closest(TRUST_MODAL)) return;
+    const closed = !document.querySelector(TRUST_MODAL);
+    const enabled = !(restore instanceof HTMLButtonElement && restore.disabled);
+    if (!closed || !enabled) {
+      if (attempts++ < 30) requestAnimationFrame(restoreFocus);
+      return;
+    }
+    restore.focus({ preventScroll: true });
+  };
+  requestAnimationFrame(restoreFocus);
 }
 
 /** Registers the picked folder after the trust confirmation and closes the modal. */

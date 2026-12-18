@@ -48,7 +48,7 @@ export function ProjectTrustDialog({ scope }: { scope: "panel" | "full" }) {
         if (event.target === event.currentTarget) cancelProjectCreation();
       }}
     >
-      <div className="project-modal" role="dialog" aria-modal="true" aria-labelledby="project-trust-title" aria-describedby="project-trust-desc" ref={dialogRef} onKeyDown={onKeyDown}>
+      <div className="project-modal project-trust-modal" role="dialog" aria-modal="true" aria-labelledby="project-trust-title" aria-describedby="project-trust-desc" ref={dialogRef} onKeyDown={onKeyDown}>
         <div className="project-modal-body">
           <h2 id="project-trust-title">{t("信任此文件夹吗？", "Trust this folder?")}</h2>
           <p id="project-trust-desc">{t("允许 PI 浏览器读取、编辑和运行文件。", "Allow PI Browser to read, edit, and run files.")}</p>

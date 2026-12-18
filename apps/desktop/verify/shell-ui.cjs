@@ -1148,6 +1148,19 @@ async function verifyProjectSelection(window, js, profile) {
     assert.deepEqual(trustGeometry.confirm, [135, 32], `the trust modal confirm keeps Tabbit's pill size: ${JSON.stringify(trustGeometry)}`);
     assert.deepEqual(trustGeometry.buttons, ["取消", "信任文件夹"], `the trust modal keeps Tabbit's two actions: ${JSON.stringify(trustGeometry)}`);
     await writeWindowCapture("/tmp/pibrowser-project-trust.png", window);
+    // Cancelling the trust modal keeps the registry untouched; the trigger re-enables before focus
+    // returns to it, because the trigger is disabled for the whole flow.
+    await click(".project-modal-cancel");
+    await until("cancelling the trust modal keeps the project unregistered and focuses the trigger", () => js((trigger) =>
+      !document.querySelector(".project-modal") && !document.querySelector(trigger)?.disabled &&
+      document.activeElement === document.querySelector(trigger), trigger));
+    assert.equal(await js(async () => (await window.piBrowser.projects.list()).selectedProjectId), null);
+    await click(trigger);
+    await js(() => [...document.querySelectorAll(".project-switcher .settings-select-menu button")].find((button) => button.textContent.trim() === "创建项目")?.click());
+    await until("picking the same folder again asks for trust again", () => js(() => {
+      const modal = document.querySelector(".project-modal");
+      return Boolean(modal && document.activeElement === modal.querySelector(".project-modal-cancel"));
+    }));
     await click(".project-modal-confirm");
     await until("picked project is selected and persisted after trusting the folder", async () => {
       const saved = await readFile(projectsFile, "utf8").then((raw) => JSON.parse(raw), () => null);
@@ -1397,16 +1410,23 @@ async function verifyProjectSelection(window, js, profile) {
     await mkdir(zetaDir);
     const zetaCanonical = await realpath(zetaDir);
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [zetaDir] });
-    await click(".project-manager-create");
+    // Real pointer/keyboard activation focuses the create trigger before the flow starts (the
+    // synthetic .click() would leave focus on the search button, the previous focus owner).
+    await js(() => {
+      const button = document.querySelector(".project-manager-create");
+      button.focus();
+      button.click();
+    });
     await until("the manager 创建项目 asks for trust with the picked path", () => js((canonical) => {
       const modal = document.querySelector(".project-modal");
       return Boolean(modal?.querySelector(".project-modal-path")?.textContent === canonical && document.activeElement === modal.querySelector(".project-modal-cancel"));
     }, zetaCanonical));
     await click(".project-modal-confirm");
-    await until("the trusted folder becomes a second project card", () => js(() => {
+    await until("the trusted folder becomes a second project card and focus returns to 创建项目", () => js(() => {
       const cards = [...document.querySelectorAll("[data-project-card]")];
       return cards.length === 2 && cards[0].querySelector(".project-card-name")?.textContent === "zeta-project" &&
-        document.querySelector(".project-tab")?.textContent.replace(/\s+/g, " ").trim() === "全部项目2";
+        document.querySelector(".project-tab")?.textContent.replace(/\s+/g, " ").trim() === "全部项目2" &&
+        !document.querySelector(".project-modal") && document.activeElement === document.querySelector(".project-manager-create");
     }));
     const projectsAfterCreate = await js(async () => (await window.piBrowser.projects.list()));
     assert.equal(projectsAfterCreate.selectedProjectId, projectsAfterCreate.projects.find((project) => project.name === "zeta-project")?.id, "the new project is selected");
