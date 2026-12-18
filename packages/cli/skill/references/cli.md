@@ -35,8 +35,9 @@ task is unnecessary; use it to inspect the window or recover after a restart.
 Reads the whole script from stdin and runs it in the named task's REPL. Injected values are
 real Playwright objects, including `writeArtifact(name, data, encoding?)`, which creates the
 task's artifact directory and writes a deliverable file there (`artifactPath(name)` only returns
-the path). `fetchPage(url, {as, savePath, maxBytes, page?})` fetches a URL in the selected page's
-context (cookies, CORS/CSP, relative URLs resolved against the page): `as` is `"text"` (default),
+the path; the name may add relative subdirectories, for example `data/books.csv`, with no
+absolute paths or `..`). `fetchPage(url, {as, savePath, maxBytes, page?})` fetches a URL in the
+selected page's context (cookies, CORS/CSP, relative URLs resolved against the page): `as` is `"text"` (default),
 `"json"` or `"file"`, and `"file"` needs `savePath: artifactPath("name")` and refuses to
 overwrite. It returns `{ok, status, url, contentType, bytes, headers, text | json | path}`;
 HTTP errors return `ok: false`, while network, parsing and size failures throw. Use it instead of

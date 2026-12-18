@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { start as startRepl } from "node:repl";
 import { PassThrough } from "node:stream";
 import { constants as vmConstants, runInContext } from "node:vm";
@@ -99,16 +99,25 @@ const claimedPages = new WeakSet<Page>();
 const artifactsDir = join(taskDir, "browser-artifacts");
 const REPORT_CODES = new Set(["AUTHENTICATION_REQUIRED", "SITE_ACCESS_BLOCKED", "BROWSER_ERROR_PAGE", "TARGET_NOT_READY"]);
 
+const NAME_SEGMENT = /^[\p{L}\p{N}_-][\p{L}\p{N}_. -]{0,127}$/u;
+
+/** Resolves a file name or a relative subdirectory path inside the task's artifact directory. */
 function artifactPath(name: string): string {
-  if (typeof name !== "string" || !/^[\p{L}\p{N}_-][\p{L}\p{N}_. -]{0,127}$/u.test(name)) throw new Error("artifactPath expects a single file name.");
-  return join(artifactsDir, name);
+  if (typeof name !== "string") throw new Error("artifactPath expects a file name or a relative subdirectory path.");
+  const segments = name.split("/");
+  for (const segment of segments) {
+    if (segment === "." || segment === ".." || !NAME_SEGMENT.test(segment)) {
+      throw new Error("artifactPath expects a file name or a relative path of such names, without absolute paths or '..'.");
+    }
+  }
+  return join(artifactsDir, ...segments);
 }
 
 /** Writes one deliverable file inside the task's artifact directory and returns its path. */
 function writeArtifact(name: string, data: string | Uint8Array, encoding: BufferEncoding = "utf8"): string {
   const path = artifactPath(name);
   if (typeof data !== "string" && !(data instanceof Uint8Array)) throw new Error("writeArtifact expects a string or binary data (Uint8Array or Buffer).");
-  mkdirSync(artifactsDir, { recursive: true, mode: 0o700 });
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   if (typeof data === "string") writeFileSync(path, data, encoding);
   else writeFileSync(path, data);
   return path;

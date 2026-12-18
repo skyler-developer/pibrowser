@@ -65,7 +65,7 @@
 
 - 外部任务权限 = 面板本机任务：站点名单、终点动作行为契约、认领页规则全部适用（ADR 0028 决策 3）。
 - `diagnose` 读取宿主 tab registry，不启动任务或 worker；正在被任务使用的页面以不可认领及原因返回。
-- 任务 REPL 注入 `writeArtifact(name, data, encoding?)`，在任务 artifact 目录创建并写入文本或二进制交付物；`artifactPath(name)` 仅返回路径。另注入 `fetchPage(url, {as, savePath, maxBytes, page?})`：在所选页面的上下文发 GET（继承 cookie、CORS/CSP、按页面解析相对地址），返回 `{ok, status, url, contentType, bytes, headers, text|json|path}`；HTTP 错误返回 `ok:false`，网络、解析与大小失败抛错；`as:"file"` 需 `savePath: artifactPath(name)` 且不覆盖已有文件。该连接不产生 Playwright download 事件，下载链接应读 `href` 或网络日志后用 `fetchPage` 取值。
+- 任务 REPL 注入 `writeArtifact(name, data, encoding?)`，在任务 artifact 目录创建并写入文本或二进制交付物；`name` 可带相对子目录（如 `data/books.csv`，不接受绝对路径与 `..`），`artifactPath(name)` 仅返回该路径。另注入 `fetchPage(url, {as, savePath, maxBytes, page?})`：在所选页面的上下文发 GET（继承 cookie、CORS/CSP、按页面解析相对地址），返回 `{ok, status, url, contentType, bytes, headers, text|json|path}`；HTTP 错误返回 `ok:false`，网络、解析与大小失败抛错；`as:"file"` 需 `savePath: artifactPath(name)` 且不覆盖已有文件。该连接不产生 Playwright download 事件，下载链接应读 `href` 或网络日志后用 `fetchPage` 取值。
 - 一个标签页同一时间只归一个任务（与面板任务共认领池）；认领页不可关闭、用户导航即归还。
 - 任务 90 秒空闲过期（与 REPL 死线参数同预算）。
 - 浏览器重启 = 旧任务全部失效；CLI 必须报错而非挂起（连接被提前关闭时报 `CLI_TRANSPORT_ERROR`，结果未知，禁自动重放）；续跑走「diagnose → 新任务认领」。

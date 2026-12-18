@@ -58,8 +58,9 @@ Injected in every script: `page` (the task's implicit page — the first one is 
 first script runs), `context`, `pages()`, `usePage(page)`, `claimTab(tabId)`, `tabList()`,
 `artifactPath(name)`, `writeArtifact(name, data, encoding?)`, `fetchPage(url, options?)`,
 `assert`, `expect`, `reportIssue(code)`. `artifactPath(name)` only returns a path inside the
-task's artifact directory; `writeArtifact` creates the directory and writes the text or binary
-data there:
+task's artifact directory; the name may add relative subdirectories (for example
+`"data/books.csv"`, no absolute paths or `..`). `writeArtifact` creates the directories and
+writes the text or binary data there:
 
 ```js
 const report = writeArtifact("report.md", "# Result\nDone.\n");

@@ -116,10 +116,30 @@ async function main() {
     const dynamic = artifactPath('dynamic.txt');
     const { writeFile } = await import('node:fs/promises');
     await writeFile(dynamic, 'dynamic import ok');
-    return { direct: readFileSync(direct, 'utf8'), dynamic: readFileSync(dynamic, 'utf8') };
+    const nested = writeArtifact('data/books.csv', 'id,title\\n1, csv\\n');
+    const nestedPath = artifactPath('data/books.csv');
+    let traversal = '';
+    try { artifactPath('../escape.txt'); } catch (error) { traversal = error.message; }
+    let absolute = '';
+    try { artifactPath('/etc/passwd'); } catch (error) { absolute = error.message; }
+    return {
+      direct: readFileSync(direct, 'utf8'),
+      dynamic: readFileSync(dynamic, 'utf8'),
+      nested: readFileSync(nested, 'utf8'),
+      nestedMatchesPath: nested === nestedPath,
+      traversal,
+      absolute,
+    };
   ` });
   assert.equal(artifacts.status, "ok", JSON.stringify(artifacts).slice(0, 500));
-  assert.deepEqual(JSON.parse(artifacts.value), { direct: "hello artifact", dynamic: "dynamic import ok" });
+  const artifactsValue = JSON.parse(artifacts.value);
+  assert.deepEqual(
+    { direct: artifactsValue.direct, dynamic: artifactsValue.dynamic, nestedMatchesPath: artifactsValue.nestedMatchesPath },
+    { direct: "hello artifact", dynamic: "dynamic import ok", nestedMatchesPath: true },
+  );
+  assert.equal(artifactsValue.nested, "id,title\n1, csv\n");
+  assert.match(artifactsValue.traversal, /artifactPath expects/);
+  assert.match(artifactsValue.absolute, /artifactPath expects/);
 
   // 2c2. fetchPage reads a download link target through the task page context and saves an artifact.
   const fetched = await cliCommand(endpoint, { type: "request", command: "nodejs", id: 25, task: "Verify", code: `
