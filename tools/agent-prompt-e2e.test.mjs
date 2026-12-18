@@ -49,6 +49,7 @@ test("local prompt gates capability promotion on showing a draft and user agreem
   assert.match(LOCAL_PROMPT, /read the skill-creator skill from the skills list first and follow its guide/);
   assert.match(LOCAL_PROMPT, /__AGENT_DIR__\/extensions\/<name>\/index\.ts/);
   assert.match(LOCAL_PROMPT, /read the extension-creator skill for the guide/);
+  assert.match(LOCAL_PROMPT, /only applies to the selected project belongs under <cwd>/);
   assert.match(LOCAL_PROMPT, /Show the complete draft in your reply and write only after the user agrees/);
   assert.match(LOCAL_PROMPT, /discovered by new local conversations only/);
   assert.match(LOCAL_PROMPT, /never ~\/\.agents\/skills or ~\/\.pi\/agent/);

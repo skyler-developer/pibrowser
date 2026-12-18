@@ -78,6 +78,12 @@ export default function () {
   return join(dir, "loaded.marker");
 }
 
+/** Writes a SKILL.md with agentskills frontmatter under `dir`. */
+function writeSkill(dir, name, description) {
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "SKILL.md"), `---\nname: ${name}\ndescription: ${description}\n---\n\n# ${name}\n\nProject skill body.\n`);
+}
+
 async function listen(server) {
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   const address = server.address();
@@ -205,9 +211,13 @@ test("discovery off: no shared extension loads and no skill reaches the prompt",
   }
 });
 
-test("project .pi/ stays off even with discovery on: pi defaults a project to trusted, PIB does not", async () => {
+test("a trusted project's .pi/ extensions, .pi/skills and .agents/skills load in local mode; APPEND_SYSTEM.md never reaches the prompt", async () => {
   const cwd = mkdtempSync(join(tmpdir(), "pibrowser-e2e-project-"));
   const marker = writeProjectExtension(cwd);
+  writeSkill(join(cwd, ".pi", "skills", "pib-project-skill"), "pib-project-skill", "Project skill from .pi/skills.");
+  writeSkill(join(cwd, ".agents", "skills", "pib-project-agents-skill"), "pib-project-agents-skill", "Project skill from the agentskills standard directory.");
+  writeFileSync(join(cwd, ".pi", "APPEND_SYSTEM.md"), "PROJECT_APPEND_SENTINEL must never reach the prompt.\n");
+  writeFileSync(join(cwd, ".pi", "SYSTEM.md"), "PROJECT_SYSTEM_SENTINEL must never replace the product prompt.\n");
   const { session, requests, close, server } = await newSession({
     discover: true,
     cwd,
@@ -215,7 +225,31 @@ test("project .pi/ stays off even with discovery on: pi defaults a project to tr
   });
   try {
     await session.prompt("打个招呼");
+    assert.ok(existsSync(marker), "the project-level extension ran");
+    const prompt = systemPromptOf(requests[0]);
+    assert.match(prompt, /pib-project-skill/, "the project's .pi/skills skill is listed");
+    assert.match(prompt, /pib-project-agents-skill/, "the project's .agents/skills skill is listed");
+    assert.doesNotMatch(prompt, /PROJECT_APPEND_SENTINEL/, "the product system prompt is never appended from a project file");
+    assert.doesNotMatch(prompt, /PROJECT_SYSTEM_SENTINEL/, "an explicit product system prompt keeps the project's SYSTEM.md out");
+  } finally {
+    close();
+    server.close();
+  }
+});
+
+test("chat mode keeps the project untrusted: its .pi/ never loads when discovery is off", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "pibrowser-e2e-project-"));
+  const marker = writeProjectExtension(cwd);
+  writeSkill(join(cwd, ".agents", "skills", "pib-project-agents-skill"), "pib-project-agents-skill", "Project skill.");
+  const { session, requests, close, server } = await newSession({
+    discover: false,
+    cwd,
+    script: [openaiText("你好")],
+  });
+  try {
+    await session.prompt("打个招呼");
     assert.ok(!existsSync(marker), "the project-level extension never ran");
+    assert.doesNotMatch(systemPromptOf(requests[0]), /pib-project-agents-skill/, "no project skill reaches the prompt");
     assert.ok(requests.length > 0, "the prompt reached the model");
   } finally {
     close();

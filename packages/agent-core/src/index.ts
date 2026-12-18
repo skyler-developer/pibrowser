@@ -258,11 +258,11 @@ function sharedExtensionRoots(agentDir: string): string[] {
 export async function createBrowserAgentSession(options: BrowserAgentSessionOptions): Promise<AgentSession> {
   const { modelRuntime, model } = await resolveModelRuntime(options.provider, options.apiKey);
 
-  // pi treats a project as trusted unless told otherwise and then scans <cwd>/.pi for extensions,
-  // skills, prompt templates and themes; PIB never grants that trust, so a selected project's
-  // directory contributes nothing (ADR 0032).
-  const settingsManager = SettingsManager.inMemory(undefined, { projectTrusted: false });
+  // A selected project is trusted in local mode (ADR 0032, revised 2026-12-18): its .pi/ extensions
+  // and skills and its .agents/skills load like the user-level ones. Chat mode keeps trust off along
+  // with discovery, so nothing from a project directory reaches a read-only conversation.
   const discover = options.discoverExtensionsAndSkills ?? false;
+  const settingsManager = SettingsManager.inMemory(undefined, { projectTrusted: discover });
   // Context files stay discovered-off; a project conversation supplies its rule files through the
   // override instead, so nothing outside the selected project's directory chain reaches the prompt.
   const projectContextFiles = options.projectContextFiles ?? [];
@@ -277,6 +277,10 @@ export async function createBrowserAgentSession(options: BrowserAgentSessionOpti
     noThemes: true,
     noContextFiles: true,
     noExtensions: !discover,
+    // The system prompt is product-owned: a trusted project's .pi/APPEND_SYSTEM.md never appends to
+    // it (project instructions reach the prompt through AGENTS.md, ADR 0031), and its .pi/SYSTEM.md is
+    // ignored because the system prompt is given explicitly.
+    appendSystemPrompt: [],
     ...(discover
       ? {
           additionalExtensionPaths: sharedExtensionRoots(sharedAgentDir),

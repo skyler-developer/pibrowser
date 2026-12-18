@@ -1,7 +1,7 @@
 # 开源 Agent 浏览器需求文档（PRD）
 
 - 产品名：**PI 浏览器**（安装包、Dock、应用菜单、窗口标题与一切对外文案使用此名）；仓库与代码标识统一用词干 `pibrowser`（2026-12-12 起，ADR 0023，取代旧代号 OpenAgentBrowser / `oab`）
-- 版本：v0.55（§10 第 62 项：Agent 能力沉淀——提示词引导 + 内置 skill-creator / extension-creator）
+- 版本：v0.58（§10 第 36 项修订：对话首条消息发出后项目固定，选择器禁用；第 63 项：历史会话重命名；第 62 项：Agent 能力沉淀）
 - 状态：M0 技术验证已完成，当前处于 M1 MVP 迭代。本文描述产品目标与验收，不等同于当前功能清单；实现见 [源码地图](../../ARCHITECTURE.md)。
 - 对标产品：Tabbit（美团光年之外）、Comet、ChatGPT Atlas、Dia
 - 参考开源项目：BrowserOS / BrowserOS neo、Yab、Zen、browser-use、karpo-browser、electron-chrome-extensions、Playwright MCP、agent-browser
@@ -270,7 +270,7 @@
 58. **默认标签页侧栏对齐 Tabbit（B-051）**：2026-12-17 用户拍板：左侧会话面板默认收起；顶部一级导航只有「对话」「项目」；对话列表去掉「全部」，只保留「对话」「本机」筛选；会话收藏改为置顶（置顶会话排在「最近」前）。项目视图列出最近项目，可切换、取消关联或打开文件夹；不照搬 Tabbit 未实现的定时任务/AI 资产/收藏/分享导航与本地/云端分段。修订第 19、51 项的相关表述，无新 ADR。见 [DESIGN.md §7.5](../../DESIGN.md)。
 59. **本机模式取消 bash 破坏性命令门**：2026-12-17 用户确认：本机模式下 Agent 发出的 shell 命令不再被执行层拦截，面板不再因命令写法出现「需你接手」；登录、支付、验证码等浏览器终点仍按模型行为契约交给用户，目标模式也仍只在这些浏览器回执时暂停。已知风险：本机模式下网页里的提示注入可诱导 Agent 执行破坏本机数据的命令，没有执行层兜底；默认对话模式、本机模式醒目标识、操作流水可见与随时停止不变。修订第 20、38、57 项中「bash 门保留」的表述。见 [ADR 0030](../adr/0030-remove-bash-destructive-gate.md)。
 60. **本机模式注入项目规则文件**：2026-12-17 用户确认：本机模式且已选项目的会话，把项目目录及其祖先链的 AGENTS.md/CLAUDE.md（含 AGENTS.override.md 优先级）注入系统提示的 `<project_context>`，复用 pi 的加载与继承语义；应用自有目录不注入，对话模式与未选项目会话不注入，pi 自身发现保持关闭。规则全文随模型请求发送，接受规则文件获得系统提示级地位的已知注入面积（目录由用户主动选择，与 pi/Claude Code 信任假设一致）。补充第 36 项的「Agent 感知项目」链路。见 [ADR 0031](../adr/0031-project-context-files.md)。
-61. **本机模式发现 pi 扩展与技能**：2026-12-18 用户确认：本机模式打开 pi 的扩展与技能发现，范围为 pi 的 user 级位置（应用 agentDir 与 `~/.agents/skills` 标准目录）加共享 pi CLI 配置目录（通常 `~/.pi/agent`，尊重 `PI_CODING_AGENT_DIR`）；本机模式不再传静态 tools 白名单，发现扩展注册的工具默认启用，goal 模式的工具基线改为从会话回读。对话模式完全不加载发现的扩展（连 hook 都不跑）与技能，只读契约不变。项目级 `.pi/` 保持关闭（pi 以 project trust 门控，PIB 不授予）；用户的 pi settings 不参与（inMemory settings），发现的扩展与技能全部默认启用。技能正文不进系统提示，模型按需 read。见 [ADR 0032](../adr/0032-discover-extensions-skills.md)。
+61. **本机模式发现 pi 扩展与技能**：2026-12-18 用户确认（同日修订第 4 点）：本机模式打开 pi 的扩展与技能发现，范围为 pi 的 user 级位置（应用 agentDir 与 `~/.agents/skills` 标准目录）加共享 pi CLI 配置目录（通常 `~/.pi/agent`，尊重 `PI_CODING_AGENT_DIR`）**加项目级**（`<cwd>/.pi/{extensions,skills}` 与从 cwd 逐级向上到 git 根的 `.agents/skills`）；本机模式不再传静态 tools 白名单，发现扩展注册的工具默认启用，goal 模式的工具基线改为从会话回读。对话模式完全不加载发现的扩展（连 hook 都不跑）与技能，项目级同样不生效，只读契约不变。系统提示由产品拥有：项目的 `.pi/APPEND_SYSTEM.md` 不追加到系统提示，仓库指令经 AGENTS.md 进入 `<project_context>`（第 60 项）；prompt 模板与主题保持关闭；用户的 pi settings 不参与（inMemory settings），发现的扩展与技能全部默认启用。已知行为：项目扩展代码在本机模式自动执行（与 pi/Claude Code 项目信任同级），同名工具项目级优先。技能正文不进系统提示，模型按需 read。见 [ADR 0032](../adr/0032-discover-extensions-skills.md)。
 62. **Agent 能力沉淀（提示词引导 + 内置 skill-creator / extension-creator）**：2026-12-18 用户确认（当日多次修订收敛）：本机模式不新增专用工具，Agent 经 pi 内置 `write` 工具把沉淀物写入应用 agentDir 的 `skills/<name>/SKILL.md`（流程知识）或 `extensions/<name>/index.ts`（pi 扩展，仅真正需要新工具时）；系统提示词只做引导（`__AGENT_DIR__` 运行时注入），触发时机为用户主动要求或 Agent 识别重复路径后提议，两者都以**对话内确认**为门（先展示完整草稿、同意后才写）。生产方法由默认安装的两个内置技能按需提供——**skill-creator**（Anthropic 官方版 Apache-2.0 裁剪适配，评测基建换轻量测试环）与 **extension-creator**（本仓库原创，pi 扩展写法指南含最小可运行示例），随 `packages/agent-core/skills/` 分发，worker 启动时装入 agentDir（缺失才装、已装不覆盖）。不写共享 pi CLI 目录与 `~/.agents/skills`；生效时机为新本机会话。补充第 61 项的沉淀通道。见 [ADR 0033](../adr/0033-agent-capability-promotion.md)与[能力沉淀 ExecPlan](../exec-plan/active/2026-12-18-agent-capability-promotion.md)。
 63. **历史会话重命名**：2026-12-18 用户确认：历史列表的行操作菜单在置顶与分叉之间新增「重命名」，行内输入框预填当前标题并全选；Enter 或失焦保存，Esc 取消，空名称不保存。名称去除首尾空白后限 1–100 个字符，写入该会话全部回合的任务记录，后续新回合继承，分叉保留名称；默认标题仍取首条提问，旧数据无需迁移。列表、搜索、新标签页标题与进行中分组随之显示新名称；未保存到会话文件的独立任务可在列表中重命名，但已打开在内存中的同名视图需重新打开才更新。修订第 51、58 项中行操作菜单的表述，无新 ADR。见 [UI 与交互规范](../reference/ui-interaction-guidelines.md)。
 
@@ -280,6 +280,7 @@
 |---|---|---|
 | 2026-12-18 | v0.58 | §10 修订第 36 项：对话发出首条消息后项目固定为该次发送所携带的选择，输入区项目选择器与取消关联按钮随之禁用/隐藏，换项目先新建对话；空草稿仍可原地换项目（ADR 0016 决策 3 修订）。 |
 | 2026-12-18 | v0.57 | §10 新增第 63 项：历史会话重命名——行操作菜单「重命名」+ 行内编辑，名称写入会话全部回合并由新回合继承（补充第 51、58 项的行操作菜单）。 |
+| 2026-12-18 | v0.56 | §10 修订第 61 项：项目级 `.pi/{extensions,skills}` 与项目级 `.agents/skills` 在本机模式生效（与第 60 项同一信任假设），系统提示由产品拥有，项目 `.pi/APPEND_SYSTEM.md` 不进系统提示（ADR 0032 修订第 4 项）。 |
 | 2026-12-18 | v0.55 | §10 新增第 62 项：Agent 能力沉淀——本机模式提示词引导 + pi write 工具直写 skill/extension，对话内确认为门，默认安装 skill-creator（裁剪适配）与 extension-creator（原创）两个内置技能，只写应用 agentDir，新会话生效（ADR 0033，补充第 61 项）。 |
 | 2026-12-18 | v0.54 | §5.3 与 §10 新增第 61 项：本机模式发现 pi 扩展与技能（应用 agentDir、`~/.agents/skills`、共享 `~/.pi/agent`），local 不再传静态 tools 白名单；对话模式不加载发现的扩展与技能（ADR 0032）。 |
 | 2026-12-18 | v0.53 | §8 「不可逆操作拦截准确率」改为「终点动作移交准确率（该交未交与不该交乱交）」：ADR 0018/0030 后不存在执行层拦截，原指标无可测对象。 |
