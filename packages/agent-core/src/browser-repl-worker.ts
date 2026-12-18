@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { start as startRepl } from "node:repl";
 import { PassThrough } from "node:stream";
+import { pathToFileURL } from "node:url";
 import { constants as vmConstants, runInContext } from "node:vm";
 import { parentPort, workerData } from "node:worker_threads";
 import { BrowserAdapter, loadBrowserExpect, type ConnectOverCDPTransport, type Page, type TabInfo } from "@pibrowser/browser-adapter";
@@ -97,20 +98,26 @@ let source: { url: string; title: string } | null = null;
 /** Pages behind tabs the model claimed; they stay the user's and never take a task page's role. */
 const claimedPages = new WeakSet<Page>();
 const artifactsDir = join(taskDir, "browser-artifacts");
+const helpersDir = join(taskDir, "browser-helpers");
 const REPORT_CODES = new Set(["AUTHENTICATION_REQUIRED", "SITE_ACCESS_BLOCKED", "BROWSER_ERROR_PAGE", "TARGET_NOT_READY"]);
 
 const NAME_SEGMENT = /^[\p{L}\p{N}_-][\p{L}\p{N}_. -]{0,127}$/u;
 
-/** Resolves a file name or a relative subdirectory path inside the task's artifact directory. */
-function artifactPath(name: string): string {
-  if (typeof name !== "string") throw new Error("artifactPath expects a file name or a relative subdirectory path.");
+/** Validates a relative path of name segments and joins it under `root`. */
+function joinInside(root: string, name: string, expects: string): string {
+  if (typeof name !== "string") throw new Error(`${expects} expects a file name or a relative subdirectory path.`);
   const segments = name.split("/");
   for (const segment of segments) {
     if (segment === "." || segment === ".." || !NAME_SEGMENT.test(segment)) {
-      throw new Error("artifactPath expects a file name or a relative path of such names, without absolute paths or '..'.");
+      throw new Error(`${expects} expects a file name or a relative path of such names, without absolute paths or '..'.`);
     }
   }
-  return join(artifactsDir, ...segments);
+  return join(root, ...segments);
+}
+
+/** Resolves a file name or a relative subdirectory path inside the task's artifact directory. */
+function artifactPath(name: string): string {
+  return joinInside(artifactsDir, name, "artifactPath");
 }
 
 /** Writes one deliverable file inside the task's artifact directory and returns its path. */
@@ -121,6 +128,53 @@ function writeArtifact(name: string, data: string | Uint8Array, encoding: Buffer
   if (typeof data === "string") writeFileSync(path, data, encoding);
   else writeFileSync(path, data);
   return path;
+}
+
+/** Resolves a helper module name (a relative `.mjs` path) inside the task's helper directory. */
+function helperPath(name: string): string {
+  if (typeof name !== "string" || !name.endsWith(".mjs")) throw new Error("helperPath expects a relative .mjs module name.");
+  return joinInside(helpersDir, name, "helperPath");
+}
+
+/** Writes one reusable ES module inside the task's helper directory and returns its path. */
+function writeHelper(name: string, code: string): string {
+  if (typeof code !== "string") throw new Error("writeHelper expects module source as a string.");
+  const path = helperPath(name);
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  writeFileSync(path, code);
+  return path;
+}
+
+/** Imports a helper module; the mtime-and-size query in the URL bypasses the module cache after a rewrite. */
+async function loadHelper(name: string): Promise<{ [exported: string]: unknown }> {
+  const path = helperPath(name);
+  let file: { mtimeMs: number; size: number };
+  try {
+    file = statSync(path);
+  } catch {
+    throw new Error(`loadHelper expects an existing helper; helpers() lists them (none named ${JSON.stringify(name)}).`);
+  }
+  return import(`${pathToFileURL(path).href}?v=${file.mtimeMs}-${file.size}`);
+}
+
+/** Lists the task's saved helper modules as relative names with sizes and modification times. */
+function helpers(): { name: string; bytes: number; modifiedMs: number }[] {
+  const found: { name: string; bytes: number; modifiedMs: number }[] = [];
+  const walk = (dir: string, prefix: string): void => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (entry.isDirectory()) walk(join(dir, entry.name), `${prefix}${entry.name}/`);
+      else if (entry.name.endsWith(".mjs")) {
+        const { size, mtimeMs } = statSync(join(dir, entry.name));
+        found.push({ name: `${prefix}${entry.name}`, bytes: size, modifiedMs: Math.round(mtimeMs) });
+      }
+    }
+  };
+  try {
+    walk(helpersDir, "");
+  } catch {
+    // Nothing is saved yet: writeHelper creates the directory with the first module.
+  }
+  return found;
 }
 
 type WorkerResult =
@@ -161,7 +215,7 @@ async function evaluate({ code, requestId, tabs, activeTabId, source: original, 
         return fetchPageFromBrowser(target, url, options, artifactsDir);
       };
       Object.assign(server.context, {
-        browser, context, page, pages, artifactPath, writeArtifact, fetchPage, assert, expect,
+        browser, context, page, pages, artifactPath, writeArtifact, fetchPage, assert, expect, writeHelper, loadHelper, helpers,
         usePage: (selected: Page) => {
           if (!pages().includes(selected)) throw new Error("usePage expects a Page returned by pages().");
           server.context.page = selected;

@@ -12,8 +12,10 @@ files:
   - out/**
   - package.json
 # quickjs-wasi 在运行时从磁盘读 .wasm，asar 内的文件读不到，必须解包。
+# 内置技能（skill-creator）随 agent-core 包分发，worker 在 utility process 里复制安装，一并解包避免 asar 读取差异。
 asarUnpack:
   - "**/*.wasm"
+  - "node_modules/@pibrowser/agent-core/skills/**"
 mac:
   category: public.app-category.productivity
   icon: build/icon.icns

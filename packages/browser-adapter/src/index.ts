@@ -62,17 +62,19 @@ export class BrowserAdapter {
     }
     const adapter = new BrowserAdapter(browser);
     // Task scripts fail fast: a wrong selector must surface in seconds, not after
-    // Playwright's 30s default, so the model's probe-correct-retry loop stays cheap.
+    // Playwright's 30s default, so the model's probe-correct-retry loop stays cheap. 10s leaves
+    // room for slowly rendered dialogs (confirmation popups on heavy pages) that the model waits
+    // for without an explicit timeout.
     // Context-level defaults propagate to every page in the context, including new ones;
     // contexts the script opens via browser.newContext() get the same defaults below.
     for (const context of browser.contexts()) {
-      context.setDefaultTimeout(5_000);
+      context.setDefaultTimeout(10_000);
       context.setDefaultNavigationTimeout(15_000);
     }
     const newContext = browser.newContext.bind(browser);
     browser.newContext = async (...args: Parameters<typeof newContext>) => {
       const opened = await newContext(...args);
-      opened.setDefaultTimeout(5_000);
+      opened.setDefaultTimeout(10_000);
       opened.setDefaultNavigationTimeout(15_000);
       return opened;
     };

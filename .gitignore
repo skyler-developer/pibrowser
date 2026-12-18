@@ -12,6 +12,8 @@
 # CLI 分发给外部 Agent 的 Skill 文档（已过公开边界复查）
 !/packages/cli/skill/SKILL.md
 !/packages/cli/skill/references/*.md
+# 随应用分发的内置 Skill 文档（已过公开边界复查）
+!/packages/agent-core/skills/**/SKILL.md
 # 含学城链接或内部系统地址，保持仅本地
 /docs/research/tabbit/90-学城内部资料.md
 /docs/research/tabbit/07-生态与扩展.md

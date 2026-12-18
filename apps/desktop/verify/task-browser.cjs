@@ -328,6 +328,11 @@ const server = createServer(async (req, res) => {
       const p = await context.newPage(); usePage(p); await p.goto(${JSON.stringify(base + "/crash-ready")}); await p.waitForTimeout(1500); return 'crash-observed';
     ` }) : stream(res, { content: "crash-ok" }, "stop");
     if (intent === "stop-mode") return turn === 0 ? request("browser_js", { effect: "read", code: `const p = await context.newPage(); await p.goto(${JSON.stringify(base + "/stop-ready")}); while (true) {}` }) : stream(res, { content: "unexpected completion" }, "stop");
+    if (intent === "helpers-mode") {
+      if (turn === 0) return request("browser_js", { effect: "read", request_id: "helpers-write", code: "globalThis.bump = (n) => n + 1; const written = writeHelper('greet.mjs', 'export const greet = (n) => \"v1 \" + n;\\n'); return { suffix: written.endsWith('greet.mjs'), saved: helpers().length };" });
+      if (turn === 1) return request("browser_js", { effect: "read", request_id: "helpers-load", code: "const first = await loadHelper('greet.mjs'); writeHelper('greet.mjs', 'export const greet = (n) => \"v2 \" + n;\\n'); const second = await loadHelper('greet.mjs'); return { v1: first.greet(1), v2: second.greet(1), bump: globalThis.bump(41), listed: helpers().map(({ name }) => name) };" });
+      return stream(res, { content: "helpers-ok" }, "stop");
+    }
     if (turn < 2) return request("browser_js", { effect: "mutate", request_id: "apply-once", code: script() });
     if (turn === 2) return request("browser_js", { effect: "read", code: "assert.equal(await firstPage.locator('#count').innerText(), '1'); return 'retained';" });
     if (turn === 3) return request("browser_js", { action: "finish" });
@@ -498,6 +503,12 @@ async function main() {
   assert.ok(requests.filter(({ intent }) => intent === "local-mode").every(({ tools }) => tools.includes("browser_js") && !tools.some((name) => name.startsWith("page_"))));
   assert.equal(await origContents.executeJavaScript("document.querySelector('#count').textContent"), "1");
   assert.ok(hits.includes("/ordinary") && !hits.includes("/deny-target") && !hits.includes("/task-sw.js"));
+  const helpersTask = await run("helpers-mode", "local");
+  assert.equal(await outcome(helpersTask), "done");
+  const helperRuns = readLog(helpersTask, "browser-receipts.jsonl").filter(({ id, result }) => id.startsWith("helpers-") && result?.value).map(({ result }) => JSON.parse(result.value));
+  assert.deepEqual(helperRuns[0], { suffix: true, saved: 1 }, "writeHelper saves the module and helpers() sees it");
+  assert.deepEqual(helperRuns[1], { v1: "v1 1", v2: "v2 1", bump: 42, listed: ["greet.mjs"] }, "loadHelper returns the latest write, globalThis survives turns, helpers() lists modules");
+  assert.equal(readFileSync(join(profile, "tasks", helpersTask, "browser-helpers", "greet.mjs"), "utf8"), 'export const greet = (n) => "v2 " + n;\n', "the helper module lands in the task directory");
   const tabs = await js(() => window.piBrowser.tabs.list());
   assert.equal(tabs.find(({ active }) => active).id, original.id);
   assert.ok(!tabs.some(({ url, id }) => url === `${base}/original` && id !== original.id), "the original URL is not cloned");

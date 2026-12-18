@@ -29,11 +29,12 @@ export { createChatBrowserTool, CHAT_BROWSER_TOOL, COMPUTER_TOOL_NAMES, type Bro
 export { createPermissionGate, type NavigationPolicy } from "./permission-gate.js";
 export { createSiteBlocklist } from "./site-blocklist.js";
 export { createDeliverableTools, DELIVERABLE_TOOL_NAMES, resolveDeliverablePath } from "./deliverables.js";
+export { installBundledSkills } from "./bundled-skills.js";
 export { createGoalMode, goalPromptNote, GOAL_TOOL, type GoalEvent, type GoalOutcome, type GoalStatus } from "./goal.js";
 export { salvageInterruptedReply } from "./interrupted-reply.js";
 export { listModelCatalog, EXCLUDED_PROVIDERS } from "./model-catalog.js";
 export { discoverModels, DISCOVER_TIMEOUT_MS } from "./model-discovery.js";
-export { CHAT_PROMPT, LOCAL_PROMPT, networkLogSection, consoleLogSection, withLogSections, withRuntimeInfo } from "./prompt.js";
+export { CHAT_PROMPT, LOCAL_PROMPT, networkLogSection, consoleLogSection, withLogSections, withAgentDir, withRuntimeInfo } from "./prompt.js";
 export { loadProjectRuleFiles } from "./project-context.js";
 export type {
   BrowserCancellationSource,

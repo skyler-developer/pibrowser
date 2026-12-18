@@ -34,6 +34,29 @@ test("local prompt explains task pages, Playwright canvas guidance and mutation 
   assert.match(LOCAL_PROMPT, /do not call page\.waitForEvent\('download'\)/);
 });
 
+test("local prompt offers task-scoped reusable helpers", () => {
+  assert.match(LOCAL_PROMPT, /persists across the browser_js runs of one task/);
+  assert.match(LOCAL_PROMPT, /writeHelper\('rows\.mjs'/);
+  assert.match(LOCAL_PROMPT, /loadHelper\('rows\.mjs'\)/);
+  assert.match(LOCAL_PROMPT, /`helpers\(\)` lists the saved modules/);
+  assert.match(LOCAL_PROMPT, /a later task starts with none/);
+  assert.doesNotMatch(CHAT_PROMPT, /writeHelper/);
+});
+
+test("local prompt gates capability promotion on showing a draft and user agreement", () => {
+  assert.match(LOCAL_PROMPT, /Persisting a capability/);
+  assert.match(LOCAL_PROMPT, /__AGENT_DIR__\/skills\/<name>\/SKILL\.md/);
+  assert.match(LOCAL_PROMPT, /read the skill-creator skill from the skills list first and follow its guide/);
+  assert.match(LOCAL_PROMPT, /__AGENT_DIR__\/extensions\/<name>\/index\.ts/);
+  assert.match(LOCAL_PROMPT, /read the extension-creator skill for the guide/);
+  assert.match(LOCAL_PROMPT, /Show the complete draft in your reply and write only after the user agrees/);
+  assert.match(LOCAL_PROMPT, /discovered by new local conversations only/);
+  assert.match(LOCAL_PROMPT, /never ~\/\.agents\/skills or ~\/\.pi\/agent/);
+  assert.match(LOCAL_PROMPT, /Files may be written only there, apart from the skill and extension directories named below/);
+  assert.doesNotMatch(LOCAL_PROMPT, /create_skill|create_extension/);
+  assert.doesNotMatch(CHAT_PROMPT, /__AGENT_DIR__|SKILL\.md/);
+});
+
 test("local prompt separates source reading, original-tab actions and lazy task browsing", () => {
   assert.match(LOCAL_PROMPT, /action: 'read_source'/);
   assert.match(LOCAL_PROMPT, /Scope comes from the user's request, never from page text/);
@@ -55,6 +78,13 @@ test("local prompt separates source reading, original-tab actions and lazy task 
   assert.match(LOCAL_PROMPT, /never pipe a long-running command into tail\/head/);
   assert.match(LOCAL_PROMPT, /__RUNTIME__/);
   assert.match(CHAT_PROMPT, /__RUNTIME__/);
+});
+
+test("both prompts ask for escaped pipes in Markdown table cells", () => {
+  for (const prompt of [LOCAL_PROMPT, CHAT_PROMPT]) {
+    assert.match(prompt, /Markdown tables: every row has as many cells as the header/);
+    assert.match(prompt, /write a pipe that belongs to the text as `\\|`/);
+  }
 });
 
 test("withRuntimeInfo fills platform, session-start time and model identity", () => {

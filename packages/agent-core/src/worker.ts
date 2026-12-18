@@ -24,9 +24,11 @@ import {
   listModelCatalog,
   loadProjectRuleFiles,
   salvageInterruptedReply,
+  withAgentDir,
   withLogSections,
 } from "./index.js";
 import { assertConversationProject, conversationCwd } from "./working-directory.js";
+import { installBundledSkills } from "./bundled-skills.js";
 import { createBrowserJsTool } from "./browser-js-tool.js";
 import { BrowserRepl, settleOrphanedJournal } from "./browser-repl.js";
 import type { GoalMode } from "./goal.js";
@@ -68,6 +70,7 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
   const send = (message: AgentToHost) => port.postMessage(message);
   const adapter = await BrowserAdapter.connect({ debuggingPort });
   mkdirSync(agentDir, { recursive: true });
+  installBundledSkills(agentDir);
 
   let settings = initialSettings;
   // One conversation = one file-backed pi session, kept in memory while in use (ADR 0020). Every
@@ -294,7 +297,7 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
         agentDir,
         provider: conversation.providerOverride?.provider ?? settings.provider,
         apiKey: conversation.providerOverride?.apiKey ?? settings.apiKey,
-        systemPrompt: withLogSections(mode === "local" ? LOCAL_PROMPT : CHAT_PROMPT, networkDir, consoleDir),
+        systemPrompt: withAgentDir(withLogSections(mode === "local" ? LOCAL_PROMPT : CHAT_PROMPT, networkDir, consoleDir), agentDir),
         extensions: extensions(mode, cwd, emit, () => conversation.promptId, goal),
         discoverExtensionsAndSkills: mode === "local",
         ...(mode === "chat" ? { tools: CHAT_TOOLS } : {}),

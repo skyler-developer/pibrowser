@@ -1,5 +1,6 @@
 # Tabbit 调研（模块化）
 
+- 版本：v2.0（2026-12-18 [03-页面操作与执行范式](03-页面操作与执行范式.md) 新增 §9：潦草学者《The Bitter Lesson of Browser Use》官方复盘增量——Seed 1.8/2.0 GUI 模型边界、Google GLIC/APC 内核级集成未翻盘、Browser-use 转向时间线与 Playwright/CDP 两种 taste、Jev 小模型长程实测不支持、batch tools 误差累积；启示同步 [08](08-对本项目的启示.md) §1.7 / §6 / §7）
 - 版本：v1.9（2026-12-17 [05-权限与安全](05-权限与安全.md) 新增 §3.1：本地任务破坏性命令门实测（2.0.50）——执行层只拦 `rm -f` 写法，模型改用 `rm -r` 后删除成功、不转交用户，附脱敏证据）
 - 版本：v1.8（2026-12-12 新增 [14-功能状态对比矩阵](14-功能状态对比矩阵.md)：功能×状态注册表与发现机制——状态格模型（行为/结构/样式/文案四维）、逐格取证探针 [state-matrix-probe.cjs](state-matrix-probe.cjs)（DOM 骨架+boundingBox+截图）与候选差异报告器 [state-matrix-diff.cjs](state-matrix-diff.cjs)，补齐 doc 13 只测样式不测几何的盲区，每日点击测试改按注册表跑空白格）
 - 版本：v1.7（2026-12-11 新增 [13-UI取证与样式对齐方法](13-UI取证与样式对齐方法.md)：调试端口路径 B 的全流程手册——虚拟化还原、样式链提取、token 映射与 PI 浏览器对齐落地，附可复用探针脚本）
@@ -16,7 +17,7 @@
 |---|---|---|---|
 | [01-产品与商业化](01-产品与商业化.md) | 1.23 → 2.0.45 | 定位、时间线、版本演进、功能全景、模型策略与定价、竞品格局、开放许可风险 | 判断定位差异、做功能取舍 |
 | [02-架构与运行时](02-架构与运行时.md) | 2.0.45（抓包修正） | 浏览器形态、内嵌组件、进程与通信、本地任务网关、任务数据落盘、打包与许可 | 做架构决策、对照 ADR |
-| [03-页面操作与执行范式](03-页面操作与执行范式.md) | 1.23 → 2.0.45 | Playwright/CDP 实现、分层、Codex 调用粒度、CLI 契约、benchmark、范式演变 | 设计与实现浏览器工具层 |
+| [03-页面操作与执行范式](03-页面操作与执行范式.md) | 1.23 → 2.0.45 | Playwright/CDP 实现、分层、Codex 调用粒度、CLI 契约、benchmark、范式演变、路线竞争与模型侧证据（Seed/GLIC/Jev）、batch tools | 设计与实现浏览器工具层 |
 | [04-上下文工程与交付物](04-上下文工程与交付物.md) | 2.0.45 | 上下文组装结论（引用内联、两层页面抽取、站点 recipe）、上下文压缩、交付物路径 | 设计上下文与产物链路；载荷细节转到 10 |
 | [05-权限与安全](05-权限与安全.md) | 1.23 → 2.0.50 | 双模式、终点动作门、本地任务破坏性命令门实测、资源所有权 claim、登录态、提示注入与对照产品 | 设计权限模型（ADR 0005/0006） |
 | [06-Agent 面板与交互](06-Agent面板与交互.md) | 2.0.45（含 1.23 差异） | 壳层触点、侧边面板、输入器与模式系统、引用与妙招调用、工作台模块、设置页、工程优化清单、竞品对照、采纳建议 | 做任何 AI UI/交互设计 |
@@ -144,6 +145,7 @@
 ## 外部来源总表
 
 - 官方：https://www.tabbit.com/blog/2026-09-18-tabbit-cli-quick-start 、https://www.tabbit.com/blog/2026-10-27-tabbit-cli-engineering 、changelog 1.18/1.19/1.20
+- 官方复盘：https://mp.weixin.qq.com/s/_naibi2haIyT6kIxd-AjBA （潦草学者《The Bitter Lesson of Browser Use》，2026-12，[03](03-页面操作与执行范式.md) §9）
 - 一手访谈/复盘：https://hub.baai.ac.cn/view/59891 （Founder Park 万字复盘）、https://tech.ifeng.com/c/8tpG7QqNDGL （GN06 负责人访谈）
 - 媒体与实测：https://www.nbd.com.cn/articles/2026-06-10/4422886.html 、https://sspai.com/post/106847 、https://news.qq.com/rain/a/20261113A0BKB200 、https://36kr.com/p/3846828295293186 、https://post.smzdm.com/p/ae6mkvrk
 - 腾讯云开发者社区：2740048 / 2699833 / 2707096（GPL 事件）/ 2739390
@@ -163,3 +165,4 @@
 | 2026-12-08 | v1.6 | 新增「本机取证方法」：用 `tabbit-cli` 读会话页 DOM/计算样式/交互的可行范围与用法要点、面板 webview 读不到的原因、两条补齐路径（面板 devtools 取证脚本模板 / 调试端口重启）与取证纪律；未验证项新增 #8（两个 surface 的 token 差异） |
 | 2026-12-11 | v1.7 | 新增 13（UI 取证与样式对齐方法）：B-008 对齐时把调试端口路径 B 跑通成手册——端口归属验证、虚拟化还原、自有文本节点匹配、cardChain 样式提取、token 探针、状态态扫描、映射 OAB token 与落地验证；附可复用探针脚本 tabbit-extract.cjs |
 | 2026-12-12 | v1.8 | 新增 14（功能状态对比矩阵）：功能×状态注册表与发现机制——状态格模型（行为/结构/样式/文案四维）、逐格取证探针 state-matrix-probe.cjs 与候选差异报告器 state-matrix-diff.cjs，补齐 doc 13 只测样式不测几何的盲区，每日点击测试改按注册表跑空白格；正文与索引中的旧代号 OAB 改为 PI 浏览器（ADR 0023），历史更新记录保留原文 |
+| 2026-12-18 | v2.0 | 03 新增 §9（潦草学者《The Bitter Lesson of Browser Use》官方复盘增量：Seed 1.8/2.0、GLIC/APC、Browser-use 转向时间线、Jev 实测、batch tools 误差累积、eval_javascript 时间线）；08 §1 补第 7 条、§6 补「小模型接管单步决策」不采纳项、§7 补 WebMCP 跟踪项；外部来源总表补复盘链接 |
