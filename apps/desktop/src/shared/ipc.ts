@@ -37,6 +37,7 @@ export const INTERNAL_PAGES = {
   settings: { url: "pibrowser://settings", title: "设置" },
   downloads: { url: "pibrowser://downloads", title: "下载记录" },
   "task-group": { url: "pibrowser://task-group", title: "任务组" },
+  projects: { url: "pibrowser://projects", title: "我的项目" },
 } as const;
 
 export type InternalPage = keyof typeof INTERNAL_PAGES;
@@ -47,6 +48,7 @@ export function internalPageForUrl(url: string): InternalPage | undefined {
   if (/^(?:pibrowser|chrome):\/\/downloads\/?$/i.test(url)) return "downloads";
   // The task group home carries the conversation id as its path segment (encoded session file).
   if (/^(?:pibrowser|chrome):\/\/task-group(?:\/|\?|$)/i.test(url)) return "task-group";
+  if (/^(?:pibrowser|chrome):\/\/projects\/?$/i.test(url)) return "projects";
   return undefined;
 }
 
@@ -437,23 +439,43 @@ export interface ProjectRef {
 }
 
 export interface ProjectEntry extends ProjectRef {
+  /** Last time the project was opened or selected; the manager's 改动时间. */
   lastOpenedAt: string;
+  /** When the project was first added; the manager's 添加时间. */
+  addedAt: string;
+  /** Pinned projects sit in the manager's 置顶项目 section. */
+  pinned: boolean;
+}
+
+export interface ProjectSummary extends ProjectEntry {
+  /** Conversations whose latest mode is local and that are bound to this project. */
+  localTaskCount: number;
 }
 
 export interface ProjectsView {
   /** Default for empty drafts and new conversations; existing conversations keep their project. */
   selectedProjectId: string | null;
   /** Most recently opened first. */
-  projects: ProjectEntry[];
+  projects: ProjectSummary[];
 }
 
 export interface ProjectsApi {
   list(): Promise<ProjectsView>;
-  /** Opens the native directory picker, registers the choice and selects it. Cancel returns null. */
-  pick(): Promise<ProjectsView | null>;
+  /** Opens the native directory picker only; resolves to the canonical folder or null (cancel). */
+  pickFolder(): Promise<string | null>;
+  /** Registers a picked folder as a project and selects it (after the trust confirmation). */
+  create(path: string): Promise<ProjectsView>;
   /** Selects a recent project for new conversations; null restores the unassociated-directory fallback. */
   select(id: string | null): Promise<ProjectsView>;
+  /** Pins or unpins a project on the manager page; the recent order does not change. */
+  setPinned(id: string, pinned: boolean): Promise<ProjectsView>;
+  /** Hides a project from the lists. Files and conversations stay; reopening the folder revives it. */
+  remove(id: string): Promise<ProjectsView>;
+  /** Opens (or focuses) the 我的项目 manager page. */
+  openManager(): Promise<void>;
   onChanged(listener: (view: ProjectsView) => void): () => void;
+  /** The manager tab asked to reload its list. */
+  onReload(listener: () => void): () => void;
 }
 
 /** An image the user pasted into a prompt; `data` is the base64 of the original bytes. */
@@ -982,7 +1004,12 @@ export const IPC = {
   SETTINGS_PICK_DIR: "settings:pick-dir",
   PROJECTS_LIST: "projects:list",
   PROJECTS_PICK: "projects:pick",
+  PROJECTS_CREATE: "projects:create",
   PROJECTS_SELECT: "projects:select",
+  PROJECTS_PIN: "projects:pin",
+  PROJECTS_REMOVE: "projects:remove",
+  PROJECTS_OPEN_MANAGER: "projects:open-manager",
+  PROJECTS_RELOAD: "projects:reload",
   PROJECTS_CHANGED: "projects:changed",
   CHROME_EXTENSIONS_VIEW: "chrome-extensions:view",
   CHROME_EXTENSIONS_INSTALL: "chrome-extensions:install",

@@ -45,7 +45,15 @@ function groupSearchableOptions(filtered: ReadonlyArray<SearchableOption>): Sear
 // the search field is left out (short menus, e.g. the Agent panel's quick model switcher) and the
 // trigger keeps focus for keyboard navigation. Choosing an option is the only commit path; Escape
 // and outside presses close without changing the saved value.
-export function SearchableSelect({ id, value, options, onChange, describedBy, disabled = false, searchable = true, searchPlaceholder, listLabel, emptyText = t("无匹配项", "No matches"), loadingText = t("正在加载…", "Loading…"), status = "ready", onRetry, footerLabel, onFooterSelect, selectedLabel, className, forceUp = false, note, leading }: {
+/** One fixed action pinned under the option list; keyboard navigation reaches it after the last option. */
+export interface SearchableFooterAction {
+  label: string;
+  /** Icon shown before the label (the project dialog's 管理项目 / 创建项目 rows). */
+  icon?: ReactNode;
+  onSelect: () => void;
+}
+
+export function SearchableSelect({ id, value, options, onChange, describedBy, disabled = false, searchable = true, searchPlaceholder, listLabel, emptyText = t("无匹配项", "No matches"), loadingText = t("正在加载…", "Loading…"), status = "ready", onRetry, footerActions, selectedLabel, className, forceUp = false, note, leading }: {
   id: string;
   value: string;
   options: ReadonlyArray<SearchableOption>;
@@ -62,9 +70,8 @@ export function SearchableSelect({ id, value, options, onChange, describedBy, di
   /** `loading` disables search and picking; `error` shows a retry instead of the list. */
   status?: "ready" | "loading" | "error";
   onRetry?: () => void;
-  /** Optional fixed action pinned under the list (添加自定义供应商…). */
-  footerLabel?: string;
-  onFooterSelect?: () => void;
+  /** Optional fixed actions pinned under the list (添加自定义供应商…, 管理项目 / 创建项目). */
+  footerActions?: ReadonlyArray<SearchableFooterAction>;
   /** Trigger label when the value is not among the options (catalog still loading or failed). */
   selectedLabel?: string;
   /** Extra root class for a surface that restyles the control (the Agent panel's model switcher). */
@@ -95,15 +102,16 @@ export function SearchableSelect({ id, value, options, onChange, describedBy, di
 
   // Clamp at the consumption point: options may shrink while the menu is open, without an effect
   // that writes state again after every catalog update.
-  const optionCount = filtered.length + (footerLabel ? 1 : 0);
+  const actions = footerActions ?? [];
+  const optionCount = filtered.length + actions.length;
   const activeIndex = optionCount === 0 ? 0 : Math.min(active, optionCount - 1);
-  // The pinned footer action (添加自定义供应商…) is the row after the last option in keyboard
-  // navigation: ArrowDown/End reach it, Enter runs it, Esc closes as usual.
-  const footerActive = Boolean(footerLabel) && activeIndex === filtered.length;
+  // The pinned footer actions (添加自定义供应商…, 管理项目 / 创建项目) are the rows after the last
+  // option in keyboard navigation: ArrowDown/End reach them, Enter runs one, Esc closes as usual.
+  const footerActiveIndex = activeIndex >= filtered.length ? activeIndex - filtered.length : -1;
   const activeDescendant = !open
     ? undefined
-    : footerActive
-      ? `${id}-footer-option`
+    : footerActiveIndex >= 0
+      ? `${id}-footer-option-${footerActiveIndex}`
       : filtered[activeIndex] ? `${id}-option-${activeIndex}` : undefined;
 
   const close = (restoreFocus: boolean) => {
@@ -137,7 +145,7 @@ export function SearchableSelect({ id, value, options, onChange, describedBy, di
   const onMenuKeyDown = (event: ReactKeyboardEvent<HTMLElement>, spacePicks = false) => {
     if (event.nativeEvent.isComposing) return;
     const key = spacePicks && event.key === " " ? "Enter" : event.key;
-    const count = filtered.length + (footerLabel ? 1 : 0);
+    const count = filtered.length + actions.length;
     if (key === "Escape") {
       event.preventDefault();
       // Consume Escape so the settings surface does not also close (top layer first).
@@ -156,10 +164,11 @@ export function SearchableSelect({ id, value, options, onChange, describedBy, di
       event.preventDefault();
       setActive(count - 1);
     } else if (key === "Enter") {
-      if (footerActive) {
+      const action = footerActiveIndex >= 0 ? actions[footerActiveIndex] : undefined;
+      if (action) {
         event.preventDefault();
         close(true);
-        onFooterSelect?.();
+        action.onSelect();
       } else {
         const option = filtered[activeIndex];
         if (option) {
@@ -239,15 +248,16 @@ export function SearchableSelect({ id, value, options, onChange, describedBy, di
   useEffect(() => {
     if (!open) return;
     const list = listRef.current;
-    const option = activeIndex === filtered.length
-      ? menuRef.current?.querySelector<HTMLElement>(`#${id}-footer-option`) ?? undefined
+    const footerIndex = activeIndex - filtered.length;
+    const option = footerIndex >= 0
+      ? menuRef.current?.querySelector<HTMLElement>(`#${id}-footer-option-${footerIndex}`) ?? undefined
       : list?.querySelector<HTMLElement>(`#${id}-option-${activeIndex}`);
     if (!list || !option || !list.contains(option)) return;
     const top = option.offsetTop;
     const bottom = top + option.offsetHeight;
     if (top < list.scrollTop) list.scrollTop = top;
     else if (bottom > list.scrollTop + list.clientHeight) list.scrollTop = bottom - list.clientHeight;
-  }, [activeIndex, open, id, filtered.length]);
+  }, [activeIndex, open, id, filtered.length, actions.length]);
 
   // Hover is deliberately CSS-only. Programmatically scrolling a hovered row can trigger another
   // mouseenter under a stationary pointer; writing `active` there creates a hover -> scroll loop.
@@ -361,12 +371,22 @@ export function SearchableSelect({ id, value, options, onChange, describedBy, di
               {status === "error" && onRetry ? <button type="button" className="settings-button" onClick={onRetry}>{t("重试", "Try again")}</button> : null}
             </div>
           )}
-          {footerLabel || note ? (
+          {actions.length || note ? (
             <div className="settings-select-footer">
               {note ? <p className="settings-select-note">{note}</p> : null}
-              {footerLabel ? (
-                <button type="button" id={`${id}-footer-option`} className={footerActive ? " active" : ""} onMouseDown={(event) => event.preventDefault()} onClick={() => { close(true); onFooterSelect?.(); }}>{footerLabel}</button>
-              ) : null}
+              {actions.map((action, index) => (
+                <button
+                  type="button"
+                  key={action.label}
+                  id={`${id}-footer-option-${index}`}
+                  className={footerActiveIndex === index ? " active" : ""}
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => { close(true); action.onSelect(); }}
+                >
+                  {action.icon ? <span className="settings-select-footer-icon" aria-hidden="true">{action.icon}</span> : null}
+                  {action.label}
+                </button>
+              ))}
             </div>
           ) : null}
         </div>

@@ -113,8 +113,7 @@ export function ModelSwitcher({ id, view, onOpenSettings, onSave, onError }: {
       emptyText={t("还没有可选模型，可先在设置中配置供应商 Key 或添加自定义端点", "No models to choose from yet. Set a provider key or add a custom endpoint in settings first.")}
       loadingText={t("正在读取模型…", "Reading models…")}
       note={t("用于之后发送的消息", "Used for messages you send from now on")}
-      footerLabel={t("管理供应商与 Key…", "Manage providers and keys…")}
-      onFooterSelect={onOpenSettings}
+      footerActions={[{ label: t("管理供应商与 Key…", "Manage providers and keys…"), onSelect: onOpenSettings }]}
     />
   );
 }

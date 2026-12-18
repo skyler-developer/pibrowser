@@ -2,6 +2,7 @@ import { t } from "./ui-text";
 import { useEffect, useRef, useState } from "react";
 import type { ProjectsView } from "../../shared/ipc";
 import { PanelIcon } from "./PanelIcon";
+import { requestProjectCreation } from "./project-creation";
 
 /** The sidebar's project view (Tabbit's top-level 项目 entry): recent project folders, the one
  * selected for the next new chat, and a way to open another folder. Main owns directories and
@@ -72,12 +73,12 @@ export function ProjectList() {
     });
   };
 
-  const pick = () => {
+  const create = () => {
     if (pending) return;
     const seq = ++request.current;
-    setPending("__pick__");
+    setPending("__create__");
     setError("");
-    void window.piBrowser.projects.pick().then((next) => {
+    void requestProjectCreation().then((next) => {
       if (!mounted.current || seq !== request.current) return;
       if (next) {
         setView(next);
@@ -85,14 +86,21 @@ export function ProjectList() {
       }
     }, () => {
       if (!mounted.current || seq !== request.current) return;
-      setError(t("无法打开项目文件夹，请重试。当前对话未变更。", "The project folder could not be opened. Try again; the current chat is unchanged."));
+      setError(t("无法创建项目，请重试。当前对话未变更。", "The project could not be created. Try again; the current chat is unchanged."));
     }).finally(() => {
       if (mounted.current && seq === request.current) setPending(null);
     });
   };
 
-  const statusText = pending === "__pick__"
-    ? t("正在打开项目文件夹…", "Opening a project folder…")
+  const openManager = () => {
+    if (pending) return;
+    void window.piBrowser.projects.openManager().catch(() => {
+      if (mounted.current) setError(t("无法打开项目管理，请重试。", "The project manager could not be opened. Try again."));
+    });
+  };
+
+  const statusText = pending === "__create__"
+    ? t("正在创建项目…", "Creating a project…")
     : pending
       ? t("正在切换项目…", "Switching project…")
       : status === "loading"
@@ -116,7 +124,7 @@ export function ProjectList() {
         <>
           <h2 className="project-group-title">{t("最近项目", "Recent projects")}</h2>
           {view.projects.length === 0 ? (
-            <div className="history-empty">{t("还没有项目。打开文件夹后，项目会出现在这里。", "No projects yet. Open a folder and it will appear here.")}</div>
+            <div className="history-empty">{t("还没有项目。创建项目后，它会出现在这里。", "No projects yet. Create a project and it will appear here.")}</div>
           ) : (
             <ul className="project-list">
               {view.projects.map((project) => {
@@ -149,9 +157,13 @@ export function ProjectList() {
               <span>{t("不关联项目", "No project")}</span>
             </button>
           ) : null}
-          <button ref={openRef} type="button" className="project-action" disabled={pending !== null} onClick={pick}>
-            <PanelIcon name="folder" />
-            <span>{t("打开文件夹…", "Open folder…")}</span>
+          <button type="button" className="project-action" disabled={pending !== null} onClick={openManager}>
+            <PanelIcon name="settings2" />
+            <span>{t("管理项目", "Manage projects")}</span>
+          </button>
+          <button ref={openRef} type="button" className="project-action" disabled={pending !== null} onClick={create}>
+            <PanelIcon name="folderPlus" />
+            <span>{t("创建项目", "Create project")}</span>
           </button>
           <p className="project-note">{t("选择的项目会用于之后的新对话。", "The selected project is used for new chats from now on.")}</p>
         </>

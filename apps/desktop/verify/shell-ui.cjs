@@ -471,8 +471,8 @@ async function verifySettingsExperience(window, js, settingsFile) {
 
   // Custom provider lifecycle: manual add (no network), per-provider key, blocked default delete, removal.
   await click("#settings-provider");
-  await until("provider menu offers the add action", () => js(() => Boolean(document.querySelector("#settings-provider-footer-option"))));
-  await js(() => document.querySelector("#settings-provider-footer-option").click());
+  await until("provider menu offers the add action", () => js(() => Boolean(document.querySelector("#settings-provider-footer-option-0"))));
+  await js(() => document.querySelector("#settings-provider-footer-option-0").click());
   await until("custom provider dialog opens", () => js(() => Boolean(document.querySelector(".settings-modal"))));
   await key("Escape");
   await until("Escape closes the dialog and returns focus", () => js(() => !document.querySelector(".settings-modal") && document.activeElement?.id === "settings-provider"));
@@ -740,7 +740,7 @@ async function verifyModelSwitcher(window, js, settingsFile) {
     const trigger = document.querySelector("#agent-model-switcher");
     const active = document.querySelector("#agent-model-switcher-menu .settings-select-footer button.active");
     const named = trigger?.getAttribute("aria-activedescendant") ? document.getElementById(trigger.getAttribute("aria-activedescendant")) : null;
-    return Boolean(active) && named === active && active.id === "agent-model-switcher-footer-option";
+    return Boolean(active) && named === active && active.id === "agent-model-switcher-footer-option-0";
   }));
   await key("Escape");
   await until("Escape closes the switcher after the footer row", () => js(() => !document.querySelector("#agent-model-switcher-menu")));
@@ -1111,19 +1111,49 @@ async function verifyProjectSelection(window, js, profile) {
     let cancelCalls = 0;
     dialog.showOpenDialog = async () => { cancelCalls += 1; return { canceled: true, filePaths: [] }; };
     await click(trigger);
-    await js(() => [...document.querySelectorAll(".project-switcher .settings-select-menu button")].find((button) => button.textContent === "打开文件夹…")?.click());
-    await until("native project cancellation settles without a selection", () => cancelCalls === 1 && js((trigger) => !document.querySelector(trigger)?.disabled, trigger));
+    await js(() => [...document.querySelectorAll(".project-switcher .settings-select-menu button")].find((button) => button.textContent.trim() === "创建项目")?.click());
+    await until("native folder cancellation settles without a trust dialog or selection", () => cancelCalls === 1 && js((trigger) =>
+      !document.querySelector(trigger)?.disabled && !document.querySelector(".project-modal"), trigger));
     assert.equal(await js(async () => (await window.piBrowser.projects.list()).selectedProjectId), null);
 
+    // B-056 follow-up (Tabbit 2.1.39.0): 创建项目 picks a folder, then asks 信任此文件夹吗？ before
+    // registering it. Cancel is the initial focus, the picked canonical path is shown, and only
+    // 信任文件夹 registers and selects the project.
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [projectDir] });
     await click(trigger);
-    await js(() => [...document.querySelectorAll(".project-switcher .settings-select-menu button")].find((button) => button.textContent === "打开文件夹…")?.click());
+    await js(() => [...document.querySelectorAll(".project-switcher .settings-select-menu button")].find((button) => button.textContent.trim() === "创建项目")?.click());
     const canonical = await realpath(projectDir);
-    await until("picked project is selected and persisted", async () => {
+    const trustGeometry = await (async () => {
+      await until("picked folder asks for trust before the project is registered", () => js((canonical) => {
+        const modal = document.querySelector(".project-modal");
+        return Boolean(modal?.getAttribute("role") === "dialog" && modal.textContent.includes("信任此文件夹吗？") &&
+          modal.querySelector(".project-modal-path")?.textContent === canonical && document.activeElement === modal.querySelector(".project-modal-cancel"));
+      }, canonical));
+      return js(() => {
+        const modal = document.querySelector(".project-modal");
+        const cancel = modal.querySelector(".project-modal-cancel");
+        const confirm = modal.querySelector(".project-modal-confirm");
+        const rect = (n) => { const r = n.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height)]; };
+        return {
+          size: rect(modal), radius: getComputedStyle(modal).borderRadius, blur: getComputedStyle(modal).backdropFilter,
+          cancel: rect(cancel), confirm: rect(confirm), confirmBg: getComputedStyle(confirm).backgroundColor,
+          buttons: [cancel.textContent.trim(), confirm.textContent.trim()],
+        };
+      });
+    })();
+    assert.equal(trustGeometry.size[0], 320, `the trust modal keeps Tabbit's 320px width: ${JSON.stringify(trustGeometry)}`);
+    assert.equal(trustGeometry.radius, "48px", `the trust modal keeps Tabbit's 48px radius: ${JSON.stringify(trustGeometry)}`);
+    assert.match(trustGeometry.blur, /blur\(30px\)/, `the trust modal keeps Tabbit's 30px glass blur: ${JSON.stringify(trustGeometry)}`);
+    assert.deepEqual(trustGeometry.cancel, [135, 32], `the trust modal cancel keeps Tabbit's pill size: ${JSON.stringify(trustGeometry)}`);
+    assert.deepEqual(trustGeometry.confirm, [135, 32], `the trust modal confirm keeps Tabbit's pill size: ${JSON.stringify(trustGeometry)}`);
+    assert.deepEqual(trustGeometry.buttons, ["取消", "信任文件夹"], `the trust modal keeps Tabbit's two actions: ${JSON.stringify(trustGeometry)}`);
+    await writeWindowCapture("/tmp/pibrowser-project-trust.png", window);
+    await click(".project-modal-confirm");
+    await until("picked project is selected and persisted after trusting the folder", async () => {
       const saved = await readFile(projectsFile, "utf8").then((raw) => JSON.parse(raw), () => null);
       if (!saved) return false;
       return saved.selectedProjectId === saved.projects[0]?.id && saved.projects[0]?.path === canonical &&
-        await js((trigger) => document.querySelector(trigger)?.textContent === "selected-project", trigger);
+        await js((trigger) => document.querySelector(trigger)?.textContent === "selected-project" && !document.querySelector(".project-modal"), trigger);
     });
 
     // projects.pick() refocuses the composer one frame later; when the verify window is not the
@@ -1149,6 +1179,7 @@ async function verifyProjectSelection(window, js, profile) {
       const search = menu.querySelector(".settings-select-search");
       const row = menu.querySelector('.settings-select-option[role="option"]');
       const footer = menu.querySelector(".settings-select-footer button");
+      const footers = [...menu.querySelectorAll(".settings-select-footer button")];
       const rect = (n) => { const r = n.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height)]; };
       const label = getComputedStyle(row.querySelector("strong"));
       return {
@@ -1159,6 +1190,8 @@ async function verifyProjectSelection(window, js, profile) {
         footer: rect(footer),
         footerColor: getComputedStyle(footer).color,
         rowColor: label.color,
+        footers: footers.map((button) => ({ label: button.textContent.trim(), rect: rect(button), icon: Boolean(button.querySelector(".settings-select-footer-icon .panel-icon")) })),
+        footerGap: getComputedStyle(menu.querySelector(".settings-select-footer")).rowGap,
         unbindRow: Boolean(menu.querySelector('[data-value="__no_project__"]')),
       };
     });
@@ -1171,6 +1204,9 @@ async function verifyProjectSelection(window, js, profile) {
     assert.equal(dialogGeometry.rowLineHeight, "18px", `project rows keep Tabbit's 13px/18px single-line text: ${JSON.stringify(dialogGeometry)}`);
     assert.deepEqual(dialogGeometry.footer, [296, 32], `the footer action keeps the project row shape: ${JSON.stringify(dialogGeometry)}`);
     assert.equal(dialogGeometry.footerColor, dialogGeometry.rowColor, `the footer action uses the row text color, not the accent: ${JSON.stringify(dialogGeometry)}`);
+    assert.deepEqual(dialogGeometry.footers.map((entry) => entry.label), ["管理项目", "创建项目"], `the dialog footer offers Tabbit's two rows: ${JSON.stringify(dialogGeometry)}`);
+    assert(dialogGeometry.footers.every((entry) => entry.icon && entry.rect[0] === 296 && entry.rect[1] === 32), `both footer rows keep the 296x32 row shape with icons: ${JSON.stringify(dialogGeometry)}`);
+    assert.equal(dialogGeometry.footerGap, "6px", `the two footer rows sit 6px apart like Tabbit's dialog: ${JSON.stringify(dialogGeometry)}`);
     assert.equal(dialogGeometry.unbindRow, false, `the dialog offers no unbind row (Tabbit clears through the chip ×): ${JSON.stringify(dialogGeometry)}`);
     nativeTheme.themeSource = "light";
     await until("project picker light screenshot", () => js(() => matchMedia("(prefers-color-scheme: light)").matches));
@@ -1279,6 +1315,200 @@ async function verifyProjectSelection(window, js, profile) {
     // The column's exit animation keeps .history-column mounted briefly after the 新对话 click;
     // wait it out so the next section starts from a collapsed sidebar.
     await until("the history column collapses behind the new conversation", () => js(() => !document.querySelector(".history-column")));
+
+    // ---- 管理项目 / 创建项目 (Tabbit 2.1.39.0 project manager) ----
+    const tabsBefore = await js(async () => (await window.piBrowser.tabs.list()).map((tab) => tab.id));
+    const originTabId = await js(async () => (await window.piBrowser.tabs.list()).find((tab) => tab.active)?.id);
+    await click(trigger);
+    await js(() => [...document.querySelectorAll(".project-switcher .settings-select-menu button")].find((button) => button.textContent.trim() === "管理项目")?.click());
+    await until("管理项目 opens the 我的项目 page in a new tab", () => js(() => document.querySelector(".project-manager-head h1")?.textContent === "我的项目"));
+    const managerTab = await js(async () => (await window.piBrowser.tabs.list()).find((tab) => tab.active));
+    assert.equal(managerTab.internalPage, "projects", "管理项目 opens the projects internal page");
+    assert.equal(managerTab.title, "我的项目", "the projects tab carries the 我的项目 title");
+    const managerGeometry = await js(() => {
+      const heading = document.querySelector(".project-manager-head h1");
+      const create = document.querySelector(".project-manager-create");
+      const tab = document.querySelector(".project-tab");
+      const card = document.querySelector("[data-project-card]");
+      const action = card.querySelector(".project-card-action");
+      const rect = (n) => { const r = n.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height)]; };
+      const cs = (n) => getComputedStyle(n);
+      return {
+        heading: `${cs(heading).fontSize}/${cs(heading).fontWeight}`,
+        create: rect(create), createRadius: cs(create).borderRadius, createFont: `${cs(create).fontSize}/${cs(create).fontWeight}`, createIcon: Boolean(create.querySelector(".panel-icon")),
+        tab: rect(tab), tabText: tab.textContent.replace(/\s+/g, " ").trim(),
+        cardRadius: cs(card).borderRadius, cardName: card.querySelector(".project-card-name")?.textContent,
+        action: rect(action), actionRadius: cs(action).borderRadius,
+        countText: card.querySelector(".project-card-count")?.textContent,
+        cards: [...document.querySelectorAll("[data-project-card]")].map((c) => c.querySelector(".project-card-name")?.textContent),
+      };
+    });
+    assert.equal(managerGeometry.heading, "24px/500", `the manager heading keeps Tabbit's 24px/500: ${JSON.stringify(managerGeometry)}`);
+    assert.deepEqual(managerGeometry.create, [101, 32], `the 创建项目 button keeps Tabbit's 101x32 pill: ${JSON.stringify(managerGeometry)}`);
+    assert.equal(managerGeometry.createRadius, "999px", `the 创建项目 button stays a pill: ${JSON.stringify(managerGeometry)}`);
+    assert.equal(managerGeometry.createFont, "14px/500", `the 创建项目 button text keeps Tabbit's 14px/500: ${JSON.stringify(managerGeometry)}`);
+    assert.equal(managerGeometry.createIcon, true, `the 创建项目 button carries its icon: ${JSON.stringify(managerGeometry)}`);
+    assert.equal(managerGeometry.tabText, "全部项目1", `the manager opens on the 全部项目 tab with the project count: ${JSON.stringify(managerGeometry)}`);
+    assert.equal(managerGeometry.cardRadius, "16px", `project cards keep Tabbit's 16px radius: ${JSON.stringify(managerGeometry)}`);
+    assert.equal(managerGeometry.cardName, "selected-project", `the project card shows the project name: ${JSON.stringify(managerGeometry)}`);
+    assert.deepEqual(managerGeometry.action, [32, 32], `card actions keep 32x32 circles: ${JSON.stringify(managerGeometry)}`);
+    assert.equal(managerGeometry.countText, "0 个本地任务", `the card counts local tasks: ${JSON.stringify(managerGeometry)}`);
+    await js(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await writeWindowCapture("/tmp/pibrowser-project-manager.png", window);
+
+    // Search: 搜索我的项目 swaps in a pill field that filters by name or folder; Esc restores the button.
+    await click('[aria-label="搜索我的项目"]');
+    await until("the manager search field takes focus", () => js(() => {
+      const input = document.querySelector(".project-search input");
+      return Boolean(input && document.activeElement === input && input.getAttribute("placeholder") === "搜索项目或文件夹" &&
+        getComputedStyle(document.querySelector(".project-search")).borderRadius === "999px");
+    }));
+    const setSearch = (value) => js((value) => {
+      const input = document.querySelector(".project-search input");
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+      setter.call(input, value);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    }, value);
+    await setSearch("no-such-project");
+    await until("a search without matches reads 没有匹配的项目", () => js(() =>
+      document.querySelector("[data-project-card]") === null && document.querySelector(".project-manager-state")?.textContent.includes("没有匹配的项目")));
+    await setSearch("selected");
+    await until("search filters the cards by name or folder", () => js((canonical) => {
+      const cards = [...document.querySelectorAll("[data-project-card]")];
+      const input = document.querySelector(".project-search input");
+      return cards.length === 1 && cards[0].querySelector(".project-card-name")?.textContent === "selected-project" &&
+        Boolean(input?.closest(".project-manager-toolbar")) && cards[0].querySelector(".project-card-path")?.textContent === canonical;
+    }, canonical));
+    // Typing a folder path fragment (the profile folder above the project) finds the project too
+    // (Tabbit's 搜索项目或文件夹 searches names and paths; the parent segment is not in the name).
+    const folderFragment = canonical.split("/").slice(-2, -1)[0] ?? "";
+    assert.ok(folderFragment.length > 0 && !"selected-project".includes(folderFragment.toLowerCase()), "the test picks a path-only fragment");
+    await setSearch(folderFragment);
+    await until("search also matches the folder path, not only the project name", () => js(() => {
+      const cards = [...document.querySelectorAll("[data-project-card]")];
+      return cards.length === 1 && cards[0].querySelector(".project-card-name")?.textContent === "selected-project";
+    }));
+    await key("Escape");
+    await until("Esc closes the search and restores the search button focus", () => js(() =>
+      !document.querySelector(".project-search") && document.activeElement === document.querySelector('[aria-label="搜索我的项目"]')));
+
+    // 创建项目 from the manager header: picker -> trust modal -> new card + selected project.
+    const zetaDir = join(profile, "zeta-project");
+    await mkdir(zetaDir);
+    const zetaCanonical = await realpath(zetaDir);
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [zetaDir] });
+    await click(".project-manager-create");
+    await until("the manager 创建项目 asks for trust with the picked path", () => js((canonical) => {
+      const modal = document.querySelector(".project-modal");
+      return Boolean(modal?.querySelector(".project-modal-path")?.textContent === canonical && document.activeElement === modal.querySelector(".project-modal-cancel"));
+    }, zetaCanonical));
+    await click(".project-modal-confirm");
+    await until("the trusted folder becomes a second project card", () => js(() => {
+      const cards = [...document.querySelectorAll("[data-project-card]")];
+      return cards.length === 2 && cards[0].querySelector(".project-card-name")?.textContent === "zeta-project" &&
+        document.querySelector(".project-tab")?.textContent.replace(/\s+/g, " ").trim() === "全部项目2";
+    }));
+    const projectsAfterCreate = await js(async () => (await window.piBrowser.projects.list()));
+    assert.equal(projectsAfterCreate.selectedProjectId, projectsAfterCreate.projects.find((project) => project.name === "zeta-project")?.id, "the new project is selected");
+
+    // Sort: 7 radio options; 名称首字母正序 reorders; the menu marks the current choice and Esc returns focus.
+    await click(".project-sort-trigger");
+    await until("the sort menu opens with Tabbit's label and seven options", () => js(() => {
+      const menu = document.querySelector(".project-sort-menu");
+      return Boolean(menu && menu.querySelector(".project-menu-label")?.textContent === "项目排序方式" &&
+        menu.querySelectorAll('[role="menuitemradio"]').length === 7 &&
+        menu.querySelector('[role="menuitemradio"][aria-checked="true"]')?.textContent.trim() === "默认排序" &&
+        getComputedStyle(menu).borderRadius === "28px");
+    }));
+    await js(() => [...document.querySelectorAll('.project-sort-menu [role="menuitemradio"]')].find((item) => item.textContent.trim() === "名称首字母正序")?.click());
+    await until("sorting by name orders the cards alphabetically", () => js(() => {
+      const cards = [...document.querySelectorAll("[data-project-card]")].map((card) => card.querySelector(".project-card-name")?.textContent);
+      return cards.join(",") === "selected-project,zeta-project" && !document.querySelector(".project-sort-menu");
+    }));
+    await until("the sort choice returns focus to the sort trigger", () => js(() =>
+      document.activeElement === document.querySelector(".project-sort-trigger")));
+    await click(".project-sort-trigger");
+    await until("the sort menu remembers the active choice", () => js(() =>
+      document.querySelector('.project-sort-menu [role="menuitemradio"][aria-checked="true"]')?.textContent.trim() === "名称首字母正序"));
+    await key("Escape");
+    await until("Esc closes the sort menu and restores trigger focus", () => js(() =>
+      !document.querySelector(".project-sort-menu") && document.activeElement === document.querySelector(".project-sort-trigger")));
+
+    // 项目操作 menu: 打开文件夹 / 置顶 / 移除项目 (danger), pinned section moves the card, Esc returns focus.
+    const zetaActions = () => js(() => {
+      const card = [...document.querySelectorAll("[data-project-card]")].find((entry) => entry.querySelector(".project-card-name")?.textContent === "zeta-project");
+      return card?.querySelector('[aria-label^="项目操作"]')?.getAttribute("data-project-menu-for") ?? null;
+    });
+    const zetaId = await zetaActions();
+    await click(`[data-project-menu-for="${zetaId}"]`);
+    await until("项目操作 opens Tabbit's three-row glass menu", () => js(() => {
+      const menu = document.querySelector(".project-card-menu");
+      const items = [...(menu?.querySelectorAll('[role="menuitem"]') ?? [])];
+      return Boolean(menu && items.length === 3 && items[0].textContent.trim() === "打开文件夹" && items[1].textContent.trim() === "置顶" &&
+        items[2].textContent.trim() === "移除项目" && items[2].classList.contains("danger") &&
+        getComputedStyle(menu).borderRadius === "28px" && Math.round(menu.getBoundingClientRect().width) === 120);
+    }));
+    await js(() => [...document.querySelectorAll('.project-card-menu [role="menuitem"]')].find((item) => item.textContent.trim() === "置顶")?.click());
+    await until("pinning moves the card under Tabbit's 置顶项目 heading", () => js(() => {
+      const heading = document.querySelector(".project-section-title");
+      const cards = [...document.querySelectorAll("[data-project-card]")];
+      return Boolean(heading?.textContent === "置顶项目" && cards.length === 2 && cards[0].querySelector(".project-card-name")?.textContent === "zeta-project" &&
+        document.querySelector('.project-manager-sections section[aria-label="未置顶项目"]')?.querySelectorAll("[data-project-card]").length === 1);
+    }));
+    await click(`[data-project-menu-for="${zetaId}"]`);
+    await until("a pinned project's menu offers 取消置顶", () => js(() =>
+      [...document.querySelectorAll('.project-card-menu [role="menuitem"]')].some((item) => item.textContent.trim() === "取消置顶")));
+    await js(() => [...document.querySelectorAll('.project-card-menu [role="menuitem"]')].find((item) => item.textContent.trim() === "取消置顶")?.click());
+    await until("unpinning removes the pinned section", () => js(() => !document.querySelector(".project-section-title") && document.querySelectorAll("[data-project-card]").length === 2));
+
+    // 移除项目: confirmation modal (safe option focused), Esc keeps the card, confirm hides it.
+    await click(`[data-project-menu-for="${zetaId}"]`);
+    await until("the card menu reopens for removal", () => js(() => Boolean(document.querySelector('.project-card-menu [role="menuitem"]'))));
+    await js(() => [...document.querySelectorAll('.project-card-menu [role="menuitem"]')].find((item) => item.textContent.trim() === "移除项目")?.click());
+    await until("removing a project asks for confirmation first", () => js(() => {
+      const modal = document.querySelector(".project-modal");
+      return Boolean(modal && modal.querySelector("h2")?.textContent === "移除 zeta-project？" &&
+        modal.textContent.includes("电脑上的文件和已有任务都会保留") &&
+        document.activeElement === modal.querySelector(".project-modal-cancel") &&
+        modal.querySelector(".project-modal-confirm")?.textContent.trim() === "移除项目");
+    }));
+    await key("Escape");
+    await until("Esc cancels the removal and returns focus to the card's 项目操作 trigger", () => js((id) =>
+      !document.querySelector(".project-modal") && document.querySelectorAll("[data-project-card]").length === 2 &&
+      document.activeElement === document.querySelector(`[data-project-menu-for="${CSS.escape(id)}"]`), zetaId));
+    await click(`[data-project-menu-for="${zetaId}"]`);
+    await until("the card menu reopens to remove again", () => js(() => Boolean(document.querySelector('.project-card-menu [role="menuitem"]'))));
+    await js(() => [...document.querySelectorAll('.project-card-menu [role="menuitem"]')].find((item) => item.textContent.trim() === "移除项目")?.click());
+    await until("the removal confirmation is ready to confirm", () => js(() => Boolean(document.querySelector(".project-modal .project-modal-confirm.danger"))));
+    await click(".project-modal-confirm");
+    await until("confirming hides the project and clears the default selection", async () => {
+      const saved = await readFile(projectsFile, "utf8").then((raw) => JSON.parse(raw)).catch(() => null);
+      return Boolean(saved && saved.selectedProjectId === null && saved.projects.filter((project) => !project.removed).length === 1 &&
+        await js(() => document.querySelectorAll("[data-project-card]").length === 1 &&
+          document.querySelector(".project-tab")?.textContent.replace(/\s+/g, " ").trim() === "全部项目1" &&
+          document.activeElement === document.querySelector(".project-manager-head h1")));
+    });
+
+    // 在 selected-project 中新建本地任务: selects the project, opens a new-tab draft whose own sticky
+    // mode is local — the window default mode stays as it was (set to chat first to prove it).
+    await js(() => window.piBrowser.agent.setMode("chat"));
+    await click('[aria-label="在 selected-project 中新建本地任务"]');
+    await until("the card's new-task button opens a local new-tab draft bound to the project", () => js(() => {
+      const panel = document.querySelector(".agent-panel.new-tab.empty.local");
+      const activeMode = document.querySelector('.agent-panel.new-tab .mode-pills button[aria-pressed="true"]');
+      const projectTrigger = document.querySelector(".agent-panel.new-tab .project-switcher .settings-select-trigger");
+      return Boolean(panel && activeMode?.getAttribute("aria-label") === "本机" && projectTrigger?.textContent === "selected-project" &&
+        document.querySelector('[data-project-card]') === null);
+    }));
+    assert.equal(await js(() => window.piBrowser.agent.mode()), "chat", "新建本地任务 binds the draft's sticky mode without changing the window default mode");
+    const tabsAfter = await js(async () => (await window.piBrowser.tabs.list()).map((tab) => tab.id));
+    assert.equal(tabsAfter.length, tabsBefore.length + 2, "管理项目 and 新建本地任务 each opened one tab");
+    for (const id of tabsAfter.filter((id) => !tabsBefore.includes(id))) await js((id) => window.piBrowser.tabs.close(id), id);
+    await js((id) => window.piBrowser.tabs.activate(id), originTabId);
+    await until("closing the manager tabs returns to the original new-tab surface", () => js(() => Boolean(document.querySelector(".agent-panel.new-tab.empty"))));
+    // Closing the extra tabs must not leave the shell webContents unfocused for the sections below.
+    window.webContents.focus();
+    await until("the shell keeps keyboard focus after closing the manager tabs", () => js(() => document.hasFocus()));
   } finally {
     dialog.showOpenDialog = originalShowOpenDialog;
     nativeTheme.themeSource = originalTheme;

@@ -1367,7 +1367,7 @@ export const AgentPanel = forwardRef<
   };
 
   return (
-    <div className={`agent-panel ${mode === "local" ? "local" : ""} ${variant === "newTab" ? "new-tab" : ""} ${newTabEmpty ? "empty" : ""} ${variant === "newTab" && historyOpen ? "history-column-open" : ""}`} inert={inert}>
+    <div className={`agent-panel ${promptModeNow === "local" ? "local" : ""} ${variant === "newTab" ? "new-tab" : ""} ${newTabEmpty ? "empty" : ""} ${variant === "newTab" && historyOpen ? "history-column-open" : ""}`} inert={inert}>
       {variant === "newTab" && !newTabEmpty && !historyOpen ? (
         // The session surface has no page header: one control in the corner reveals the sidebar,
         // and the conversation's own actions live inside it.
@@ -1636,7 +1636,7 @@ export const AgentPanel = forwardRef<
           ) : null}
           <Composer
             ref={composerRef}
-            placeholder={running ? "执行中…可先写下来" : variant === "newTab" ? (newTabEmpty ? (mode === "local" ? "描述要处理的网页或本机任务" : "与选中的模型对话") : "继续提问") : "输入任务，或问问当前页面"}
+            placeholder={running ? "执行中…可先写下来" : variant === "newTab" ? (newTabEmpty ? (promptModeNow === "local" ? "描述要处理的网页或本机任务" : "与选中的模型对话") : "继续提问") : "输入任务，或问问当前页面"}
             ariaKeyshortcuts={variant === "newTab" ? `Enter ${SEARCH_MODIFIER}+Enter` : "Enter"}
             onChange={composerChange}
             onEnter={composerEnter}

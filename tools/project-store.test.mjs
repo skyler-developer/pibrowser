@@ -2,7 +2,7 @@
 // bounded history, serialized mutations and the reveal-root boundary. Run with: pnpm test
 
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -99,4 +99,51 @@ test("reveal accepts only the delivery root or registered project directories", 
   assert.equal(isRevealPathAllowed(join(b, "secret.txt"), roots), false);
   assert.equal(isRevealPathAllowed(`${a}-sibling/file.txt`, roots), false);
   assert.equal(isRevealPathAllowed(join(a, "..", "beta", "secret.txt"), roots), false);
+});
+
+test("pins stay in the recent order, removal hides the project and picking the folder again revives its id", async () => {
+  const { userData, a, b } = directories();
+  const store = new ProjectStore(userData);
+  const alpha = (await store.open(a)).projects[0];
+  const betaView = await store.open(b);
+  const beta = betaView.projects[0];
+  const alphaEntry = betaView.projects.find((project) => project.id === alpha.id);
+  assert.equal(alphaEntry.pinned, false);
+  assert.ok(alphaEntry.addedAt.length > 0);
+
+  const pinned = await store.setPinned(alpha.id, true);
+  assert.deepEqual(pinned.projects.map((project) => project.id), [beta.id, alpha.id], "pinning does not change the recent order");
+  assert.equal(pinned.projects.find((project) => project.id === alpha.id).pinned, true);
+  const reopened = await store.open(a);
+  const reopenedAlpha = reopened.projects.find((project) => project.id === alpha.id);
+  assert.equal(reopenedAlpha.pinned, true, "reopening keeps the pin");
+  assert.equal(reopenedAlpha.addedAt, alphaEntry.addedAt, "reopening keeps addedAt");
+
+  const removed = await store.remove(alpha.id);
+  assert.equal(removed.selectedProjectId, null, "removing the selected project clears the default");
+  assert.deepEqual(removed.projects.map((project) => project.id), [beta.id]);
+  assert.equal(removed.projects.some((project) => project.id === alpha.id), false);
+  await assert.rejects(() => store.resolve(alpha.id), /项目已不在列表中/u);
+  assert.equal(store.directories().includes(realpathSync(a)), false);
+  assert.deepEqual(new ProjectStore(userData).view().projects.map((project) => project.id), [beta.id], "removal persists");
+
+  const revived = await store.open(a);
+  assert.equal(revived.projects[0].id, alpha.id, "picking the removed folder again revives the same id");
+  assert.equal(revived.selectedProjectId, alpha.id);
+  const saved = JSON.parse(readFileSync(join(userData, "projects.json"), "utf8"));
+  assert.equal(saved.projects.some((project) => project.id === alpha.id && project.removed === true), false, "the revived record is visible again");
+});
+
+test("older project files without addedAt or pinned load with lastOpenedAt and the unpinned default", () => {
+  const { userData, a } = directories();
+  mkdirSync(userData, { recursive: true });
+  writeFileSync(join(userData, "projects.json"), JSON.stringify({
+    selectedProjectId: "legacy",
+    projects: [{ id: "legacy", name: "alpha", path: realpathSync(a), lastOpenedAt: "2026-12-01T00:00:00.000Z" }],
+  }));
+  const store = new ProjectStore(userData);
+  assert.deepEqual(store.view(), {
+    selectedProjectId: "legacy",
+    projects: [{ id: "legacy", name: "alpha", path: realpathSync(a), lastOpenedAt: "2026-12-01T00:00:00.000Z", addedAt: "2026-12-01T00:00:00.000Z", pinned: false }],
+  });
 });

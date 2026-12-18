@@ -261,6 +261,8 @@ export class ConversationStore {
   private current: string;
   /** tab id -> the conversation shown while that tab is active. */
   private readonly tabs = new Map<string, string>();
+  /** New tabs prepared by another surface before the shell binds their draft (project manager). */
+  private readonly preparedTabs = new Map<string, { project: ProjectRef; mode: AgentMode }>();
   /** The main-process default applies only to pristine drafts and future conversations. */
   private defaultProject: ProjectRef | null = null;
   private defaultProjectReady = false;
@@ -316,16 +318,39 @@ export class ConversationStore {
     if (bound !== undefined) this.current = bound;
     else {
       const id = `c${this.snapshots.size + 1}-${Date.now().toString(36)}`;
-      this.snapshots.set(id, fresh(this.defaultProject, this.defaultProjectReady));
+      const prepared = this.preparedTabs.get(tabId);
+      this.preparedTabs.delete(tabId);
+      const draft = fresh(prepared?.project ?? this.defaultProject, prepared ? true : this.defaultProjectReady);
+      if (prepared) {
+        draft.mode = prepared.mode;
+        draft.projectExplicit = true;
+      }
+      this.snapshots.set(id, draft);
       this.current = id;
       this.tabs.set(tabId, id);
     }
     this.emit();
   };
 
+  /** New-tab handoff (the project manager's 打开项目 / 新建本地任务): the tab's own draft starts with
+   * this project and sticky mode without changing the window's default mode. Called right after
+   * tabs.create; when the shell already bound the tab's draft, that pristine draft is re-pointed. */
+  prepareTab = (tabId: string, project: ProjectRef, mode: AgentMode): void => {
+    const bound = this.tabs.get(tabId);
+    if (bound === undefined) {
+      this.preparedTabs.set(tabId, { project, mode });
+      return;
+    }
+    const snapshot = this.snapshots.get(bound);
+    if (!snapshot || snapshot.entries.length > 0 || snapshot.running || snapshot.sessionFile) return;
+    this.snapshots.set(bound, { ...snapshot, project, projectReady: true, projectExplicit: true, mode });
+    this.emit();
+  };
+
   /** Releases a closed tab's binding; the conversation itself stays reachable from history. */
   forgetTab = (tabId: string): void => {
     this.tabs.delete(tabId);
+    this.preparedTabs.delete(tabId);
   };
 
   /** Drops every snapshot running in a deleted session file: the records and file are gone, so a

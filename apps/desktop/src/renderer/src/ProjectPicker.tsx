@@ -7,6 +7,7 @@ import type { ProjectRef, ProjectsView } from "../../shared/ipc";
 import { conversations } from "./conversations";
 import { PanelIcon } from "./PanelIcon";
 import { SearchableSelect, type SearchableOption } from "./SearchableSelect";
+import { requestProjectCreation } from "./project-creation";
 
 const NO_PROJECT = "__no_project__";
 /** Trigger value when no project is bound: deliberately not among the options, so the trigger falls
@@ -112,6 +113,26 @@ export function ProjectPicker({ project, disabled, locked, onSelected, onPending
     run(() => window.piBrowser.projects.select(nextId), t("项目切换失败，目录可能已被移除。请重试或选择其他项目。", "The project could not be switched; its folder may have been removed. Try again or choose another project."));
   };
 
+  // Tabbit 2.1.39.0's 创建项目 row: folder picker, trust confirmation (ProjectTrustDialog), register.
+  const create = () => {
+    if (pending) return;
+    const seq = ++operation.current;
+    setPending(true);
+    onPendingChange(true);
+    onError("");
+    void requestProjectCreation().then((next) => {
+      if (!mounted.current || seq !== operation.current) return;
+      if (next) applySelection(next);
+    }, () => {
+      if (mounted.current && seq === operation.current) onError(t("无法创建项目，请重试。当前对话未变更。", "The project could not be created. Try again; the current chat is unchanged."));
+    }).finally(() => {
+      if (mounted.current && seq === operation.current) {
+        setPending(false);
+        onPendingChange(false);
+      }
+    });
+  };
+
   const retry = () => {
     const seq = ++operation.current;
     setStatus("loading");
@@ -132,9 +153,10 @@ export function ProjectPicker({ project, disabled, locked, onSelected, onPending
   // picker sits in its own strip above the card, unselected as a "选择项目" entry and selected as a
   // pill chip. Hovering the chip swaps the folder icon for a clear × at its left edge (agent-panel.css
   // overlays the button there); clicking it unbinds the project, and the × is tab-reachable because
-  // the menu no longer offers an unbind row. Once the conversation has sent its first prompt (locked)
-  // both the menu and the × go away: the project is fixed, and a dead unbind entry would only
-  // suggest it can still be changed.
+  // the menu no longer offers an unbind row. The dialog's footer offers 管理项目 (opens the 我的项目
+  // internal page) and 创建项目 (folder picker + trust confirmation), matching Tabbit's two rows.
+  // Once the conversation has sent its first prompt (locked) the menu and the × go away: the project
+  // is fixed, and a dead unbind entry would only suggest it can still be changed.
   return (
     <>
       <SearchableSelect
@@ -155,8 +177,16 @@ export function ProjectPicker({ project, disabled, locked, onSelected, onPending
         onRetry={retry}
         emptyText={t("没有可选的项目", "No projects to choose")}
         loadingText={t("正在读取项目…", "Reading projects…")}
-        footerLabel={t("打开文件夹…", "Open folder…")}
-        onFooterSelect={() => run(() => window.piBrowser.projects.pick(), t("无法打开项目文件夹，请重试。当前对话未变更。", "The project folder could not be opened. Try again; the current chat is unchanged."))}
+        footerActions={[
+          {
+            label: t("管理项目", "Manage projects"),
+            icon: <PanelIcon name="settings2" />,
+            onSelect: () => {
+              void window.piBrowser.projects.openManager().catch(() => onError(t("无法打开项目管理，请重试。", "The project manager could not be opened. Try again.")));
+            },
+          },
+          { label: t("创建项目", "Create project"), icon: <PanelIcon name="folderPlus" />, onSelect: create },
+        ]}
       />
       {project && !locked ? (
         <button

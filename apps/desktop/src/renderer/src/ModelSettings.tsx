@@ -318,8 +318,7 @@ export function ModelSettings({ view, draft, updateDraft, onViewPatch }: {
           loadingText={t("正在加载供应商目录…", "Loading the provider catalog…")}
           status={catalog.status}
           onRetry={catalog.retry}
-          footerLabel={t("添加自定义供应商…", "Add a custom provider…")}
-          onFooterSelect={() => openAddDialog(document.getElementById("settings-provider"))}
+          footerActions={[{ label: t("添加自定义供应商…", "Add a custom provider…"), onSelect: () => openAddDialog(document.getElementById("settings-provider")) }]}
         />
       </SettingRow>
       <SettingRow id="settings-model" title={t("模型", "Model")} description={customProvider ? t("该供应商的模型列表，在下方「自定义供应商」中维护。", "This provider's model list is managed under “Custom providers” below.") : t("支持按名称或 ID 搜索；行内显示推理、图像输入与上下文长度。", "Search by name or ID; reasoning, image input and context length are shown in each row.")}>

@@ -74,6 +74,14 @@ export const ICON_PATH = {
   listEnd: ["M16 12H3", "M16 6H3", "M10 18H3", "M21 6v10a2 2 0 0 1-2 2h-5", "m16 16-2 2 2 2"],
   /** Lucide `loader-circle`; the 立即追问 button's spinner, also Tabbit's queue row glyph. */
   spinner: ["M21 12a9 9 0 1 1-6.219-8.56"],
+  /** Lucide `folder-plus`; the project dialog's 创建项目 row (Tabbit 2.1.39.0). */
+  folderPlus: ["M12 10v6", "M9 13h6", "M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"],
+  /** Lucide `settings-2` arcs; the project dialog's 管理项目 row (Tabbit 2.1.39.0). */
+  settings2: ["M14 17H5", "M19 7h-9", "M17 20a3 3 0 1 0 0-6a3 3 0 1 0 0 6Z", "M7 10a3 3 0 1 0 0-6a3 3 0 1 0 0 6Z"],
+  /** Lucide `plus`; the project card's new-local-task button (Tabbit project manager). */
+  plus: ["M5 12h14", "M12 5v14"],
+  /** Lucide `arrow-up-down`; the project manager's sort trigger. */
+  sort: ["m21 16-4 4-4-4", "M17 20V4", "m3 8 4-4 4 4", "M7 4v16"],
 } as const;
 
 export type PanelIconName = keyof typeof ICON_PATH;

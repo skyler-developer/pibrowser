@@ -23,6 +23,8 @@ import { PermissionPrompt } from "./PermissionPrompt";
 import type { SettingsSectionRequest } from "./SettingsPage";
 import { SettingsPage } from "./SettingsPage";
 import { TaskGroupPage } from "./TaskGroupPage";
+import { ProjectManagerPage } from "./ProjectManagerPage";
+import { ProjectTrustDialog } from "./ProjectTrustDialog";
 import { TooltipLayer } from "./TooltipLayer";
 import type { RunPlugin } from "../../shared/plugins";
 import { usePluginView } from "./installed-plugin-ui/PluginUi";
@@ -171,7 +173,8 @@ export function App({ productPlugins }: { productPlugins: readonly ProductUiPlug
   // a full internal page like Settings and Downloads, so the Agent panel stays hidden on it.
   // Fail-soft decode: a malformed id segment (e.g. a stray `%`) must not blank the whole shell.
   const taskGroupId = active?.internalPage === "task-group" ? safeDecodeURIComponent(active.url.split("/").pop() ?? "") ?? undefined : undefined;
-  const internalActive = settingsActive || downloadsActive || taskGroupId !== undefined;
+  const projectsActive = active?.internalPage === "projects";
+  const internalActive = settingsActive || downloadsActive || taskGroupId !== undefined || projectsActive;
   const pageHidden = overlay === "browserHistory";
   const settingsVisible = settingsActive && !pageHidden;
   const downloadsVisible = downloadsActive && !pageHidden;
@@ -642,7 +645,9 @@ export function App({ productPlugins }: { productPlugins: readonly ProductUiPlug
       {overlay === "browserHistory" ? <HistoryPage railWidth={railWidth} onClose={() => closeOverlay()} /> : null}
       {downloadsTabId ? <DownloadsPage key={downloadsTabId} tabId={downloadsTabId} visible={downloadsVisible} /> : null}
       {taskGroupId && !pageHidden ? <TaskGroupPage groupId={taskGroupId} tabs={tabs} /> : null}
+      {projectsActive && !pageHidden ? <ProjectManagerPage /> : null}
       <TooltipLayer />
+      <ProjectTrustDialog scope={newTabSurface || internalActive ? "full" : "panel"} />
       <PermissionPrompt railWidth={railWidth} top={stripTop} />
       <AuthPrompt railWidth={railWidth} top={stripTop} />
       {importPrompt.pending && isNewTab ? (

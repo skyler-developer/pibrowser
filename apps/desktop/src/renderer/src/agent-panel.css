@@ -721,9 +721,13 @@ its icon with no × to show. */
 .project-switcher .settings-select-option[aria-selected="true"] .settings-select-option-copy strong { color: var(--fg); }
 .project-switcher .settings-select-option-copy strong { font-weight: 400; line-height: 18px; }
 .project-switcher .settings-select-check { color: var(--fg); }
-.project-switcher .settings-select-footer { margin-top: 4px; padding: 0; border-top: 0; }
-.project-switcher .settings-select-footer button { min-height: 32px; margin-bottom: 2px; padding: 0 8px; border-radius: 12px; color: var(--fg); font-size: 13px; line-height: 18px; }
+/* 管理项目 / 创建项目 rows (Tabbit 2.1.39.0 dialog footer): 32px rows, 6px apart, icons at 50%
+   opacity like Tabbit's settings-2 and folder-plus glyphs. */
+.project-switcher .settings-select-footer { display: grid; gap: 6px; margin-top: 4px; padding: 0; border-top: 0; }
+.project-switcher .settings-select-footer button { min-height: 32px; margin-bottom: 0; padding: 0 8px; gap: 8px; border-radius: 12px; color: var(--fg); font-size: 13px; line-height: 18px; }
 .project-switcher .settings-select-footer button:hover, .project-switcher .settings-select-footer button.active { background: var(--agent-hover); }
+.project-switcher .settings-select-footer-icon { display: grid; place-items: center; flex: none; opacity: .5; }
+.project-switcher .settings-select-footer-icon .panel-icon { width: 16px; height: 16px; }
 .model-switcher .settings-select-search { border-color: var(--agent-control-line); background: var(--agent-inset); }
 /* The switcher uses no accent highlight: the caret's turn marks the open state, a neutral border marks
 where typing goes, and the check mark alone marks the current model. */

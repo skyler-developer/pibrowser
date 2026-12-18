@@ -1906,3 +1906,139 @@ body.panel-dragging { cursor: col-resize; user-select: none; }
 
 .task-group-new:hover { color: var(--fg); border-color: var(--tab-task-dot, #b28f67); }
 .task-group-new .plus { font-size: 22px; line-height: 1; }
+
+/* ---- 我的项目 manager page (pibrowser://projects; Tabbit 2.1.39.0 live CDP alignment) ---- */
+.project-manager-page {
+  position: absolute;
+  inset: var(--page-top) 0 0 var(--rail-w);
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  color: var(--fg);
+  overflow: hidden;
+}
+/* The scroll box is its own layer so the removal modal (a sibling) stays centred in the frame. */
+.project-manager-scroll { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; padding: 48px 32px 40px; overflow-y: auto; overscroll-behavior: contain; }
+.project-manager-content { width: min(960px, 100%); display: flex; flex-direction: column; gap: 16px; }
+/* Status text for assistive tech only; visible failures sit in the sections and the alert line. */
+.project-manager-live { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.project-manager-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 32px; }
+.project-manager-head h1 { margin: 0; font-size: 24px; line-height: 32px; font-weight: 500; }
+.project-manager-head h1:focus { outline: none; }
+.project-manager-create { display: inline-flex; align-items: center; gap: 6px; flex: none; height: 32px; padding: 4px 12px 4px 10px; border-radius: 999px; background: var(--accent); color: var(--on-accent); font-size: 14px; line-height: 24px; font-weight: 500; }
+.project-manager-create:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 88%, var(--fg)); }
+.project-manager-create:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 2px; }
+.project-manager-create:disabled { opacity: .6; cursor: default; }
+.project-manager-create .panel-icon { width: 16px; height: 16px; }
+.project-manager-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 32px; }
+.project-tabs { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.project-tab { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 4px 16px; border-radius: 999px; background: light-dark(rgb(0 0 0 / 6%), rgb(255 255 255 / 10%)); color: var(--fg); font-size: 14px; line-height: 24px; font-weight: 500; }
+.project-tab .panel-icon { flex: none; width: 14px; height: 14px; }
+.project-tab-count { color: color-mix(in srgb, var(--fg) 60%, transparent); font-size: 12px; line-height: 16px; font-weight: 400; font-variant-numeric: tabular-nums; }
+.project-toolbar-actions { position: relative; display: flex; align-items: center; justify-content: flex-end; gap: 8px; min-width: 0; }
+.project-icon-button { display: grid; place-items: center; flex: none; width: 32px; height: 32px; border-radius: 50%; color: color-mix(in srgb, var(--fg) 60%, transparent); }
+.project-icon-button:hover { background: light-dark(rgb(0 0 0 / 6%), rgb(255 255 255 / 10%)); color: var(--fg); }
+.project-icon-button:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 1px; }
+.project-icon-button .panel-icon { width: 16px; height: 16px; }
+.project-search { display: flex; align-items: center; gap: 8px; width: 240px; max-width: 45vw; height: 28px; padding: 0 10px; border-radius: 999px; background: light-dark(rgb(0 0 0 / 5%), rgb(255 255 255 / 7%)); color: color-mix(in srgb, var(--fg) 60%, transparent); }
+.project-search .panel-icon { flex: none; width: 14px; height: 14px; }
+.project-search input { min-width: 0; flex: 1; height: 26px; padding: 0; border: 0; outline: none; background: transparent; color: var(--fg); font: inherit; font-size: 13px; line-height: 18px; }
+.project-search input::placeholder { color: color-mix(in srgb, var(--fg) 35%, transparent); }
+.project-search:focus-within { outline: 2px solid var(--accent-ink); outline-offset: 1px; }
+.project-manager-sections { display: flex; flex-direction: column; gap: 12px; }
+.project-section-title { margin: 0; font-size: 16px; line-height: 28px; font-weight: 500; }
+.project-card-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(219px, 1fr)); gap: 12px; margin: 0; padding: 0; list-style: none; }
+.project-card { position: relative; display: flex; flex-direction: column; min-height: 180px; padding: 12px; border-radius: 16px; background: light-dark(rgb(0 0 0 / 4%), rgb(255 255 255 / 5%)); box-shadow: 0 1px 2px light-dark(rgb(0 0 0 / 2%), rgb(0 0 0 / 2%)); }
+.project-card-open { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; flex: 1; min-width: 0; padding: 0; border-radius: 8px; color: var(--fg); text-align: left; }
+.project-card-open:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 2px; }
+.project-card-open:disabled { cursor: default; opacity: .7; }
+.project-card-icon { display: grid; place-items: center; flex: none; width: 40px; height: 40px; margin-bottom: 8px; color: var(--accent); }
+.project-card-icon .panel-icon { width: 28px; height: 28px; }
+.project-card-name { max-width: 100%; overflow: hidden; color: var(--fg); font-size: 14px; line-height: 24px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.project-card-path { display: -webkit-box; max-height: 40px; overflow: hidden; color: color-mix(in srgb, var(--fg) 45%, transparent); font-size: 12px; line-height: 20px; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.project-card-foot { display: flex; align-items: center; gap: 8px; min-height: 32px; margin-top: 10px; }
+.project-card-count { flex: 1; min-width: 0; overflow: hidden; color: color-mix(in srgb, var(--fg) 60%, transparent); font-size: 12px; line-height: 20px; text-overflow: ellipsis; white-space: nowrap; }
+.project-card-action { display: grid; place-items: center; flex: none; width: 32px; height: 32px; border-radius: 50%; background: light-dark(rgb(0 0 0 / 6%), rgb(255 255 255 / 10%)); color: var(--fg); }
+.project-card-action:hover:not(:disabled) { background: light-dark(rgb(0 0 0 / 10%), rgb(255 255 255 / 16%)); }
+.project-card-action:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 1px; }
+.project-card-action:disabled { opacity: .5; cursor: default; }
+.project-card-action .panel-icon { width: 16px; height: 16px; }
+.project-manager-state { display: grid; justify-items: start; gap: 10px; padding: 24px 0; color: var(--muted); font-size: 13px; line-height: 20px; }
+.project-manager-state p { margin: 0; }
+.project-state-button { padding: 4px 12px; border-radius: 999px; background: light-dark(rgb(0 0 0 / 6%), rgb(255 255 255 / 10%)); color: var(--fg); font-size: 13px; line-height: 18px; }
+.project-state-button:hover { background: light-dark(rgb(0 0 0 / 10%), rgb(255 255 255 / 16%)); }
+.project-manager-alert { margin: 0; color: var(--danger); font-size: 12px; line-height: 18px; }
+
+/* Anchored project menus (项目操作 / 项目排序方式): the same glass material as Tabbit's popovers. */
+.project-menu {
+  position: absolute;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px;
+  border: 0;
+  border-radius: 28px;
+  background: light-dark(#ffffff, rgb(40 40 40 / 66%));
+  color: light-dark(#000000, #ffffff);
+  box-shadow: inset 0 0 0 .5px light-dark(rgb(0 0 0 / 8%), rgb(255 255 255 / 20%)), 0 4px 12px light-dark(rgb(0 0 0 / 10%), rgb(0 0 0 / 30%)), 0 -1px 2px light-dark(rgb(0 0 0 / 4%), rgb(0 0 0 / 30%));
+  backdrop-filter: blur(30px) saturate(100%);
+  outline: none;
+  animation: pop-in var(--motion-fast) var(--ease-enter) both;
+}
+.project-card-menu { right: 12px; top: calc(100% - 6px); width: 120px; }
+.project-card-menu.up { top: auto; bottom: 50px; }
+.project-sort-menu { right: 0; top: calc(100% + 8px); width: 130px; }
+.project-menu-label { padding: 4px 8px 6px; color: color-mix(in srgb, currentColor 55%, transparent); font-size: 12px; line-height: 16px; }
+.project-menu-item { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; padding: 0 8px; border-radius: 12px; color: inherit; font-size: 13px; line-height: 18px; font-weight: 400; text-align: left; white-space: nowrap; }
+.project-menu-item > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.project-menu-item .panel-icon { flex: none; width: 14px; height: 14px; }
+.project-menu-item:hover, .project-menu-item:focus { background: light-dark(rgb(0 0 0 / 6%), rgb(255 255 255 / 10%)); }
+.project-menu-item:focus-visible { outline: none; }
+.project-menu-item.danger { color: light-dark(#b91c1c, #ff8787); }
+.project-menu-item.danger:hover, .project-menu-item.danger:focus { background: light-dark(rgb(185 28 28 / 8%), rgb(255 255 255 / 10%)); }
+
+/* Centered confirmation modals (信任此文件夹吗？ / 移除项目？; Tabbit 2.1.39.0 live CDP: 320px wide,
+   48px radius, 20px padding, glass with a 30px blur and a half-pixel rim, two equal pill buttons). */
+.project-modal-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 80;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: color-mix(in srgb, light-dark(#ffffff, #000000) 35%, transparent);
+  animation: fade-in 120ms ease-out both;
+}
+/* The shell-root trust dialog covers the surface that owns the trigger: the whole page area on the
+   new-tab surface and internal pages, the sidebar panel on an ordinary page (a window-level layer
+   would sit behind the native page view beside the panel). */
+.project-modal-backdrop.panel { left: auto; top: var(--panel-top, var(--page-top, 44px)); right: 0; bottom: 0; width: var(--panel-w, 360px); padding: 12px; }
+.project-modal-backdrop.full { left: var(--rail-w, 0px); top: var(--page-top, 44px); }
+.project-modal {
+  width: 320px;
+  max-width: 100%;
+  padding: 20px;
+  border: 0;
+  border-radius: 48px;
+  background: light-dark(rgb(255 255 255 / 92%), rgb(27 27 27 / 85%));
+  color: var(--fg);
+  box-shadow: inset 0 0 0 .5px light-dark(rgb(0 0 0 / 8%), rgb(255 255 255 / 20%)), 0 4px 12px light-dark(rgb(0 0 0 / 10%), rgb(0 0 0 / 30%)), 0 -1px 2px light-dark(rgb(0 0 0 / 4%), rgb(0 0 0 / 30%));
+  backdrop-filter: blur(30px) saturate(100%);
+  animation: pop-in var(--motion-pop) var(--ease-enter) both;
+  -webkit-app-region: no-drag;
+}
+.project-modal-body { display: grid; gap: 8px; text-align: center; }
+.project-modal-body h2 { margin: 0; color: var(--fg); font-size: 16px; line-height: 24px; font-weight: 500; }
+.project-modal-body p { margin: 0; color: color-mix(in srgb, var(--fg) 75%, transparent); font-size: 14px; line-height: 24px; }
+.project-modal-body .project-modal-path { display: -webkit-box; max-height: 44px; overflow: hidden; padding: 4px 8px; border-radius: 12px; background: light-dark(rgb(0 0 0 / 5%), rgb(255 255 255 / 7%)); color: color-mix(in srgb, var(--fg) 60%, transparent); font-size: 12px; line-height: 18px; text-align: left; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.project-modal-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 20px; }
+.project-modal-actions button { min-height: 32px; padding: 0 12px; border-radius: 999px; font-size: 14px; line-height: 20px; font-weight: 500; }
+.project-modal-actions button:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 2px; }
+.project-modal-actions button:disabled { opacity: .55; cursor: default; }
+.project-modal-cancel { background: light-dark(rgb(0 0 0 / 7%), rgb(255 255 255 / 10%)); color: var(--fg); }
+.project-modal-cancel:hover:not(:disabled) { background: light-dark(rgb(0 0 0 / 10%), rgb(255 255 255 / 15%)); }
+.project-modal-confirm { background: var(--accent); color: var(--on-accent); }
+.project-modal-confirm:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 88%, var(--fg)); }
+.project-modal-confirm.danger { background: var(--danger); color: light-dark(#ffffff, #1f1f23); }
+.project-modal-confirm.danger:hover:not(:disabled) { background: color-mix(in srgb, var(--danger) 88%, var(--fg)); }

@@ -145,9 +145,14 @@ const settings: SettingsApi = {
 
 const projects: ProjectsApi = {
   list: () => ipcRenderer.invoke(IPC.PROJECTS_LIST),
-  pick: () => ipcRenderer.invoke(IPC.PROJECTS_PICK),
+  pickFolder: () => ipcRenderer.invoke(IPC.PROJECTS_PICK),
+  create: (path) => ipcRenderer.invoke(IPC.PROJECTS_CREATE, path),
   select: (id) => ipcRenderer.invoke(IPC.PROJECTS_SELECT, id),
+  setPinned: (id, pinned) => ipcRenderer.invoke(IPC.PROJECTS_PIN, id, pinned),
+  remove: (id) => ipcRenderer.invoke(IPC.PROJECTS_REMOVE, id),
+  openManager: () => ipcRenderer.invoke(IPC.PROJECTS_OPEN_MANAGER),
   onChanged: (listener) => on(IPC.PROJECTS_CHANGED, listener),
+  onReload: (listener) => on(IPC.PROJECTS_RELOAD, listener),
 };
 
 const shell: ShellApi = {

@@ -28,6 +28,7 @@ import {
   type PermissionDecision,
   type PermissionKind,
   type ProjectRef,
+  type ProjectsView,
   parseShellTooltipState,
   type SiteInfoPopupState,
   type TabSummary,
@@ -63,7 +64,7 @@ import { ConsoleLog } from "./console-log";
 import { fetchSuggestions } from "./search";
 import { ZoomStore } from "./zoom-store";
 import { PluginHost } from "./plugin-host";
-import { isRevealPathAllowed, ProjectStore } from "./project-store";
+import { canonicalProjectDirectory, isRevealPathAllowed, ProjectStore } from "./project-store";
 import { parsePromptImages, parsePromptMarkup } from "./prompt-images";
 import { migrateMainPartition } from "./partition-migration";
 import { uiLanguage, t } from "./ui-text";
@@ -718,7 +719,7 @@ export class ShellApp {
       zoomLevel: (host) => this.zoom.get(host),
       onZoomChange: (host, level) => this.zoom.set(host, level),
       onFindResult: (result) => win.webContents.send(IPC.TABS_FIND_RESULT, result),
-      onReloadInternalPage: (page, tabId) => sendToShell(page === "settings" ? IPC.SETTINGS_RELOAD : IPC.DOWNLOADS_RELOAD, tabId),
+      onReloadInternalPage: (page, tabId) => sendToShell(page === "settings" ? IPC.SETTINGS_RELOAD : page === "projects" ? IPC.PROJECTS_RELOAD : IPC.DOWNLOADS_RELOAD, tabId),
       networkLog,
       consoleLog,
       onPageInteract: () => this.dismissOmniboxPopup(shellRecord),
@@ -1586,9 +1587,23 @@ export class ShellApp {
     return template(items);
   }
 
-  private publishProjects(): void {
-    const view = this.projects.view();
+  /** The renderer-facing view: the registry plus each project's local-task count. */
+  private projectsView(): ProjectsView {
+    const snapshot = this.projects.view();
+    const counts = new Map<string, number>();
+    for (const conversation of this.tasks.listConversations()) {
+      if (conversation.projectId && conversation.mode === "local") counts.set(conversation.projectId, (counts.get(conversation.projectId) ?? 0) + 1);
+    }
+    return {
+      selectedProjectId: snapshot.selectedProjectId,
+      projects: snapshot.projects.map((project) => ({ ...project, localTaskCount: counts.get(project.id) ?? 0 })),
+    };
+  }
+
+  private publishProjects(): ProjectsView {
+    const view = this.projectsView();
     for (const { win } of this.shells.values()) win.webContents.send(IPC.PROJECTS_CHANGED, view);
+    return view;
   }
 
   private async resolvePromptProject(projectId: string, conversationFile?: string): Promise<ProjectRef | null> {
@@ -2057,12 +2072,11 @@ export class ShellApp {
       const result = await dialog.showOpenDialog({ properties: ["openDirectory", "createDirectory"] });
       return result.canceled || !result.filePaths[0] ? null : result.filePaths[0];
     });
-    ipcMain.handle(IPC.PROJECTS_LIST, () => this.projects.view());
+    ipcMain.handle(IPC.PROJECTS_LIST, () => this.projectsView());
     ipcMain.handle(IPC.PROJECTS_SELECT, async (_event, id: unknown) => {
       if (id !== null && typeof id !== "string") throw new Error("无效的项目 ID");
-      const view = await this.projects.select(id);
-      this.publishProjects();
-      return view;
+      await this.projects.select(id);
+      return this.publishProjects();
     });
     ipcMain.handle(IPC.PROJECTS_PICK, perWindow(async (s) => {
       if (this.projectPickerActive) throw new Error("正在等待选择项目文件夹，请先完成或取消当前选择。");
@@ -2070,13 +2084,27 @@ export class ShellApp {
       try {
         const result = await dialog.showOpenDialog(s.win, { properties: ["openDirectory", "createDirectory"] });
         if (result.canceled || !result.filePaths[0]) return null;
-        const view = await this.projects.open(result.filePaths[0]);
-        this.publishProjects();
-        return view;
+        return await canonicalProjectDirectory(result.filePaths[0]);
       } finally {
         this.projectPickerActive = false;
       }
     }));
+    ipcMain.handle(IPC.PROJECTS_CREATE, async (_event, path: unknown) => {
+      if (typeof path !== "string" || !path) throw new Error("无效的项目目录");
+      await this.projects.open(path);
+      return this.publishProjects();
+    });
+    ipcMain.handle(IPC.PROJECTS_PIN, async (_event, id: unknown, pinned: unknown) => {
+      if (typeof id !== "string" || !id) throw new Error("无效的项目 ID");
+      await this.projects.setPinned(id, pinned === true);
+      return this.publishProjects();
+    });
+    ipcMain.handle(IPC.PROJECTS_REMOVE, async (_event, id: unknown) => {
+      if (typeof id !== "string" || !id) throw new Error("无效的项目 ID");
+      await this.projects.remove(id);
+      return this.publishProjects();
+    });
+    ipcMain.handle(IPC.PROJECTS_OPEN_MANAGER, perWindow((s) => s.tabs.openInternalPage("projects")));
   }
 
     private publishSettingsChange(): void {
