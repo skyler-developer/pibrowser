@@ -152,7 +152,7 @@
 - 组保存/共享（任务自动分组已随 B-034 落地，2026-12-14；手工分组的保存/共享仍待做）
 - 收藏 AI 摘要 + 全文检索（Tabbit 招牌差异化，PRD §5.2 P1）
 - 剪贴板建议（omnibox「Link you copied」行）
-- Chrome 密码导入（书签、历史、登录态与扩展的导入见 [执行计划](../exec-plan/active/2026-12-13-chrome-import.md)）
+- Chrome 密码导入（书签、历史、登录态与扩展的导入见 [执行计划](../exec-plan/completed/2026-12-13-chrome-import.md)）
 - Spaces / 分屏 / 云同步、Windows/Linux 平台项
 
 ## 10. 待真机补验清单（实现前补，结论回填本矩阵）

@@ -47,17 +47,19 @@ exec-plan/
 - [外部 Agent 接入：CLI 与 Skill 分发](active/2026-12-15-external-agent-cli.md)：ADR 0028 已采纳；A–F 全部落地（协议、控制面、`packages/cli`、任务接线、Skill 包与设置开关），单测 250 全绿、`verify:external-cli` 端到端 PASS、真机外部 Agent 验收 10/10 pass；余项见计划 §12 待办遗留。
 - [会话中途切换模式](active/2026-12-15-session-mode-switch.md)：实现与文档同步完成，两轮 CR 通过，typecheck / lint / test / build / replay-check 全绿；待用户确认后提交（任务外环境修复另成一个 commit）。
 - [界面语言跟随浏览器运行语言](active/2026-12-14-ui-language.md)：阶段 1 完成、阶段 2 基本完成（余 `AgentPanel.tsx` / `agent-entries.ts`），阶段 3（产品插件文案）、4（主进程剩余文案、矩阵与 PRD）待排期。
-- [从 Chrome 导入书签、历史与扩展](active/2026-12-13-chrome-import.md)：书签文件夹、书签 / 历史 / 登录态 / 扩展导入与首次启动引导已实现，自动化验证与 CR 通过，待真实 Chrome 导入验收。
 - [产品名与代码标识统一为 pibrowser](active/2026-12-12-unified-pibrowser-identifier.md)：代码与文档改名完成，验证与 CR 进行中。
-- [本机模式的标签页清单与认领](active/2026-12-12-tab-inventory-and-claim.md)：代码、认领检查与 CR 通过；`verify:task-browser` 已在 2026-12-13 修复回执标题脱敏后全绿，余项并入 [认领页身份识别](active/2026-12-13-claim-target-identity.md)。
-- [认领页的稳定身份识别](active/2026-12-13-claim-target-identity.md)：实现与验证完成（targetId 握手 + 单测 + verify 全绿），待验收。
+- [本机模式的标签页清单与认领](active/2026-12-12-tab-inventory-and-claim.md)：代码、认领检查与 CR 通过；`verify:task-browser` 已在 2026-12-13 修复回执标题脱敏后全绿，余项并入 [认领页身份识别](completed/2026-12-13-claim-target-identity.md)。
 - [任务标签页按会话分组（B-034）](active/2026-12-14-task-tab-group.md)：分组与组首页已落地（2026-12-15 任务组由 chip 胶囊改为普通样式的任务标签页），验证进行中。
 - [会话流展示对齐 Tabbit](active/2026-12-12-conversation-stream-tabbit-alignment.md)：ADR 0022 落地推进中。
-- [原标签页使用规则与结果页复用](active/2026-12-11-original-tab-and-result-pages.md)：代码与自动化验证完成，两轮 CR 通过，待真实模型验收。
 - [Tabbit 接口调研](active/research/2026-12-07-tabbit-ai-api-research.md)：主要结果已回写，剩余专项以该计划的剩余清单为准。
 - [Tabbit 富文本专项](active/research/2026-12-08-tabbit-rich-text.md)：调研与实现已完成，剩候选项待用户确认与提交。
 
 待验收（`completed/`，页首有剩余验收条件）：
+
+- [目标模式](completed/2026-12-17-goal-mode.md)：真实窗口人工验收（开关可见性、发送后复位、目标行/结果行、运行中停止）与开关前后评测对比。
+- [从 Chrome 导入书签、历史与扩展](completed/2026-12-13-chrome-import.md)：真实导入（含扩展安装与钥匙串 Cookie 解密授权）尚未执行。
+- [认领页的稳定身份识别](completed/2026-12-13-claim-target-identity.md)：真实模型 / 真机复验同地址认领与地址漂移场景。
+- [原标签页使用规则与结果页复用](completed/2026-12-11-original-tab-and-result-pages.md)：真实模型复跑「装修主页」类任务，确认 source 作用域与指代规则。
 
 - [本机 REPL](completed/2026-12-07-local-mode-repl.md)：真实 BYOK A/B benchmark 未跑；[异常恢复补充计划](completed/2026-12-08-browser-exception-recovery.md) 已结项，不替代性能验收。
 - [页面引用](completed/2026-12-07-references-inline-context.md)、[Tabbit 四项交互](completed/2026-12-07-tabbit-parity-interactions.md)、[会话历史操作](completed/2026-12-06-conversation-delete-star-fork.md)：保留专项真机验收，不以提交或静态检查代替。

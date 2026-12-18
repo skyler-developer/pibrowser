@@ -43,4 +43,4 @@ PRD §3.1 要求「支持导入 Chrome 的登录态、书签、密码与扩展�
 - `bookmarks.json` 的条目增加了 `kind` 与 `parentId` 两个字段；旧版本的应用读取新文件时会把文件夹当作缺少地址的页面，不建议回退版本。
 - Chrome 的内部文件格式没有兼容性承诺，Chrome 升级后某类数据可能读取失败。导入报告按数据类型分别给出结果，一类失败不影响其余类型的导入。
 - 当前只识别 Google Chrome 的默认安装位置；macOS 路径经过验证，Windows 与 Linux 路径已实现但未验证。其他 Chromium 系浏览器留待后续。
-- 导入入口与验证方式见 [源码地图](../../ARCHITECTURE.md#user-data-and-settings)，实现过程见 [执行计划](../exec-plan/active/2026-12-13-chrome-import.md)。
+- 导入入口与验证方式见 [源码地图](../../ARCHITECTURE.md#user-data-and-settings)，实现过程见 [执行计划](../exec-plan/completed/2026-12-13-chrome-import.md)。

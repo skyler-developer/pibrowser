@@ -1,7 +1,7 @@
 # PI 浏览器 MVP 技术架构设计
 
 - 项目名：**PI 浏览器**（仓库与代码标识 `pibrowser`，ADR 0023；文档文件名保留旧代号供既有链接使用）
-- 版本：v0.26（2026-12-17：§6.3 同步 ADR 0030，本机模式 bash 命令不再有类别门；v0.25：项目名与代码标识统一为 PI 浏览器 / `pibrowser`，ADR 0023；v0.24：文档瘦身，§11 排期下沉、§12.1 验证记录下沉、§12.2 改为指向源码地图）
+- 版本：v0.27（2026-12-18：§7.1 CLI 更新为已落地的 pibrowser-cli 接口（ADR 0028）；§10 同步 ADR 0030 的本机拦截取消；v0.26：§6.3 同步 ADR 0030，本机模式 bash 命令不再有类别门；v0.25：项目名与代码标识统一为 PI 浏览器 / `pibrowser`，ADR 0023；v0.24：文档瘦身，§11 排期下沉、§12.1 验证记录下沉、§12.2 改为指向源码地图）
 - 对应 PRD：v0.35
 - 目标：维护系统设计与演进方向。当前源码、运行时契约与验证命令见 [源码地图](../../ARCHITECTURE.md)；产品范围见 [PRD](../product/开源Agent浏览器-需求文档-v0.1.md)，取舍见 [ADR 索引](../adr/README.md)。图示和接口中的未落地方案不视为现行能力。
 
@@ -322,18 +322,22 @@ sequenceDiagram
 
 本机浏览器执行是任务专属 REPL，不是 QuickJS 沙箱。宿主限制浏览器目标和通道，这不构成本机文件、bash 或系统网络的沙箱。pi codemode 保留用于非浏览器编排。本机模式的 bash 命令不做执行层拦截；登录、密码、验证码和支付等浏览器终点由模型按行为契约交接，不保证硬拦截。见 [ADR 0018](../adr/0018-local-mode-repl.md)、[ADR 0030](../adr/0030-remove-bash-destructive-gate.md) 与 [现行权限边界](../../ARCHITECTURE.md#permission-modes)。
 
-## 7. 外部接口设计（为 P1 预留）
+## 7. 外部接口设计（CLI 已落地，MCP 为 P1 预留）
 
-### 7.1 CLI
+### 7.1 CLI（已落地，ADR 0028）
+
+`pibrowser-cli` 经桌面端 token 门控的 unix socket 以 NDJSON 帧通信，JS 脚本进 stdin、JSON 回执出 stdout，退出码 0/1/2：
 
 ```bash
-agent-browser task create "调研竞品并生成 docx" --context ./notes
-agent-browser task status <taskId>
-agent-browser task replay <taskId>
-agent-browser tabs list
+pibrowser-cli diagnose [--task NAME]
+pibrowser-cli nodejs --task NAME [--request-id ID] [--claim tab:ID] [--timeout-ms MS]   # 脚本经 stdin
+pibrowser-cli claim --task NAME --claim tab:ID
+pibrowser-cli resume --task NAME
+pibrowser-cli receipt --task NAME --request-id ID [--wait-ms MS]
+pibrowser-cli finish --task NAME [--discard]
 ```
 
-指令与响应采用 JSON；每个动作返回 `requestId` receipt，支持超时后的状态对账。
+每个 `request_id` 动作返回回执，支持超时后的状态对账；外部 Agent 经 Skill 包接入（`packages/cli/skill/`）。
 
 ### 7.2 MCP Server
 
@@ -412,7 +416,7 @@ agent-browser tabs list
 - 应用取得 Electron 单实例锁：同一 profile 双开时第二个实例直接退出
 - 试用阶段权限全开（见 ADR 0004，阶段性偏差）
 - 权限按模式切换：侧边面板底部「对话 / 本机」，对话只读（允许导航）、本机无约束但不做逐次确认（见 ADR 0005；§6.1 的分级保留为长期目标）
-- 本机模式保留终点动作类别门：登录、密码、支付/下单、验证码、破坏性命令按硬编码类别拦截并转交用户（见 ADR 0006）
+- 本机模式不做执行层拦截：bash 命令原样执行（ADR 0030 取消了 ADR 0006 的类别门）；登录、密码、支付/下单、验证码等浏览器终点按模型行为契约交还用户并保留现场（ADR 0018 修订）
 - 本地项目选择：输入区打开目录或选择最近项目，空草稿原地切换，已有对话换项目时开启新对话；项目随任务历史恢复，未选项目保持原交付目录（见 ADR 0016）
 
 ### Demo 不做（留到 MVP/V1）
@@ -478,3 +482,4 @@ M0 / 能力深化时期的 8 项验证记录已下沉到 [日常可用 ExecPlan 
 | 2026-12-08 | v0.24 | 瘦身：§11 的 M0/M1.x 子阶段拆解已与现行实现冲突，删除并指向 PRD §7；§12.1 的 8 项验证记录下沉到日常可用 ExecPlan 附录，本节只留 4 项未销账项；§12.2 改为指向源码地图「插件优先与宿主边界」，第三方命令插件合同已回写 ARCHITECTURE.md，原待讨论提案与待讨论清单（已被 ADR 0009/0010/0011 取代）删除。 |
 | 2026-12-12 | v0.25 | 项目名改为 PI 浏览器，代码与仓库标识统一为 `pibrowser`（ADR 0023）；不改变架构结论。 |
 | 2026-12-17 | v0.26 | §6.3 同步 ADR 0030：本机模式 bash 命令不做执行层拦截；登录、密码、验证码和支付仍按行为契约交接。 |
+| 2026-12-18 | v0.27 | §7.1 由占位协议（agent-browser task create/status/replay）更新为已落地的 `pibrowser-cli` 接口（ADR 0028）；§10「本机模式保留终点动作类别门」同步 ADR 0030/0018 修订：bash 不做执行层拦截，浏览器终点按模型行为契约交还用户。 |
