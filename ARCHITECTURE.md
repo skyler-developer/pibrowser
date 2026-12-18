@@ -67,7 +67,7 @@ apps/desktop/            Electron shell
                          with the enhanced chrome.* APIs
   src/renderer/src/      React shell and UI composition
     main.tsx, App.tsx     app assembly, window snapshot, slot geometry and capability injection
-    AgentPanel.tsx       conversation, task events, shared session-bar toolbar (reference, mode pills, project, model); mirrors the composer draft and sends it; Markdown.tsx renders safe Markdown
+    AgentPanel.tsx       conversation, task events, shared session-bar toolbar (reference, mode pills, project, model); mirrors the composer draft and sends it; Markdown.tsx renders safe Markdown, and markdown-table.ts parses table rows (a pipe inside inline code or written `\|` stays in its cell; a row wider than the header folds into its columns); panel layers are positioned inside the panel — the expanded table dialog is portalled to `.agent-panel` and the image chip preview (`chip-popup.ts`) is clamped to the sidebar — because the page view covers the renderer outside it (`tools/panel-layer-gate.test.mjs`)
     conversations.ts     ConversationStore (ADR 0020): one snapshot per conversation, pure reducer over task events; routes task-less queued-dropped events by session file
     agent-entries.ts     pure entry model for the panel: one entry per user message, mode line, tool call and receipt
     HistoryDrawer.tsx    history: current-page/all groups in the sidebar, search/filter/continuation, and the new-tab history column

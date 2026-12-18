@@ -3307,9 +3307,16 @@ async function verifyMarkdownBlocks(window, js) {
       const rect = dialog?.getBoundingClientRect();
       return { label: dialog?.getAttribute("aria-label"), rows: dialog?.querySelectorAll("tbody tr").length,
         covers: Boolean(rect && panel && rect.top <= panel.getBoundingClientRect().top + 1 && rect.height >= panel.getBoundingClientRect().height - 1),
+        // The page view is native and covers the renderer outside the sidebar, so a dialog is
+        // usable only while its whole rect lies inside it.
+        inside: [...document.querySelectorAll('[role="dialog"]')].every((layer) => {
+          const r = layer.getBoundingClientRect();
+          const s = panel?.getBoundingClientRect();
+          return Boolean(s) && r.left >= s.left - 1 && r.right <= s.right + 1 && r.top >= s.top - 1 && r.bottom <= s.bottom + 1;
+        }),
         focused: document.activeElement?.getAttribute("aria-label") };
     });
-    return dialog.label === "展开表格" && dialog.rows === 1 && dialog.covers && dialog.focused === "关闭";
+    return dialog.label === "展开表格" && dialog.rows === 1 && dialog.covers && dialog.inside && dialog.focused === "关闭";
   });
   await js(() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab" })));
   await until("Tab stays inside the dialog, wrapping from the close button to the first action", () =>

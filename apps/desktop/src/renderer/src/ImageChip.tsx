@@ -5,6 +5,7 @@
 import { useEffect, useRef, useState, type SyntheticEvent } from "react";
 import { createPortal } from "react-dom";
 import { PanelIcon } from "./PanelIcon";
+import { placeChipPopupFor } from "./chip-popup";
 
 /** How the preview is sized: a fixed square or the image at its own size, scaled to fit. */
 export type ChipPreview = "square" | "natural";
@@ -34,18 +35,6 @@ function fitted(width: number, height: number): { width: number; height: number 
   return { width: Math.round(width * scale), height: Math.round(height * scale) };
 }
 
-/** Positions the popup on its preferred side of the chip, switching to the other side when that one
- * has no room: a draft chip previews above the composer, an echoed chip below the message. */
-function placeChipPopup(chip: DOMRect, width: number, height: number, prefer: "above" | "below"): { top: number; left: number } {
-  const left = Math.min(Math.max(8, chip.left + chip.width / 2 - width / 2), window.innerWidth - width - 8);
-  const below = chip.bottom + 8;
-  const above = chip.top - height - 8;
-  const roomAbove = chip.top >= height + 16;
-  const roomBelow = below + height <= window.innerHeight - 8;
-  const top = prefer === "above" ? (roomAbove ? above : below) : (roomBelow ? below : above);
-  return { top, left };
-}
-
 export function ImageChip({ name, src, preview, thumbnail, sent, onRemove, className }: ImageChipProps) {
   const label = `@${name}`;
   const chipRef = useRef<HTMLSpanElement>(null);
@@ -55,8 +44,7 @@ export function ImageChip({ name, src, preview, thumbnail, sent, onRemove, class
   const [broken, setBroken] = useState(false);
   // The popup is placed before it is first rendered, so it never flashes at the viewport corner.
   const open = () => {
-    const rect = chipRef.current?.getBoundingClientRect();
-    if (rect) setPopup(placeChipPopup(rect, size.width, size.height, side));
+    if (chipRef.current) setPopup(placeChipPopupFor(chipRef.current, size.width, size.height, side));
   };
   const reportSize = (event: SyntheticEvent<HTMLImageElement>) => setNatural({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight });
   const square = preview === "square";
@@ -70,9 +58,8 @@ export function ImageChip({ name, src, preview, thumbnail, sent, onRemove, class
     if (!popup) return;
     // The chip moves with scrolling and typing; keep the popup attached while it is shown.
     const place = () => {
-      const rect = chipRef.current?.getBoundingClientRect();
-      if (!rect) return;
-      const next = placeChipPopup(rect, size.width, size.height, side);
+      if (!chipRef.current) return;
+      const next = placeChipPopupFor(chipRef.current, size.width, size.height, side);
       // Keep the same state object when the position did not change, so this effect does not
       // schedule itself again.
       setPopup((current) => (current?.top === next.top && current.left === next.left ? current : next));

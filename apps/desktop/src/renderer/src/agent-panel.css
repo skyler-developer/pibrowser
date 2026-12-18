@@ -38,6 +38,7 @@
 }
 
 .agent-panel {
+  position: relative;
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -450,12 +451,16 @@
 .md-table th:last-child, .md-table td:last-child { border-right: 0; }
 .md-table th { background: var(--agent-inset); font-weight: 600; }
 
-/* Expanded table: a modal over the panel, the table laid out at full width. */
-.md-table-dialog { position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; padding: 24px; background: rgb(0 0 0 / 0.55); }
-.md-table-dialog-body { display: flex; flex-direction: column; width: min(100%, 960px); max-height: 100%; border: 1px solid var(--agent-line); border-radius: 12px; background: var(--agent-surface); color: var(--fg); overflow: hidden; }
+/* Expanded table: a modal within the panel, as in Tabbit's side panel (Computer Use 2026-12-18: the
+   backdrop covers the side panel only and the page beside it stays undimmed). Markdown.tsx portals
+   the dialog to .agent-panel and this rule positions it inside that box: the message scroller would
+   clip an in-place layer, and a viewport-fixed one is centred on the window, so the page view covers
+   its left part. */
+.md-table-dialog { position: absolute; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; padding: 16px; background: rgb(0 0 0 / 0.55); }
+.md-table-dialog-body { display: flex; flex-direction: column; width: min(100%, 960px); height: 100%; border: 1px solid var(--agent-line); border-radius: 12px; background: var(--agent-surface); color: var(--fg); overflow: hidden; }
 .md-table-dialog-head { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 8px; min-height: 48px; padding: 0 8px 0 16px; border-bottom: 1px solid var(--agent-line); }
 .md-table-dialog-title { font-size: 14px; font-weight: 600; }
-.md-table-dialog-scroll { overflow: auto; overscroll-behavior: contain; }
+.md-table-dialog-scroll { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; }
 
 /* Task list items: a read-only checkbox glyph, since the state is the model's output. The flex row
    drops the list marker for the task item only; plain items in the same list keep theirs. */

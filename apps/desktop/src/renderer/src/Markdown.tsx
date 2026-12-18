@@ -10,8 +10,10 @@ import { t } from "./ui-text";
 // reference panel does: the action sits on the block, separate from the message-level footer.
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { PanelIcon } from "./PanelIcon";
 import { highlightCode } from "./highlight";
+import { fitTableRow, splitTableRow, tableSourceCell } from "./markdown-table";
 
 type ListItem = { text: string; checked?: boolean };
 
@@ -41,10 +43,16 @@ export function Markdown({ text }: { text: string }) {
   // The table shown in the expanded dialog, kept as the block itself: streaming re-parses the text and
   // would move an index onto another block, while the opened table stays what the user expanded.
   const [expandedTable, setExpandedTable] = useState<TableBlock | null>(null);
+  // The element the dialog is portalled into: the panel the table belongs to.
+  const [tableLayer, setTableLayer] = useState<Element | null>(null);
   const expandTrigger = useRef<HTMLElement | null>(null);
 
   const expandTable = (block: TableBlock, trigger: HTMLElement) => {
     expandTrigger.current = trigger;
+    // A modal within the panel, like the drawer's delete confirm: the message scroller clips an
+    // in-place layer, and a viewport-fixed one is centred on the window, where the page view covers
+    // its left part. A table rendered outside a panel falls back to the document.
+    setTableLayer(trigger.closest(".agent-panel") ?? document.body);
     setExpandedTable(block);
   };
   const closeTable = () => {
@@ -57,7 +65,9 @@ export function Markdown({ text }: { text: string }) {
       {blocks.map((block, index) => (
         <MdBlock key={index} block={block} onExpandTable={expandTable} />
       ))}
-      {expandedTable ? <MdTableDialog block={expandedTable} onClose={closeTable} /> : null}
+      {expandedTable && tableLayer
+        ? createPortal(<MdTableDialog block={expandedTable} onClose={closeTable} />, tableLayer)
+        : null}
     </div>
   );
 }
@@ -323,7 +333,7 @@ function codeFileName(lang: string): string {
 
 /** The table as Markdown source: what "copy table" puts on the clipboard. */
 function tableMarkdown(block: TableBlock): string {
-  const line = (cells: string[]) => `| ${cells.join(" | ")} |`;
+  const line = (cells: string[]) => `| ${cells.map(tableSourceCell).join(" | ")} |`;
   return [line(block.header), `| ${block.header.map(() => "---").join(" | ")} |`, ...block.rows.map(line)].join("\n");
 }
 
@@ -411,7 +421,7 @@ function parseBlocks(text: string): Block[] {
     if (TABLE_ROW.test(line) && index + 1 < lines.length && TABLE_SEP.test(lines[index + 1]!)) {
       const header = splitRow(line);
       index += 2;
-      const rows = takeWhile((candidate) => TABLE_ROW.test(candidate)).map(splitRow);
+      const rows = takeWhile((candidate) => TABLE_ROW.test(candidate)).map((candidate) => fitTableRow(splitRow(candidate), header.length));
       blocks.push({ type: "table", header, rows });
       continue;
     }
@@ -453,8 +463,7 @@ function startsBlock(line: string): boolean {
 }
 
 function splitRow(line: string): string[] {
-  const inner = TABLE_ROW.exec(line)?.[1] ?? line;
-  return inner.split("|").map((cell) => cell.trim());
+  return splitTableRow(TABLE_ROW.exec(line)?.[1] ?? line);
 }
 
 /** Inline pass: code spans win over everything (their content is literal), then bold, italic,
