@@ -264,5 +264,5 @@ const USAGE = `usage: pibrowser-cli <command> [options]
   claim --task NAME --claim tab:ID
   resume --task NAME
   receipt --task NAME --request-id ID [--wait-ms MS]
-  finish --task NAME [--discard]
+  finish --task NAME [--discard]   (--discard is not implemented yet; the scene is always kept)
 `;

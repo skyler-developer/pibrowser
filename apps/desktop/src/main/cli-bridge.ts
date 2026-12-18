@@ -51,8 +51,12 @@ export class CliBridge {
       }
       case "receipt":
         return agent.cliQuery(frame.task, frame.requestId, frame.waitMs);
-      case "finish":
+      case "finish": {
+        // The flag is part of the ADR 0028 command set but its semantics are not decided yet; a
+        // loud refusal beats silently ignoring it, which would claim the scene was discarded.
+        if (frame.discard) throw new Error("finish --discard is not implemented; tabs and receipts are always kept.");
         return await agent.finishCliTask(frame.task);
+      }
       default:
         throw new Error("Unknown command.");
     }

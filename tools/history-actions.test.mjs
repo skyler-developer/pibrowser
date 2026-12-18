@@ -3,7 +3,7 @@
 // session file, and forkCopy replays a prefix of turns onto the forked session file. Run: pnpm test
 
 import assert from "node:assert/strict";
-import { mkdtempSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, existsSync, mkdirSync, rmSync, writeFileSync, appendFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -132,6 +132,53 @@ test("a corrupt task.json is quarantined instead of breaking history, finish and
     const damaged = store.begin({ text: "本轮损坏", mode: "local" });
     writeFileSync(join(userData, "tasks", damaged.id, "task.json"), "not json");
     assert.doesNotThrow(() => store.finish(damaged.id, "failed"), "finishing a task whose own record is corrupt does not throw");
+  } finally {
+    rmSync(userData, { recursive: true, force: true });
+  }
+});
+
+test("a tampered task.json id is quarantined and never reaches a filesystem path", () => {
+  const userData = mkdtempSync(join(tmpdir(), "pibrowser-tasks-"));
+  try {
+    const store = new TaskStore(userData);
+    const good = store.begin({ text: "正常任务", mode: "local" });
+    store.finish(good.id, "done");
+    // A record whose id escapes the tasks directory: pruning or deleting the conversation would
+    // otherwise rmSync outside userData.
+    const evil = join(userData, "tasks", "evil-task");
+    mkdirSync(evil, { recursive: true });
+    writeFileSync(join(evil, "task.json"), JSON.stringify({ id: "../..", startedAt: "2026-01-01T00-00-00-000Z", text: "恶意", mode: "chat" }));
+
+    assert.deepEqual(store.listConversations().map((item) => item.id), [good.id], "the foreign-shaped record is skipped");
+    assert.ok(existsSync(join(evil, "task.json.corrupt")), "the record is quarantined like a parse failure");
+    assert.equal(existsSync(join(evil, "task.json")), false);
+
+    // finish() prunes with the tampered record present; nothing outside userData is touched.
+    const next = store.begin({ text: "下一轮", mode: "local" });
+    store.finish(next.id, "done");
+    assert.ok(existsSync(join(userData, "tasks", good.id, "task.json")), "the good record survives prune");
+  } finally {
+    rmSync(userData, { recursive: true, force: true });
+  }
+});
+
+test("a truncated task.jsonl line skips without losing the conversation's earlier events", () => {
+  const userData = mkdtempSync(join(tmpdir(), "pibrowser-tasks-"));
+  try {
+    const store = new TaskStore(userData);
+    const task = store.begin({ text: "多事件任务", mode: "local" });
+    store.append(task.id, { kind: "message", text: "第一条" });
+    store.append(task.id, { kind: "message", text: "第二条" });
+    // Simulate a crash mid-append: a final line without its closing JSON.
+    appendFileSync(join(userData, "tasks", task.id, "task.jsonl"), '{"kind":"message","text":"截断');
+    store.finish(task.id, "done");
+
+    const detail = store.readConversation(task.id);
+    assert.ok(detail, "the conversation still reads");
+    assert.equal(detail.turns.length, 1);
+    const events = detail.turns[0].events;
+    assert.equal(events.length, 2, "the truncated last line is skipped; earlier events survive");
+    assert.equal(events[1].text, "第二条");
   } finally {
     rmSync(userData, { recursive: true, force: true });
   }

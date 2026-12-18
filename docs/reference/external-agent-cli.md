@@ -30,7 +30,7 @@
 | `claim` | `pibrowser-cli claim --task NAME --claim tab:ID` | 打开任务；实际认领在脚本内 `claimTab(tabId)`（与面板同路径） |
 | `resume` | `pibrowser-cli resume --task NAME` | 检查任务存活；不存在报错 |
 | `receipt` | `pibrowser-cli receipt --task NAME --request-id ID [--wait-ms MS]` | 轮询回执 |
-| `finish` | `pibrowser-cli finish --task NAME [--discard]` | 结束任务；默认保留认领页与结果页 |
+| `finish` | `pibrowser-cli finish --task NAME [--discard]` | 结束任务；保留标签页与回执（`--discard` 未实现，收到即报错，见已知限制） |
 | `skill` | `pibrowser-cli skill install / uninstall` | 安装/卸载 Skill 包到 `~/.agents/skills/pibrowser`（复制 + 整体替换 + `.pibrowser-managed` 托管标记） |
 
 ## 回执 schema（stdout JSON）
@@ -73,7 +73,7 @@
 ## 已知限制（一期）
 
 - `diagnose` 的 `tasks` 字段为已开 CLI 任务名数组，尚未提供 owned/claimed/idle 细分；`--task` 参数当前忽略。
-- `finish --discard` 参数当前忽略（总是保留标签页与回执）；`nodejs --claim` 在开新任务时忽略（认领统一走脚本内 `claimTab`）。
+- `finish --discard` 未实现：控制面收到即报错（`CLI_INVALID_ARGUMENT`，提示「tabs and receipts are always kept」），不做静默空操作；丢弃范围待定案后回写 ADR 0028。`nodejs --claim` 在开新任务时忽略（认领统一走脚本内 `claimTab`）。
 - `~/.local/bin` 安装器未随 App 分发实现；开发期用 `node packages/cli/bin/pibrowser-cli.mjs`。
 
 ## Skill 包（`~/.agents/skills/pibrowser`）

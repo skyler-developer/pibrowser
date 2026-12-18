@@ -20,6 +20,11 @@ function conversationKey(task: TaskMeta): string {
  * store could have written; anything else is ignored instead of being joined into a path. */
 const ATTACHMENT_FILE = /^attachment-\d+\.(png|jpg|gif|webp|bin)$/;
 
+/** task.json ids are path segments (userData/tasks/<id>): begin() and forkCopy() only ever generate
+ * letters, digits and dashes, so a disk record whose id has any other shape (for example "../..")
+ * is quarantined like a parse failure instead of reaching a filesystem path. */
+const SAFE_TASK_ID = /^[A-Za-z0-9-]+$/;
+
 export class TaskStore {
   private readonly userData: string;
 
@@ -104,11 +109,14 @@ export class TaskStore {
     this.prune();
   }
 
-  /** Reads one task.json as data. A truncated or hand-corrupted file must not break the history
-   * listing, finish() or prune(), so it is moved aside like settings.json and skipped. */
+  /** Reads one task.json as data. A truncated, hand-corrupted or foreign-shaped file must not
+   * break the history listing, finish() or prune(), so it is moved aside like settings.json and
+   * skipped; an id outside the generated shapes never reaches dir(). */
   private readMeta(file: string): TaskMeta | null {
     try {
-      return JSON.parse(readFileSync(file, "utf8")) as TaskMeta;
+      const meta = JSON.parse(readFileSync(file, "utf8")) as TaskMeta;
+      if (typeof meta.id !== "string" || !SAFE_TASK_ID.test(meta.id)) throw new Error("task id is not a generated shape");
+      return meta;
     } catch {
       try { renameSync(file, `${file}.corrupt`); } catch { /* unreadable file stays; it is skipped next time too */ }
       return null;
@@ -303,7 +311,15 @@ export class TaskStore {
     return readFileSync(log, "utf8")
       .split("\n")
       .filter(Boolean)
-      .map((line) => JSON.parse(line) as AgentEvent);
+      .flatMap((line) => {
+        // appendFileSync is not atomic, so a crash can leave a truncated line; one bad line must
+        // not take the whole conversation's history down with it.
+        try {
+          return [JSON.parse(line) as AgentEvent];
+        } catch {
+          return [];
+        }
+      });
   }
 
   prune(): void {

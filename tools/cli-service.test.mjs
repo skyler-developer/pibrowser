@@ -183,3 +183,19 @@ test("stop closes the socket and removes the endpoint and runtime directory", as
   assert.equal(existsSync(address), false, "runtime dir removed");
   rmSync(userData, { recursive: true, force: true });
 });
+
+test("finish --discard is refused loudly instead of silently ignored", async () => {
+  const { CliBridge } = await import("../apps/desktop/src/main/cli-bridge.ts");
+  const finished = [];
+  const bridge = new CliBridge({
+    shells: () => [{ agent: { finishCliTask: async (task) => (finished.push(task), { status: "ok" }) } }],
+  });
+  await assert.rejects(
+    bridge.handle({ type: "request", command: "finish", id: 1, task: "t1", discard: true }),
+    /finish --discard is not implemented/,
+    "the unimplemented flag is refused, not ignored",
+  );
+  assert.equal(finished.length, 0, "the task is not finished behind the refusal");
+  await bridge.handle({ type: "request", command: "finish", id: 2, task: "t1" });
+  assert.deepEqual(finished, ["t1"], "a plain finish still goes through");
+});
