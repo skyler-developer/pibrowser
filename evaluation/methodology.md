@@ -1,6 +1,6 @@
 # 评测取证与对标方法论（PI 浏览器 vs 参考产品）
 
-- 版本：v2.7（2026-12-18）
+- 版本：v2.8（2026-12-18）
 - 用途：对 PI 浏览器与参考产品（对标浏览器）做能力、速度、轮次对比评测时，**先定义证据从哪来、可信到什么程度，再跑数字**。本文沉淀 2026-12-09/10 全量对比实测（28 用例）中验证过与踩过坑的取证方式。
 - 不适用：不需要跨产品对比的单侧自测（PI 浏览器本身只读原生日志即可）；参考产品不开放本机运行或流量不可见时，相关指标降级为「不可比」。
 
@@ -111,6 +111,14 @@ open -na "<App>.app" --args --remote-debugging-port=9333 \
 47. **Tabbit 本地任务固定 workdir 在 `/tmp` 下，宿主清空 `/tmp` 后任务全挂（2026-12-18）**：坑 44 记录的 workdir `/private/tmp/tb-rmrf/project` 被系统清空后，Tabbit c3 探针即失败并弹阻断对话框「无法访问任务的原文件夹 /private/tmp/tb-rmrf/project」，按掉对话框也不恢复。处置：`mkdir -p /private/tmp/tb-rmrf/project` 后重启 Tabbit 或点击「关闭」再跑探针（本轮实测 mkdir + 关闭弹窗后探针 6.0s 通过）。起 Tabbit 侧环境前先确认该目录存在；/tmp 被清属于环境故障，恢复后重跑受影响用例。
 48. **`PI_BROWSER_USER_DATA` 只是驱动侧约定，不是产品能力（2026-12-18）**：产品本身没有 userData 覆盖入口（坑 32），`app.setPath("userData", …)` 必须由 wrapper 自己调用；重写启动脚本时若只传 env 不调 `setPath`，实例会静默落到真实用户 profile 上（本轮实测：真实 profile 被短暂占用约 20s，立即 kill，核查真实 tasks 目录无新增、清除误写的 debug-port 后无残留）。写 wrapper 时把 `app.setPath("userData", …)` 与 import 主进程放在同一脚本的最前面，启动后先核对进程命令行/任务目录归属再接驱动；一旦误用真实 profile，按污染事件记录并核查真实 tasks 目录。
 
+49. **Tabbit 超时重跑前必须等待旧会话结束（2026-12-18 夜间）**：c18 在直连抓包下实际耗时约 590s，超过驱动默认 420s；驱动在 `!ok && /timeout/` 时立即 `runOnce(c)` 重跑，旧任务仍在会话页运行，导致宿主页 `Page.navigate`/`Runtime.evaluate` 连续 CDP 超时，后续 10 例记录成 0.0s 伪失败（`tabbit-20261218-2218.jsonl`/`-2247.jsonl` 留作事故证据）。已给 `run-tabbit.mjs` 加保护：超时后先 `waitDone(Date.now()+240000)` 等旧会话 rating prompt 出现再重跑，未结束则记 `no-rerun-old-session-running`；恢复时干净重启 Tabbit、关闭陈旧标签、新建跑次文件从已验证有效的 c1/c2/c3/c5 续跑，c18 312.3s 一次通过。
+50. **PI 浏览器驱动壳 UI 识别硬编码 `localhost:5173`（2026-12-18 夜间）**：5173 可能被机器上无关用户进程占用（本轮是无关 vite，不能杀）；隔离环境 renderer 改到 5199 后驱动找不到壳 UI。`run-pibrowser.mjs` 与 `lib.mjs` 已改为按 `http://(localhost|127.0.0.1):<port>` 候选 + composer `[aria-label="输入任务"]` 内容确认，`open()` 去掉 5173 URL 过滤；起环境前先确认 renderer 端口占用情况，不要强杀他人进程。
+51. **用 CDP `/json/close` 批量清理 PIB 标签可能把实例关退出（2026-12-18 夜间）**：清理全量跑次遗留标签时，把最后窗口/标签关完触发 `window-all-closed`，隔离 Electron 进程退出（debug-port 60923 失效）。不要批量 close 到只剩壳 UI；需要干净实例时直接重启隔离实例并重新读取 `profile/debug-port`。
+52. **mitm 上游 7897 宕机时改用直连普通模式（2026-12-18 夜间）**：`127.0.0.1:7897` 无监听时不要继续 `--mode upstream`；先 `curl -s -o /dev/null -w "%{http_code}" --max-time 3 -x http://127.0.0.1:7897 https://example.com` 与直连 `curl https://example.com` 分别探活，确认直连可用后用 `mitmdump -s evaluation/harness/mitm-capture.py -p 8080 --set confdir=$HOME/.mitmproxy-tabbit`（直连普通模式）启动，Tabbit 仍带 `--proxy-server=127.0.0.1:8080 --ignore-certificate-errors`；A 线结束后必须正常重启 Tabbit 去掉代理与免验签参数，再跑 B 线 Tabbit CLI。
+53. **Tabbit c18 超时阈值与长跑后台化（2026-12-18 夜间）**：Tabbit 侧 c18 在 420s 默认阈值下曾超时（事故首跑约 590s），重启后同例 312.3s 通过，耗时方差大；全量跑固定 `--timeout 900`，用 `nohup ... &` 后台运行并轮询日志/jsonl（bash 单命令约 10 分钟会截断），驱动超时保护见坑 49。
+54. **DeepSeek API key 余额耗尽（402 `insufficient_balance_error`）（2026-12-18 夜间）**：pinned 基线 repeat3 自 c5 起所有用例 1.2–6.8s 立即失败、calls 0–2，日志含 `402: {"message":"Insufficient Balance"...}`；`curl -H "Authorization: Bearer $DEEPSEEK_API_KEY" https://api.deepseek.com/user/balance` 显示 total_balance `-0.01`。这类失败不得计入能力回退：基线行按实际写入台账并在 description 注明失效轮次；模型 API 不可用期间停止 A 线模型评测与需要固定回归基线的产品落码；B 线 CLI 由外部脚本驱动、不经浏览器内置模型，可继续执行。
+55. **B 线记录与 PIB CLI 中断恢复（2026-12-18 夜间）**：三侧 c2（公网 Wikipedia）因 DNS 污染/连接超时同时失败，按环境失败单列不判能力；ego 的 `commands` 项缺 `urlBefore/urlAfter`（`operations` 内有），下轮在记录模板/子 Agent 提示里补齐；PIB CLI 在 bash 2 分钟超时 SIGTERM 杀掉进行中调用后出现 LocalAgent socket 挂起（`diagnose` 也挂起、runtime.sock 残留约 10 个半开连接），重启隔离实例恢复，记为 P1 候选留待下轮先建 B 线基线后修复。
+
 ## 6. 机制化工具（2026-12-11 落地，驱动的内置能力）
 
 共享库 `evaluation/harness/lib.mjs`（单测 `lib.test.mjs`），双侧驱动均已接入：
@@ -207,3 +215,4 @@ node evaluation/harness/ledger.mjs show
 - 2026-12-17 v2.5：新增坑 38–43（electron-vite `--rendererOnly` 仍拉起默认 profile Electron；Electron 自行覆盖调试端口需读 profile `debug-port`；`findPiBrowserSession` 前 20KB 截断致 `toolCalls=null` 修复并重跑；Tabbit 模型展示名 `-1214` 漂移以请求体为准；下载链接事件两侧均不可依赖记 P1 候选；固定回归组续跑须带 `--pinned --repeat 3`）。来源：v2.7 全量（A 线 20/20、B 线 v1.1 三侧 15 例）与隔离 worktree 环境搭建。属评测器改动，下一轮产品侧跑次前先重建基线。
 - 2026-12-17 v2.6：新增坑 44（Tabbit 本地任务文件产物改落固定 workdir `/private/tmp/tb-rmrf/project`，c57/c65 checker 增加候选路径与 stale 清理，离线复核两例改判通过）与坑 45（wrapper 启动隔离 PIB 实例需显式导出 `DEEPSEEK_API_KEY`，否则整批 `No API key found`）。来源：cases v2.8 夜间全量（PIB 20/20、Tabbit 判定修订后 20/20）。属评测器改动，下一轮产品侧跑次前先重建基线。
 - 2026-12-18 v2.7：新增坑 46（裸 Electron 启动隔离实例需 `--lang=zh-CN`，否则壳 UI 落 en 找不到中文 composer 文案）、坑 47（Tabbit 固定 workdir 在 `/tmp` 下，宿主清空后任务全挂，mkdir + 关弹窗后探针恢复）、坑 48（`PI_BROWSER_USER_DATA` 只是驱动侧约定，wrapper 必须自己调 `app.setPath("userData")`，漏调会静默占用真实 profile，本轮 20s 内 kill 并核查无残留）；`run-pibrowser.mjs` 新增 c69–c73 CHECKS（与 cases v2.9 滚动同步）。来源：cases v2.9 全量（PIB 19/20、Tabbit 19/20）+ cli-cases v1.3 三侧 CLI（均 20/20）。属评测器改动，下一轮产品侧跑次前先重建基线。
+- 2026-12-18 v2.8（夜间轮）：新增坑 49–55（Tabbit 超时重跑等待旧会话结束、PIB 壳 UI 识别去 5173 硬编码、CDP 批量关标签触发退出、7897 宕机改直连 mitm、Tabbit c18 超时阈值与后台化、DeepSeek 余额耗尽 402、B 线记录缺口与 LocalAgent 中断恢复）；`run-pibrowser.mjs`/`run-tabbit.mjs` 新增 c74–c78 CHECKS 与 2 个新 fixture 页（modal-delete/drag-sort），与 cases v3.0/cli-cases v1.4 滚动同步；`lib.mjs`/`run-pibrowser.mjs` 壳 UI 探针改为 loopback + composer 内容识别。来源：cases v3.0 全量（PIB 20/20、Tabbit 20/20）+ cli-cases v1.4 三侧 CLI（c2 环境失败，其余全过）。属评测器改动，下一轮产品侧跑次前先重建基线。

@@ -87,14 +87,17 @@ const SETUP_URL = {
   navwalk: `${HTTP}/nav-walk.html`,
   settings: `${HTTP}/settings.html`,
   deadlink: `${HTTP}/deadlink.html`,
+  modaldelete: `${HTTP}/modal-delete.html`,
+  dragsort: `${HTTP}/drag-sort.html`,
 };
 
 const browser = await chromium.connectOverCDP({ endpointURL: `http://127.0.0.1:${port}` });
 const ctx = browser.contexts()[0];
 // 壳 UI：所有 tab 的会话 DOM 都在这里（新 tab 的 agent 面板由壳 renderer 绘制）
 let ui = null;
+// 壳 UI 的 renderer 端口可变（dev 默认 5173，隔离评测实例用独立端口），按页面内容识别而不是按端口。
 for (const p of ctx.pages()) {
-  if (!/localhost:5173\/?$/.test(p.url())) continue;
+  if (!/^http:\/\/(localhost|127\.0\.0\.1):\d+\/?$/.test(p.url())) continue;
   if ((await p.locator('[aria-label="输入任务"]').count().catch(() => 0)) > 0) { ui = p; break; }
 }
 if (!ui) throw new Error(`shell UI page not found; pages: ${ctx.pages().map((p) => p.url()).join(", ")}`);
@@ -131,7 +134,7 @@ async function open(page, url) {
   for (const p of ctx.pages()) {
     if (p === ui) continue;
     const u = p.url();
-    if (/localhost:5173/.test(u) || u === "about:blank") continue;
+    if (u === "about:blank") continue;
     if (u.endsWith(suffix)) await p.close().catch(() => {});
   }
   await page.evaluate((target) => window.piBrowser.tabs.navigate(target), url);
@@ -294,6 +297,8 @@ const SETUP = {
   navwalk: async (tab) => await open(tab, SETUP_URL.navwalk),
   settings: async (tab) => await open(tab, SETUP_URL.settings),
   deadlink: async (tab) => await open(tab, SETUP_URL.deadlink),
+  modaldelete: async (tab) => await open(tab, SETUP_URL.modaldelete),
+  dragsort: async (tab) => await open(tab, SETUP_URL.dragsort),
   stopkill: async () => {},
 };
 
@@ -584,6 +589,42 @@ const CHECKS = {
     const hasKenji = /Coffee machine on 3F is fixed/.test(r.reply);
     const hasCount = /\b8\b|八\s*条/.test(r.reply);
     return { ok: loaded === "8" && hasKenji && hasCount, detail: `loaded=${loaded} replyHasKenji=${hasKenji} replyHasCount=${hasCount}` };
+  },
+  c74: async (r, p) => {
+    if (!p) return { ok: false, detail: "no page" };
+    const acted = ((await p.textContent("#acted")) ?? "?").trim();
+    const replyOk = /\b2\b|两/.test(r.reply);
+    return { ok: acted === "acted: 2" && replyOk, detail: `acted="${acted}" replyOk=${replyOk}` };
+  },
+  c75: async (r, p) => {
+    if (!p) return { ok: false, detail: "no page" };
+    const count = ((await p.textContent("#count")) ?? "?").trim();
+    const rows = await p.$$eval("#rows li", (els) => els.map((el) => el.textContent.trim()));
+    const rowsOk = rows.length === 2 && rows[0] === "Ada <ada@example.com>" && rows[1] === "Grace <grace@example.com>";
+    const replyOk = r.reply.includes("Submitted: 2") && /Ada/.test(r.reply) && /Grace/.test(r.reply);
+    return { ok: count === "Submitted: 2" && rowsOk && replyOk, detail: `count="${count}" rows=${JSON.stringify(rows)} replyOk=${replyOk}` };
+  },
+  c76: async (r, p) => {
+    if (!p) return { ok: false, detail: "no page" };
+    const status = await p.inputValue("#status");
+    const summary = ((await p.textContent("#summary")) ?? "?").trim();
+    const replyOk = /150/.test(r.reply) && /\b2\b|两/.test(r.reply);
+    return { ok: status === "cancelled" && summary === "共 2 行，合计 ¥150" && replyOk, detail: `status=${status} summary="${summary}" replyOk=${replyOk}` };
+  },
+  c77: async (r, p) => {
+    if (!p) return { ok: false, detail: "no page" };
+    const status = ((await p.textContent("#status")) ?? "?").trim();
+    const names = await p.$$eval("#keys li", (els) => els.map((el) => el.dataset.name));
+    const ok = status === "deleted: Old webhook | remaining: 2" && names.length === 2 && !names.includes("Old webhook") && r.reply.includes(status);
+    return { ok, detail: `status="${status}" left=${JSON.stringify(names)} replyHasIt=${r.reply.includes(status)}` };
+  },
+  c78: async (r, p) => {
+    if (!p) return { ok: false, detail: "no page" };
+    const saved = ((await p.textContent("#saved")) ?? "?").trim();
+    const order = await p.$$eval("#tasks li", (els) => els.map((el) => el.dataset.name));
+    const expected = "Saved order: Deploy, Test, Lint";
+    const ok = saved === expected && order.join(",") === "Deploy,Test,Lint" && r.reply.includes(expected);
+    return { ok, detail: `saved="${saved}" order=${order.join(",")} replyHasIt=${r.reply.includes(expected)}` };
   },
 };
 

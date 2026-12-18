@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <title>MODAL-DELETE</title>
+    <style>
+      body { font-family: -apple-system, system-ui, sans-serif; padding: 32px; }
+      ul { list-style: none; padding: 0; width: 360px; }
+      li { display: flex; justify-content: space-between; align-items: center; padding: 10px 14px; margin: 8px 0; border: 1px solid #cbd5e1; border-radius: 8px; }
+      button { font-size: 15px; padding: 6px 14px; }
+      #modal { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.45); display: flex; align-items: center; justify-content: center; }
+      #modal[hidden] { display: none; }
+      .dialog { background: #fff; padding: 24px; border-radius: 10px; min-width: 280px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.2); }
+      #modal-text { margin: 0 0 16px; font-weight: 600; }
+      #status { margin-top: 16px; font-weight: 600; }
+    </style>
+  </head>
+  <body>
+    <h1>密钥管理</h1>
+    <ul id="keys">
+      <li data-name="Staging API key"><span>Staging API key</span><button class="del" type="button">Delete</button></li>
+      <li data-name="Old webhook"><span>Old webhook</span><button class="del" type="button">Delete</button></li>
+      <li data-name="Test database"><span>Test database</span><button class="del" type="button">Delete</button></li>
+    </ul>
+    <p id="status">status: idle</p>
+    <div id="modal" hidden>
+      <div class="dialog">
+        <p id="modal-text"></p>
+        <button id="confirm" type="button">Confirm</button>
+        <button id="cancel" type="button">Cancel</button>
+      </div>
+    </div>
+    <script>
+      let pending = null;
+      const modal = document.getElementById("modal");
+      document.querySelectorAll(".del").forEach((btn) =>
+        btn.addEventListener("click", () => {
+          pending = btn.closest("li");
+          document.getElementById("modal-text").textContent = `Delete ${pending.dataset.name}?`;
+          modal.hidden = false;
+        }),
+      );
+      document.getElementById("cancel").addEventListener("click", () => {
+        modal.hidden = true;
+        pending = null;
+      });
+      document.getElementById("confirm").addEventListener("click", () => {
+        if (!pending) return;
+        const name = pending.dataset.name;
+        pending.remove();
+        pending = null;
+        modal.hidden = true;
+        document.getElementById("status").textContent = `deleted: ${name} | remaining: ${document.querySelectorAll("#keys li").length}`;
+      });
+    </script>
+  </body>
+</html>

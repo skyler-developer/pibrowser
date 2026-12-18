@@ -394,7 +394,7 @@ function flip(from, to) {
 }
 
 /**
- * Probe a PI 浏览器 dev instance until the shell UI page (localhost:5173) is reachable via CDP.
+ * Probe a PI 浏览器 dev instance until the shell UI page (a loopback renderer origin, port varies) is reachable via CDP.
  * @returns {Promise<boolean>} true when the shell UI page appeared within the deadline
  */
 export async function probeShellUi(port, deadlineMs = 90_000, stepMs = 3000) {
@@ -402,7 +402,7 @@ export async function probeShellUi(port, deadlineMs = 90_000, stepMs = 3000) {
   while (Date.now() - t0 < deadlineMs) {
     try {
       const list = JSON.parse(execSync(`curl -s --max-time 3 http://127.0.0.1:${port}/json/list`, { encoding: "utf8" }));
-      if (Array.isArray(list) && list.some((t) => /localhost:5173\/?$/.test(String(t.url ?? "")))) return true;
+      if (Array.isArray(list) && list.some((t) => /^http:\/\/(localhost|127\.0\.0\.1):\d+\/?$/.test(String(t.url ?? "")))) return true;
     } catch {
       /* port not up yet */
     }
@@ -442,7 +442,7 @@ export async function launchPiBrowserDev(root, { logFile = "/tmp/pibrowser-dev-e
   const shellUiOn = (candidate) => {
     try {
       const list = JSON.parse(execSync(`curl -s --max-time 2 http://127.0.0.1:${candidate}/json/list`, { encoding: "utf8", timeout: 2500 }));
-      return Array.isArray(list) && list.some((t) => /localhost:5173\/?$/.test(String(t.url ?? "")));
+      return Array.isArray(list) && list.some((t) => /^http:\/\/(localhost|127\.0\.0\.1):\d+\/?$/.test(String(t.url ?? "")));
     } catch {
       return false;
     }

@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <title>DRAG-SORT</title>
+    <style>
+      body { font-family: -apple-system, system-ui, sans-serif; padding: 32px; }
+      #tasks { list-style: none; padding: 0; width: 320px; }
+      #tasks li { padding: 12px 16px; margin: 8px 0; border: 1px solid #cbd5e1; border-radius: 8px; background: #fff; user-select: none; cursor: grab; }
+      #tasks li.dragging { opacity: 0.5; }
+      button { font-size: 15px; padding: 8px 16px; }
+      #saved { margin-top: 12px; font-weight: 600; }
+    </style>
+  </head>
+  <body>
+    <h1>发布流程步骤</h1>
+    <ul id="tasks">
+      <li data-name="Test">Test</li>
+      <li data-name="Lint">Lint</li>
+      <li data-name="Deploy">Deploy</li>
+    </ul>
+    <button id="save" type="button">Save order</button>
+    <p id="saved">not saved</p>
+    <script>
+      const list = document.getElementById("tasks");
+      let dragging = null;
+      list.addEventListener("pointerdown", (e) => {
+        const li = e.target.closest("li");
+        if (!li) return;
+        e.preventDefault();
+        dragging = li;
+        li.classList.add("dragging");
+      });
+      window.addEventListener("pointermove", (e) => {
+        if (!dragging) return;
+        const over = document.elementFromPoint(e.clientX, e.clientY)?.closest("#tasks li");
+        if (!over || over === dragging) return;
+        const rect = over.getBoundingClientRect();
+        const after = e.clientY > rect.top + rect.height / 2;
+        list.insertBefore(dragging, after ? over.nextSibling : over);
+      });
+      window.addEventListener("pointerup", () => {
+        if (!dragging) return;
+        dragging.classList.remove("dragging");
+        dragging = null;
+      });
+      document.getElementById("save").addEventListener("click", () => {
+        const order = [...list.querySelectorAll("li")].map((li) => li.dataset.name);
+        const saved = document.getElementById("saved");
+        saved.textContent = `Saved order: ${order.join(", ")}`;
+        saved.dataset.order = order.join(",");
+      });
+    </script>
+  </body>
+</html>
