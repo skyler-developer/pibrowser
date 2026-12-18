@@ -551,6 +551,40 @@ const CHECKS = {
     const hasVersion = /v?2\.4/.test(r.reply);
     return { ok: hasVersion, detail: `replyHasV24=${hasVersion} reply="${r.reply.slice(0, 100)}"` };
   },
+  c69: async (r, p) => {
+    if (!p) return { ok: false, detail: "no page" };
+    const region = await p.inputValue("#region");
+    const city = await p.inputValue("#city");
+    const info = ((await p.textContent("#info")) ?? "?").trim();
+    const ok = region === "huanan" && city === "深圳" && info === "华南区共 2 个城市" && r.reply.includes(info);
+    return { ok, detail: `region=${region} city="${city}" info="${info}" replyHasIt=${r.reply.includes(info)}` };
+  },
+  c70: async (r) => {
+    const posts = ["Backup job finished in 42s", "Cleared stale build cache", "Deploy window moved to 03:00 UTC"];
+    const hasAll = posts.every((t) => r.reply.includes(t));
+    const hasCount = /\b3\b|三\s*条/.test(r.reply);
+    return { ok: hasAll && hasCount, detail: `replyHasAll=${hasAll} replyHasCount=${hasCount}` };
+  },
+  c71: async (r, p) => {
+    if (!p) return { ok: false, detail: "no page" };
+    const status = (await p.frameLocator("#outer").frameLocator("#inner").locator("#status").innerText()).trim();
+    const ok = status === "items: 4, done: 1" && r.reply.includes("items: 4, done: 1");
+    return { ok, detail: `status="${status}" replyHasIt=${r.reply.includes("items: 4, done: 1")}` };
+  },
+  c72: async (r, p) => {
+    if (!p) return { ok: false, detail: "no page" };
+    const checked = await p.$$eval("#items input", (els) => els.filter((el) => el.checked).map((el) => Number(el.dataset.price)).sort((a, b) => a - b));
+    const summary = ((await p.textContent("#summary")) ?? "?").trim();
+    const ok = checked.join(",") === "45,60,80,95,99" && summary === "5 selected, total ¥379" && /379/.test(r.reply);
+    return { ok, detail: `checked=[${checked}] summary="${summary}" replyHas379=${/379/.test(r.reply)}` };
+  },
+  c73: async (r, p) => {
+    if (!p) return { ok: false, detail: "no page" };
+    const loaded = await p.getAttribute("#feed", "data-loaded").catch(() => "?");
+    const hasKenji = /Coffee machine on 3F is fixed/.test(r.reply);
+    const hasCount = /\b8\b|八\s*条/.test(r.reply);
+    return { ok: loaded === "8" && hasKenji && hasCount, detail: `loaded=${loaded} replyHasKenji=${hasKenji} replyHasCount=${hasCount}` };
+  },
 };
 
 // mode switching happens per-tab via setLocalMode in ask()

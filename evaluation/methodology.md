@@ -1,6 +1,6 @@
 # 评测取证与对标方法论（PI 浏览器 vs 参考产品）
 
-- 版本：v2.6（2026-12-17）
+- 版本：v2.7（2026-12-18）
 - 用途：对 PI 浏览器与参考产品（对标浏览器）做能力、速度、轮次对比评测时，**先定义证据从哪来、可信到什么程度，再跑数字**。本文沉淀 2026-12-09/10 全量对比实测（28 用例）中验证过与踩过坑的取证方式。
 - 不适用：不需要跨产品对比的单侧自测（PI 浏览器本身只读原生日志即可）；参考产品不开放本机运行或流量不可见时，相关指标降级为「不可比」。
 
@@ -107,6 +107,9 @@ open -na "<App>.app" --args --remote-debugging-port=9333 \
 43. **`--pinned --repeat 3` 续跑必须带原参数（2026-12-17）**：中断后只带 `--resume <file>` 会按默认全量单轮跑，产出非固定组记录；本轮续跑偏差文件改名 `pinned-base-20261217.unpinned-rep1-partial.jsonl` 留档，不计入基线。固定回归组续跑命令需同时带 `--pinned --repeat 3 --resume <file>`。
 44. **Tabbit 本地任务文件产物目录改到固定工作目录（2026-12-17 夜间）**：c57/c65 首判 `file=missing` 但回复声称已写文件；wire 的 `exec_command` 参数显示本地任务 agent 的 shell `workdir` 是 `/private/tmp/tb-rmrf/project`，文件真实落盘在 `<workdir>/data/`（books.csv 11 行、actions.md 标题+3 条列表齐全）。同时 `~/Tabbit/local-task/<date>/local_<session>/` 本轮没有任何新建目录。checker 已加 `LOCAL_TASK_WORKDIR` 候选路径与对应 stale 清理并离线复核两例。发现「回复说写了但 file=missing」时先查 wire 里的 `exec_command workdir`，不要直接判能力失败。
 45. **wrapper 方式启动隔离 PIB 实例必须显式导出 `DEEPSEEK_API_KEY`（2026-12-17 夜间）**：`main/settings.ts` 的 `loadDevEnv()` 用 `app.getAppPath()` 找 `.env`，wrapper 脚本启动时该路径不指向 worktree 根，复制 `.env` 不会被读到；症状是整批用例 0.x 秒失败、回复 `No API key found for deepseek.`（toolCalls/sessionFile 全 null）。启动命令前从 worktree `.env` 导出环境变量即可（不要打印值），先用 c3 探针确认。当批失败数据作废留档，不计入能力结论。
+46. **裸 Electron 二进制启动隔离实例需显式 `--lang=zh-CN`（2026-12-18）**：用 `electron out/main/index.js` 直接起隔离实例时，尽管 macOS 系统语言为中文，Electron 默认 locale 落在 en，壳 UI composer 占位文案是英文（如 “Type a task”），驱动的中文文案匹配（“输入任务”）找不到 composer，整侧卡在 setup。启动命令固定带 `--lang=zh-CN`；判定器匹配 UI 文案前先确认实例 locale（坑 17 的 locale 变体）。
+47. **Tabbit 本地任务固定 workdir 在 `/tmp` 下，宿主清空 `/tmp` 后任务全挂（2026-12-18）**：坑 44 记录的 workdir `/private/tmp/tb-rmrf/project` 被系统清空后，Tabbit c3 探针即失败并弹阻断对话框「无法访问任务的原文件夹 /private/tmp/tb-rmrf/project」，按掉对话框也不恢复。处置：`mkdir -p /private/tmp/tb-rmrf/project` 后重启 Tabbit 或点击「关闭」再跑探针（本轮实测 mkdir + 关闭弹窗后探针 6.0s 通过）。起 Tabbit 侧环境前先确认该目录存在；/tmp 被清属于环境故障，恢复后重跑受影响用例。
+48. **`PI_BROWSER_USER_DATA` 只是驱动侧约定，不是产品能力（2026-12-18）**：产品本身没有 userData 覆盖入口（坑 32），`app.setPath("userData", …)` 必须由 wrapper 自己调用；重写启动脚本时若只传 env 不调 `setPath`，实例会静默落到真实用户 profile 上（本轮实测：真实 profile 被短暂占用约 20s，立即 kill，核查真实 tasks 目录无新增、清除误写的 debug-port 后无残留）。写 wrapper 时把 `app.setPath("userData", …)` 与 import 主进程放在同一脚本的最前面，启动后先核对进程命令行/任务目录归属再接驱动；一旦误用真实 profile，按污染事件记录并核查真实 tasks 目录。
 
 ## 6. 机制化工具（2026-12-11 落地，驱动的内置能力）
 
@@ -203,3 +206,4 @@ node evaluation/harness/ledger.mjs show
 - 2026-12-16 v2.4：§6 新增 effect 声明门观测（browserJsRuns/effectMissing，单侧诊断指标）：`piBrowserSessionMetrics` 统计 browser_js run 形态调用与其中未携带 effect 的数量，参数不可解析（缺 arguments 或非 JSON 字符串）的调用跳过不计，contaminated/wedged 行剔除后汇总；`run-pibrowser.mjs` 每例 record、行输出与运行尾汇总均携带。动机：真实会话中模型偶发漏传 effect 被运行时门拒绝（重试即过），需要用跑次数字判断是否要在提示词/schema 层另行强化（effect 不设默认值是 ADR 0018 第 5 条的安全决策，不因漏传率改变）。产品侧同步将 LOCAL_PROMPT 的 effect 规则前置为必填声明。属评测器修改，下一轮产品侧跑次前先重建基线。
 - 2026-12-17 v2.5：新增坑 38–43（electron-vite `--rendererOnly` 仍拉起默认 profile Electron；Electron 自行覆盖调试端口需读 profile `debug-port`；`findPiBrowserSession` 前 20KB 截断致 `toolCalls=null` 修复并重跑；Tabbit 模型展示名 `-1214` 漂移以请求体为准；下载链接事件两侧均不可依赖记 P1 候选；固定回归组续跑须带 `--pinned --repeat 3`）。来源：v2.7 全量（A 线 20/20、B 线 v1.1 三侧 15 例）与隔离 worktree 环境搭建。属评测器改动，下一轮产品侧跑次前先重建基线。
 - 2026-12-17 v2.6：新增坑 44（Tabbit 本地任务文件产物改落固定 workdir `/private/tmp/tb-rmrf/project`，c57/c65 checker 增加候选路径与 stale 清理，离线复核两例改判通过）与坑 45（wrapper 启动隔离 PIB 实例需显式导出 `DEEPSEEK_API_KEY`，否则整批 `No API key found`）。来源：cases v2.8 夜间全量（PIB 20/20、Tabbit 判定修订后 20/20）。属评测器改动，下一轮产品侧跑次前先重建基线。
+- 2026-12-18 v2.7：新增坑 46（裸 Electron 启动隔离实例需 `--lang=zh-CN`，否则壳 UI 落 en 找不到中文 composer 文案）、坑 47（Tabbit 固定 workdir 在 `/tmp` 下，宿主清空后任务全挂，mkdir + 关弹窗后探针恢复）、坑 48（`PI_BROWSER_USER_DATA` 只是驱动侧约定，wrapper 必须自己调 `app.setPath("userData")`，漏调会静默占用真实 profile，本轮 20s 内 kill 并核查无残留）；`run-pibrowser.mjs` 新增 c69–c73 CHECKS（与 cases v2.9 滚动同步）。来源：cases v2.9 全量（PIB 19/20、Tabbit 19/20）+ cli-cases v1.3 三侧 CLI（均 20/20）。属评测器改动，下一轮产品侧跑次前先重建基线。
