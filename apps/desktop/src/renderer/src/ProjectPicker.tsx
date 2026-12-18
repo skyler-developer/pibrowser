@@ -18,10 +18,13 @@ function selectedProject(view: ProjectsView): ProjectRef | null {
   return project ? { id: project.id, name: project.name, path: project.path } : null;
 }
 
-export function ProjectPicker({ project, disabled, onSelected, onPendingChange, onError }: {
+export function ProjectPicker({ project, disabled, locked, onSelected, onPendingChange, onError }: {
   /** Project fixed to the conversation currently on screen. */
   project: ProjectRef | null;
   disabled: boolean;
+  /** True once the conversation's first prompt has been sent: its project is fixed to what that
+   * send carried, so neither the menu nor the unbind button can change it. */
+  locked: boolean;
   /** Called after an explicit selection changes the visible conversation. */
   onSelected: () => void;
   /** Prevents submit from using the old project while a selection is in flight. */
@@ -129,6 +132,8 @@ export function ProjectPicker({ project, disabled, onSelected, onPendingChange, 
   // above the card, unselected as a "选择项目" entry and selected as a pill chip. Hovering the chip
   // swaps the folder icon for a clear × at its left edge (agent-panel.css overlays the button
   // there); clicking it unbinds the project (the same path as picking 不关联项目 in the menu).
+  // Once the conversation has sent its first prompt (locked) both the menu and the × go away: the
+  // project is fixed, and a dead unbind entry would only suggest it can still be changed.
   return (
     <>
       <SearchableSelect
@@ -137,14 +142,14 @@ export function ProjectPicker({ project, disabled, onSelected, onPendingChange, 
         forceUp
         leading={<PanelIcon name="folder" />}
         value={project?.id ?? TRIGGER_EMPTY}
-        selectedLabel={pending ? t("正在选择项目…", "Choosing a project…") : project?.name ?? t("选择项目", "Choose a project")}
+        selectedLabel={pending ? t("正在选择项目…", "Choosing a project…") : locked && !project ? t("不关联项目", "No project") : project?.name ?? t("选择项目", "Choose a project")}
         options={options}
         onChange={choose}
         // No search field: the menu lists the recent projects as they are, and the trigger keeps
         // focus for arrow-key navigation (the quick model switcher's form).
         searchable={false}
         listLabel={t("项目", "Projects")}
-        disabled={disabled || pending}
+        disabled={disabled || pending || locked}
         status={pending ? "loading" : status}
         onRetry={retry}
         emptyText={t("没有可选的项目", "No projects to choose")}
@@ -153,7 +158,7 @@ export function ProjectPicker({ project, disabled, onSelected, onPendingChange, 
         footerLabel={t("打开文件夹…", "Open folder…")}
         onFooterSelect={() => run(() => window.piBrowser.projects.pick(), t("无法打开项目文件夹，请重试。当前对话未变更。", "The project folder could not be opened. Try again; the current chat is unchanged."))}
       />
-      {project ? (
+      {project && !locked ? (
         <button
           type="button"
           className="composer-project-clear"

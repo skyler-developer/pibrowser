@@ -479,6 +479,10 @@ export const AgentPanel = forwardRef<
   const running = active.running;
   const stickyMode = active.mode;
   const busy = actionPending !== null || state === null || !modeReady || !active.projectReady || projectPending;
+  /** The conversation's project is fixed from its first send on: the picker serves only empty
+   * drafts, so a started conversation never re-points its project (or silently opens a new draft
+   * beside the running one) by picking another one. Mirrors `selectProject`'s pristine-draft rule. */
+  const projectLocked = active.entries.length > 0 || active.running || Boolean(active.sessionFile) || active.fromHistory;
   /** Once the conversation on screen has a sticky mode (F5), the pills speak for that
    * conversation: the pressed pill is the mode its next prompt runs in. Switching re-points the
    * sticky mode, so it takes effect on this conversation's next task, not only on future ones. */
@@ -1592,6 +1596,7 @@ export const AgentPanel = forwardRef<
           <ProjectPicker
             project={active.project}
             disabled={busy}
+            locked={projectLocked}
             onError={setActionError}
             onPendingChange={setProjectPending}
             onSelected={() => {
