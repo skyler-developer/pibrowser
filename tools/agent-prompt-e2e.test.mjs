@@ -16,7 +16,7 @@ import { deflateSync } from "node:zlib";
 // agent-core's internal imports use .js specifiers (the tsc build maps them to .ts); plain Node
 // needs this hook, so the import of the session factory stays dynamic.
 register("./ts-resolve.mjs", import.meta.url);
-const { createBrowserAgentSession, LOCAL_PROMPT } = await import("../packages/agent-core/src/index.ts");
+const { createBrowserAgentSession, LOCAL_PROMPT, CHAT_PROMPT, withRuntimeInfo } = await import("../packages/agent-core/src/index.ts");
 
 test("local prompt explains task pages, Playwright canvas guidance and mutation replay", () => {
   assert.doesNotMatch(LOCAL_PROMPT, /(^|\n)NaN(\n|$)|page_keyboard_type|page_scroll/);
@@ -49,8 +49,20 @@ test("local prompt separates source reading, original-tab actions and lazy task 
   assert.match(LOCAL_PROMPT, /pages\(\)\[0\] \?\? await context\.newPage\(\)/);
   assert.match(LOCAL_PROMPT, /verify the expected result in the same page first/);
   assert.match(LOCAL_PROMPT, /nohup \.\.\. > log 2>&1 &/);
+  assert.match(LOCAL_PROMPT, /stop it with kill <pid>/);
+  assert.match(LOCAL_PROMPT, /never end a task with a background job still running/);
   assert.match(LOCAL_PROMPT, /timeout well above the loop's worst case/);
   assert.match(LOCAL_PROMPT, /never pipe a long-running command into tail\/head/);
+  assert.match(LOCAL_PROMPT, /__RUNTIME__/);
+  assert.match(CHAT_PROMPT, /__RUNTIME__/);
+});
+
+test("withRuntimeInfo fills platform, session-start time and model identity", () => {
+  const filled = withRuntimeInfo(`persona\n__RUNTIME__\nrest`, { provider: "deepseek", modelId: "deepseek-flash" });
+  assert.match(filled, new RegExp(`Runtime: ${process.platform}/${process.arch}`));
+  assert.match(filled, /session started at \d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC[+-]\d{2}:\d{2} /);
+  assert.match(filled, /model deepseek\/deepseek-flash\./);
+  assert.ok(!filled.includes("__RUNTIME__"));
 });
 
 /** Tool calls the echo extension executed, shared per session. */

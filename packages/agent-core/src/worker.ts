@@ -12,8 +12,6 @@ import { BrowserAdapter } from "@pibrowser/browser-adapter";
 import {
   CHAT_PROMPT,
   CHAT_BROWSER_TOOL,
-  COMPUTER_TOOL_NAMES,
-  DELIVERABLE_TOOL_NAMES,
   LOCAL_PROMPT,
   createBrowserAgentSession,
   createChatBrowserTool,
@@ -29,7 +27,7 @@ import {
   withLogSections,
 } from "./index.js";
 import { assertConversationProject, conversationCwd } from "./working-directory.js";
-import { BROWSER_JS_TOOL, createBrowserJsTool } from "./browser-js-tool.js";
+import { createBrowserJsTool } from "./browser-js-tool.js";
 import { BrowserRepl, settleOrphanedJournal } from "./browser-repl.js";
 import type { GoalMode } from "./goal.js";
 import { forkSessionFile, sessionDirFor } from "./fork-session.js";
@@ -198,9 +196,9 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
     });
   }
 
-  function toolNames(mode: AgentMode) {
-    return mode === "local" ? [BROWSER_JS_TOOL, ...COMPUTER_TOOL_NAMES, ...DELIVERABLE_TOOL_NAMES, GOAL_TOOL, "codemode"] : [CHAT_BROWSER_TOOL, "read"];
-  }
+  // Chat keeps a fixed read-only allowlist. Local omits `tools` instead: pi then enables its built-ins
+  // plus every registered tool, which is what lets tools from discovered extensions work (ADR 0032).
+  const CHAT_TOOLS = [CHAT_BROWSER_TOOL, "read"];
 
   /** Drops one in-memory session. The mode-switch reopen in `open` uses this directly: it
    *  disposes and immediately rebuilds the same file, so the host's claim on it must stay. */
@@ -298,13 +296,14 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
         apiKey: conversation.providerOverride?.apiKey ?? settings.apiKey,
         systemPrompt: withLogSections(mode === "local" ? LOCAL_PROMPT : CHAT_PROMPT, networkDir, consoleDir),
         extensions: extensions(mode, cwd, emit, () => conversation.promptId, goal),
-        tools: toolNames(mode),
+        discoverExtensionsAndSkills: mode === "local",
+        ...(mode === "chat" ? { tools: CHAT_TOOLS } : {}),
         sessionManager,
         ...(projectRuleFiles && projectRuleFiles.length > 0 ? { projectContextFiles: projectRuleFiles } : {}),
       });
-      // pi drops registered tools that are not in the session's allowlist, so update_goal must be
-      // listed to exist at all; a local conversation keeps it off until a goal prompt activates it.
-      if (goal) conversation.session.setActiveToolsByName(toolNames(mode).filter((name) => name !== GOAL_TOOL));
+      // A local conversation keeps update_goal off until a goal prompt activates it. The baseline is
+      // read back from the session (not a static list) so tools from discovered extensions stay on.
+      if (goal) conversation.session.setActiveToolsByName(conversation.session.getActiveToolNames().filter((name) => name !== GOAL_TOOL));
       conversation.session.subscribe((e) => {
         if (e.type === "tool_execution_start" && e.toolCallId && e.toolName) {
           sessionStarts.set(e.toolCallId, Date.now());

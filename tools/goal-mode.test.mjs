@@ -194,12 +194,13 @@ test("a real pi session continues the goal until update_goal reports complete", 
       apiKey: "sk-goal",
       systemPrompt: "You are a local agent.",
       extensions: [mode.extension, (pi) => pi.registerTool({ name: "unlisted", label: "Unlisted", description: "Never in the tool list.", parameters: { type: "object", properties: {} }, async execute() { return { content: [{ type: "text", text: "never" }], details: {} }; } })],
-      // The worker's local list names update_goal so pi keeps it registered, then deactivates it.
+      // This test pins pi's allowlist semantics itself; the worker now omits `tools` for local mode
+      // and deactivates update_goal by filtering the session's own active list (ADR 0032).
       tools: [GOAL_TOOL],
       sessionManager: SessionManager.create(cwd, join(agentDir, "sessions")),
     });
-    // pi drops a registered tool that is not in the session's tool list: that is why the worker's
-    // local list names update_goal.
+    // pi drops a registered tool that is not in an explicit tool list: that is why an allowlist
+    // has to name update_goal for it to exist at all.
     assert.deepEqual(session.getAllTools().map((tool) => tool.name).filter((name) => name === "unlisted"), []);
     assert.deepEqual(session.getActiveToolNames(), ["update_goal"]);
     session.setActiveToolsByName([]);

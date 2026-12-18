@@ -1,10 +1,14 @@
 // Agent core on top of the pi SDK. Everything here is Electron-free and Playwright-free.
 //
-// The session factory bakes in the "switch off coding-agent defaults" list that was verified
-// against pi 1.7.0: an explicit tool allowlist, in-memory settings, no discovered
-// extensions/skills/prompt templates/context files, host-owned credentials, and a system prompt
-// that replaces pi's default coding persona. Conversations themselves are persisted when the caller
-// passes a file-backed SessionManager.
+// The session factory bakes in the "switch off coding-agent defaults" list, verified against pi
+// 1.10.0: in-memory settings, no prompt templates/themes/context files, host-owned credentials, and a
+// system prompt that replaces pi's default coding persona. Extension/skill discovery and the tool
+// allowlist are left to the caller: discoverExtensionsAndSkills turns on pi's user-scope locations
+// plus the shared pi CLI agent dir, and extension-registered tools only take
+// effect when `tools` is omitted. The worker enables both for local mode and neither for chat, so
+// nothing outside the app can widen chat's read-only contract. Project-level `.pi/` discovery stays
+// off: pi gates it behind project trust, which PIB never grants (ADR 0032). Conversations themselves
+// are persisted when the caller passes a file-backed SessionManager.
 
 import {
   DefaultResourceLoader,
@@ -12,9 +16,13 @@ import {
   SessionManager,
   SettingsManager,
   createAgentSession,
+  getAgentDir,
   type AgentSession,
   type ExtensionFactory,
 } from "@earendil-works/pi-coding-agent";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { withRuntimeInfo } from "./prompt.js";
 import type { CustomProviderRuntime, ModelProviderSettings } from "./protocol.js";
 
 export { createChatBrowserTool, CHAT_BROWSER_TOOL, COMPUTER_TOOL_NAMES, type BrowserToolsHost } from "./browser-tools.js";
@@ -25,7 +33,7 @@ export { createGoalMode, goalPromptNote, GOAL_TOOL, type GoalEvent, type GoalOut
 export { salvageInterruptedReply } from "./interrupted-reply.js";
 export { listModelCatalog, EXCLUDED_PROVIDERS } from "./model-catalog.js";
 export { discoverModels, DISCOVER_TIMEOUT_MS } from "./model-discovery.js";
-export { CHAT_PROMPT, LOCAL_PROMPT, networkLogSection, consoleLogSection, withLogSections } from "./prompt.js";
+export { CHAT_PROMPT, LOCAL_PROMPT, networkLogSection, consoleLogSection, withLogSections, withRuntimeInfo } from "./prompt.js";
 export { loadProjectRuleFiles } from "./project-context.js";
 export type {
   BrowserCancellationSource,
@@ -96,8 +104,16 @@ export interface BrowserAgentSessionOptions {
   systemPrompt: string;
   /** Inline extensions (tools, hooks, commands). Nothing is discovered from disk. */
   extensions: ExtensionFactory[];
-  /** Names of the tools that stay active. Everything else, including pi's defaults, is off. */
-  tools: string[];
+  /** Names of the tools that stay active; everything else, including extension-registered tools, is
+   * off. Omit to enable pi's built-ins plus every registered tool — local mode does this so tools from
+   * discovered extensions work; chat keeps an explicit read-only allowlist. */
+  tools?: string[];
+  /** Discover pi extensions and skills into the session: pi's user-scope locations (the app agentDir
+   * and the ~/.agents skills standard) plus the shared pi CLI agent dir (usually ~/.pi/agent). Local
+   * mode turns this on so user extensions and skills work there; chat keeps it off so nothing outside
+   * the app can widen the read-only contract. Extension-registered tools only take effect when `tools`
+   * is omitted. Project-level `.pi/` stays off (pi gates it behind project trust). */
+  discoverExtensionsAndSkills?: boolean;
   /** Project rule files (AGENTS.md/CLAUDE.md chain) rendered as pi's <project_context> prompt
    * section. Omitted for conversations without a selected project and for chat mode; pi's own
    * context-file discovery stays off in every case (ADR 0031). */
@@ -180,26 +196,96 @@ export async function resolveModelRuntime(provider: ModelProviderSettings, apiKe
   return { modelRuntime, model };
 }
 
+/** The entry files of one extension root, the way pi's own discovery resolves it: a package.json with
+ * `pi.extensions` lists them, else `index.ts` / `index.js`; null when the root has neither. */
+function extensionEntries(root: string): string[] | null {
+  const manifestPath = join(root, "package.json");
+  if (existsSync(manifestPath)) {
+    let listed: unknown;
+    try {
+      listed = (JSON.parse(readFileSync(manifestPath, "utf8")) as { pi?: { extensions?: unknown } }).pi?.extensions;
+    } catch {
+      listed = undefined; // a malformed manifest contributes nothing; index.* still counts
+    }
+    if (Array.isArray(listed)) {
+      const files = listed.filter((path): path is string => typeof path === "string").map((path) => resolve(root, path)).filter((path) => existsSync(path));
+      if (files.length > 0) return files;
+    }
+  }
+  for (const name of ["index.ts", "index.js"]) {
+    if (existsSync(join(root, name))) return [join(root, name)];
+  }
+  return null;
+}
+
+/** Entry files of the shared pi CLI extensions directory, enumerated the way pi's own discovery
+ * does: the directory's own entries if it has any, else every non-hidden child that is not
+ * node_modules — loose .ts/.js files and resolved subdirectory roots. Symlinks are followed. Only
+ * entry files are passed, so a package's bundled prompts/themes/skills never ride along. */
+function sharedExtensionRoots(agentDir: string): string[] {
+  const dir = join(agentDir, "extensions");
+  const own = extensionEntries(dir);
+  if (own) return own;
+  let entries;
+  try {
+    entries = readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return []; // a missing extensions directory simply contributes nothing
+  }
+  const roots: string[] = [];
+  for (const entry of entries) {
+    if (entry.name.startsWith(".") || entry.name === "node_modules") continue;
+    const path = join(dir, entry.name);
+    let isDirectory = entry.isDirectory();
+    let isFile = entry.isFile();
+    if (entry.isSymbolicLink()) {
+      try {
+        const stats = statSync(path);
+        isDirectory = stats.isDirectory();
+        isFile = stats.isFile();
+      } catch {
+        continue; // a dangling symlink contributes nothing
+      }
+    }
+    if (isFile && (entry.name.endsWith(".ts") || entry.name.endsWith(".js"))) roots.push(path);
+    else if (isDirectory) roots.push(...(extensionEntries(path) ?? []));
+  }
+  return roots;
+}
+
 /** Creates a pi agent session with every coding-agent default switched off. */
 export async function createBrowserAgentSession(options: BrowserAgentSessionOptions): Promise<AgentSession> {
   const { modelRuntime, model } = await resolveModelRuntime(options.provider, options.apiKey);
 
-  const settingsManager = SettingsManager.inMemory();
+  // pi treats a project as trusted unless told otherwise and then scans <cwd>/.pi for extensions,
+  // skills, prompt templates and themes; PIB never grants that trust, so a selected project's
+  // directory contributes nothing (ADR 0032).
+  const settingsManager = SettingsManager.inMemory(undefined, { projectTrusted: false });
+  const discover = options.discoverExtensionsAndSkills ?? false;
   // Context files stay discovered-off; a project conversation supplies its rule files through the
   // override instead, so nothing outside the selected project's directory chain reaches the prompt.
   const projectContextFiles = options.projectContextFiles ?? [];
+  const sharedAgentDir = getAgentDir();
+  const sharedSkillsDir = join(sharedAgentDir, "skills");
   const resourceLoader = new DefaultResourceLoader({
     cwd: options.cwd,
     agentDir: options.agentDir,
     settingsManager,
-    noSkills: true,
+    noSkills: !discover,
     noPromptTemplates: true,
     noThemes: true,
     noContextFiles: true,
+    noExtensions: !discover,
+    ...(discover
+      ? {
+          additionalExtensionPaths: sharedExtensionRoots(sharedAgentDir),
+          ...(existsSync(sharedSkillsDir) ? { additionalSkillPaths: [sharedSkillsDir] } : {}),
+        }
+      : {}),
     ...(projectContextFiles.length > 0
       ? { agentsFilesOverride: () => ({ agentsFiles: projectContextFiles }) }
       : {}),
-    systemPrompt: options.systemPrompt,
+    systemPrompt: withRuntimeInfo(options.systemPrompt, { provider: model.provider, modelId: model.id }),
     extensionFactories: options.extensions,
   });
   await resourceLoader.reload();
