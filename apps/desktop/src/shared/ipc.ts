@@ -463,7 +463,8 @@ export interface ProjectsApi {
   list(): Promise<ProjectsView>;
   /** Opens the native directory picker only; resolves to the canonical folder or null (cancel). */
   pickFolder(): Promise<string | null>;
-  /** Registers a picked folder as a project and selects it (after the trust confirmation). */
+  /** Registers the folder the native picker just returned for this window and selects it; any other
+   * path is refused, so the renderer cannot register an arbitrary directory (ADR 0016 decision 2). */
   create(path: string): Promise<ProjectsView>;
   /** Selects a recent project for new conversations; null restores the unassociated-directory fallback. */
   select(id: string | null): Promise<ProjectsView>;

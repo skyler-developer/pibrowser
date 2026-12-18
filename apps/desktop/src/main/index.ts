@@ -160,6 +160,10 @@ interface Shell {
   tooltip?: ShellTooltip;
   /** Page translation state machine (main/translate.ts): one entry per tab, driven by the page menu. */
   translate?: TranslateManager;
+  /** The canonical folder this window's native project picker just returned. `projects.create` may
+   * register only this path, so the renderer cannot turn an arbitrary directory into a project cwd
+   * (ADR 0016 decision 2: the renderer names projects by id, never by filesystem path). */
+  pickedProjectPath?: string;
 }
 
 export class ShellApp {
@@ -2082,18 +2086,25 @@ export class ShellApp {
       if (this.projectPickerActive) throw new Error("正在等待选择项目文件夹，请先完成或取消当前选择。");
       this.projectPickerActive = true;
       try {
+        s.pickedProjectPath = undefined;
         const result = await dialog.showOpenDialog(s.win, { properties: ["openDirectory", "createDirectory"] });
         if (result.canceled || !result.filePaths[0]) return null;
-        return await canonicalProjectDirectory(result.filePaths[0]);
+        s.pickedProjectPath = await canonicalProjectDirectory(result.filePaths[0]);
+        return s.pickedProjectPath;
       } finally {
         this.projectPickerActive = false;
       }
     }));
-    ipcMain.handle(IPC.PROJECTS_CREATE, async (_event, path: unknown) => {
-      if (typeof path !== "string" || !path) throw new Error("无效的项目目录");
+    ipcMain.handle(IPC.PROJECTS_CREATE, perWindow(async (s, path: unknown) => {
+      // Only the folder the native picker handed to this window may be registered; a renderer
+      // message naming any other directory is refused rather than trusted as a project cwd.
+      if (typeof path !== "string" || !path || path !== s.pickedProjectPath) throw new Error("请先通过目录选择器选择项目文件夹。");
       await this.projects.open(path);
+      // Consumed only once the folder is registered, so a failed attempt (folder removed between
+      // pick and confirmation) can be retried from the trust dialog without picking again.
+      s.pickedProjectPath = undefined;
       return this.publishProjects();
-    });
+    }));
     ipcMain.handle(IPC.PROJECTS_PIN, async (_event, id: unknown, pinned: unknown) => {
       if (typeof id !== "string" || !id) throw new Error("无效的项目 ID");
       await this.projects.setPinned(id, pinned === true);

@@ -103,7 +103,17 @@ export class ProjectStore {
 
   private load(): void {
     if (!existsSync(this.file)) return;
-    const parsed = JSON.parse(readFileSync(this.file, "utf8")) as ProjectsFile;
+    let parsed: ProjectsFile;
+    try {
+      const value: unknown = JSON.parse(readFileSync(this.file, "utf8"));
+      // A truncated, hand-edited or foreign-shaped registry must not take the shell down at startup:
+      // keep the unreadable file beside the registry and start from an empty list, like history.json.
+      if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("projects.json is not an object");
+      parsed = value as ProjectsFile;
+    } catch {
+      try { renameSync(this.file, `${this.file}.corrupt`); } catch { /* unreadable file stays; it is skipped on the next launch too */ }
+      return;
+    }
     const seenIds = new Set<string>();
     const seenPaths = new Set<string>();
     const loaded = (Array.isArray(parsed.projects) ? parsed.projects : [])

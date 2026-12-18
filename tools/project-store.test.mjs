@@ -147,3 +147,25 @@ test("older project files without addedAt or pinned load with lastOpenedAt and t
     projects: [{ id: "legacy", name: "alpha", path: realpathSync(a), lastOpenedAt: "2026-12-01T00:00:00.000Z", addedAt: "2026-12-01T00:00:00.000Z", pinned: false }],
   });
 });
+
+test("a truncated or foreign-shaped projects.json is moved aside instead of failing startup", async () => {
+  const { userData, a } = directories();
+  mkdirSync(userData, { recursive: true });
+  const file = join(userData, "projects.json");
+  writeFileSync(file, "{ \"projects\": [");
+  assert.deepEqual(new ProjectStore(userData).view(), { selectedProjectId: null, projects: [] });
+  assert.equal(readFileSync(`${file}.corrupt`, "utf8"), "{ \"projects\": [");
+
+  writeFileSync(file, "null");
+  assert.deepEqual(new ProjectStore(userData).view(), { selectedProjectId: null, projects: [] });
+  assert.equal(readFileSync(`${file}.corrupt`, "utf8"), "null");
+
+  writeFileSync(file, "[]");
+  assert.deepEqual(new ProjectStore(userData).view(), { selectedProjectId: null, projects: [] });
+  assert.equal(readFileSync(`${file}.corrupt`, "utf8"), "[]");
+
+  const store = new ProjectStore(userData);
+  const opened = await store.open(a);
+  assert.equal(opened.projects.length, 1);
+  assert.equal(opened.selectedProjectId, opened.projects[0].id);
+});
