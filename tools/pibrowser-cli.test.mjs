@@ -93,6 +93,8 @@ test("diagnose over the socket: JSON on stdout, exit 0", async (t) => {
   assert.equal(code, 0);
   const out = JSON.parse(s.stdout.chunks.join(""));
   assert.deepEqual(out, { echo: "diagnose", task: null });
+  // The CLI ends its own socket once the response is in; that close must not print a transport error.
+  await new Promise((resolve) => setTimeout(resolve, 50));
   assert.equal(s.stderr.chunks?.length ?? 0, 0, "no stderr noise");
 });
 

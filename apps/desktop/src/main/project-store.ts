@@ -4,7 +4,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { realpath, stat } from "node:fs/promises";
-import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { ProjectEntry, ProjectRef } from "../shared/ipc";
 
 export const MAX_PROJECTS = 24;
@@ -77,13 +77,27 @@ export async function canonicalProjectDirectory(path: string): Promise<string> {
   }
 }
 
-/** Allows reveal only inside the configured delivery root or a registered project root. */
-export function isRevealPathAllowed(target: string, roots: readonly string[]): boolean {
-  const resolvedTarget = resolve(target);
-  return roots.some((root) => {
-    const rel = relative(resolve(root), resolvedTarget);
-    return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
-  });
+/** Canonical path with every existing ancestor's symlinks resolved; a missing tail stays lexical. */
+async function canonicalPath(path: string): Promise<string> {
+  const resolved = resolve(path);
+  try {
+    return await realpath(resolved);
+  } catch {
+    const parent = dirname(resolved);
+    if (parent === resolved) return resolved;
+    return join(await canonicalPath(parent), basename(resolved));
+  }
+}
+
+/** The canonical target when it is inside the configured delivery root or a registered project
+ * root, else null. Symlinks are resolved first, so a link inside a project cannot reveal outside. */
+export async function allowedRevealPath(target: string, roots: readonly string[]): Promise<string | null> {
+  const canonicalTarget = await canonicalPath(target);
+  for (const root of roots) {
+    const rel = relative(await canonicalPath(root), canonicalTarget);
+    if (rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel))) return canonicalTarget;
+  }
+  return null;
 }
 
 export class ProjectStore {
@@ -248,12 +262,15 @@ export class ProjectStore {
     });
   }
 
-  /** Resolves an untrusted renderer id at prompt time without changing the default or recent order. */
+  /** Resolves an untrusted renderer id at prompt time without changing the default or recent order.
+   * Queued with the mutations so a pending remove() is seen before the id is accepted. */
   async resolve(id: string | null): Promise<ProjectRef | null> {
     if (id === null) return null;
-    const project = this.visible().find((candidate) => candidate.id === id);
-    if (!project) throw new Error("项目已不在列表中，请重新选择。");
-    const canonical = await canonicalProjectDirectory(project.path);
-    return { id: project.id, name: project.name, path: canonical };
+    return this.serialize(async () => {
+      const project = this.visible().find((candidate) => candidate.id === id);
+      if (!project) throw new Error("项目已不在列表中，请重新选择。");
+      const canonical = await canonicalProjectDirectory(project.path);
+      return { id: project.id, name: project.name, path: canonical };
+    });
   }
 }

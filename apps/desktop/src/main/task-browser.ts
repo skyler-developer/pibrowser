@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { WebContents } from "electron";
 import type { BrowserEvidence, BrowserInventoryTab, BrowserTargetSnapshot, BrowserTrace, TaskBrowserScope } from "@pibrowser/agent-core";
+import { blockedTaskHost } from "./blocked-host";
 import { taskPageCommand } from "./task-page-cdp";
 import type { TabManager } from "./tabs";
 
@@ -27,15 +28,6 @@ const SOURCE_READ_WORLD = 1001;
 export function isTaskPageUrl(url: string): boolean {
   const parsed = URL.parse(url);
   return parsed !== null && (["http:", "https:", "file:"].includes(parsed.protocol) || parsed.href === "about:blank");
-}
-
-export function blockedTaskHost(url: string, domains: readonly string[]): string | undefined {
-  const host = URL.parse(url)?.hostname.replace(/\.$/, "");
-  if (!host) return;
-  return domains.some((entry) => {
-    const domain = URL.parse(entry.includes("://") ? entry.trim() : `https://${entry.trim()}`)?.hostname.replace(/^www\./, "").replace(/\.$/, "");
-    return domain && (host === domain || host.endsWith(`.${domain}`));
-  }) ? host : undefined;
 }
 
 /** Public CDP subset for Playwright, rooted in WebContents already owned by this task. No browser

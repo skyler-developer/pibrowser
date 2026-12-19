@@ -113,7 +113,10 @@ export function runCommand(endpoint: CliEndpoint, frame: CliFrame & { type: "req
   return new Promise((resolve) => {
     const socket = connect(endpoint.address);
     let buffer = "";
+    let settled = false;
     const fail = (error: CliErrorName, message: string) => {
+      if (settled) return;
+      settled = true;
       socket.destroy();
       options.stderr.write(JSON.stringify({ error, message }) + "\n");
       resolve(exitCodeForError(error));
@@ -138,6 +141,9 @@ export function runCommand(endpoint: CliEndpoint, frame: CliFrame & { type: "req
           return;
         }
         if (parsed.type === "response") {
+          if (settled) return;
+          // The close event that follows this deliberate end() is not a transport failure.
+          settled = true;
           socket.end();
           options.stdout.write(JSON.stringify(parsed.ok ? parsed.result : { error: parsed.error, message: parsed.message }) + "\n");
           resolve(parsed.ok ? CLI_EXIT_OK : exitCodeForError(parsed.error));

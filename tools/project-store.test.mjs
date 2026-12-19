@@ -2,12 +2,12 @@
 // bounded history, serialized mutations and the reveal-root boundary. Run with: pnpm test
 
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-const { ProjectStore, MAX_PROJECTS, isRevealPathAllowed } = await import("../apps/desktop/src/main/project-store.ts");
+const { ProjectStore, MAX_PROJECTS, allowedRevealPath } = await import("../apps/desktop/src/main/project-store.ts");
 
 function directories() {
   const root = mkdtempSync(join(tmpdir(), "pibrowser-projects-test-"));
@@ -88,17 +88,34 @@ test("mutations are serialized and recents are bounded", async () => {
   assert.equal(store.view().selectedProjectId, view.selectedProjectId, "history restoration does not change the default project");
 });
 
-test("reveal accepts only the delivery root or registered project directories", () => {
+test("reveal accepts only the delivery root or registered project directories", async () => {
   const { root, a, b } = directories();
   const delivery = join(root, "delivery");
   mkdirSync(delivery);
   const roots = [delivery, a];
-  assert.equal(isRevealPathAllowed(join(delivery, "report.md"), roots), true);
-  assert.equal(isRevealPathAllowed(join(a, "nested", "table.xlsx"), roots), true);
-  assert.equal(isRevealPathAllowed(join(a, "..inside-name"), roots), true, "an inside name may begin with dots");
-  assert.equal(isRevealPathAllowed(join(b, "secret.txt"), roots), false);
-  assert.equal(isRevealPathAllowed(`${a}-sibling/file.txt`, roots), false);
-  assert.equal(isRevealPathAllowed(join(a, "..", "beta", "secret.txt"), roots), false);
+  assert.notEqual(await allowedRevealPath(join(delivery, "report.md"), roots), null);
+  assert.notEqual(await allowedRevealPath(join(a, "nested", "table.xlsx"), roots), null);
+  assert.notEqual(await allowedRevealPath(join(a, "..inside-name"), roots), null, "an inside name may begin with dots");
+  assert.equal(await allowedRevealPath(join(b, "secret.txt"), roots), null);
+  assert.equal(await allowedRevealPath(`${a}-sibling/file.txt`, roots), null);
+  assert.equal(await allowedRevealPath(join(a, "..", "beta", "secret.txt"), roots), null);
+
+  // A symlink inside a project must not let the renderer reveal a file outside the roots.
+  const outside = join(root, "outside.txt");
+  writeFileSync(outside, "secret");
+  symlinkSync(outside, join(a, "link.txt"));
+  assert.equal(await allowedRevealPath(join(a, "link.txt"), roots), null);
+  symlinkSync(b, join(a, "linked-dir"));
+  assert.equal(await allowedRevealPath(join(a, "linked-dir", "secret.txt"), roots), null);
+});
+
+test("resolve waits for a pending removal instead of accepting the id", async () => {
+  const { userData, a } = directories();
+  const store = new ProjectStore(userData);
+  const alpha = (await store.open(a)).projects[0];
+  const removal = store.remove(alpha.id);
+  await assert.rejects(() => store.resolve(alpha.id), /项目已不在列表中/u);
+  await removal;
 });
 
 test("pins stay in the recent order, removal hides the project and picking the folder again revives its id", async () => {

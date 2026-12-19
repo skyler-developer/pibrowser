@@ -10,7 +10,8 @@ import { describeNavigationError } from "./error-page";
 import type { NetworkLog, TabNetworkLog } from "./network-log";
 import type { ConsoleLog, TabConsoleLog } from "./console-log";
 import { taskPageCommand } from "./task-page-cdp";
-import { blockedTaskHost, isTaskPageUrl } from "./task-browser";
+import { blockedTaskHost } from "./blocked-host";
+import { isTaskPageUrl } from "./task-browser";
 
 interface Tab {
   id: string;

@@ -33,6 +33,8 @@ apps/desktop/            Electron shell
     task-browser.ts      local-mode target ownership and page-scoped CDP over the agent MessagePort
     task-page-cdp.ts     CDP commands the host rewrites on their way to a task page: an emulated viewport never
                          resizes the native view past its bounds
+    blocked-host.ts      shell-side site blocklist matcher for task, popup and tab navigation checks; it
+                         mirrors agent-core's site-blocklist entry rules (the shell imports no agent-core values)
     cli-service.ts       external Agent CLI control plane (ADR 0028): one token-gated unix socket, framing and
                          routing to an injected delegate; no business logic
     cli-bridge.ts        CliService delegate: diagnose from the tab registry, task commands via AgentProcess
@@ -85,6 +87,22 @@ apps/desktop/            Electron shell
                          search, seven-way sort, pinned section, open / new local task, remove with confirmation
     ProjectTrustDialog.tsx 信任此文件夹吗？ modal shared by every project-creation entry
     project-creation.ts  the shared folder picker -> trust dialog -> register-and-select flow behind those entries
+    ProjectList.tsx      project rows shared by the new-tab history column and project views
+    SearchableSelect.tsx accessible searchable dropdown shared by project and model pickers
+    AddressBar.tsx       omnibox input, suggestions and keyboard model
+    BookmarksBar.tsx     bookmarks bar and folder menus
+    FindBar.tsx          in-page find bar
+    HistoryPage.tsx, Downloads.tsx  the Cmd-Y history page and Cmd-Shift-J downloads page
+    SettingsPage.tsx, ModelSettings.tsx, CustomProviderDialog.tsx, ModelCatalogClient.ts,
+    SettingsSelect.tsx, SettingRow.tsx, provider-presets.ts, highlight.ts  settings surfaces, model/provider
+                         configuration, the catalog client, provider presets and the Markdown highlighter
+    PermissionPrompt.tsx, AuthPrompt.tsx, ImportPrompt.tsx  permission, HTTP auth and Chrome-import prompts
+    ChromeExtensions.tsx, ChromeImportSettings.tsx  extension management and Chrome import settings
+    TrafficLights.tsx    window traffic lights
+    StatusBubble.tsx, ShellTooltipView.tsx, TooltipLayer.tsx, tooltip-placement.ts  link status bubble and the
+                         shell tooltip views and placement
+    TranslateBubble.tsx  page-translation progress bubble
+    UserImages.tsx, ImageChip.tsx  pasted-image previews and the composer's inline image chip
     agent-panel.css      Tabbit-aligned panel tokens and layouts; loaded after app.css
     product-plugin-host/ bundled provider selection, slot mounting and desktop-to-SDK capability adapter
     product-plugins/     static registration list; imports plugin packages and their CSS by package name
@@ -95,9 +113,12 @@ apps/desktop/            Electron shell
                        and the new-tab composer (address.ts), the plugin registry list (plugins.ts),
                        the history column layout (history-column.ts) and the UI-language helpers
                        (ui-language.ts)
-  verify/                Electron checks; store-extensions.cjs covers local MV3 and opt-in real-store verification;
-                         composer.cjs drives the Lexical composer for the scripts; composer-images.cjs drives pasted
-                         images through the real agent to a local fake model
+  verify/                Electron checks; shell-ui.cjs is the broad shell/panel surface check, extensions.cjs the
+                         deterministic local MV3 lifecycle check and store-extensions.cjs the opt-in real-store
+                         network check kept separate from it; chrome-import.cjs, external-cli.cjs,
+                         task-browser.cjs, page-menu.cjs, translate.cjs, plugins.cjs, tab-visual.cjs cover their
+                         named surfaces; composer.cjs drives the Lexical composer for the scripts and
+                         composer-images.cjs drives pasted images through the real agent to a local fake model
 packages/agent-core/     Agent core on the pi SDK. No Electron, no Playwright.
   src/index.ts           createBrowserAgentSession: pi session with coding-agent defaults off
   src/project-context.ts project rule files (AGENTS.md/CLAUDE.md chain) for a selected project,
@@ -251,8 +272,9 @@ side holds the box, the native `title` tooltip stays. The view takes the pointer
 margin too, so a press inside it (which the shell document never sees) is reported by the view, hides
 the tooltip and tells the shell over `shell.onTooltipConcealed`; the press itself is not replayed.
 
-The Agent panel follows Tabbit 1.23.15's measured interaction and visual structure (ADR 0012): four
-header actions, a local conversation stream with lightweight execution-step disclosure, page context,
+The Agent panel follows Tabbit's measured interaction and visual structure (ADR 0012, revised through
+PRD §10 第 50–56 项; the panel surface was re-measured on 2.0.50): three header actions (新对话 / 历史 /
+搜索, PRD §10 第 50 项), a local conversation stream with lightweight execution-step disclosure, page context,
 a rounded composer and one shared toolbar across the sidebar, empty new tab and session surface. Its
 order is `@` references, the two mode pills and project on the left, model/token on the right, then
 the 32px Send/Stop button. Assistant text streams: the agent forwards `text_delta` events in ~30 Hz
@@ -333,7 +355,8 @@ The [parity matrix](docs/reference/ui-parity-matrix.md) keeps specs, acceptance 
 
 ## UI language
 
-User-visible text follows the browser's own UI language, as Chrome's does (ExecPlan `docs/exec-plan/active/2026-12-14-ui-language.md`): `app.getLocale()` maps `zh*`/`yue*` to `zh` and every other locale to `en` (`src/shared/ui-language.ts`), fixed for the run with no in-app language setting. Text is written in both languages at each call site as `t(zh, en)` — main process through `main/ui-text.ts`, renderer through `renderer/src/ui-text.ts`, whose module reads `window.piBrowserUiLanguage` once; the main process hands that language to every window synchronously over `ui:language`. Model-facing text, text written to disk or logs, protocol fields and CLI/IPC names are out of scope. `tools/ui-text-gate.mjs` (run by `tools/ui-language.test.mjs`) fails on Chinese characters or full-width punctuation in `renderer/src` outside `t()`, with `keywords:` and `not-ui-text:` exemptions. Stages, exemptions and pending files live in the ExecPlan.
+User-visible text follows the browser's own UI language, as Chrome's does (ExecPlan `docs/exec-plan/active/2026-12-14-ui-language.md`): `app.getLocale()` maps `zh*`/`yue*` to `zh` and every other locale to `en` (`src/shared/ui-language.ts`), fixed for the run with no in-app language setting. Text is written in both languages at each call site as `t(zh, en)` — main process through `main/ui-text.ts`, renderer through `renderer/src/ui-text.ts`, whose module reads `window.piBrowserUiLanguage` once; the main process hands that language to every window synchronously over `ui:language`. Model-facing text, text written to disk or logs, protocol fields and CLI/IPC names are out of scope. `tools/ui-text-gate.mjs` (run by `tools/ui-language.test.mjs`) fails on Chinese characters or full-width punctuation in `renderer/src` outside `t()`, with `keywords:` and `not-ui-text:` exemptions. The ExecPlan keeps the stage history; `tools/ui-text-gate.mjs` is the executable scanning rule, and its
+caller `tools/ui-language.test.mjs` holds the `PENDING` file list.
 
 ## Boundaries (enforced by ESLint, asserted by `pnpm test`)
 

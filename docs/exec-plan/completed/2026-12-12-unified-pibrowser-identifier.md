@@ -1,6 +1,8 @@
 # 产品名与代码标识统一为 pibrowser（ADR 0023 落地）
 
-- 状态：进行中
+- 状态：待验收（2026-12-19 归档；改名、分区迁移与迁移测试已完成，仅剩下列验收）
+- 剩余验收：① 无其他窗口抢焦点时复跑 `pnpm verify:ui`，确认地址栏建议「移除一行后焦点回到地址栏」断言通过，或确认其为改名前既有问题；② 退出开发实例、移走空的 `Partitions/pibrowser-main` 后重启，真机确认 `oab-main` 目录迁移为 `pibrowser-main`；③ 真实模型跑一次评测驱动 `run-pibrowser.mjs`。
+- 解除条件：以上验收通过后状态改为「已完成」，补「结果与复盘」；回写位置为 ARCHITECTURE.md「Layout」「User data」「Permission modes」与分区迁移说明、AGENTS.md 命名约定、ADR 0023。
 - 创建：2026-12-12
 - 决策依据：[ADR 0023](../../adr/0023-unified-pibrowser-identifier.md)
 

@@ -10,7 +10,8 @@ import { type AgentEvent, type AgentFork, type AgentMode, type AgentSettings, ty
 import type { AgentState, ProjectRef, PromptImage, PromptReference, TaskOutcome, TranslateBatchOutcome, TranslateBatchRequest, TranslateBatchResult } from "../shared/ipc";
 import type { TabManager } from "./tabs";
 import type { TaskStore } from "./task-store";
-import { blockedTaskHost, TaskBrowser, type SourceTab } from "./task-browser";
+import { blockedTaskHost } from "./blocked-host";
+import { TaskBrowser, type SourceTab } from "./task-browser";
 import type { ConversationClaims } from "./conversation-claims";
 
 const require = createRequire(import.meta.url);
@@ -121,6 +122,8 @@ export class AgentProcess {
   /** External CLI tasks (ADR 0028): task name -> CLI task state. Ids are negative so they never
    * collide with prompt ids in the worker's replays map. */
   private readonly cliTasks = new Map<string, { id: number; browser: TaskBrowser; taskDir: string }>();
+  /** Names whose openCliTask is between its check and its cliTasks.set(); reserves the name. */
+  private readonly openingCliTasks = new Set<string>();
   private nextCliTaskId = -1;
   /** Offline catalog, cached for the process lifetime; a restart rebuilds it from pi's bundled data. */
   private catalogCache: ModelCatalogProvider[] | null = null;
@@ -530,23 +533,37 @@ export class AgentProcess {
   async openCliTask(task: string): Promise<void> {
     await this.start();
     if (!this.port) throw new Error("agent process unavailable");
-    if (this.cliTasks.has(task)) throw new Error("A CLI task with this name is already open; finish it or pick another name.");
-    const id = this.nextCliTaskId--;
-    const taskDir = this.options.tasks.cliReceiptDirectory(task);
-    const browser = new TaskBrowser(this.options.tabs, null, () => this.options.blockedSites(), (contents) => this.options.ownTaskPage(contents, () => { /* CLI tasks surface blocks through receipts, not panel events. */ }), (targets) => {
-      if (this.port) this.port.postMessage({ type: "task.browser.targets", id, targets });
-    });
-    this.taskBrowsers.set(id, browser);
-    // Implicit page (Tabbit parity): open the task's first page so the first script finds `page`.
-    // A failed open unwinds the entry so the task name is not half-registered.
+    if (this.cliTasks.has(task) || this.openingCliTasks.has(task)) throw new Error("A CLI task with this name is already open; finish it or pick another name.");
+    const port = this.port;
+    this.openingCliTasks.add(task);
     try {
-      await browser.openInitialPage();
-    } catch (error) {
-      this.taskBrowsers.delete(id);
-      throw error;
+      const id = this.nextCliTaskId--;
+      const taskDir = this.options.tasks.cliReceiptDirectory(task);
+      const browser = new TaskBrowser(this.options.tabs, null, () => this.options.blockedSites(), (contents) => this.options.ownTaskPage(contents, () => { /* CLI tasks surface blocks through receipts, not panel events. */ }), (targets) => {
+        if (this.port) this.port.postMessage({ type: "task.browser.targets", id, targets });
+      });
+      this.taskBrowsers.set(id, browser);
+      // The name is published only after the implicit page and the worker's REPL task both exist:
+      // until then the reservation makes a concurrent request with the same name fail at this
+      // check instead of consuming this task's opening receipt. A failure unwinds the entry so
+      // the name is not half-registered.
+      let taskFrameSent = false;
+      try {
+        await browser.openInitialPage();
+        taskFrameSent = this.port === port;
+        await this.cliWait(id, { type: "cli.task", id, taskDir });
+        // A process death resolves the waiter with an error receipt after handleExit already
+        // cleared cliTasks; publishing now would register a ghost entry against the dead process.
+        if (this.port !== port) throw new Error("agent process stopped while opening the CLI task; retry.");
+      } catch (error) {
+        this.taskBrowsers.delete(id);
+        if (taskFrameSent) this.orphanReceiptDirs.add(taskDir);
+        throw error;
+      }
+      this.cliTasks.set(task, { id, browser, taskDir });
+    } finally {
+      this.openingCliTasks.delete(task);
     }
-    this.cliTasks.set(task, { id, browser, taskDir });
-    await this.cliWait(id, { type: "cli.task", id, taskDir });
   }
 
   /** Sends a frame and waits for the matching cli.task.result; the caller holds the task entry.

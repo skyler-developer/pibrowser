@@ -37,7 +37,8 @@ import { AgentProcess } from "./agent";
 import { ConversationClaims } from "./conversation-claims";
 import { CliBridge } from "./cli-bridge";
 import { CliService } from "./cli-service";
-import { blockedTaskHost, isTaskPageUrl } from "./task-browser";
+import { blockedTaskHost } from "./blocked-host";
+import { isTaskPageUrl } from "./task-browser";
 import { engineSearchUrl, resolveInput } from "./address";
 import { IMAGE_SEARCH_URL, isWebUrl, pageMenuItems, type PageMenuTarget, type PageTranslateItem } from "./page-menu";
 import { BookmarkStore } from "./bookmarks";
@@ -64,7 +65,7 @@ import { ConsoleLog } from "./console-log";
 import { fetchSuggestions } from "./search";
 import { ZoomStore } from "./zoom-store";
 import { PluginHost } from "./plugin-host";
-import { canonicalProjectDirectory, isRevealPathAllowed, ProjectStore } from "./project-store";
+import { allowedRevealPath, canonicalProjectDirectory, ProjectStore } from "./project-store";
 import { parsePromptImages, parsePromptMarkup } from "./prompt-images";
 import { migrateMainPartition } from "./partition-migration";
 import { uiLanguage, t } from "./ui-text";
@@ -1996,10 +1997,11 @@ export class ShellApp {
     ipcMain.handle(IPC.AGENT_DEQUEUE, perWindow((s, conversation, queueId) => s.agent.dequeue(String(conversation), String(queueId))));
     ipcMain.handle(IPC.AGENT_STEER, perWindow((s, conversation, queueId) => s.agent.steerQueued(String(conversation), String(queueId))));
     ipcMain.handle(IPC.AGENT_CANCEL, perWindow((s, taskId) => s.agent.cancel(String(taskId))));
-    ipcMain.handle(IPC.AGENT_REVEAL, perWindow((s, requested) => {
+    ipcMain.handle(IPC.AGENT_REVEAL, perWindow(async (s, requested) => {
       const roots = [this.settings.workspaceDir, ...this.projects.directories()];
-      if (!isRevealPathAllowed(String(requested), roots)) throw new Error("refusing to reveal a path outside the deliverables or project directories");
-      shell.showItemInFolder(resolve(String(requested)));
+      const allowed = await allowedRevealPath(String(requested), roots);
+      if (!allowed) throw new Error("refusing to reveal a path outside the deliverables or project directories");
+      shell.showItemInFolder(allowed);
     }));
 
     // The handler result crosses IPC, so only plain data may be returned (never the shell record).

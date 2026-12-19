@@ -97,7 +97,7 @@
 - 首轮子代理外部 Agent 验收（9 项）：幂等/receipt/finish/tabList 全 pass；发现两个问题：① CLI 任务首段脚本 `page` 为 `undefined`（面板任务靠模型自建页，CLI 无隐式页）；② SKILL.md Quick start 直接用 `page.goto` 与「page 首次为 undefined」自相矛盾。
 - 修复：TaskBrowser 新增公开 `openInitialPage()`（隐式任务页，对齐 Tabbit implicitPage），`openCliTask` 在建 REPL 前预开首页；SKILL.md 两处说明同步修正。
 - 复验（第二个子代理，10 项全 pass）：隐式页读网页（example.com 标题/正文/完整回执：url/pageRoles/retainedTabIds）、REPL 持久化（page 与 globals 跨调用存活）、幂等重放逐字段一致、receipt 取回、tabList、多任务并行（两任务各持页，互不干扰，另任务页 reason in use by another task）、finish 释放、任务页保留为真实标签页、finish 后业务拒绝、SKILL.md 三处说明一致。子代理建议的三处文档微调（finish 后页可认领、任务页不入 tabList）已并入 SKILL.md。
-- Skill 安装：`skill install` 装入 `~/.agents/skills/pibrowser`（与 tabbit/ego-browser 同目录，真实宿主可发现），版本 0.1.0。
+- Skill 安装：`skill install` 装入 `~/.agents/skills/pibrowser`（与 tabbit/ego-browser 同目录，真实宿主可发现），首轮验收时版本 0.1.0，复验修正后为 0.1.1（见 `packages/cli/skill/SKILL.md`）。
 - 回归：全套 250 测、tsc/lint、`verify:external-cli` 全绿。
 - 评价（外部 Agent 视角）：仅靠 CLI 即可完成只读浏览全链路，链路可用。
 

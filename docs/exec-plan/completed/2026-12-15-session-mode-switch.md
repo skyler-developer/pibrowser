@@ -1,7 +1,7 @@
 # 会话中途切换模式（ADR 0020 决策 2 修订）
 
 - 日期：2026-12-15
-- 状态：进行中
+- 状态：已完成（2026-12-19 归档；实现、文档同步与两轮 CR 已随提交落地）
 - 关联：[ADR 0020](../../adr/0020-conversation-panel-and-composer.md)（决策 2，本任务修订）、ADR 0005（模式权限本身不变）、ADR 0024（对话模式工具集）
 
 ## 目标
@@ -53,4 +53,9 @@
 - 2026-12-15：环境修复（任务外，独立提交候选）：规范化 node_modules（pnpm install --force）暴露两个预先存在的缺口并修复——① apps/desktop 缺 @types/chrome 显式声明（electron-chrome-extensions 的类型裸引用 chrome.*，此前靠 npm 时代残留提升解析），已在 devDependencies 加 0.0.287；② electron-vite@6 不声明 electron peer，pnpm 标准布局下 build 解析不到 electron（HEAD 639d1bc 的 CI Electron UI gate 同样失败，已用 GitHub API 证实），已在 pnpm-workspace.yaml 用 packageExtensions 补 peer；另 Composer.tsx onError 回调补显式 Error 类型（noImplicitAny）。修复后 build/typecheck/lint/test/replay-check 全绿。
 - 2026-12-15：最终验证（修复后重跑）：typecheck ✅、lint ✅、test 258/258 ✅、pnpm build ✅、replay-check PASS（最终代码产物，含模式选择器与历史行断言）。
 - 2026-12-16：提交前第二轮 CR（覆盖本任务与环境修复两部分）：无 P0/P1。P2-1（.npmrc 注释误写「根 package.json 的 pnpm.packageExtensions」，实际在 pnpm-workspace.yaml）已修；P2-2（跨模式重载用例停在会话工厂层、未断言新模式 system prompt 生效）不修，局限已在 ADR 0020 与测试注释中披露。
-- 待办：用户确认后提交（本任务与任务外环境修复分开成两个 commit，只 stage 各自文件；环境修复含 .npmrc、apps/desktop/package.json、pnpm-lock.yaml、pnpm-workspace.yaml、Composer.tsx）。
+- 2026-12-19：每日审查归档——工作已随提交在库（PRD §10 第 54 项与 ADR 0020 决策 2 修订均已落地），原「待用户确认后提交」待办关闭。
+
+## 结果与复盘
+
+- 已实现并随提交落地：renderer 模式切换与 store sticky 模式、历史 summary 的 `modes` 轨迹与最近一轮模式、worker 同会话换模式重载；`tools/conversation-mode.test.mjs` 覆盖。
+- 回写位置：ADR 0020 决策 2 修订与更新记录、PRD §5.3 与 §10 第 54 项（修订第 33 项）、AGENTS.md 约束 5、ARCHITECTURE.md「Permission modes」、DESIGN.md §7.5 模式药丸、docs/reference/ui-interaction-guidelines.md §4.3。
