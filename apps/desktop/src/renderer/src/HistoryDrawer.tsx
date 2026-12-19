@@ -98,12 +98,15 @@ export function HistoryDrawer({ variant, currentPageUrl, closing, width, onResiz
   actions?: ReactNode;
 }) {
   const confirmTitleId = useId();
+  const searchFieldId = useId();
+  const resultsId = useId();
   const [conversations, setConversations] = useState<ConversationSummary[] | null>(null);
   const [section, setSection] = useState<Section>("chats");
   const [filter, setFilter] = useState<AgentMode>("chat");
   const [titleQuery, setTitleQuery] = useState("");
-  // Tabbit's sidebar keeps search behind a trigger button that swaps in the field in place; the
-  // Tabbit history popover has no search field, so the overlay keeps its own field always visible.
+  // Tabbit's sidebar keeps search behind a trigger button that swaps in the field in place and
+  // closes it on the first Esc; the Tabbit history popover has no search field, so the overlay
+  // keeps its own field always visible.
   const [searchOpen, setSearchOpen] = useState(variant === "overlay");
   const [openingId, setOpeningId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -591,7 +594,7 @@ export function HistoryDrawer({ variant, currentPageUrl, closing, width, onResiz
             ))}
           </div>
           {variant === "column" && !searchOpen ? (
-            <button ref={searchTriggerRef} type="button" className="history-search-trigger" onClick={openSearch} title={t("搜索项目或会话", "Search projects or chats")} aria-label={t("搜索项目或会话", "Search projects or chats")}>
+            <button ref={searchTriggerRef} type="button" className="history-search-trigger" onClick={openSearch} title={t("搜索项目或会话", "Search projects or chats")} aria-label={t("搜索项目或会话", "Search projects or chats")} aria-expanded={searchOpen} aria-controls={searchFieldId}>
               <PanelIcon name="search" />
             </button>
           ) : null}
@@ -601,20 +604,29 @@ export function HistoryDrawer({ variant, currentPageUrl, closing, width, onResiz
           <PanelIcon name="search" />
           <input
             ref={searchRef}
+            id={searchFieldId}
             value={titleQuery}
             onChange={(event) => setTitleQuery(event.target.value)}
             onKeyDown={(event) => {
-              // First Escape clears the filter; in the column the next one collapses the form.
-              // An empty overlay field falls through so the drawer's own Esc still closes it.
+              // In the column, one Escape closes the search like Tabbit: the query resets and the
+              // trigger returns. The overlay field stays mounted; with text Escape clears it, and
+              // an empty field falls through so the drawer's own Esc still closes the overlay.
               if (event.key !== "Escape" || event.nativeEvent.isComposing || event.keyCode === 229) return;
-              if (!titleQuery && variant !== "column") return;
+              if (variant === "column") {
+                event.preventDefault();
+                event.stopPropagation();
+                closeSearch();
+                return;
+              }
+              if (!titleQuery) return;
               event.preventDefault();
               event.stopPropagation();
-              if (titleQuery) setTitleQuery("");
-              else closeSearch();
+              setTitleQuery("");
             }}
             placeholder={t("搜索项目或会话…", "Search projects or chats…")}
             aria-label={t("搜索项目或会话", "Search projects or chats")}
+            aria-expanded={searchOpen}
+            aria-controls={resultsId}
             spellCheck={false}
           />
           {titleQuery && variant === "overlay" ? (
@@ -660,7 +672,7 @@ export function HistoryDrawer({ variant, currentPageUrl, closing, width, onResiz
           <button className="chip" aria-disabled={loading || openingId !== null} onClick={refresh}>{t("重试", "Try again")}</button>
         </div>
       ) : null}
-      <div ref={bodyRef} className="history-body" role="region" aria-label={t("历史会话列表", "Chat history list")} tabIndex={0} aria-busy={busy}>
+      <div ref={bodyRef} id={resultsId} className="history-body" role="region" aria-label={t("历史会话列表", "Chat history list")} tabIndex={0} aria-busy={busy}>
         {!conversations && loading ? <div className="history-empty">{t("正在读取本地会话记录，请稍候。", "Reading local chats. Please wait.")}</div> : null}
         {variant === "column" && conversations && !hasConversations && !liveMatches.length ? <div className="history-empty">{t("还没有历史会话。返回后输入任务，第一段对话会出现在这里。", "No chats yet. Go back and enter a task; your first chat will appear here.")}</div> : null}
         {liveMatches.length ? (

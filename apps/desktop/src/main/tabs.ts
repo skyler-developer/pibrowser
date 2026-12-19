@@ -4,6 +4,7 @@
 import { dialog, WebContentsView, type Rectangle, type View, type WebContents } from "electron";
 import type { TabInfo } from "@pibrowser/agent-core";
 import { internalPageForUrl, INTERNAL_PAGES, type InternalPage, type FindResult, type NavigationError, type SearchEngine, type TabSummary, type TaskPageRole } from "../shared/ipc";
+import { sessionTitleOverride } from "../shared/session-title";
 import { externalProtocolOf, resolveInput, safeDecodeURIComponent } from "./address";
 import type { PageMenuContext } from "./page-menu";
 import { describeNavigationError } from "./error-page";
@@ -1142,10 +1143,8 @@ export class TabManager {
     // tab is already leaving the new-tab page; its override would outlive the commit (did-start-
     // navigation already ran) and misname the page that lands.
     if (tab.pendingUrl) return;
-    const text = title?.trim();
-    // Tabbit truncates the session title; a raw first prompt would flood the strip and window title.
-    // Slice by code points so a boundary does not split an emoji's surrogate pair.
-    tab.titleOverride = text ? ([...text].length > 60 ? `${[...text].slice(0, 60).join("")}…` : text) : undefined;
+    // Tabbit names the tab after the first 80 characters without adding an ellipsis.
+    tab.titleOverride = sessionTitleOverride(title);
     this.notify();
   }
 

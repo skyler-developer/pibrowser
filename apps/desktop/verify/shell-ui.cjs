@@ -1858,6 +1858,21 @@ async function verifyNewTabComposerActions(window, js) {
     assert.deepEqual(prompts, [query, "用回车发送"], "Enter on a URL draft never submits a prompt");
     await js(() => window.piBrowser.tabs.create());
     await until("another new tab is ready", () => js(() => Boolean(document.querySelector('.agent-panel.new-tab.empty .mode-pills button[aria-label="对话"]:not(:disabled)'))));
+    // Tabbit parity (matrix N7 / B-059): a session's tab title is the first 80 characters of its
+    // first prompt, with no trailing ellipsis.
+    const longPrompt = "请阅读当前网页内容并用中文详细总结核心观点与关键论据，然后列出三条可执行的行动建议，最后说明你阅读了页面的哪些段落、是否存在信息缺漏，以及在写作风格上有哪些可以改进的地方。";
+    const expectedTitle = [...longPrompt].slice(0, 80).join("");
+    await setDraft(longPrompt);
+    await key("Enter");
+    await until("the long first prompt settles", async () => prompts.length === 3 && await js(() => !document.querySelector(".agent-thread")?.dataset.taskId));
+    await until("the tab title takes the first 80 characters without an ellipsis", () => js(async (expected) => {
+      const active = (await window.piBrowser.tabs.list()).find((tab) => tab.active);
+      const label = document.querySelector(".strip-tab.active .title");
+      return active?.title === expected && label?.textContent === expected && !active.title.endsWith("…");
+    }, expectedTitle));
+    // Leave a fresh blank new tab behind, matching the state the sections after this one expect.
+    await js(() => window.piBrowser.tabs.create());
+    await until("a blank new tab follows the title check", () => js(() => Boolean(document.querySelector('.agent-panel.new-tab.empty .mode-pills button[aria-label="对话"]:not(:disabled)'))));
   } finally {
     protocol.unhandle("https");
     window.webContents.ipc.removeHandler("agent:prompt");
@@ -2707,13 +2722,23 @@ async function verifyShellUi(window, js) {
     Boolean(document.querySelector(".history-filters")) && !document.querySelector(".project-view")));
   const columnWidth = () => js(() => document.querySelector(".history-column").getBoundingClientRect().width);
   const keyOn = (selector, key) => js((selector, key) => document.querySelector(selector).dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })), selector, key);
-  // Tabbit keeps search behind a trigger that swaps the field in place; Esc collapses it and the
-  // query resets, so the list never stays filtered while the field is hidden.
-  assert(await js(() => !document.querySelector(".history-column .history-search") &&
-    Boolean(document.querySelector('.history-column button[aria-label="搜索项目或会话"]'))),
-  "the column keeps search behind an in-place trigger, Tabbit form");
+  // Tabbit keeps search behind a trigger that swaps the field in place; one Esc closes the form
+  // again (the query resets and focus returns to the trigger), and the field exposes the results
+  // region it filters, Tabbit form with accessible disclosure state.
+  assert(await js(() => {
+    const trigger = document.querySelector('.history-column button[aria-label="搜索项目或会话"]');
+    return !document.querySelector(".history-column .history-search") && trigger &&
+      trigger.getAttribute("aria-expanded") === "false" && Boolean(trigger.getAttribute("aria-controls"));
+  }), "the column keeps search behind an in-place trigger, Tabbit form");
+  const searchFieldId = await js(() => document.querySelector('.history-column button[aria-label="搜索项目或会话"]').getAttribute("aria-controls"));
   await click('.history-column button[aria-label="搜索项目或会话"]');
   await until("opening the trigger swaps in the search field with focus", () => focused('.history-column input[aria-label="搜索项目或会话"]'));
+  assert(await js((fieldId) => {
+    const input = document.querySelector('.history-column input[aria-label="搜索项目或会话"]');
+    const list = input && document.getElementById(input.getAttribute("aria-controls"));
+    return Boolean(input) && input.id === fieldId && input.getAttribute("aria-expanded") === "true" &&
+      list?.classList.contains("history-body") && list.getAttribute("role") === "region";
+  }, searchFieldId), "the open search field exposes its expanded state and the result list it filters");
   await keyOn('.history-column input[aria-label="搜索项目或会话"]', "Escape");
   await until("Esc collapses the empty search form back to the trigger", () => js(() =>
     Boolean(document.querySelector('.history-column button[aria-label="搜索项目或会话"]')) &&
@@ -2722,14 +2747,24 @@ async function verifyShellUi(window, js) {
   await click('.history-column button[aria-label="搜索项目或会话"]');
   await until("search field ready again", () => focused('.history-column input[aria-label="搜索项目或会话"]'));
   await setInput('.history-column input[aria-label="搜索项目或会话"]', "zzz-no-match");
+  await until("typing filters through the search field", () => js(() =>
+    document.querySelector('.history-column input[aria-label="搜索项目或会话"]')?.value === "zzz-no-match"));
+  // Tabbit closes the field on the first Esc even while it holds a query; the query resets so the
+  // hidden field can never leave the list filtered.
   await keyOn('.history-column input[aria-label="搜索项目或会话"]', "Escape");
-  await until("first Esc clears the query and keeps the form", () => js(() =>
-    document.querySelector('.history-column input[aria-label="搜索项目或会话"]')?.value === ""));
-  await keyOn('.history-column input[aria-label="搜索项目或会话"]', "Escape");
-  await until("second Esc collapses the cleared form", () => js(() =>
+  await until("one Esc closes the filled search form", () => js(() =>
     Boolean(document.querySelector('.history-column button[aria-label="搜索项目或会话"]')) &&
     !document.querySelector(".history-column .history-search")));
   assert(await focused('.history-column button[aria-label="搜索项目或会话"]'), "collapse returns focus to the trigger again");
+  await click('.history-column button[aria-label="搜索项目或会话"]');
+  await until("the reopened search field is reset", () => js(() => {
+    const input = document.querySelector('.history-column input[aria-label="搜索项目或会话"]');
+    return input?.value === "" && document.activeElement === input;
+  }));
+  await keyOn('.history-column input[aria-label="搜索项目或会话"]', "Escape");
+  await until("Esc closes the reset search form", () => js(() =>
+    Boolean(document.querySelector('.history-column button[aria-label="搜索项目或会话"]')) &&
+    !document.querySelector(".history-column .history-search")));
   await js(() => document.querySelector(".history-resizer").focus());
   await keyOn(".history-resizer", "ArrowRight");
   await until("ArrowRight widens the column by 16px", async () => await columnWidth() === 316);
@@ -2873,6 +2908,15 @@ async function verifyShellUi(window, js) {
   await click(history);
   await until("history can reopen during its exit transition", () => js(() => Boolean(document.querySelector(".history-overlay:not(.closing)"))));
   await until("reopened history recovers its initial focus", () => focused('.history-search input[aria-label="搜索项目或会话"]'));
+  // The overlay field stays mounted: Escape clears a typed query without dismissing the popover.
+  await setInput('.history-search input[aria-label="搜索项目或会话"]', "zzz-no-match");
+  await until("the overlay search filters through its field", () => js(() =>
+    document.querySelector('.history-search input[aria-label="搜索项目或会话"]')?.value === "zzz-no-match"));
+  await key("Escape");
+  await until("Escape clears the overlay query without closing the popover", () => js(() => {
+    const input = document.querySelector('.history-search input[aria-label="搜索项目或会话"]');
+    return Boolean(document.querySelector(".history-overlay:not(.closing)")) && input?.value === "" && document.activeElement === input;
+  }));
   // B-028: a click on the conversation area must land on the backdrop and dismiss the popover.
   assert(await js(() => { const log = document.querySelector(".agent-log").getBoundingClientRect(); const d = document.querySelector(".history-overlay").getBoundingClientRect(); const el = document.elementFromPoint(Math.max(log.left + 40, d.left - 60), Math.min((log.top + log.bottom) / 2, d.bottom - 10)); if (!el?.classList.contains("history-backdrop")) return false; el.dispatchEvent(new MouseEvent("click", { bubbles: true })); return true; }), "clicking the conversation area dismisses the popover through the backdrop");
   await until("backdrop click dismisses history and returns focus", () => focused(history));
