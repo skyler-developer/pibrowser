@@ -495,8 +495,10 @@ async function verify() {
     await toolRow.locator(".tool-toggle").press("Space");
     assert.equal(await toolRow.locator(".tool-toggle").getAttribute("aria-expanded"), "true");
     // The node keeps the raw tool name verifiable and shows the call as command / return / exit code.
-    // TooltipLayer borrows the focused toggle's `title` while it is focused; blur first so the
-    // attribute is given back before reading (reading it focused races the borrow and flakes).
+    // TooltipLayer borrows the focused toggle's `title` while it is focused and gives it back on
+    // focusout, but a node that is simultaneously hovered is only concealed, not returned. Park the
+    // pointer away from the row first, then blur, so the attribute is back before reading.
+    await ui.mouse.move(2, 2);
     await toolRow.locator(".tool-toggle").blur();
     await ui.waitForFunction(() => /list_tabs/.test(document.querySelector(".agent-log .entry.tool .tool-toggle")?.getAttribute("title") ?? ""));
     assert.match(await toolRow.locator(".tool-toggle").getAttribute("title"), /list_tabs/);
