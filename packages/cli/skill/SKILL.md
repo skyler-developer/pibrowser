@@ -1,7 +1,7 @@
 ---
 name: pibrowser
 description: Drive PI 浏览器 (a real Chromium browser with the user's logins) from any agent that can run shell commands. Use it when the user asks to browse, read, fill, scrape or automate web pages with their existing sessions — the CLI takes whole Playwright JavaScript programs on stdin and returns JSON receipts.
-version: 0.1.1
+version: 0.1.2
 ---
 
 # PI 浏览器 CLI
@@ -85,6 +85,14 @@ return fetched.text;
 ```
 
 These are real Playwright objects — write ordinary Playwright code.
+
+Two Playwright traps to avoid: an unquoted attribute value in a CSS selector fails with
+`while parsing css selector` (quote it as `button[aria-label="Sign up"]`, or use
+`page.getByRole(...)` / `page.getByText(...)`), and a `frameLocator(...)` is not a `Page`: a
+locator or frame locator has no `waitForTimeout` (wait on a condition inside the frame, or call
+`page.waitForTimeout(...)`).
+Error receipts append a `Hint:` line for these and for locator timeouts; inspect the page instead
+of retrying a mutation.
 
 Read `references/cli.md` when you need command semantics, exit codes or receipt fields, and
 `references/recovery.md` when a receipt's `status` is not `ok` or the socket reports errors.

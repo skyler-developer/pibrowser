@@ -44,7 +44,10 @@ HTTP errors return `ok: false`, while network, parsing and size failures throw. 
 waiting for Playwright download events, which this connection does not emit. Dynamic `import()`
 works inside scripts. `--request-id` is required for mutating runs and makes them idempotent.
 `--timeout-ms` only bounds how long this call waits for the receipt — the script keeps running;
-poll with `receipt`.
+poll with `receipt`. The CLI itself also has a bounded client wait (server wait plus 15 s grace;
+30 s for control commands and 120 s for `finish`): if the browser answers nothing it exits 2 with
+`CLI_TRANSPORT_ERROR` and names the next check instead of hanging forever. The script may still be
+running, so query its receipt or `diagnose` before repeating any mutation.
 
 ### `receipt --task NAME --request-id ID [--wait-ms MS]`
 

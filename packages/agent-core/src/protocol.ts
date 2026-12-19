@@ -190,6 +190,8 @@ export interface BrowserTrace {
 export interface AgentCliTask {
   type: "cli.task";
   id: number;
+  /** Host-assigned call id echoed on the result so concurrent frames on one task never cross. */
+  callId: number;
   /** Host-owned task directory; the REPL persists its receipt journal here. */
   taskDir: string;
 }
@@ -199,6 +201,7 @@ export interface AgentCliTask {
 export interface AgentCliRun {
   type: "cli.task.run";
   id: number;
+  callId: number;
   requestId?: string;
   code: string;
   effect: "read" | "mutate";
@@ -210,6 +213,7 @@ export interface AgentCliRun {
 export interface AgentCliQuery {
   type: "cli.task.query";
   id: number;
+  callId: number;
   requestId: string;
   waitMs?: number;
 }
@@ -218,12 +222,14 @@ export interface AgentCliQuery {
 export interface AgentCliInventory {
   type: "cli.task.inventory";
   id: number;
+  callId: number;
 }
 
 /** Finishes a CLI task: releases the REPL thread and its JS state; tabs and receipts stay. */
 export interface AgentCliFinish {
   type: "cli.task.finish";
   id: number;
+  callId: number;
 }
 
 export interface AgentPrompt {
@@ -474,7 +480,7 @@ export type AgentToHost =
   | { type: "task.browser.inventory"; id: number; requestId: number; scope: TaskBrowserScope }
   | { type: "task.browser.close"; id: number; connection: number }
   | { type: "task.browser.finish"; id: number }
-  | { type: "cli.task.result"; id: number; requestId?: string; receipt: object }
+  | { type: "cli.task.result"; id: number; callId: number; requestId?: string; receipt: object }
   /** `sourceTurns` counts the user turns on the source's active branch, `forkedTurns` on the fork's;
    * the shell compares them with its own task records to refuse a misaligned fork. */
   | { type: "fork.result"; requestId: number; sessionFile: string; sourceTurns: number; forkedTurns: number }

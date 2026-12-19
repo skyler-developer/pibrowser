@@ -33,7 +33,7 @@ entry path to the same host; report it.
 | `CLI_ENDPOINT_MISSING` | The browser is not running; ask the user to start it |
 | `CLI_ENDPOINT_STALE` | The browser restarted after this token; every task died with it. Diagnose fresh tabs and rebuild state from saved results |
 | `CLI_UNAUTHORIZED` | Same as stale: a new launch rotated the token |
-| `CLI_TRANSPORT_ERROR` | Mid-request drop: outcome unknown — treat like `uncertain` |
+| `CLI_TRANSPORT_ERROR` | Mid-request drop or no answer within the client timeout: outcome unknown — treat like `uncertain`; check the receipt and `diagnose` before retrying, and restart PI 浏览器 if `diagnose` also times out |
 
 After a browser restart, globals are gone: re-open tasks with `nodejs`, re-claim tabs from a
 fresh `tabList()`, and never assume a mutation completed.

@@ -12,6 +12,7 @@ import { test } from "node:test";
 register("./ts-resolve.mjs", import.meta.url);
 
 const { ENDPOINT_VERSION, readEndpoint, validateClaims, validateTaskName } = await import("../packages/agent-core/src/cli-protocol.ts");
+const { CliCallRegistry } = await import("../apps/desktop/src/main/cli-calls.ts");
 const { createRuntimeDir, removeEndpoint, writeEndpoint } = await import("../apps/desktop/src/main/cli-endpoint.ts");
 
 function tempUserData() {
@@ -64,6 +65,31 @@ test("validateTaskName and validateClaims accept and reject", () => {
   assert.throws(() => validateClaims(["window:3"]));
   assert.throws(() => validateClaims(["tab:abc"]));
   assert.throws(() => validateClaims("tab:1"));
+});
+
+test("CliCallRegistry routes each result by call id and ignores late or already failed calls", async () => {
+  const registry = new CliCallRegistry();
+  const sent = [];
+  const firstId = registry.allocate();
+  const secondId = registry.allocate();
+  const first = registry.wait(firstId, () => sent.push(firstId));
+  const second = registry.wait(secondId, () => sent.push(secondId));
+  assert.deepEqual(sent, [firstId, secondId]);
+  // A late result from the first call must not settle the newer second call.
+  assert.equal(registry.settle(secondId, "second"), true);
+  assert.equal(await second, "second");
+  assert.equal(registry.settle(firstId, "first"), true);
+  assert.equal(await first, "first");
+  assert.equal(registry.settle(firstId, "duplicate"), false);
+  assert.equal(registry.settle(999_999, "unknown"), false);
+
+  const failingId = registry.allocate();
+  await assert.rejects(registry.wait(failingId, () => { throw new Error("port closed"); }), /port closed/);
+  assert.equal(registry.settle(failingId, "late"), false, "a failed send leaves no waiter behind");
+
+  const pending = registry.wait(registry.allocate(), () => {});
+  registry.settleAll({ status: "error", message: "agent process stopped" });
+  assert.deepEqual(await pending, { status: "error", message: "agent process stopped" });
 });
 
 test("createRuntimeDir makes a 0700 temp directory and remove() deletes it", () => {

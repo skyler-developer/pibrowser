@@ -57,7 +57,7 @@
 | `CLI_ENDPOINT_STALE` | endpoint.json 指向的进程已死或 token 失配（浏览器重启后旧凭据失效；当前仅校验文件可解析与协议版本，不校验 browserPid 存活） |
 | `CLI_UNAUTHORIZED` | token 校验失败 |
 | `CLI_INVALID_ARGUMENT` | 参数缺失/非法、任务名不存在、request_id 未知、帧超限 |
-| `CLI_TRANSPORT_ERROR` | socket 连接中断（执行结果未知，禁自动重放，查 receipt） |
+| `CLI_TRANSPORT_ERROR` | socket 连接中断、响应不可解析或客户端等待超时（执行结果未知，禁自动重放；先查 receipt / `diagnose`，`diagnose` 也超时再重启浏览器） |
 
 退出码：`0` 成功（含业务 error 回执）；`1` 业务拒绝（INVALID_ARGUMENT 等）；`2` 传输/凭据失败。回执不单设 `nextAction` 字段，下一步提示写在 `message` 里。
 
@@ -69,7 +69,8 @@
 - 任务 REPL 注入 `writeArtifact(name, data, encoding?)`，在任务 artifact 目录创建并写入文本或二进制交付物；`name` 可带相对子目录（如 `data/books.csv`，不接受绝对路径与 `..`），`artifactPath(name)` 仅返回该路径。另注入 `fetchPage(url, {as, savePath, maxBytes, page?})`：在所选页面的上下文发 GET（继承 cookie、CORS/CSP、按页面解析相对地址），返回 `{ok, status, url, contentType, bytes, headers, text|json|path}`；HTTP 错误返回 `ok:false`，网络、解析与大小失败抛错；`as:"file"` 需 `savePath: artifactPath(name)` 且不覆盖已有文件。该连接不产生 Playwright download 事件，下载链接应读 `href` 或网络日志后用 `fetchPage` 取值。
 - 一个标签页同一时间只归一个任务（与面板任务共认领池）；认领页不可关闭、用户导航即归还。
 - 任务 90 秒空闲过期（与 REPL 死线参数同预算）。
-- 浏览器重启 = 旧任务全部失效；CLI 必须报错而非挂起（连接被提前关闭时报 `CLI_TRANSPORT_ERROR`，结果未知，禁自动重放）；续跑走「diagnose → 新任务认领」。
+- 浏览器重启 = 旧任务全部失效；CLI 必须报错而非挂起：连接被提前关闭、响应不可解析或在客户端等待预算内无响应时退出 2 并报 `CLI_TRANSPORT_ERROR`（结果未知，禁自动重放）；续跑走「diagnose → 新任务认领」。客户端等待预算：`nodejs`/`receipt` 为服务端等待预算 + 15s 宽限，`finish` 120s，其余控制命令 30s。
+- 同一任务的并发帧按 host 分配的 `callId` 关联回执，互不覆盖：被中断或仍在运行的旧帧晚到结果不会结算新帧的等待；客户端断开后其它连接继续正常服务。
 
 ## 已知限制（一期）
 
@@ -86,6 +87,6 @@
 
 ## 验证
 
-- 单测：`pnpm test`（cli-service / cli-protocol / pibrowser-cli / cli-task / cli-skill 五组）。
-- 端到端：`pnpm verify:external-cli`（真实 Electron 壳 + socket + 六命令全链路，覆盖隐藏任务页点击、popup、artifact 写入、动态 import、orphan rejection 与轻量 diagnose，无需模型与 Key）。
+- 单测：`pnpm test`（cli-service / cli-protocol / pibrowser-cli / cli-task / cli-skill / browser-error-hints 六组）。
+- 端到端：`pnpm verify:external-cli`（真实 Electron 壳 + socket + 六命令全链路，覆盖隐藏任务页点击、popup、artifact 写入、动态 import、orphan rejection、同任务并发帧、Playwright 错误 Hint 与轻量 diagnose，无需模型与 Key）。
 - CLI 任务回执目录：用户数据目录 `cli-tasks/<任务名>/browser-receipts.jsonl`（CLI 任务无任务记录，journal 按名存档）。

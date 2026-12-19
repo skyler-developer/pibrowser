@@ -11,6 +11,7 @@ import type { AgentState, ProjectRef, PromptImage, PromptReference, TaskOutcome,
 import type { TabManager } from "./tabs";
 import type { TaskStore } from "./task-store";
 import { blockedTaskHost } from "./blocked-host";
+import { CliCallRegistry } from "./cli-calls";
 import { TaskBrowser, type SourceTab } from "./task-browser";
 import type { ConversationClaims } from "./conversation-claims";
 
@@ -125,6 +126,9 @@ export class AgentProcess {
   /** Names whose openCliTask is between its check and its cliTasks.set(); reserves the name. */
   private readonly openingCliTasks = new Set<string>();
   private nextCliTaskId = -1;
+  /** Pending CLI task frames keyed by call id: a late result from an interrupted or still-running
+   * call can never settle a newer frame on the same task. */
+  private readonly cliCalls = new CliCallRegistry();
   /** Offline catalog, cached for the process lifetime; a restart rebuilds it from pi's bundled data. */
   private catalogCache: ModelCatalogProvider[] | null = null;
   /** Receipt directories of tasks whose previous process died with their REPL journal open; the
@@ -551,7 +555,9 @@ export class AgentProcess {
       try {
         await browser.openInitialPage();
         taskFrameSent = this.port === port;
-        await this.cliWait(id, { type: "cli.task", id, taskDir });
+        const callId = this.cliCalls.allocate();
+        const opened = (await this.cliWait(callId, { type: "cli.task", id, callId, taskDir })) as { status?: unknown; message?: unknown } | null;
+        if (opened?.status === "error") throw new Error(typeof opened.message === "string" ? opened.message : "agent process could not open the CLI task");
         // A process death resolves the waiter with an error receipt after handleExit already
         // cleared cliTasks; publishing now would register a ghost entry against the dead process.
         if (this.port !== port) throw new Error("agent process stopped while opening the CLI task; retry.");
@@ -566,29 +572,22 @@ export class AgentProcess {
     }
   }
 
-  /** Sends a frame and waits for the matching cli.task.result; the caller holds the task entry.
-   * A superseding frame rejects the old waiter with a distinct error, so a stale waiter can never
-   * swallow another frame's receipt — an unknown outcome stays loud, it never looks like a
-   * quiet empty success. */
-  private cliWait(id: number, frame: HostToAgent): Promise<unknown> {
+  /** Registers a waiter for one call id and sends the frame; the matching cli.task.result is routed
+   * by call id, so a stale waiter or a late result cannot swallow another frame's receipt. */
+  private cliWait(callId: number, frame: HostToAgent): Promise<unknown> {
     const port = this.port;
     if (!port) return Promise.reject(new Error("agent process unavailable"));
-    return new Promise((resolve, reject) => {
-      const previous = this.pendingCliResults.get(id);
-      if (previous) previous.reject(new Error("Superseded by a newer CLI frame on the same task; re-check the receipt before repeating."));
-      this.pendingCliResults.set(id, { resolve, reject });
-      port.postMessage(frame);
-    });
+    return this.cliCalls.wait(callId, () => port.postMessage(frame));
   }
 
   /** Runs one script on an open CLI task; resolves with the raw receipt JSON. */
   async runCliTask(task: string, input: { code: string; effect: "read" | "mutate"; requestId?: string; waitMs?: number; deadlineMs?: number }): Promise<unknown> {
-    return this.cliRequest(task, (id) => ({ type: "cli.task.run", id, code: input.code, effect: input.effect, ...(input.requestId !== undefined ? { requestId: input.requestId } : {}), ...(input.waitMs !== undefined ? { waitMs: input.waitMs } : {}), ...(input.deadlineMs !== undefined ? { deadlineMs: input.deadlineMs } : {}) }));
+    return this.cliRequest(task, (id, callId) => ({ type: "cli.task.run", id, callId, code: input.code, effect: input.effect, ...(input.requestId !== undefined ? { requestId: input.requestId } : {}), ...(input.waitMs !== undefined ? { waitMs: input.waitMs } : {}), ...(input.deadlineMs !== undefined ? { deadlineMs: input.deadlineMs } : {}) }));
   }
 
   /** Lists the tabs an open CLI task can see; resolves with the plain tab-list JSON. */
   cliInventory(task: string): Promise<unknown> {
-    return this.cliRequest(task, (id) => ({ type: "cli.task.inventory", id }));
+    return this.cliRequest(task, (id, callId) => ({ type: "cli.task.inventory", id, callId }));
   }
 
   /** Tab inventory for CLI diagnose, read straight from the shell registry: no temporary task,
@@ -603,12 +602,12 @@ export class AgentProcess {
 
   /** Queries one receipt on an open CLI task. */
   cliQuery(task: string, requestId: string, waitMs?: number): Promise<unknown> {
-    return this.cliRequest(task, (id) => ({ type: "cli.task.query", id, requestId, ...(waitMs !== undefined ? { waitMs } : {}) }));
+    return this.cliRequest(task, (id, callId) => ({ type: "cli.task.query", id, callId, requestId, ...(waitMs !== undefined ? { waitMs } : {}) }));
   }
 
   /** Finishes an open CLI task: releases the REPL thread, keeps tabs and receipts. */
   async finishCliTask(task: string): Promise<unknown> {
-    const result = await this.cliRequest(task, (id) => ({ type: "cli.task.finish", id }));
+    const result = await this.cliRequest(task, (id, callId) => ({ type: "cli.task.finish", id, callId }));
     const entry = this.cliTasks.get(task);
     if (entry) {
       this.releaseTaskBrowser(entry.id);
@@ -622,14 +621,12 @@ export class AgentProcess {
     return [...this.cliTasks.keys()];
   }
 
-  private cliRequest(task: string, frame: (id: number) => HostToAgent): Promise<unknown> {
+  private cliRequest(task: string, frame: (id: number, callId: number) => HostToAgent): Promise<unknown> {
     const entry = this.cliTasks.get(task);
     if (!entry) return Promise.reject(new Error("No CLI task with this name is open; open it with nodejs first."));
-    return this.cliWait(entry.id, frame(entry.id));
+    const callId = this.cliCalls.allocate();
+    return this.cliWait(callId, frame(entry.id, callId));
   }
-  /** One pending CLI result per task id: resolved by the matching cli.task.result, rejected when
-   * superseded by a newer frame on the same task (unknown outcome must stay loud). */
-  private readonly pendingCliResults = new Map<number, { resolve: (result: unknown) => void; reject: (error: Error) => void }>();
 
   currentState(): AgentState {
     return this.state;
@@ -749,11 +746,7 @@ export class AgentProcess {
       const live = new Set([...this.conversationsByPrompt.values(), ...this.pendingClaims.values()]);
       for (const file of msg.sessionFiles) if (file && !live.has(file)) this.options.claims.release(file, this.options.claimKey);
     } else if (msg.type === "cli.task.result") {
-      const pending = this.pendingCliResults.get(msg.id);
-      if (pending) {
-        this.pendingCliResults.delete(msg.id);
-        pending.resolve(msg.receipt);
-      }
+      this.cliCalls.settle(msg.callId, msg.receipt);
     } else if (msg.type === "fork.result" || msg.type === "fork.failure" || msg.type === "modelCatalog.result" || msg.type === "modelCatalog.failure" || msg.type === "modelCatalog.discoverResult" || msg.type === "steer.result") {
       const pending = this.pendingRequests.get(msg.requestId);
       if (pending) {
@@ -917,8 +910,7 @@ export class AgentProcess {
     // the orphan receipt dirs the next start settles, keyed by the name-sanitized directories.
     for (const entry of this.cliTasks.values()) this.orphanReceiptDirs.add(entry.taskDir);
     this.cliTasks.clear();
-    for (const waiter of this.pendingCliResults.values()) waiter.resolve({ status: "error", message: "agent process stopped" });
-    this.pendingCliResults.clear();
+    this.cliCalls.settleAll({ status: "error", message: "agent process stopped" });
     for (const pending of this.pendingTranslates.values()) {
       pending.settle({ type: "translate.batch.result", requestId: "", ok: false, error: "agent process stopped" });
     }

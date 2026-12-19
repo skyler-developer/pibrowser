@@ -36,6 +36,8 @@ export interface CliOptions {
   token?: string;
   /** Skill install root override (tests); defaults to ~/.agents/skills. */
   skillRoot?: string;
+  /** Client wait override (tests); otherwise derived from the command's wait budget plus grace. */
+  responseTimeoutMs?: number;
 }
 
 export interface ParsedCommand {
@@ -65,6 +67,7 @@ export function parseArgs(argv: string[]): ParsedCommand {
       }
       case "--request-id": {
         if (next === undefined) throw new Error("--request-id expects a value.");
+        if (!/^[a-zA-Z0-9._-]{1,128}$/.test(next)) throw new Error("Invalid --request-id (use 1-128 letters, digits, dots, underscores or hyphens).");
         parsed.requestId = next;
         index += 1;
         break;
@@ -72,14 +75,14 @@ export function parseArgs(argv: string[]): ParsedCommand {
       case "--timeout-ms": {
         if (next === undefined) throw new Error("--timeout-ms expects a value.");
         parsed.timeoutMs = Number(next);
-        if (!Number.isFinite(parsed.timeoutMs!) || parsed.timeoutMs! <= 0) throw new Error("--timeout-ms expects a positive number.");
+        if (!Number.isInteger(parsed.timeoutMs) || parsed.timeoutMs <= 0 || parsed.timeoutMs > 200_000) throw new Error("--timeout-ms expects a positive number (integer from 1 to 200000).");
         index += 1;
         break;
       }
       case "--wait-ms": {
         if (next === undefined) throw new Error("--wait-ms expects a value.");
         parsed.waitMs = Number(next);
-        if (!Number.isFinite(parsed.waitMs!) || parsed.waitMs! < 0) throw new Error("--wait-ms expects a non-negative number.");
+        if (!Number.isInteger(parsed.waitMs) || parsed.waitMs < 0 || parsed.waitMs > 200_000) throw new Error("--wait-ms expects a non-negative integer from 0 to 200000.");
         index += 1;
         break;
       }
@@ -108,19 +111,63 @@ export function parseArgs(argv: string[]): ParsedCommand {
   return parsed;
 }
 
+const DEFAULT_RECEIPT_WAIT_MS = 20_000;
+const CLIENT_RESPONSE_GRACE_MS = 15_000;
+const COMMAND_RESPONSE_TIMEOUT_MS = 30_000;
+const FINISH_RESPONSE_TIMEOUT_MS = 120_000;
+
+/** Client-side wait budget: the server's receipt wait plus room for framing, or a fixed bound for
+ * commands that answer from the shell. It keeps a frozen browser from hanging the CLI forever. */
+function clientTimeoutFor(parsed: ParsedCommand): number {
+  if (parsed.command === "nodejs") return (parsed.timeoutMs ?? DEFAULT_RECEIPT_WAIT_MS) + CLIENT_RESPONSE_GRACE_MS;
+  if (parsed.command === "receipt") return (parsed.waitMs ?? DEFAULT_RECEIPT_WAIT_MS) + CLIENT_RESPONSE_GRACE_MS;
+  if (parsed.command === "finish") return FINISH_RESPONSE_TIMEOUT_MS;
+  return COMMAND_RESPONSE_TIMEOUT_MS;
+}
+
+function timeoutMessage(frame: CliFrame & { type: "request"; id: number }, timeoutMs: number): string {
+  const seconds = Math.max(1, Math.round(timeoutMs / 1000));
+  if (frame.command === "nodejs") {
+    const next = frame.requestId !== undefined
+      ? `query its receipt with "pibrowser-cli receipt --task ${frame.task} --request-id ${frame.requestId}"`
+      : `run "pibrowser-cli diagnose" and inspect the page`;
+    return `PI 浏览器 did not answer within ${seconds}s. The script may still be running; ${next} before retrying. If diagnose also times out, restart PI 浏览器.`;
+  }
+  if (frame.command === "receipt") {
+    return `PI 浏览器 did not answer within ${seconds}s. The request may still be running; retry the receipt later, and restart PI 浏览器 if "pibrowser-cli diagnose" also times out.`;
+  }
+  if (frame.command === "finish") {
+    return `PI 浏览器 did not answer within ${seconds}s. The task may still be stopping a running script; retry finish shortly, and restart PI 浏览器 if "pibrowser-cli diagnose" also times out.`;
+  }
+  return `PI 浏览器 did not answer within ${seconds}s. It may be busy or frozen; run "pibrowser-cli diagnose" and restart PI 浏览器 if it also times out.`;
+}
+
 /** Connects, authenticates and sends one request frame; resolves with the CLI exit code. */
-export function runCommand(endpoint: CliEndpoint, frame: CliFrame & { type: "request"; id: number }, options: Pick<CliOptions, "stdout" | "stderr">): Promise<number> {
+export function runCommand(
+  endpoint: CliEndpoint,
+  frame: CliFrame & { type: "request"; id: number },
+  options: Pick<CliOptions, "stdout" | "stderr"> & { timeoutMs?: number },
+): Promise<number> {
   return new Promise((resolve) => {
     const socket = connect(endpoint.address);
+    const timeoutMs = options.timeoutMs ?? COMMAND_RESPONSE_TIMEOUT_MS;
     let buffer = "";
     let settled = false;
+    let timer: NodeJS.Timeout | undefined;
+    const clearTimer = () => {
+      if (timer) clearTimeout(timer);
+      timer = undefined;
+    };
     const fail = (error: CliErrorName, message: string) => {
       if (settled) return;
       settled = true;
+      clearTimer();
       socket.destroy();
       options.stderr.write(JSON.stringify({ error, message }) + "\n");
       resolve(exitCodeForError(error));
     };
+    timer = setTimeout(() => fail("CLI_TRANSPORT_ERROR", timeoutMessage(frame, timeoutMs)), timeoutMs);
+    timer.unref();
     socket.on("error", () => fail("CLI_TRANSPORT_ERROR", "Cannot reach PI 浏览器. Is the browser running?"));
     // A clean close before the response (browser quit, or the control-plane switch turned off)
     // must fail the command, never resolve it: an unanswered request is an unknown outcome.
@@ -134,7 +181,12 @@ export function runCommand(endpoint: CliEndpoint, frame: CliFrame & { type: "req
         const line = buffer.slice(0, index);
         buffer = buffer.slice(index + 1);
         if (!line.trim()) continue;
-        const parsed = JSON.parse(line) as CliFrame;
+        let parsed: CliFrame;
+        try {
+          parsed = JSON.parse(line) as CliFrame;
+        } catch {
+          return fail("CLI_TRANSPORT_ERROR", "PI 浏览器 sent an unreadable response; the outcome is unknown — do not blindly repeat mutations.");
+        }
         if (parsed.type === "hello.result") {
           if (!parsed.ok) return fail("CLI_UNAUTHORIZED", "Authentication rejected: start PI 浏览器 once so it can re-issue the endpoint token.");
           socket.write(JSON.stringify(frame) + "\n");
@@ -144,6 +196,7 @@ export function runCommand(endpoint: CliEndpoint, frame: CliFrame & { type: "req
           if (settled) return;
           // The close event that follows this deliberate end() is not a transport failure.
           settled = true;
+          clearTimer();
           socket.end();
           options.stdout.write(JSON.stringify(parsed.ok ? parsed.result : { error: parsed.error, message: parsed.message }) + "\n");
           resolve(parsed.ok ? CLI_EXIT_OK : exitCodeForError(parsed.error));
@@ -231,7 +284,11 @@ export async function cliMain(argv: string[], options: CliOptions): Promise<numb
     throw error;
   }
   const frame = frameFor(parsed, await readStdin(options.stdin, parsed.command));
-  return await runCommand(endpoint, frame, options);
+  return await runCommand(endpoint, frame, {
+    stdout: options.stdout,
+    stderr: options.stderr,
+    timeoutMs: options.responseTimeoutMs ?? clientTimeoutFor(parsed),
+  });
 }
 
 /** Reads the whole stdin for nodejs; other commands never consume stdin. */

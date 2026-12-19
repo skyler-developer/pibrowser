@@ -14,6 +14,7 @@ import {
   type BrowserIssueCode,
   type BrowserPageRole,
 } from "./browser-evidence.js";
+import { withBrowserErrorHint } from "./browser-error-hints.js";
 import { tabTitle } from "./tab-title.js";
 import { PageIdentity, type WireMessage } from "./page-identity.js";
 import { fetchPageFromBrowser, parsePageFetchOptions } from "./page-fetch.js";
@@ -358,7 +359,7 @@ async function evaluate({ code, requestId, tabs, activeTabId, source: original, 
     }
   } catch (error) {
     const message = (error as Error | null)?.message ?? String(error);
-    result = { status: "error", message: message.slice(0, 4000) };
+    result = { status: "error", message: withBrowserErrorHint(message) };
   }
   const evidence = mark && collector ? collector.finish(mark, repl?.context.page as Page | undefined) : emptyBrowserEvidence();
   if (activeRequestId === requestId) activeRequestId = undefined;

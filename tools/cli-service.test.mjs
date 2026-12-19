@@ -177,6 +177,53 @@ test("a wrong token of a different length is refused like any other", async (t) 
   c.end();
 });
 
+test("a client that disconnects mid-request does not block later connections", async (t) => {
+  const userData = tempUserData();
+  let release;
+  let requested;
+  const requestedPromise = new Promise((resolve) => { requested = resolve; });
+  const service = new CliService({
+    userData,
+    browserPid: process.pid,
+    delegate: {
+      handle(command) {
+        if (command.command === "nodejs") {
+          requested();
+          return new Promise((resolve) => { release = resolve; });
+        }
+        return Promise.resolve({ echo: command.command, id: command.id });
+      },
+    },
+  });
+  await service.start();
+  t.after(() => {
+    service.stop();
+    rmSync(userData, { recursive: true, force: true });
+  });
+  const { address, token } = JSON.parse(readFileSync(service.endpointFile, "utf8"));
+  const first = client(address);
+  await first.connected;
+  first.send({ type: "hello", token });
+  await first.next();
+  first.send({ type: "request", command: "nodejs", id: 1, task: "work", code: "return 1;" });
+  await requestedPromise;
+  first.end();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+
+  const second = client(address);
+  await second.connected;
+  second.send({ type: "hello", token });
+  await second.next();
+  second.send({ type: "request", command: "diagnose", id: 2 });
+  assert.deepEqual(await second.next(), { type: "response", id: 2, ok: true, result: { echo: "diagnose", id: 2 } });
+  // The abandoned request settling late must not disturb the working connection.
+  release({ status: "ok", value: "late" });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  second.send({ type: "request", command: "diagnose", id: 3 });
+  assert.deepEqual(await second.next(), { type: "response", id: 3, ok: true, result: { echo: "diagnose", id: 3 } });
+  second.end();
+});
+
 test("malformed JSON frames are answered without killing the connection", async (t) => {
   const { service } = await startedService(t);
   const { address, token } = JSON.parse(readFileSync(service.endpointFile, "utf8"));

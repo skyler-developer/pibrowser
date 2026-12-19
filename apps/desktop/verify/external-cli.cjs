@@ -90,6 +90,21 @@ async function main() {
   assert.equal(read.status, "ok", JSON.stringify(read).slice(0, 300));
   assert.equal(read.value, "42");
 
+  // 2a. Two frames on the same task run concurrently without one swallowing the other's receipt.
+  const [firstFrame, secondFrame] = await Promise.all([
+    cliCommand(endpoint, { type: "request", command: "nodejs", id: 27, task: "Verify", code: "await new Promise((resolve) => setTimeout(resolve, 80)); return 'first';" }),
+    cliCommand(endpoint, { type: "request", command: "nodejs", id: 28, task: "Verify", code: "return 'second';" }),
+  ]);
+  assert.equal(firstFrame.value, "first", JSON.stringify(firstFrame).slice(0, 300));
+  assert.equal(secondFrame.value, "second", JSON.stringify(secondFrame).slice(0, 300));
+
+  // 2a2. A bad request id comes back as an error receipt and leaves the agent process alive.
+  const badRequest = await cliCommand(endpoint, { type: "request", command: "nodejs", id: 29, task: "Verify", requestId: "bad id", code: "return 1;" });
+  assert.equal(badRequest.status, "error", JSON.stringify(badRequest).slice(0, 300));
+  assert.match(badRequest.message, /Invalid request_id/);
+  const stillAlive = await cliCommand(endpoint, { type: "request", command: "diagnose", id: 30 });
+  assert.ok(Array.isArray(stillAlive.tabs), JSON.stringify(stillAlive).slice(0, 300));
+
   // 2b. A hidden task page in a fresh window still has a layout viewport for actionability; a popup
   // task page click opens must surface through page.waitForEvent('popup') without extra retries.
   const pageRun = await cliCommand(endpoint, { type: "request", command: "nodejs", id: 20, task: "Verify", requestId: "page-1", code: `
@@ -181,6 +196,11 @@ async function main() {
   ` });
   assert.equal(orphan.status, "ok", JSON.stringify(orphan).slice(0, 500));
   assert.equal(orphan.value, "worker-alive");
+
+  // 2d2. Script errors append actionable hints for common Playwright mistakes.
+  const hinted = await cliCommand(endpoint, { type: "request", command: "nodejs", id: 26, task: "Verify", code: `await page.click('button[aria-label=Sign up]'); return 'unreachable';` });
+  assert.equal(hinted.status, "error", JSON.stringify(hinted).slice(0, 400));
+  assert.match(hinted.message, /Hint: CSS selector syntax is invalid/);
 
   // 2e. diagnose reads the registry directly: repeated calls add no task, worker or blank tab.
   const diagnoseOpen = await cliCommand(endpoint, { type: "request", command: "diagnose", id: 23 });

@@ -41,6 +41,9 @@ test("parseArgs rejects unknown flags, bad values and bare commands", () => {
   assert.throws(() => parseArgs(["claim", "--task", "x", "--claim", "window:3"]), /tab:<id>/);
   assert.throws(() => parseArgs(["nodejs", "--task"]), /expects a value/);
   assert.throws(() => parseArgs(["nodejs", "--timeout-ms", "-2"]), /positive number/);
+  assert.throws(() => parseArgs(["nodejs", "--timeout-ms", "20.5"]), /positive number/);
+  assert.throws(() => parseArgs(["nodejs", "--task", "x", "--request-id", "bad id"]), /Invalid --request-id/);
+  assert.throws(() => parseArgs(["receipt", "--task", "x", "--request-id", "r", "--wait-ms", "200001"]), /non-negative integer/);
   assert.throws(() => parseArgs(["resume", "--task", ""]), /task name/);
 });
 
@@ -118,6 +121,53 @@ test("a wrong token yields CLI_UNAUTHORIZED and exit 2", async (t) => {
   const code = await cliMain(["diagnose"], { userData, ...s, token: "wrong" });
   assert.equal(code, 2);
   assert.match(s.stderr.chunks.join(""), /CLI_UNAUTHORIZED/);
+});
+
+function silentServer(t) {
+  const fakeDir = mkdtempSync(join(tmpdir(), "pib-cli-silent-"));
+  const fakePath = join(fakeDir, "runtime.sock");
+  const sockets = [];
+  const server = createServer((client) => {
+    sockets.push(client);
+    client.on("data", (chunk) => {
+      const first = chunk.toString().split("\n")[0];
+      if (first.includes('"hello"')) client.write(JSON.stringify({ type: "hello.result", ok: true }) + "\n");
+    });
+  });
+  return new Promise((resolve) => {
+    server.listen(fakePath, () => {
+      t.after(() => {
+        for (const socket of sockets) socket.destroy();
+        server.close();
+        rmSync(fakeDir, { recursive: true, force: true });
+      });
+      resolve(fakePath);
+    });
+  });
+}
+
+test("an unanswered command exits 2 with a timeout message instead of hanging", async (t) => {
+  const fakePath = await silentServer(t);
+  const s = streams();
+  const code = await cliMain(["diagnose"], { userData: "/tmp/unused", ...s, address: fakePath, token: "whatever", responseTimeoutMs: 80 });
+  assert.equal(code, 2);
+  const error = JSON.parse(s.stderr.chunks.join(""));
+  assert.equal(error.error, "CLI_TRANSPORT_ERROR");
+  assert.match(error.message, /did not answer within/);
+  assert.match(error.message, /pibrowser-cli diagnose/);
+});
+
+test("a timed-out nodejs command names the receipt command for the same request id", async (t) => {
+  const fakePath = await silentServer(t);
+  const stdin = Readable.from([Buffer.from("return 1;")]);
+  const stdout = new Writable({ write(chunk, _enc, cb) { this.chunks ??= []; this.chunks.push(String(chunk)); cb(); } });
+  const stderr = new Writable({ write(chunk, _enc, cb) { this.chunks ??= []; this.chunks.push(String(chunk)); cb(); } });
+  const code = await cliMain(["nodejs", "--task", "Research", "--request-id", "r-9"], { userData: "/tmp/unused", stdin, stdout, stderr, address: fakePath, token: "whatever", responseTimeoutMs: 80 });
+  assert.equal(code, 2);
+  const error = JSON.parse(stderr.chunks.join(""));
+  assert.equal(error.error, "CLI_TRANSPORT_ERROR");
+  assert.match(error.message, /pibrowser-cli receipt --task Research --request-id r-9/);
+  assert.match(error.message, /script may still be running/);
 });
 
 test("a clean close before the response fails as CLI_TRANSPORT_ERROR, never a quiet exit 0", async (t) => {
