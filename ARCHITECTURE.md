@@ -274,8 +274,8 @@ margin too, so a press inside it (which the shell document never sees) is report
 the tooltip and tells the shell over `shell.onTooltipConcealed`; the press itself is not replayed.
 
 The Agent panel follows Tabbit's measured interaction and visual structure (ADR 0012, revised through
-PRD §10 第 50–56 项; the panel surface was re-measured on 2.0.50): three header actions (新对话 / 历史 /
-搜索, PRD §10 第 50 项), a local conversation stream with lightweight execution-step disclosure, page context,
+PRD §10 第 50–56 项; the panel surface was re-measured on 2.0.50): header actions 新对话 / 历史 /
+搜索 (PRD §10 第 50 项; 新对话 appears only while a conversation exists, Tabbit 2.1.39), a local conversation stream with lightweight execution-step disclosure, page context,
 a rounded composer and one shared toolbar across the sidebar, empty new tab and session surface. Its
 order is `@` references, the two mode pills and project on the left, model/token on the right, then
 the 32px Send/Stop button. Assistant text streams: the agent forwards `text_delta` events in ~30 Hz
@@ -292,9 +292,11 @@ turn and its result. Conversations belong to tabs (ADR 0020): switching tabs swa
 tab's conversation, and a tab that never sent one stays in its default state instead of showing
 another tab's conversation. Each conversation owns its composer snapshot across tab, history, fork,
 regeneration and deletion-driven switches. Choosing a mode returns focus to the composer; Escape
-closes the reference picker from either the toolbar or editor and returns focus there. 新对话 lives
-in the sidebar header in every state, including the empty new tab; the session surface itself has no
-page header (guidelines §4.3) — its only control is the top-left 展开侧边栏 toggle, and 新对话 / 历史 / 搜索 sit inside the collapsible sidebar's own header. The composer also has a project chip (ADR 0016): it opens a search dialog over the 24 recent projects
+closes the reference picker from either the toolbar or editor and returns focus there. The blank
+new-tab page header carries only the sidebar toggle, and the sidebar lists hold 新对话 and search;
+the right panel adds 新对话 at the left of its actions only while a conversation exists (Tabbit
+2.1.39). The session surface itself has no page header (guidelines §4.3) — its only control is the
+top-left 展开侧边栏 toggle, and 新对话 / 历史 / 搜索 sit inside the collapsible sidebar's own header. The composer also has a project chip (ADR 0016): it opens a search dialog over the 24 recent projects
 with 管理项目 (`pibrowser://projects`) and 创建项目 (native folder picker, then the trust confirmation)
 footers, and offers no unbind row — the chip's × clears the default instead. The renderer names a
 project by id, or by the canonical folder the native picker just returned for its window; main refuses
@@ -316,8 +318,9 @@ top-left 展开侧边栏 control (the composer stays usable beside it); its edge
 the surface) and the width persists in settings; the narrow sidebar keeps the full overlay with a
 back button. In native macOS fullscreen the system hides the traffic lights
 until the menu bar reveals; the shell draws stand-in lights in the strip's clearance and blanks
-the window title for that duration (Tabbit parity without native code). The sidebar header has only
-新对话 / 历史 / 搜索 actions; the wide-view shortcut was removed on 2026-12-15. Dragging and the
+the window title for that duration (Tabbit parity without native code). The sidebar header carries
+at most 新对话 / 历史 / 搜索 actions (新对话 only while a conversation exists); the wide-view
+shortcut was removed on 2026-12-15. Dragging and the
 keyboard resizer still use the shared `panelWidth` state and main-process bounds contract. Cloud
 tasks, sharing and other unavailable actions are not rendered as decorative buttons. The composer
 takes pasted images as inline chips in the text flow (see "Pasted images" below).

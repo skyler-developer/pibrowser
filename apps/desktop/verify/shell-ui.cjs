@@ -2666,8 +2666,11 @@ async function verifyShellUi(window, js) {
     document.querySelectorAll('[role="textbox"][aria-label="输入任务"]').length === 1 &&
     !document.querySelector(".chat-toggle") && document.querySelector(".sidebar").getBoundingClientRect().right === innerWidth),
   "the blank tab has one full-page composer and no sidebar composer or Chat toggle");
-  assert(await js(() => Boolean(document.querySelector('.agent-panel.new-tab.empty button[aria-label="新对话"]'))),
-    "the blank tab header always offers the new-conversation action");
+  // Tabbit 2.1.39 keeps 新对话 out of the blank new-tab page: the page header only carries the
+  // sidebar toggle, and conversation actions live in the sidebar lists.
+  assert(await js(() => document.querySelectorAll('.agent-panel.new-tab.empty button[aria-label="新对话"]').length === 0 &&
+    Boolean(document.querySelector('.agent-head button[aria-label="展开历史会话"]'))),
+    "the blank new-tab header offers the sidebar toggle without a 新对话 action");
   assert(await js(() => !document.querySelector(".history-column") &&
     Boolean(document.querySelector('.agent-head button[aria-label="展开历史会话"]'))),
   "the new-tab conversation sidebar starts collapsed");
@@ -2851,7 +2854,7 @@ async function verifyShellUi(window, js) {
     return parseFloat(S(sidebar).borderLeftWidth) === 0 &&
       S(panel).backgroundColor === (dark ? "rgb(35, 35, 36)" : "rgb(244, 244, 246)") &&
       Math.round(head.getBoundingClientRect().height) === 32 &&
-      buttons.length === 3 && buttons.every((button) => Math.round(button.getBoundingClientRect().width) === 28 && Math.round(button.getBoundingClientRect().height) === 28 &&
+      buttons.length === 2 && buttons.every((button) => Math.round(button.getBoundingClientRect().width) === 28 && Math.round(button.getBoundingClientRect().height) === 28 &&
         S(button).borderRadius === "50%" && S(button).color === (dark ? "rgba(255, 255, 255, 0.6)" : "rgba(0, 0, 0, 0.65)")) &&
       Math.abs(card.getBoundingClientRect().width - panel.getBoundingClientRect().width) <= 1 &&
       S(card).borderRadius === "14px 14px 12px 12px" && S(card).borderTopWidth === "0px" &&
@@ -2875,8 +2878,35 @@ async function verifyShellUi(window, js) {
   await key("Escape");
   await until("Agent search returns focus", () => focused(search));
   // The wide-view shortcut was removed; resizing remains available through the drag/keyboard path.
+  // Tabbit's right panel shows 新对话 only while a conversation exists; the blank panel keeps
+  // 历史会话 / 搜索对话 and has no wide-view action.
   assert.deepEqual(await js(() => [...document.querySelectorAll(".agent-head .head-actions button")].map((button) => button.getAttribute("aria-label"))),
-    ["新对话", "历史会话", "搜索对话"], "the sidebar header has no wide-view action");
+    ["历史会话", "搜索对话"], "the blank sidebar header has no 新对话 or wide-view action");
+  // A conversation puts 新对话 back at the left of the action group; using it returns the panel to
+  // the blank two-action header (Tabbit 2.1.39: the action exists only while a conversation exists).
+  ipcMain.removeHandler("agent:prompt");
+  ipcMain.handle("agent:prompt", () => Promise.resolve("sidebar-new-chat"));
+  try {
+    await js(composerSet, COMPOSER, "侧栏新对话检查");
+    await until("the sidebar send button enables", () => js(() => !document.querySelector("button.send[aria-label='发送']")?.disabled));
+    await js(() => document.querySelector("button.send[aria-label='发送']").click());
+    window.webContents.send("agent:event", "sidebar-new-chat", { kind: "message", text: "侧栏回复" });
+    window.webContents.send("agent:event", "sidebar-new-chat", { kind: "done", id: 1, text: "侧栏回复", sessionFile: "sidebar-new-chat.jsonl" });
+    await until("the sidebar conversation renders", () => js(() => document.querySelector(".agent-log")?.textContent.includes("侧栏回复")));
+    assert.deepEqual(await js(() => [...document.querySelectorAll(".agent-head .head-actions button")].map((button) => button.getAttribute("aria-label"))),
+      ["新对话", "历史会话", "搜索对话"], "a sidebar conversation shows 新对话 at the left of the action group");
+    assert(await js(() => {
+      const button = document.querySelector('.agent-head button[aria-label="新对话"]');
+      const next = document.querySelector('.agent-head button[aria-label="历史会话"]').getBoundingClientRect();
+      return !button.disabled && button.getBoundingClientRect().right <= next.left;
+    }), "the sidebar 新对话 is enabled and sits left of 历史会话");
+    await click('.agent-head button[aria-label="新对话"]');
+    await until("新对话 returns the sidebar to its blank header", () => js(() =>
+      [...document.querySelectorAll(".agent-head .head-actions button")].map((button) => button.getAttribute("aria-label")).join(",") === "历史会话,搜索对话" &&
+      document.querySelectorAll(".agent-thread .entry").length === 0));
+  } finally {
+    ipcMain.removeHandler("agent:prompt");
+  }
   const history = '.agent-head button[aria-label="历史会话"]';
   await until("history trigger ready", () => js((selector) => Boolean(document.querySelector(`${selector}:enabled`)), history));
   await click(history);

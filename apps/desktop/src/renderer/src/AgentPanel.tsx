@@ -926,6 +926,9 @@ export const AgentPanel = forwardRef<
   const page = activeTab?.url && activeTab.url !== "about:blank" ? activeTab : undefined;
   const pageTitle = page?.title || page?.url;
   const newTabEmpty = variant === "newTab" && entries.length === 0;
+  // Tabbit shows 新对话 only while there is a conversation to leave: the blank new-tab surface and
+  // the blank right panel (no entries, nothing running, no saved session) do not render it.
+  const hasConversation = active.running || entries.length > 0 || Boolean(active.sessionFile);
   // The store's title is the first prompt, or the name the user gave the conversation in history; a
   // failed first prompt leaves the title behind without a user row, which keeps the plain title.
   const firstPrompt = entries.find((entry) => entry.kind === "user");
@@ -1386,9 +1389,13 @@ export const AgentPanel = forwardRef<
                 <PanelIcon name="panelLeft" />
               </button>
             ) : null}
-            <button className="nav" title="新对话" aria-label="新对话" onClick={() => newConversation()} disabled={!active.running && !active.entries.length && !input && !attachments.length && !active.sessionFile}>
-              <PanelIcon name="new" />
-            </button>
+            {variant === "sidebar" && hasConversation ? (
+              // Tabbit's right panel shows 新对话 in the top bar only once a session exists; the
+              // new-tab surface keeps its conversation actions in the sidebar lists instead.
+              <button className="nav" title="新对话" aria-label="新对话" onClick={() => newConversation()}>
+                <PanelIcon name="new" />
+              </button>
+            ) : null}
             {variant === "sidebar" ? <button className="nav" title="历史会话" aria-label="历史会话" onClick={(event) => onToggleHistory(event.currentTarget)}>
               <PanelIcon name="history" />
             </button> : null}

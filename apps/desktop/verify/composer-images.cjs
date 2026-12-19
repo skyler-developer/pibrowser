@@ -181,7 +181,18 @@ async function main() {
     await js((field) => document.querySelector(field).dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", shiftKey: true, bubbles: true, cancelable: true })), field);
     await type("第二行");
     assert.equal(await text(), "占位检查\n第二行");
-    await js(() => document.querySelector('.agent-head button[aria-label="新对话"]').click());
+    // Clearing replaces the selection with empty text through the editor's own insert path; the
+    // blank new-tab header offers no 新对话 action to reset the draft.
+    await js(async (field) => {
+      const settle = () => new Promise((resolve) => setTimeout(resolve, 40));
+      const editor = document.querySelector(field);
+      editor.focus();
+      await settle();
+      document.execCommand("selectAll");
+      await settle();
+      document.execCommand("insertText", false, "");
+      await settle();
+    }, field);
     await until("the keyboard check is cleared", async () => (await text()) === "");
 
     // Two pasted images become two inline mention chips in the text flow (B-003, Tabbit's form):
