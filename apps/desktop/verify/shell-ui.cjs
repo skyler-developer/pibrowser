@@ -646,6 +646,9 @@ async function verifyModelSwitcher(window, js, settingsFile) {
 
   // The menu lists only runnable models: the keyless default stays with an explicit badge, the
   // custom endpoint appears, the note explains the timing, and the manage action stays pinned.
+  // Park the physical pointer away from the menu: if the OS cursor rests over the selected row,
+  // :hover gives it a neutral fill and hides the check-only mark the assertions below check for.
+  window.webContents.sendInputEvent({ type: "mouseMove", x: 2, y: 2 });
   await click("#agent-model-switcher");
   await until("switcher menu lists the runnable models with the pinned actions", () => js(() => {
     const menu = document.querySelector("#agent-model-switcher-menu");
@@ -1328,6 +1331,60 @@ async function verifyProjectSelection(window, js, profile) {
     // The column's exit animation keeps .history-column mounted briefly after the 新对话 click;
     // wait it out so the next section starts from a collapsed sidebar.
     await until("the history column collapses behind the new conversation", () => js(() => !document.querySelector(".history-column")));
+
+    // ---- Opening a chat from the history column keeps the project picker locked ----
+    // projectLocked (AgentPanel) also covers chats replayed from the history column: a saved chat
+    // carries its sessionFile, a legacy one without a session file only its replayed turns
+    // (fromHistory). Either way the replayed chat shows its project chip locked, never an
+    // editable picker, so a resumed conversation cannot silently change projects mid-way.
+    const historyProject = { id: saved.projects[0].id, name: saved.projects[0].name, path: saved.projects[0].path };
+    const historyTurn = (id, text) => ({
+      id, startedAt: new Date().toISOString(), text, mode: "local", outcome: "done",
+      projectId: historyProject.id, projectName: historyProject.name, projectPath: historyProject.path,
+      events: [{ kind: "message", text: `历史回复 ${id}` }],
+    });
+    const historyRows = [
+      { id: "history-project-saved", title: "已保存项目会话", updatedAt: new Date().toISOString(), turnCount: 1, mode: "chat", latestOutcome: "done", starred: false,
+        sessionFile: "/tmp/history-project-saved.jsonl", projectId: historyProject.id, projectName: historyProject.name, projectPath: historyProject.path },
+      { id: "history-project-legacy", title: "未保存项目会话", updatedAt: new Date().toISOString(), turnCount: 1, mode: "chat", latestOutcome: "done", starred: false,
+        projectId: historyProject.id, projectName: historyProject.name, projectPath: historyProject.path },
+    ];
+    const historyDetails = {
+      "history-project-saved": { sessionFile: "/tmp/history-project-saved.jsonl", turns: [{ ...historyTurn("history-project-saved-turn", "已保存项目会话"), sessionFile: "/tmp/history-project-saved.jsonl" }] },
+      "history-project-legacy": { turns: [historyTurn("history-project-legacy-turn", "未保存项目会话")] },
+    };
+    window.webContents.ipc.handle("history:list", () => historyRows);
+    window.webContents.ipc.handle("history:get", (_event, id) => historyDetails[id] ?? null);
+    try {
+      for (const row of historyRows) {
+        // An empty draft keeps its history toggle among the head actions; a shown chat uses the
+        // corner button, so the loop opens the column through whichever control the state exposes.
+        await click(".agent-panel.new-tab .sidebar-toggle, .agent-panel.new-tab .agent-head .nav[aria-label='展开历史会话']");
+        await until("the history column lists the saved chat", () => js((title) =>
+          [...document.querySelectorAll(".history-column .history-item-main")].some((button) => button.textContent.includes(title)), row.title));
+        await js((title) => [...document.querySelectorAll(".history-column .history-item-main")].find((button) => button.textContent.includes(title))?.click(), row.title);
+        await until("a chat opened from the history column replays with its project locked", () => js(({ reply, project }) => {
+          const button = document.querySelector(".agent-panel.new-tab .project-switcher .settings-select-trigger");
+          return Boolean(document.querySelector(".agent-log")?.textContent.includes(reply) &&
+            !document.querySelector(".history-column") && button && button.disabled &&
+            button.textContent === project && !document.querySelector(".composer-project-clear"));
+        }, { reply: `历史回复 ${row.id}-turn`, project: historyProject.name }));
+      }
+    } finally {
+      window.webContents.ipc.removeHandler("history:list");
+      window.webContents.ipc.removeHandler("history:get");
+    }
+    // The drawer keeps the stubbed list until it remounts; the sections below open fresh columns,
+    // so the stale cache is never shown.
+    // Back to a fresh draft for the manager section below.
+    await click(".agent-panel.new-tab .sidebar-toggle");
+    await until("the history column opens again for a fresh chat", () => js(() => Boolean(document.querySelector('.history-head button[aria-label="新对话"]'))));
+    await click('.history-head button[aria-label="新对话"]');
+    await until("the fresh chat unlocks the picker again", () => js((trigger) => {
+      const button = document.querySelector(trigger);
+      return Boolean(document.querySelector(".agent-panel.new-tab.empty") && button && !button.disabled);
+    }, trigger));
+    await until("the history column collapses behind the fresh chat", () => js(() => !document.querySelector(".history-column")));
 
     // ---- 管理项目 / 创建项目 (Tabbit 2.1.39.0 project manager) ----
     const tabsBefore = await js(async () => (await window.piBrowser.tabs.list()).map((tab) => tab.id));
