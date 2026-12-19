@@ -1,7 +1,7 @@
 // Bookmarks (matrix H4/H5): pages and folders persisted to userData. The bar shows the root entries
 // (`parentId` null); a folder holds pages or other folders. Electron-free so node:test can drive it.
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { BookmarkEntry, BookmarkFolder, BookmarkNode } from "../shared/ipc";
 
@@ -46,7 +46,11 @@ export class BookmarkStore {
 
   private persist(): void {
     mkdirSync(this.userData, { recursive: true });
-    writeFileSync(this.file, JSON.stringify({ entries: this.entries, nextId: this.nextId }));
+    // Write through a temp file + rename: a crash mid-write leaves the previous bookmarks instead of
+    // a truncated file that load() would treat as empty.
+    const temporary = `${this.file}.${process.pid}.tmp`;
+    writeFileSync(temporary, JSON.stringify({ entries: this.entries, nextId: this.nextId }));
+    renameSync(temporary, this.file);
     for (const listener of this.listeners) listener();
   }
 

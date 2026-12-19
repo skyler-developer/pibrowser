@@ -154,6 +154,29 @@ test("delegate errors surface as CLI_INVALID_ARGUMENT with the message", async (
   c.end();
 });
 
+test("a frame over the size limit is refused and the connection closed", async (t) => {
+  const { service, handled } = await startedService(t);
+  const { address, token } = JSON.parse(readFileSync(service.endpointFile, "utf8"));
+  const c = client(address);
+  await c.connected;
+  c.send({ type: "hello", token });
+  await c.next();
+  c.socket.write("x".repeat(1024 * 1024 + 16));
+  assert.equal((await c.next()).error, "CLI_INVALID_ARGUMENT");
+  await new Promise((resolve) => c.socket.once("close", resolve));
+  assert.equal(handled.length, 0, "an oversized frame never reaches the delegate");
+});
+
+test("a wrong token of a different length is refused like any other", async (t) => {
+  const { service } = await startedService(t);
+  const { address, token } = JSON.parse(readFileSync(service.endpointFile, "utf8"));
+  const c = client(address);
+  await c.connected;
+  c.send({ type: "hello", token: `${token}x` });
+  assert.equal((await c.next()).ok, false);
+  c.end();
+});
+
 test("malformed JSON frames are answered without killing the connection", async (t) => {
   const { service } = await startedService(t);
   const { address, token } = JSON.parse(readFileSync(service.endpointFile, "utf8"));

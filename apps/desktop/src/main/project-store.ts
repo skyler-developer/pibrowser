@@ -241,11 +241,14 @@ export class ProjectStore {
     });
   }
 
-  /** Restores a project referenced by retained task history after it fell out of the recent list. */
+  /** Resolves a project referenced by retained task history. A record evicted by the recent cap is
+   * re-registered; a project the user removed stays hidden (continuing its history works, but only
+   * picking the folder again revives it in the lists, as the removal dialog states). */
   restore(project: ProjectRef): Promise<ProjectRef> {
     return this.serialize(async () => {
       const canonical = await canonicalProjectDirectory(project.path);
       const existing = this.projects.find((candidate) => candidate.id === project.id);
+      if (existing?.removed) return { id: existing.id, name: existing.name, path: canonical };
       const now = new Date().toISOString();
       const entry: StoredProject = {
         id: project.id,

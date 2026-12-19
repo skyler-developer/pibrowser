@@ -4,7 +4,7 @@
 
 ## 通道与凭据
 
-- PI 浏览器主进程启动时创建随机 unix socket（macOS；Windows 期为 named pipe）与一次性 token。
+- PI 浏览器主进程启动时创建随机 unix socket（macOS；Windows 期为 named pipe）与每次启动新生成的 token。
 - 端点元数据写用户数据目录 `LocalAgent/endpoint.json`（`0600`，每次启动轮换）：
 
 ```json
@@ -19,7 +19,7 @@
 ```
 
 - CLI 按固定路径读取该文件，Bearer token 鉴权；无文件 = 浏览器未运行，CLI 报错并指引启动 PI 浏览器。
-- 帧协议：newline-delimited JSON（NDJSON）双向流，一请求一回帧。
+- 帧协议：newline-delimited JSON（NDJSON）双向流，一请求一回帧。单帧（一行）上限 1,048,576 个 UTF-16 码元（ASCII 下为 1 MiB）；超限时服务端返回 `CLI_INVALID_ARGUMENT`（`Frame exceeds the maximum size.`）并关闭连接。
 
 ## 命令集
 
@@ -56,7 +56,7 @@
 | `CLI_ENDPOINT_MISSING` | endpoint.json 不存在——浏览器未运行 |
 | `CLI_ENDPOINT_STALE` | endpoint.json 指向的进程已死或 token 失配（浏览器重启后旧凭据失效；当前仅校验文件可解析与协议版本，不校验 browserPid 存活） |
 | `CLI_UNAUTHORIZED` | token 校验失败 |
-| `CLI_INVALID_ARGUMENT` | 参数缺失/非法、任务名不存在、request_id 未知 |
+| `CLI_INVALID_ARGUMENT` | 参数缺失/非法、任务名不存在、request_id 未知、帧超限 |
 | `CLI_TRANSPORT_ERROR` | socket 连接中断（执行结果未知，禁自动重放，查 receipt） |
 
 退出码：`0` 成功（含业务 error 回执）；`1` 业务拒绝（INVALID_ARGUMENT 等）；`2` 传输/凭据失败。回执不单设 `nextAction` 字段，下一步提示写在 `message` 里。

@@ -17,9 +17,9 @@
 
 ```
 exec-plan/
-  active/      进行中
+  active/      进行中（专项调研计划在 active/research/，仍按 active 规则管理）
   blocked/     被阻塞，文件内写明阻塞原因与解除条件
-  completed/   已归档：已完成（含结果与复盘），或「待验收」（代码已完成，只剩人工验收）
+  completed/   已归档：已完成（含结果与复盘），或「待验收」（代码已完成，只剩人工验收）；已归档的调研计划在 completed/research/
   TEMPLATE.md  新建时复制此文件
 ```
 
@@ -49,7 +49,6 @@ exec-plan/
 - [任务标签页按会话分组（B-034）](active/2026-12-14-task-tab-group.md)：分组与组首页已落地（2026-12-15 任务组由 chip 胶囊改为普通样式的任务标签页），验证进行中。
 - [会话流展示对齐 Tabbit](active/2026-12-12-conversation-stream-tabbit-alignment.md)：ADR 0022 落地推进中；待办表第 1、4 行已完成，剩第 2（回合元信息行）、3（当前页条）行。
 - [Tabbit 接口调研](active/research/2026-12-07-tabbit-ai-api-research.md)：主要结果已回写，剩余专项以该计划的剩余清单为准。
-- [Tabbit 富文本专项](active/research/2026-12-08-tabbit-rich-text.md)：调研与实现已完成，剩候选项待用户确认与提交。
 
 待验收（`completed/`，页首有剩余验收条件）：
 
@@ -57,6 +56,7 @@ exec-plan/
 - [本机模式的标签页清单与认领](completed/2026-12-12-tab-inventory-and-claim.md)：剩真实模型验证提示词下的清单与认领判断。
 - [目标模式](completed/2026-12-17-goal-mode.md)：真实窗口人工验收（开关可见性、发送后复位、目标行/结果行、运行中停止）与开关前后评测对比。
 - [从 Chrome 导入书签、历史与扩展](completed/2026-12-13-chrome-import.md)：真实导入（含扩展安装与钥匙串 Cookie 解密授权）尚未执行。
+- [Tabbit 富文本专项](completed/research/2026-12-08-tabbit-rich-text.md)：调研与已确认的实现追齐项已入库；剩候选追齐项（数学公式 katex、图片渲染、文件路径 chip、长用户消息折叠、流式分块渲染）待用户确认取舍。
 - [认领页的稳定身份识别](completed/2026-12-13-claim-target-identity.md)：真实模型 / 真机复验同地址认领与地址漂移场景。
 - [原标签页使用规则与结果页复用](completed/2026-12-11-original-tab-and-result-pages.md)：真实模型复跑「装修主页」类任务，确认 source 作用域与指代规则。
 

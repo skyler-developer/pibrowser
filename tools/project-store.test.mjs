@@ -144,6 +144,13 @@ test("pins stay in the recent order, removal hides the project and picking the f
   assert.equal(store.directories().includes(realpathSync(a)), false);
   assert.deepEqual(new ProjectStore(userData).view().projects.map((project) => project.id), [beta.id], "removal persists");
 
+  const restored = await store.restore({ id: alpha.id, name: alpha.name, path: alpha.path });
+  assert.equal(restored.id, alpha.id);
+  assert.equal(restored.path, realpathSync(a));
+  assert.deepEqual(store.view().projects.map((project) => project.id), [beta.id], "continuing hidden history does not revive the removed record");
+  assert.equal(store.directories().includes(realpathSync(a)), false, "a hidden project is not a reveal root");
+  await assert.rejects(() => store.resolve(alpha.id), /项目已不在列表中/u);
+
   const revived = await store.open(a);
   assert.equal(revived.projects[0].id, alpha.id, "picking the removed folder again revives the same id");
   assert.equal(revived.selectedProjectId, alpha.id);

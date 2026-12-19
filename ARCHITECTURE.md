@@ -53,6 +53,7 @@ apps/desktop/            Electron shell
     task-store.ts        task records (task.json + task.jsonl, newest 500; pasted images stored beside them)
     prompt-references.ts trust-boundary validation of the page-reference payloads a prompt IPC carries
     prompt-images.ts     validation of the images a prompt IPC carries, and their task-directory file names
+    raw.d.ts             type declaration for the Vite `?raw` import that embeds translate-page-script.js
     redact.ts            redaction helpers the network log stores through: secret-looking keys and URL userinfo never reach a log file
     project-store.ts     canonical local projects, recent order, pinned and removed records and default selection
                          (projects.json: 24 visible entries plus 24 removed ones parked behind them; selecting
@@ -499,7 +500,7 @@ Everything lives under Electron's `userData` (`~/Library/Application Support/PI 
 | Path | What | Cleared by |
 |---|---|---|
 | `settings.json` | selected provider/model, model memory per provider, custom providers, default mode, workspace dir (deliverables fallback), blocked sites, history drawer width (`historyColumnWidth`), quit warning, search engine, full-URL display, bookmarks bar, tab layout, theme, panel width, whether the first-launch Chrome import offer was answered, the last Chrome import | — |
-| `projects.json` | stable project ids, canonical paths, names, recent order, `addedAt`, `pinned`, `removed` and the default for new conversations (24 visible entries; up to 24 removed records stay parked in the file so re-picking the same folder revives its id, pin and local task count; retained task history re-registers an evicted project on resume) | 项目 chip 的 × 或侧栏「不关联项目」只清默认选中、不删除最近记录；「移除项目」在确认后隐藏记录，保留电脑上的文件与会话 |
+| `projects.json` | stable project ids, canonical paths, names, recent order, `addedAt`, `pinned`, `removed` and the default for new conversations (24 visible entries; up to 24 removed records stay parked in the file so re-picking the same folder revives its id, pin and local task count; retained task history re-registers a project evicted by the 24-entry cap on resume, while a removed project stays hidden when its history is continued and only re-picking its folder revives it) | 项目 chip 的 × 或侧栏「不关联项目」只清默认选中、不删除最近记录；「移除项目」在确认后隐藏记录，保留电脑上的文件与会话 |
 | `secrets.json` | API keys by provider id, encrypted with Electron `safeStorage` (OS keychain); saved keys never return to the renderer | 保存新 Key / 清除 Key / 删除自定义供应商 |
 | `Partitions/pibrowser-main` | the persistent browser profile (logins, storage, cache); temporary windows use in-memory `pibrowser-temp-*` partitions | 设置 → 清除浏览数据 |
 | `tasks/<id>/task.json` + `task.jsonl` | one record per task: the prompt, mode, outcome, model/project snapshots, optional source-page URL, conversation file, and every agent event as a JSON line; newest 500 kept. Pasted prompt images are stored beside them as `attachment-<n>.<ext>` | — |

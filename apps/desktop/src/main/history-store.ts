@@ -1,7 +1,7 @@
 // Browser history (matrix H1): the visits behind the omnibox dropdown (D4) and, later, the
 // history page (H2). Stored as one JSON file, newest first, capped FIFO.
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 export interface HistoryEntry {
@@ -53,7 +53,11 @@ export class HistoryStore {
 
   private persist(): void {
     mkdirSync(this.userData, { recursive: true });
-    writeFileSync(this.file, JSON.stringify({ entries: this.entries, nextId: this.nextId }));
+    // Write through a temp file + rename: a crash mid-write leaves the previous history instead of
+    // a truncated file that load() would treat as empty.
+    const temporary = `${this.file}.${process.pid}.tmp`;
+    writeFileSync(temporary, JSON.stringify({ entries: this.entries, nextId: this.nextId }));
+    renameSync(temporary, this.file);
   }
 
   /** Records a visit; called when a page finishes loading (title is final by then). */

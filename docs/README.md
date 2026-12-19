@@ -13,7 +13,7 @@
 | 界面怎么设计和验收？ | [DESIGN.md](../DESIGN.md)（视觉与动效）；[UI 与交互规范](reference/ui-interaction-guidelines.md)（交互、实现边界与通用验收）；[UI 对齐矩阵](reference/ui-parity-matrix.md)（逐项规格、验收标准与未落地项） | 矩阵不写实现状态，接线见源码地图；界面与交互以 Tabbit 的实际表现为准（仅主题色沿用本项目规范），两份文档与 Tabbit 实际表现不一致时先按 Tabbit 改界面，再反向更新文档 |
 | Chrome 扩展实际兼容到了哪里？ | [Chrome 扩展兼容现状](reference/chrome-extensions.md) | PRD 的 Top 20 是验收目标，不是已通过数量 |
 | 外部 Agent 怎么接入（CLI 命令、协议、错误码）？ | [外部 Agent CLI 契约](reference/external-agent-cli.md) | 命令、回执与错误码的契约速查；ADR 0028 记取舍，源码地图记接线 |
-| 某项工作做到哪，还缺什么？ | [ExecPlan 入口](exec-plan/README.md) | 进行中才看 `active/`；`completed/` 里状态为「待验收」的按页首剩余验收继续；`completed/` 的进展、设计稿和证据不当作现行规范 |
+| 某项工作做到哪，还缺什么？ | [ExecPlan 入口](exec-plan/README.md) | 进行中才看 `active/`（专项调研计划在 `active/research/`）；`completed/` 里状态为「待验收」的按页首剩余验收继续（已归档调研在 `completed/research/`）；`completed/` 的进展、设计稿和证据不当作现行规范 |
 | 对标依据是什么？ | [Tabbit 模块索引](research/tabbit/README.md)、[其他调研](research/) | 专项、实测和历史证据保持分层，不再合成单一大报告 |
 | 怎样描述任务和协作？ | [Agent 约定](../AGENTS.md)、[任务模板](practices/task-template.md) | 先对齐目标、约束、非目标与验收 |
 | 要把某块 UI / 交互对齐到参考产品，怎么拿到准确依据？ | [参考实现取样方法](practices/reference-ui-probing.md) | 读参考实现的 DOM、计算样式与交互变化；结论仍回写到 DESIGN.md、UI 与交互规范和 UI 对齐矩阵 |

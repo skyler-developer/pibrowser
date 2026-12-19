@@ -702,12 +702,11 @@ export class AgentProcess {
   private handleMessage(message: unknown): void {
     // translate.batch.result answers the shell-initiated batches and is settled before the
     // AgentToHost traffic below (the wire is the trust boundary here, so the fields are checked).
-    const translate = message as Partial<TranslateBatchResult> | null;
-    if (translate?.type === "translate.batch.result" && typeof translate.requestId === "string") {
-      const pending = this.pendingTranslates.get(translate.requestId);
+    if (isTranslateBatchResult(message)) {
+      const pending = this.pendingTranslates.get(message.requestId);
       if (pending) {
-        this.pendingTranslates.delete(translate.requestId);
-        pending.settle(translate as TranslateBatchResult);
+        this.pendingTranslates.delete(message.requestId);
+        pending.settle(message);
       }
       return;
     }
@@ -963,4 +962,14 @@ export class AgentProcess {
     this.state = state;
     this.options.onState(state);
   }
+}
+
+/** Narrows a worker frame to a translate batch result; the worker is a separate process, so the
+ * wire fields are checked here instead of cast. */
+function isTranslateBatchResult(message: unknown): message is TranslateBatchResult {
+  if (!message || typeof message !== "object") return false;
+  const candidate = message as Record<string, unknown>;
+  if (candidate.type !== "translate.batch.result" || typeof candidate.requestId !== "string" || typeof candidate.ok !== "boolean") return false;
+  if (candidate.translations !== undefined && (!Array.isArray(candidate.translations) || !candidate.translations.every((line) => typeof line === "string"))) return false;
+  return candidate.error === undefined || typeof candidate.error === "string";
 }

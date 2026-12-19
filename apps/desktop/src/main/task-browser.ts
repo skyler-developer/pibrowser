@@ -805,7 +805,13 @@ export class TaskBrowser {
   private detachTarget(target: Target): void {
     const attached = this.sessions.has(target.primary);
     for (const [id, session] of this.sessions) if (session.target === target) this.sessions.delete(id);
-    if (attached) this.connection?.send({ method: "Target.detachedFromTarget", params: { sessionId: target.primary, targetId: target.id } });
+    if (attached && this.connection) {
+      try {
+        this.connection.send({ method: "Target.detachedFromTarget", params: { sessionId: target.primary, targetId: target.id } });
+      } catch {
+        // The port is already gone; the host side of this connection was torn down with it.
+      }
+    }
   }
 
   private attach(target: Target, active: Connection, commandId?: number): void {

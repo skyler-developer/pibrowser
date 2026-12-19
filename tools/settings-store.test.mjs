@@ -4,7 +4,7 @@
 // view is derived, never authoritative. Run with: pnpm test
 
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { register } from "node:module";
@@ -37,6 +37,14 @@ test("a fresh store yields the DeepSeek default with an empty custom list", asyn
   assert.deepEqual(settings.selectedModel, { providerId: "deepseek", modelId: "deepseek-flash" });
   assert.deepEqual(settings.customProviders, []);
   assert.deepEqual(settings.provider, { id: "deepseek", name: "DeepSeek", model: "deepseek-flash" });
+});
+
+test("a corrupt settings file that cannot be moved aside still loads defaults", () => {
+  const { store, dir } = newStore();
+  writeFileSync(join(dir, "settings.json"), "{ broken");
+  mkdirSync(join(dir, "settings.json.corrupt"));
+  const settings = store.load();
+  assert.deepEqual(settings.selectedModel, { providerId: "deepseek", modelId: "deepseek-flash" });
 });
 
 test("old single-provider settings migrate: built-in selection keeps its model", async () => {

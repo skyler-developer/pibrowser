@@ -3,11 +3,16 @@
 // browser task is answered by a delegate the owner injects, keeping the main process a thin
 // orchestrator. No business logic lives here.
 
+import { timingSafeEqual } from "node:crypto";
 import { createServer, type Server, type Socket } from "node:net";
 import { join } from "node:path";
 import type { CliFrame } from "@pibrowser/agent-core/cli";
 import { createRuntimeDir, ENDPOINT_DIR, ENDPOINT_FILE, removeEndpoint, writeEndpoint } from "./cli-endpoint";
 import { validateClaims, validateTaskName } from "./cli-validate";
+
+/** A frame longer than this is refused and its connection closed. Frames stay small except for
+ * `nodejs` scripts, and an unbounded buffer would let any local socket client grow the shell's memory. */
+const MAX_FRAME_CHARS = 1024 * 1024;
 
 /** Delegate every command to the owner (app wiring); the service itself stays stateless apart
  * from the socket, the token and the open connections. */
@@ -76,8 +81,16 @@ export class CliService {
 
   private onData(state: ConnectionState, chunk: string): void {
     state.buffer += chunk;
+    if (state.buffer.length > MAX_FRAME_CHARS && state.buffer.indexOf("\n") < 0) {
+      this.rejectOversizedFrame(state);
+      return;
+    }
     let index: number;
     while ((index = state.buffer.indexOf("\n")) >= 0) {
+      if (index > MAX_FRAME_CHARS) {
+        this.rejectOversizedFrame(state);
+        return;
+      }
       const line = state.buffer.slice(0, index);
       state.buffer = state.buffer.slice(index + 1);
       if (!line.trim()) continue;
@@ -90,11 +103,28 @@ export class CliService {
       }
       this.dispatch(state, frame);
     }
+    if (state.buffer.length > MAX_FRAME_CHARS) this.rejectOversizedFrame(state);
+  }
+
+  private rejectOversizedFrame(state: ConnectionState): void {
+    state.buffer = "";
+    state.socket.removeAllListeners("data");
+    this.connections.delete(state);
+    const line = JSON.stringify({ type: "response", id: -1, ok: false, error: "CLI_INVALID_ARGUMENT", message: "Frame exceeds the maximum size." }) + "\n";
+    state.socket.end(line, () => state.socket.destroy());
+  }
+
+  /** Constant-time token comparison; different lengths are refused without comparing bytes. */
+  private tokenMatches(candidate: unknown): boolean {
+    if (typeof candidate !== "string" || !this.token) return false;
+    const expected = Buffer.from(this.token, "utf8");
+    const actual = Buffer.from(candidate, "utf8");
+    return expected.length === actual.length && timingSafeEqual(expected, actual);
   }
 
   private dispatch(state: ConnectionState, frame: CliFrame): void {
     if (frame.type === "hello") {
-      if (frame.token === this.token) {
+      if (this.tokenMatches(frame.token)) {
         state.authed = true;
         this.write(state, { type: "hello.result", ok: true });
       } else this.write(state, { type: "hello.result", ok: false, error: "CLI_UNAUTHORIZED" });

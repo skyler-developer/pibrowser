@@ -199,8 +199,9 @@ export class SettingsStore {
         if (parsed === null || typeof parsed !== "object") parsed = {};
       } catch {
         // A truncated or hand-corrupted settings.json must not keep the browser from launching:
-        // move it aside and fall back to defaults; the next save writes a clean file.
-        renameSync(file, `${file}.corrupt`);
+        // move it aside and fall back to defaults; the next save writes a clean file. A failed move
+        // (read-only or locked directory) must not itself surface as the startup crash.
+        try { renameSync(file, `${file}.corrupt`); } catch { /* the unreadable file stays; it is skipped on the next launch too */ }
       }
     }
     const { selectedModel, customProviders } = migrateModelSelection(parsed);
