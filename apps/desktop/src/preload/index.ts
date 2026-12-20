@@ -181,6 +181,7 @@ const shell: ShellApi = {
   onOmniboxPopupHover: (listener) => onArgs(IPC.SHELL_OMNIBOX_POPUP_HOVER, listener),
   onOmniboxPopupChoose: (listener) => onArgs(IPC.SHELL_OMNIBOX_POPUP_CHOOSE, listener),
   onOmniboxPopupRemove: (listener) => onArgs(IPC.SHELL_OMNIBOX_POPUP_REMOVE, listener),
+  onOmniboxPopupSwitch: (listener) => onArgs(IPC.SHELL_OMNIBOX_POPUP_SWITCH, listener),
   resolveOmniboxBlur: () => ipcRenderer.invoke(IPC.SHELL_RESOLVE_OMNIBOX_BLUR),
   onOmniboxPopupDismiss: (listener) => on(IPC.SHELL_OMNIBOX_POPUP_DISMISS, listener),
   onOpenSettings: (listener) => on(IPC.SHELL_OPEN_SETTINGS, listener),
@@ -234,6 +235,7 @@ if (process.argv.includes("--pibrowser-site-info")) {
     hover: (version, index) => ipcRenderer.send(IPC.OMNIBOX_POPUP_HOVER, version, index),
     choose: (version, index, disposition) => ipcRenderer.send(IPC.OMNIBOX_POPUP_CHOOSE, version, index, disposition),
     remove: (version, index) => ipcRenderer.send(IPC.OMNIBOX_POPUP_REMOVE, version, index),
+    switchTab: (version, index) => ipcRenderer.send(IPC.OMNIBOX_POPUP_SWITCH, version, index),
   };
   contextBridge.exposeInMainWorld("piBrowserOmniboxPopup", omniboxPopup);
 } else if (process.argv.includes("--pibrowser-status-bubble")) {

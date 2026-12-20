@@ -160,54 +160,94 @@ body.omnibox-editing .top-tabs-slot {
   display: flex;
 }
 
-/* Omnibox suggestions (D4) fill their own native view, stacked above the page (see OmniboxSuggestions). */
+/* Omnibox suggestions (D4) fill their own native view, stacked above the page (see OmniboxSuggestions).
+ * Chrome's single-line rows, measured on Tabbit: 38px rows, a 30px highlight pill, the engine or
+ * address in dimmed text after the main text. */
 .suggestions {
   height: 100%;
   box-sizing: border-box;
-  padding: 6px;
+  padding: 4px 6px;
   border: 1px solid var(--line);
   border-radius: 12px;
   background: var(--panel);
   display: flex;
   flex-direction: column;
-  gap: 1px;
   overflow: hidden;
 }
 
 .suggest-row {
   display: flex;
   align-items: center;
-  gap: 8px;
-  height: 30px;
-  padding: 0 10px;
-  border-radius: 6px;
+  gap: 12px;
+  flex: none;
+  height: 38px;
+  padding: 0 10px 0 12px;
+  border-radius: 8px;
   cursor: default;
-}
-
-.suggest-row.on {
-  background: var(--line);
-}
-
-.suggest-icon {
-  width: 16px;
-  text-align: center;
-  font-size: 12px;
-  opacity: 0.7;
-}
-
-.suggest-text {
-  flex: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.suggest-text b {
+.suggest-row.on {
+  background: var(--hover);
+}
+
+.suggest-icon {
+  flex: none;
+  width: 16px;
+  text-align: center;
+  font-size: 12px;
+}
+
+.suggest-text {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The row for searching the typed text is dimmed until chosen, as in Chrome. */
+.suggest-row.kind-search:not(.on) .suggest-text {
+  color: var(--muted);
+}
+
+.suggest-text b,
+.suggest-detail b {
   font-weight: 600;
 }
 
+.suggest-detail {
+  flex: 0 100000 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--muted);
+}
+
+.suggest-switch {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  padding: 3px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font-size: 12px;
+  color: var(--fg);
+}
+
+.suggest-switch svg {
+  width: 14px;
+  height: 14px;
+}
+
+.suggest-switch:hover {
+  background: var(--hover);
+}
+
 .suggest-remove {
-  opacity: 0.5;
+  flex: none;
+  opacity: 0.7;
   padding: 0 4px;
   border-radius: 4px;
 }
@@ -1104,7 +1144,7 @@ body.panel-dragging { cursor: col-resize; user-select: none; }
 :where(button:disabled, button[aria-disabled="true"]) { cursor: default; }
 
 .nav, .chat-toggle, .close, .bookmark,
-.suggest-row, .suggest-remove, .zoom-panel button, .settings-nav button, .row button,
+.suggest-row, .suggest-remove, .suggest-switch, .zoom-panel button, .settings-nav button, .row button,
 .settings-button, .settings-icon-button, .settings-search-results button, .settings-switch,
 .settings-select-trigger, .settings-select-option,
 .history-row, .history-remove, .surface-state-action {
@@ -1132,7 +1172,7 @@ body.panel-dragging { cursor: col-resize; user-select: none; }
 .bookmark:focus-visible { outline-offset: -2px; }
 
 .nav:not(:disabled):not([aria-disabled="true"]):hover, .settings-nav button:not(.on):hover,
-.suggest-remove:hover, .history-remove:hover, .chat-toggle:hover {
+.suggest-remove:hover, .history-remove:hover, .chat-toggle:hover, .suggest-switch:hover {
   background: var(--hover);
   color: var(--fg);
 }

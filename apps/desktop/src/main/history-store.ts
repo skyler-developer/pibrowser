@@ -97,16 +97,20 @@ export class HistoryStore {
     return this.entries;
   }
 
-  /** Newest-first substring match over title and URL (the omnibox dropdown's history rows). */
+  /** Newest-first substring match over title and URL (the omnibox dropdown's history rows). One row
+   * per address, as in Chrome: a page visited several times shows once, at its newest visit. */
   search(query: string, limit = 5): HistoryEntry[] {
     this.load();
     const needle = query.trim().toLowerCase();
     if (!needle) return [];
     const scored: Array<{ entry: HistoryEntry; score: number }> = [];
+    const seen = new Set<string>();
     for (const entry of this.entries) {
+      if (seen.has(entry.url)) continue;
       const titleHit = entry.title.toLowerCase().indexOf(needle);
       const urlHit = entry.url.toLowerCase().indexOf(needle);
       if (titleHit < 0 && urlHit < 0) continue;
+      seen.add(entry.url);
       // Title prefix matches rank highest (Chrome favors typed/short prefixes), then title hits, then URL hits.
       const score = titleHit === 0 ? 3 : titleHit > 0 ? 2 : 1;
       scored.push({ entry, score });

@@ -10,10 +10,8 @@ import { join } from "node:path";
 import type { WebContents } from "electron";
 import { MASK, isSensitive, redactText, redactUrl, redactValue } from "./redact";
 
-export { redactUrl } from "./redact";
-
 /** Bodies are cut at this many UTF-8 bytes; `truncated` says whether a body was. */
-export const MAX_BODY_BYTES = 64 * 1024;
+const MAX_BODY_BYTES = 64 * 1024;
 /** Lines of non-JSON text bodies are split here, for the same reason. */
 const MAX_LINE_CHARS = 4 * 1024;
 /** The index keeps at most this many lines; past it, the oldest go together with their detail files. */

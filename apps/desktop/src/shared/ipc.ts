@@ -160,8 +160,10 @@ export type TabLayout = "horizontal" | "vertical";
 /** One row of the omnibox dropdown (matrix D4): a visit from history or a search suggestion. */
 export interface OmniboxSuggestion {
   kind: "history" | "suggest";
-  /** The text shown in the row; for history rows this is the title (or URL when untitled). */
+  /** The text shown first in the row; for history rows this is the title (or URL when untitled). */
   text: string;
+  /** Dimmed text shown after `text`, as Chrome does for the first engine suggestion ("Microsoft Bing 搜索"). */
+  detail?: string;
   /** History rows: the URL to navigate to and the entry id (for hover-X / Shift-Backspace removal). */
   url?: string;
   id?: number;
@@ -176,10 +178,17 @@ export interface OmniboxApi {
   removeHistory(id: number): Promise<void>;
 }
 
-/** One row of the omnibox suggestions view: what the shell shows, without navigation targets. */
+/** One row of the omnibox suggestions view: what the shell shows, without navigation targets. The
+ * shell adds the two rows for the typed text itself: `search` (search for it) and, when it reads as
+ * an address, `url` (open it). */
 export interface OmniboxPopupRow {
-  kind: "history" | "suggest";
+  kind: "search" | "url" | "history" | "suggest";
   text: string;
+  /** Dimmed text after `text`: the engine description of the first suggestion, or the address of a
+  * titled history row. */
+  detail?: string;
+  /** History rows whose address is open in another tab offer a button that switches to that tab. */
+  open?: boolean;
 }
 
 /** The omnibox suggestions view's content. The shell owns the rows and the selection; the native view
@@ -204,6 +213,8 @@ export interface OmniboxPopupApi {
   hover(version: number, index: number): void;
   choose(version: number, index: number, disposition: NavigateDisposition | null): void;
   remove(version: number, index: number): void;
+  /** The row's "switch to this tab" button: the shell activates the tab whose address the row shows. */
+  switchTab(version: number, index: number): void;
 }
 
 /** How the status bubble sits against the window edge: docked, slid down with every corner rounded,
@@ -672,8 +683,6 @@ export interface AppSettingsView {
   modelByProvider: Record<string, string>;
   /** User-defined providers; the built-in catalog is never copied into settings. */
   customProviders: CustomProviderConfig[];
-  /** Legacy single-provider shape the current settings page still edits; derived from the fields above. */
-  provider: ModelProviderSettings;
   defaultMode: AgentMode;
   workspaceDir: string;
   blockedSites: string[];
@@ -688,8 +697,6 @@ export interface AppSettingsView {
   /** Tab strip placement: horizontal tabs above the omnibox (default) or a left vertical rail. */
   tabLayout: TabLayout;
   theme: ThemePreference;
-  /** Whether the currently selected provider has a key (never the key itself). */
-  hasApiKey: boolean;
   /** Which providers have a stored key (never the keys themselves). */
   hasApiKeys: Record<string, boolean>;
   /** Whether the OS keychain is available to store keys encrypted. */
@@ -701,9 +708,8 @@ export interface AppSettingsView {
 }
 
 /** Settings the page may write back; key state is read-only. Absent model-selection fields keep the
- * stored selection. The derived legacy `provider` field is main-side only: the reworked page writes
- * `selectedModel` / `modelByProvider` / `customProviders` and never the legacy single-provider shape. */
-export type AppSettingsUpdate = Omit<AppSettingsView, "hasApiKey" | "hasApiKeys" | "keyStorageAvailable" | "theme" | "provider" | "selectedModel" | "modelByProvider" | "customProviders" | "chromeImportPrompt" | "lastChromeImport">
+ * stored selection. */
+export type AppSettingsUpdate = Omit<AppSettingsView, "hasApiKeys" | "keyStorageAvailable" | "theme" | "selectedModel" | "modelByProvider" | "customProviders" | "chromeImportPrompt" | "lastChromeImport">
   & Partial<Pick<AppSettingsView, "selectedModel" | "modelByProvider" | "customProviders">>;
 
 /** A model-selection-only save: the Agent panel's quick switcher writes exactly these two fields. */
@@ -930,6 +936,7 @@ export interface ShellApi {
   onOmniboxPopupHover(listener: (version: number, index: number) => void): () => void;
   onOmniboxPopupChoose(listener: (version: number, index: number, disposition: NavigateDisposition | undefined) => void): () => void;
   onOmniboxPopupRemove(listener: (version: number, index: number) => void): () => void;
+  onOmniboxPopupSwitch(listener: (version: number, index: number) => void): () => void;
   /** Called when the address bar loses focus to no other element: "popup" means keyboard focus moved
    * to the suggestions view and the main process has returned it to the shell; "background" means the
    * same for the view of a background tab the address bar just opened; "other" means elsewhere. */
@@ -1061,11 +1068,13 @@ export const IPC = {
   SHELL_OMNIBOX_POPUP_HOVER: "shell:omnibox-popup-hover",
   SHELL_OMNIBOX_POPUP_CHOOSE: "shell:omnibox-popup-choose",
   SHELL_OMNIBOX_POPUP_REMOVE: "shell:omnibox-popup-remove",
+  SHELL_OMNIBOX_POPUP_SWITCH: "shell:omnibox-popup-switch",
   OMNIBOX_POPUP_STATE: "omnibox-popup:state",
   OMNIBOX_POPUP_READY: "omnibox-popup:ready",
   OMNIBOX_POPUP_HOVER: "omnibox-popup:hover",
   OMNIBOX_POPUP_CHOOSE: "omnibox-popup:choose",
   OMNIBOX_POPUP_REMOVE: "omnibox-popup:remove",
+  OMNIBOX_POPUP_SWITCH: "omnibox-popup:switch",
   STATUS_BUBBLE_READY: "status-bubble:ready",
   STATUS_BUBBLE_URL: "status-bubble:url",
   STATUS_BUBBLE_STYLE: "status-bubble:style",

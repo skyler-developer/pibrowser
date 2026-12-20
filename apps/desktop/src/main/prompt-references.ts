@@ -5,9 +5,9 @@
 import type { PromptReference } from "../shared/ipc";
 
 export const MAX_PROMPT_REFERENCES = 10;
-export const MAX_REFERENCE_TITLE_CHARS = 300;
-export const MAX_REFERENCE_URL_CHARS = 2_000;
-export const MAX_REFERENCE_TEXT_CHARS = 20_000;
+const MAX_REFERENCE_TITLE_CHARS = 300;
+const MAX_REFERENCE_URL_CHARS = 2_000;
+const MAX_REFERENCE_TEXT_CHARS = 20_000;
 export const MAX_HTML_CONTENT_LENGTH = 100_000;
 
 const record = (value: unknown): Record<string, unknown> | null => (typeof value === "object" && value !== null ? (value as Record<string, unknown>) : null);

@@ -10,7 +10,7 @@ import { IPC, type StatusBubbleLimits, type StatusBubbleStyle } from "../shared/
 /** How close (CSS px) the pointer may get to the bubble before it slides down out of the page. */
 const MOUSE_PADDING = 20;
 /** The bubble's ring and padding around its text on each side (status-bubble.tsx mirrors this). */
-export const STATUS_BUBBLE_CHROME = 13;
+const STATUS_BUBBLE_CHROME = 13;
 /** Step of the width animation on expansion, and the range Chrome keeps it within. */
 const EXPAND_STEP_MS = 16;
 const EXPAND_MIN_MS = 20;

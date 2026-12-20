@@ -20,8 +20,8 @@ const OUTCOME: Record<TaskOutcome, string> = {
 type Section = "chats" | "projects";
 
 const FILTERS: ReadonlyArray<{ value: AgentMode; label: string }> = [
-  { value: "chat", label: t("对话", "Chat") },
   { value: "local", label: t("本机", "Local") },
+  { value: "chat", label: t("对话", "Chat") },
 ];
 
 const MODE_LABEL: Record<AgentMode, string> = {

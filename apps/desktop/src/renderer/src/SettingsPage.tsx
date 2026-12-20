@@ -50,7 +50,7 @@ const SEARCH_ITEMS: SearchItem[] = [
   { target: "settings-model", section: "ai", title: t("模型", "Model"), detail: t("搜索并选择对话使用的模型", "Search for and choose the model used for chats"), keywords: "model 模型 上下文 推理 图像 搜索" },
   { target: "settings-api-key", section: "ai", title: "API Key", detail: t("按供应商加密保存密钥", "Keys are encrypted and saved per provider"), keywords: "key 密钥 钥匙串 api token 密码" },
   { target: "settings-custom-providers", section: "ai", title: t("自定义供应商", "Custom providers"), detail: t("添加 OpenAI / Anthropic 兼容端点", "Add an OpenAI / Anthropic compatible endpoint"), keywords: "custom baseUrl base url 端点 endpoint openai anthropic 兼容 自定义 添加 删除 编辑" },
-  { target: "settings-default-mode", section: "ai", title: t("Agent 默认模式", "Default agent mode"), detail: t("对话（只读）或本机模式", "Chat (read-only) or local mode"), keywords: "agent mode 对话 本机 权限" },
+  { target: "settings-default-mode", section: "ai", title: t("Agent 默认模式", "Default agent mode"), detail: t("本机或对话（只读）模式", "Local or chat (read-only) mode"), keywords: "agent mode 对话 本机 权限" },
   { target: "settings-workspace", section: "ai", title: t("交付目录", "Deliverables folder"), detail: t("选择任务产物的保存位置", "Choose where task deliverables are saved"), keywords: "workspace 文件夹 路径 下载 交付" },
   { target: "settings-theme", section: "appearance", title: t("主题", "Theme"), detail: t("跟随系统、浅色或深色", "System, light or dark"), keywords: "theme dark light 深色 浅色 外观" },
   { target: "settings-tab-layout", section: "appearance", title: t("标签页布局", "Tab layout"), detail: t("水平标签栏或垂直标签栏", "Horizontal or vertical tabs"), keywords: "tabs 水平 垂直 标签" },
@@ -557,8 +557,8 @@ export function SettingsPage({ tabId, visible, productPluginOptions, sectionRequ
                       describedBy="settings-default-mode-description"
                       value={draft.defaultMode}
                       options={[
-                        { value: "chat", label: t("对话（只读）", "Chat (read-only)"), description: t("问答与搜索，只读浏览网页", "Questions and search; browses pages read-only") },
                         { value: "local", label: t("本机", "Local"), description: t("可操作本机文件与浏览器，登录、支付等终点动作交给你处理", "Can use local files and the browser; sign-in and payment are left to you") },
+                        { value: "chat", label: t("对话（只读）", "Chat (read-only)"), description: t("问答与搜索，只读浏览网页", "Questions and search; browses pages read-only") },
                       ]}
                       onChange={(defaultMode) => updateDraft({ defaultMode }, true)}
                     />

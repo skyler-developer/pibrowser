@@ -258,7 +258,7 @@ export class AgentProcess {
     const provider = modelOverride?.provider ?? settings.provider;
     const model = {
       providerId: provider.id,
-      providerName: provider.name || provider.id,
+      providerName: this.providerDisplayName(provider),
       modelId: provider.model,
       modelName: this.modelName(provider),
     };
@@ -405,6 +405,11 @@ export class AgentProcess {
     const custom = provider.custom?.models.find((model) => model.id === provider.model);
     const builtin = this.catalogCache?.find((entry) => entry.id === provider.id)?.models.find((model) => model.id === provider.model);
     return custom?.name ?? builtin?.name ?? provider.model;
+  }
+
+  /** Best-effort provider display name: the cached catalog's name, else the id. */
+  private providerDisplayName(provider: ModelProviderSettings): string {
+    return this.catalogCache?.find((entry) => entry.id === provider.id)?.name ?? provider.name ?? provider.id;
   }
 
   /** Releases conversations that are not running; a prompt without a conversation file starts fresh. */
@@ -767,10 +772,6 @@ export class AgentProcess {
       const taskId = promptId === null ? null : this.tasksByPrompt.get(promptId) ?? null;
       let event = msg.event;
       if (promptId !== null && event.kind === "browser-receipt") this.recordReceipt(promptId, event);
-      if (promptId !== null && event.kind === "handoff") {
-        this.progress(promptId).handoff = true;
-        event = { ...event, tabIds: this.taskBrowsers.get(promptId)?.retainedTabIds() ?? [] };
-      }
       if (promptId !== null && event.kind === "done") event = { ...event, completion: this.completion(promptId) };
       // A goal that ended any way but complete makes the task's outcome carry a warning.
       if (promptId !== null && event.kind === "goal" && event.status !== "active" && event.status !== "complete") this.progress(promptId).goalMissed = true;

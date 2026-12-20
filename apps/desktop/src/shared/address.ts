@@ -30,11 +30,15 @@ export interface ResolvedInput {
  * URLs with a scheme added; whitespace or a bare word is a search. */
 export function resolveInput(input: string, engine: SearchEngine): ResolvedInput {
   const text = input.trim();
-  if (!text) return { kind: "search", url: ENGINE_SEARCH[engine]("") };
-  if (hasExplicitScheme(text)) return { kind: "url", url: text };
-  if (/\s/.test(text)) return { kind: "search", url: ENGINE_SEARCH[engine](text) };
-  if (looksLikeHost(text)) return { kind: "url", url: `https://${text}` };
+  if (isUrlInput(text)) return { kind: "url", url: hasExplicitScheme(text) ? text : `https://${text}` };
   return { kind: "search", url: ENGINE_SEARCH[engine](text) };
+}
+
+/** True when the omnibox treats `input` as an address rather than a search, the same test
+ * `resolveInput` applies. The dropdown shows the typed text as a URL row in that case. */
+export function isUrlInput(input: string): boolean {
+  const text = input.trim();
+  return Boolean(text) && (hasExplicitScheme(text) || (!/\s/.test(text) && looksLikeHost(text)));
 }
 
 /** Schemes Chrome sends to the network as typed. `localhost:3000` must not parse as a scheme: a

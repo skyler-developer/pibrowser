@@ -51,7 +51,7 @@ import { CUSTOM_PROVIDER_ID, resolveDiscoverRequest } from "./discovery-request"
 import { DownloadManager } from "./downloads";
 import { HistoryStore } from "./history-store";
 import { safeStorageKeyEncryption } from "./keychain";
-import { SettingsStore, isThemePreference, legacyProviderView, loadDevEnv, resolveAgentProvider, type AppSettings } from "./settings";
+import { SettingsStore, isThemePreference, loadDevEnv, resolveAgentProvider, type AppSettings } from "./settings";
 import { clampHistoryColumnWidth } from "../shared/history-column";
 import { HOME_URL, TabManager, type PageContextMenu } from "./tabs";
 import { StatusBubble } from "./status-bubble";
@@ -62,12 +62,11 @@ import { TaskStore } from "./task-store";
 import { buildAppMenu } from "./menu";
 import { NetworkLog } from "./network-log";
 import { ConsoleLog } from "./console-log";
-import { fetchSuggestions } from "./search";
+import { ENGINE_SEARCH_NAMES, fetchSuggestions } from "./search";
 import { ZoomStore } from "./zoom-store";
 import { PluginHost } from "./plugin-host";
 import { allowedRevealPath, canonicalProjectDirectory, ProjectStore } from "./project-store";
 import { parsePromptImages, parsePromptMarkup } from "./prompt-images";
-import { migrateMainPartition } from "./partition-migration";
 import { uiLanguage, t } from "./ui-text";
 import { parsePromptHtmlContent, parsePromptReferences } from "./prompt-references";
 import type { PluginAction, PluginResult, PluginView } from "../shared/plugins";
@@ -87,10 +86,10 @@ function shellBackgroundColor(): string {
   return nativeTheme.shouldUseDarkColors ? "#1f1f23" : "#f4f4f5";
 }
 
-/** Row height, row gap, inner padding and border of the suggestions view, from the `.suggestions`
- * and `.suggest-row` rules in app.css; the view's height follows from the row count. */
-const OMNIBOX_POPUP_ROW = 31;
-const OMNIBOX_POPUP_FRAME = 14;
+/** Row height and inner padding of the suggestions view, from the `.suggestions` and `.suggest-row`
+ * rules in app.css; the view's height follows from the row count. */
+const OMNIBOX_POPUP_ROW = 38;
+const OMNIBOX_POPUP_FRAME = 8;
 /** The most rows and text the suggestions view accepts; the shell shows at most 8 rows. */
 const OMNIBOX_POPUP_MAX_ROWS = 8;
 const OMNIBOX_POPUP_MAX_TEXT = 2048;
@@ -112,9 +111,14 @@ function parseOmniboxPopupState(input: unknown): OmniboxPopupState | null {
   const parsed: OmniboxPopupRow[] = [];
   for (const row of rows) {
     if (typeof row !== "object" || row === null) return null;
-    const { kind, text } = row as Record<string, unknown>;
-    if ((kind !== "history" && kind !== "suggest") || typeof text !== "string" || text.length > OMNIBOX_POPUP_MAX_TEXT) return null;
-    parsed.push({ kind, text });
+    const { kind, text, detail, open } = row as Record<string, unknown>;
+    if ((kind !== "search" && kind !== "url" && kind !== "history" && kind !== "suggest") || typeof text !== "string" || text.length > OMNIBOX_POPUP_MAX_TEXT) return null;
+    if (detail !== undefined && (typeof detail !== "string" || detail.length > OMNIBOX_POPUP_MAX_TEXT)) return null;
+    if (open !== undefined && typeof open !== "boolean") return null;
+    const parsedRow: OmniboxPopupRow = { kind, text };
+    if (detail) parsedRow.detail = detail;
+    if (open) parsedRow.open = true;
+    parsed.push(parsedRow);
   }
   return { version, rows: parsed, selected, draft, bounds: { x, y, width } };
 }
@@ -1119,7 +1123,8 @@ export class ShellApp {
     // The press that carried the report moved native keyboard focus onto the dropdown view. The
     // shell keeps the rows and the keyboard (a chosen row blurs the field from the shell itself),
     // so choosing and removing hand focus straight back instead of leaving it on the hidden view.
-    if (channel === IPC.SHELL_OMNIBOX_POPUP_CHOOSE || channel === IPC.SHELL_OMNIBOX_POPUP_REMOVE) owner.win.webContents.focus();
+    if (channel === IPC.SHELL_OMNIBOX_POPUP_CHOOSE || channel === IPC.SHELL_OMNIBOX_POPUP_REMOVE ||
+      channel === IPC.SHELL_OMNIBOX_POPUP_SWITCH) owner.win.webContents.focus();
   }
 
   private shellFor(senderId: number): Shell {
@@ -1498,7 +1503,6 @@ export class ShellApp {
       selectedModel: this.settings.selectedModel,
       modelByProvider: this.settings.modelByProvider,
       customProviders: this.settings.customProviders,
-      provider: this.settings.provider,
       defaultMode: this.settings.defaultMode,
       workspaceDir: this.settings.workspaceDir,
       blockedSites: this.settings.blockedSites,
@@ -1508,7 +1512,6 @@ export class ShellApp {
       alwaysShowFullUrls: this.settings.alwaysShowFullUrls,
       tabLayout: this.settings.tabLayout,
       theme: this.settings.theme,
-      hasApiKey: hasApiKeys[this.settings.selectedModel.providerId] === true,
       hasApiKeys,
       keyStorageAvailable: await safeStorage.isAsyncEncryptionAvailable(),
       chromeImportPrompt: this.chromeImport.promptPending(),
@@ -1518,25 +1521,17 @@ export class ShellApp {
 
   /** Validates a settings-page save and merges it into a candidate AppSettings without committing
    * it, so a failed write leaves the previous settings fully in effect (the panel's model switcher
-   * relies on that). Every IPC field is checked before it reaches settings.json; the legacy
-   * provider shape is translated onto the selected-model fields. */
+   * relies on that). Every IPC field is checked before it reaches settings.json. */
   private computeSettingsUpdate(value: unknown): AppSettings {
     const update = parseSettingsUpdate(value);
     const next: AppSettings = { ...this.settings, ...update.scalars, theme: this.settings.theme };
     if (update.selectedModel) {
       next.selectedModel = update.selectedModel;
       next.modelByProvider = { ...this.settings.modelByProvider, ...update.modelByProvider, [update.selectedModel.providerId]: update.selectedModel.modelId };
-    } else if (update.legacyProvider) {
-      // The settings page's current single-provider form; the model rework will drop this path.
-      const translated = translateLegacyProvider(update.legacyProvider, this.settings);
-      next.selectedModel = translated.selectedModel;
-      next.customProviders = translated.customProviders;
-      next.modelByProvider = { ...this.settings.modelByProvider, [translated.selectedModel.providerId]: translated.selectedModel.modelId };
     }
     if (update.customProviders) next.customProviders = update.customProviders;
     if (update.modelByProvider) next.modelByProvider = { ...next.modelByProvider, ...update.modelByProvider };
     if (update.blockedSites) next.blockedSites = update.blockedSites;
-    next.provider = legacyProviderView(next);
     return next;
   }
 
@@ -1552,12 +1547,15 @@ export class ShellApp {
     }));
   }
 
-  /** The search engine's suggestions for the same input; URL-like input gets none (Chrome behavior). */
+  /** The search engine's suggestions for the same input. Chrome shows the engine on the first
+   * suggestion only ("... - Microsoft Bing 搜索"), whether or not the input reads as an address. */
   private async omniboxSearchSuggest(query: string): Promise<OmniboxSuggestion[]> {
     const text = query.trim();
     if (!text) return [];
-    if (resolveInput(text, this.settings.searchEngine).kind === "url") return [];
-    return (await fetchSuggestions(text, this.settings.searchEngine)).map((s) => ({ kind: "suggest", text: s }));
+    const engine = this.settings.searchEngine;
+    const description = ` - ${t(`${ENGINE_SEARCH_NAMES[engine]} 搜索`, `${ENGINE_SEARCH_NAMES[engine]} Search`)}`;
+    return (await fetchSuggestions(text, engine, 5, true)).map((suggestion, index) =>
+      index === 0 ? { kind: "suggest", text: suggestion, detail: description } : { kind: "suggest", text: suggestion });
   }
 
   /** The omnibox right-click menu (D5): act on the clipboard, Chrome-style. */
@@ -1849,6 +1847,7 @@ export class ShellApp {
     ipcMain.on(IPC.OMNIBOX_POPUP_HOVER, (event, version, index) => this.relayOmniboxPopupIntent(event, IPC.SHELL_OMNIBOX_POPUP_HOVER, version, index));
     ipcMain.on(IPC.OMNIBOX_POPUP_CHOOSE, (event, version, index, disposition) => this.relayOmniboxPopupIntent(event, IPC.SHELL_OMNIBOX_POPUP_CHOOSE, version, index, disposition));
     ipcMain.on(IPC.OMNIBOX_POPUP_REMOVE, (event, version, index) => this.relayOmniboxPopupIntent(event, IPC.SHELL_OMNIBOX_POPUP_REMOVE, version, index));
+    ipcMain.on(IPC.OMNIBOX_POPUP_SWITCH, (event, version, index) => this.relayOmniboxPopupIntent(event, IPC.SHELL_OMNIBOX_POPUP_SWITCH, version, index));
     ipcMain.handle(IPC.TABS_FIND, perWindow((s, text, forward) => s.tabs.find(String(text), Boolean(forward))));
     ipcMain.handle(IPC.TABS_FIND_STOP, perWindow((s) => s.tabs.stopFind()));
     ipcMain.handle(IPC.BROWSER_HISTORY_LIST, () => this.history.list());
@@ -2383,8 +2382,6 @@ interface SettingsUpdate {
   selectedModel?: { providerId: string; modelId: string };
   modelByProvider?: Record<string, string>;
   customProviders?: CustomProviderConfig[];
-  /** The settings page's current single-provider form; translated onto the fields above. */
-  legacyProvider?: ModelProviderSettings;
 }
 
 /**
@@ -2460,9 +2457,6 @@ function parseSettingsUpdate(value: unknown): SettingsUpdate {
     if (!Array.isArray(raw.customProviders) || raw.customProviders.length > 16) throw new Error("自定义供应商数量超出上限");
     update.customProviders = raw.customProviders.map((provider, index) => parseCustomProvider(provider, index));
   }
-  if (raw.provider !== undefined) {
-    update.legacyProvider = parseLegacyProvider(raw.provider);
-  }
   return update;
 }
 
@@ -2530,40 +2524,6 @@ function parseCustomModel(value: unknown, providerIndex: number, modelIndex: num
   return model;
 }
 
-function parseLegacyProvider(value: unknown): ModelProviderSettings {
-  if (!value || typeof value !== "object") throw new Error("无效的提供商设置");
-  const raw = value as Record<string, unknown>;
-  if (typeof raw.id !== "string" || !raw.id || raw.id.length > 64 || typeof raw.model !== "string" || !raw.model || raw.model.length > 256) {
-    throw new Error("无效的提供商设置");
-  }
-  if (raw.name !== undefined && (typeof raw.name !== "string" || raw.name.length > 64)) throw new Error("无效的提供商名称");
-  if (raw.baseUrl !== undefined && (typeof raw.baseUrl !== "string" || raw.baseUrl.length > 2000)) throw new Error("无效的 Base URL");
-  if (raw.api !== undefined && raw.api !== "openai-completions" && raw.api !== "anthropic-messages") throw new Error("无效的 API 格式");
-  return {
-    id: raw.id,
-    name: typeof raw.name === "string" ? raw.name : raw.id,
-    ...(typeof raw.baseUrl === "string" ? { baseUrl: raw.baseUrl } : {}),
-    ...(raw.api === "openai-completions" || raw.api === "anthropic-messages" ? { api: raw.api } : {}),
-    model: raw.model,
-  };
-}
-
-/** Translates the old single-provider save onto the selected-model fields; the old "custom"
- * endpoint maps onto a one-model custom provider. */
-function translateLegacyProvider(legacy: ModelProviderSettings, settings: AppSettings): { selectedModel: AppSettings["selectedModel"]; customProviders: CustomProviderConfig[] } {
-  if (legacy.id === "custom" && legacy.baseUrl) {
-    const customProviders = [...settings.customProviders];
-    const existing = customProviders.findIndex((provider) => provider.id === "custom");
-    const provider: CustomProviderConfig = existing >= 0
-      ? { ...customProviders[existing]!, baseUrl: legacy.baseUrl, models: [{ id: legacy.model }] }
-      : { id: "custom", name: legacy.name.trim() || "自定义供应商", baseUrl: legacy.baseUrl, api: legacy.api === "anthropic-messages" ? "anthropic-messages" : "openai-completions", models: [{ id: legacy.model }] };
-    if (existing >= 0) customProviders[existing] = provider;
-    else customProviders.push(provider);
-    return { selectedModel: { providerId: "custom", modelId: legacy.model }, customProviders };
-  }
-  return { selectedModel: { providerId: legacy.id, modelId: legacy.model }, customProviders: settings.customProviders };
-}
-
 function parseProductMenuItems(input: unknown): ProductMenuItem[] {
   const parseItems = (entries: unknown, depth: number): ProductMenuItem[] => {
     if (!Array.isArray(entries) || entries.length > 64 || depth > 4) throw new Error("Invalid product menu items");
@@ -2603,7 +2563,6 @@ async function main(): Promise<void> {
   app.commandLine.appendSwitch("remote-debugging-address", "127.0.0.1");
   // Verification scripts (verify:bench) find the port here instead of parsing logs.
   mkdirSync(app.getPath("userData"), { recursive: true });
-  migrateMainPartition(app.getPath("userData"), MAIN_PARTITION);
   writeFileSync(join(app.getPath("userData"), "debug-port"), String(debuggingPort));
   await app.whenReady();
   // A dev run shows the Electron binary's own icon; only the packaged .app reads build/icon.icns.

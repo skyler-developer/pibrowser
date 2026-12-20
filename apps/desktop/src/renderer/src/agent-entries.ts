@@ -10,7 +10,7 @@ export type GoalEvent = Extract<AgentEvent, { kind: "goal" }>;
 // background conversations record the same rows the live panel would show (ADR 0020).
 export interface Entry {
   key: number;
-  kind: "user" | "agent" | "thinking" | "tool" | "handoff" | "mode" | "file" | "result" | "blocked" | "browser";
+  kind: "user" | "agent" | "thinking" | "tool" | "mode" | "file" | "result" | "blocked" | "browser";
   text: string;
   /** User rows: data URLs of the images pasted with the prompt, in attachment order. */
   images?: string[];
@@ -303,10 +303,6 @@ export function outcomeLine(label: string, task: TaskClock): string {
 /** Turns an agent event into panel entries. */
 export function entriesFor(event: AgentEvent, key: { current: number }, task: TaskClock): Entry[] {
   switch (event.kind) {
-    case "handoff": {
-      const tabs = event.tabIds?.length ? `（涉及 ${event.tabIds.length} 个标签页）` : "";
-      return [{ key: ++key.current, kind: "handoff", text: `${event.reason} 请你亲手完成这一步，然后告诉 Agent 继续。${tabs}` }];
-    }
     case "blocked":
       return [{ key: ++key.current, kind: "blocked", text: `${event.host} 在「AI 不可访问的网站」名单里，已拒绝。` }];
     case "file":
@@ -381,6 +377,10 @@ export function entriesFor(event: AgentEvent, key: { current: number }, task: Ta
     case "queued":
     case "queued-dropped":
     case "browser-trace":
+      return [];
+    default:
+      // task.jsonl lines are read as JSON without validation; a kind the current protocol no longer
+      // has (ADR 0037) renders no row instead of failing the whole replay.
       return [];
   }
 }

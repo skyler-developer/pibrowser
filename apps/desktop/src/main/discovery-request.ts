@@ -6,9 +6,8 @@
 
 import type { CustomProviderConfig, DiscoverModelsRequest } from "@pibrowser/agent-core";
 
-/** Custom provider ids: `custom-…` keeps them from colliding with pi's built-in ids; the bare
- * `custom` id is the grandfathered migration of the old single custom endpoint. */
-export const CUSTOM_PROVIDER_ID = /^custom(-[a-z0-9][a-z0-9-]{0,38})?$/;
+/** Custom provider ids: `custom-…` keeps them from colliding with pi's built-in ids. */
+export const CUSTOM_PROVIDER_ID = /^custom-[a-z0-9][a-z0-9-]{0,38}$/;
 
 /** Where the resolver reads the saved provider list and (only after a full match) a stored key. */
 export interface DiscoverKeySource {

@@ -89,7 +89,6 @@ export type {
   ModelProviderSettings,
   TaskBrowserScope,
   TaskCompletion,
-  TerminalCategory,
 } from "./protocol.js";
 export type { TabInfo } from "@pibrowser/browser-adapter";
 

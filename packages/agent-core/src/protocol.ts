@@ -8,11 +8,6 @@ import type { GoalEvent, GoalOutcome } from "./goal.js";
 /** chat: read-only (read pages, follow links, answer). local: everything (ADR 0005 / 0030). */
 export type AgentMode = "chat" | "local";
 
-/** The browser-side terminal actions local mode hands back to the user through a model contract.
- * Historical `handoff` records predate ADR 0030 and may carry a `destructive-command` value this
- * type no longer includes; the stored `category` field is not read on replay. */
-export type TerminalCategory = "login" | "password" | "payment" | "captcha";
-
 /** Response protocol family a custom provider speaks; the only two first-class formats (ExecPlan 模型供应商目录). */
 export type CustomApi = "openai-completions" | "anthropic-messages";
 
@@ -430,9 +425,6 @@ export type AgentEvent =
   | { kind: "text_delta"; delta: string }
   /** Thinking text as it streams; transient (never persisted) and superseded by the final `thinking`. */
   | { kind: "thinking_delta"; delta: string }
-  /** A terminal action was withheld: the user must finish it themselves before asking the agent to
-   * continue. No active producer since ADR 0030; kept for replaying historical task records. */
-  | { kind: "handoff"; callId: string; category: TerminalCategory; reason: string; tabIds?: string[] }
   /** A site in the user's blocklist was refused. */
   | { kind: "blocked"; callId: string; host: string }
   /** A file was produced for the user. */

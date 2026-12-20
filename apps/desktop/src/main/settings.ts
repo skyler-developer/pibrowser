@@ -1,9 +1,7 @@
 // App settings on disk. Everything except provider API keys lives in plain settings.json under
 // userData; keys are encrypted with the OS keychain (via ./keychain.ts) and kept in a separate
-// secrets.json, one slot per provider id. Loading an old single-provider layout migrates it in place:
-// the old global key moves to the old provider's slot and the old "custom" endpoint becomes one
-// custom provider. SettingsStore itself stays Electron-free so node:test can drive it with a fake
-// keychain.
+// secrets.json, one slot per provider id. SettingsStore itself stays Electron-free so node:test
+// can drive it with a fake keychain.
 
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -25,8 +23,6 @@ export interface AppSettings {
   modelByProvider: Record<string, string>;
   /** User-defined providers; the built-in catalog is never copied into settings. */
   customProviders: CustomProviderConfig[];
-  /** Legacy single-provider shape the current settings page still edits; derived from the fields above. */
-  provider: ModelProviderSettings;
   defaultMode: AgentMode;
   workspaceDir: string;
   /** Domains the agent may not touch; one per line in the settings page. */
@@ -59,7 +55,6 @@ export const DEFAULT_SETTINGS: AppSettings = {
   selectedModel: { providerId: "deepseek", modelId: "deepseek-flash" },
   modelByProvider: {},
   customProviders: [],
-  provider: { id: "deepseek", name: "DeepSeek", model: "deepseek-flash" },
   // A profile that never saved a mode starts in local mode (ADR 0034); a saved defaultMode is kept.
   defaultMode: DEFAULT_AGENT_MODE,
   workspaceDir: join(homedir(), "Downloads", "PI 浏览器"),
@@ -78,16 +73,13 @@ export const DEFAULT_SETTINGS: AppSettings = {
   externalAgentCli: false,
 };
 
-/** The deliverables directory's default while the product identifier was still OpenAgentBrowser. */
-const LEGACY_DEFAULT_WORKSPACE_DIR = join(homedir(), "Downloads", "OpenAgentBrowser");
-
 export function isThemePreference(value: unknown): value is ThemePreference {
   return value === "system" || value === "light" || value === "dark";
 }
 
-interface LegacySettingsFile extends Partial<AppSettings> {
-  provider?: ModelProviderSettings;
-}
+/** A parsed settings.json at the disk boundary: the current shape plus whatever unknown keys an
+ * older or hand-edited file carries, stripped before the value becomes AppSettings. */
+type ParsedSettings = Partial<AppSettings> & { provider?: unknown };
 
 /** The last-import record of a parsed file, when it names a profile; anything else means "never imported". */
 function lastChromeImport(value: unknown): AppSettings["lastChromeImport"] {
@@ -97,48 +89,21 @@ function lastChromeImport(value: unknown): AppSettings["lastChromeImport"] {
   return { profileId: record.profileId, profileName: record.profileName, at: record.at };
 }
 
-/** Extracts { selectedModel, customProviders } from a parsed file, migrating the old single-provider
- * layout: the old "custom" OpenAI-compatible endpoint becomes one custom provider with its model. */
-function migrateModelSelection(parsed: LegacySettingsFile): { selectedModel: AppSettings["selectedModel"]; customProviders: CustomProviderConfig[] } {
-  const selected = parsed.selectedModel as { providerId?: unknown; modelId?: unknown } | undefined;
+/** The selected model from a parsed file; an invalid or missing selection falls back to the default. */
+function readSelectedModel(parsed: ParsedSettings): AppSettings["selectedModel"] {
+  const selected = parsed.selectedModel;
   if (
     selected &&
     typeof selected.providerId === "string" && selected.providerId.length > 0 && selected.providerId.length <= 64 &&
     typeof selected.modelId === "string" && selected.modelId.length > 0 && selected.modelId.length <= 256
   ) {
-    const customProviders = Array.isArray(parsed.customProviders) ? parsed.customProviders : [];
-    return { selectedModel: { providerId: selected.providerId, modelId: selected.modelId }, customProviders };
+    return { providerId: selected.providerId, modelId: selected.modelId };
   }
-  const legacy = parsed.provider;
-  if (legacy && typeof legacy.id === "string" && legacy.id && typeof legacy.model === "string" && legacy.model) {
-    if (legacy.id === "custom" && typeof legacy.baseUrl === "string" && legacy.baseUrl) {
-      const provider: CustomProviderConfig = {
-        id: "custom",
-        name: legacy.name?.trim() || "自定义供应商",
-        baseUrl: legacy.baseUrl,
-        api: legacy.api === "anthropic-messages" ? "anthropic-messages" : "openai-completions",
-        models: [{ id: legacy.model }],
-      };
-      return { selectedModel: { providerId: provider.id, modelId: legacy.model }, customProviders: [provider] };
-    }
-    return { selectedModel: { providerId: legacy.id, modelId: legacy.model }, customProviders: [] };
-  }
-  return { selectedModel: DEFAULT_SETTINGS.selectedModel, customProviders: [] };
-}
-
-/** The legacy `provider` field as the current settings page still shows it; derived, never authoritative. */
-export function legacyProviderView(settings: Pick<AppSettings, "selectedModel" | "customProviders" | "provider">): ModelProviderSettings {
-  const { providerId, modelId } = settings.selectedModel;
-  const custom = settings.customProviders.find((provider) => provider.id === providerId);
-  if (custom) {
-    return { id: custom.id, name: custom.name, baseUrl: custom.baseUrl, api: custom.api, model: modelId };
-  }
-  const name = settings.provider.id === providerId && settings.provider.name ? settings.provider.name : providerId;
-  return { id: providerId, name, model: modelId };
+  return DEFAULT_SETTINGS.selectedModel;
 }
 
 /** The provider/model/key configuration the agent process needs: one provider, one model, no key map. */
-export function resolveAgentProvider(settings: Pick<AppSettings, "selectedModel" | "customProviders" | "provider">): ModelProviderSettings {
+export function resolveAgentProvider(settings: Pick<AppSettings, "selectedModel" | "customProviders">): ModelProviderSettings {
   const { providerId, modelId } = settings.selectedModel;
   const custom = settings.customProviders.find((provider) => provider.id === providerId);
   if (custom) {
@@ -151,13 +116,10 @@ export function resolveAgentProvider(settings: Pick<AppSettings, "selectedModel"
       custom: { baseUrl: custom.baseUrl, api: custom.api, authStyle: custom.authStyle, models: custom.models },
     };
   }
-  const name = settings.provider.id === providerId && settings.provider.name ? settings.provider.name : providerId;
-  return { id: providerId, name, model: modelId };
+  return { id: providerId, name: providerId, model: modelId };
 }
 
 interface SecretsFile {
-  /** Pre-migration single key; moved into `keys` on first load. */
-  apiKey?: string;
   /** provider id -> base64-encrypted key. */
   keys?: Record<string, string>;
 }
@@ -192,11 +154,11 @@ export class SettingsStore {
 
   load(): AppSettings {
     const file = join(this.userData, "settings.json");
-    let parsed: LegacySettingsFile = {};
+    let parsed: ParsedSettings = {};
     if (existsSync(file)) {
       try {
-        parsed = JSON.parse(readFileSync(file, "utf8")) as LegacySettingsFile;
-        // `null` parses fine and would crash the model migration below instead of the parser.
+        parsed = JSON.parse(readFileSync(file, "utf8")) as ParsedSettings;
+        // `null` parses fine and would crash the model selection read below instead of the parser.
         if (parsed === null || typeof parsed !== "object") parsed = {};
       } catch {
         // A truncated or hand-corrupted settings.json must not keep the browser from launching:
@@ -205,7 +167,11 @@ export class SettingsStore {
         try { renameSync(file, `${file}.corrupt`); } catch { /* the unreadable file stays; it is skipped on the next launch too */ }
       }
     }
-    const { selectedModel, customProviders } = migrateModelSelection(parsed);
+    // A file written before the provider field was removed may still carry it; drop it here so
+    // saves stop writing it back.
+    const fileFields: Partial<AppSettings> = { ...parsed };
+    delete (fileFields as ParsedSettings).provider;
+    const selectedModel = readSelectedModel(fileFields);
     const modelByProvider: Record<string, string> = {};
     if (parsed.modelByProvider && typeof parsed.modelByProvider === "object") {
       for (const [providerId, modelId] of Object.entries(parsed.modelByProvider as Record<string, unknown>)) {
@@ -216,42 +182,25 @@ export class SettingsStore {
     modelByProvider[selectedModel.providerId] = selectedModel.modelId;
     const settings: AppSettings = {
       ...DEFAULT_SETTINGS,
-      ...parsed,
+      ...fileFields,
       selectedModel,
       modelByProvider,
-      customProviders,
-      provider: legacyProviderView({ selectedModel, customProviders, provider: parsed.provider ?? DEFAULT_SETTINGS.provider }),
-      blockedSites: readBlockedSites(parsed.blockedSites),
-      searchEngine: parsed.searchEngine === "duckduckgo" || parsed.searchEngine === "bing" ? parsed.searchEngine : DEFAULT_SETTINGS.searchEngine,
-      panelWidth: typeof parsed.panelWidth === "number" && Number.isFinite(parsed.panelWidth) ? parsed.panelWidth : DEFAULT_SETTINGS.panelWidth,
-      theme: isThemePreference(parsed.theme) ? parsed.theme : DEFAULT_SETTINGS.theme,
-      historyColumnWidth: clampHistoryColumnWidth(parsed.historyColumnWidth),
-      chromeImportPromptDismissed: parsed.chromeImportPromptDismissed === true,
-      lastChromeImport: lastChromeImport(parsed.lastChromeImport),
-      externalAgentCli: parsed.externalAgentCli === true,
-      // A deliverables directory that still equals the pre-rename default follows the new default;
-      // any other directory is the user's own choice and stays (ADR 0023).
-      ...(parsed.workspaceDir === LEGACY_DEFAULT_WORKSPACE_DIR ? { workspaceDir: DEFAULT_SETTINGS.workspaceDir } : {}),
+      customProviders: Array.isArray(fileFields.customProviders) ? fileFields.customProviders : [],
+      blockedSites: readBlockedSites(fileFields.blockedSites),
+      searchEngine: fileFields.searchEngine === "duckduckgo" || fileFields.searchEngine === "bing" ? fileFields.searchEngine : DEFAULT_SETTINGS.searchEngine,
+      panelWidth: typeof fileFields.panelWidth === "number" && Number.isFinite(fileFields.panelWidth) ? fileFields.panelWidth : DEFAULT_SETTINGS.panelWidth,
+      theme: isThemePreference(fileFields.theme) ? fileFields.theme : DEFAULT_SETTINGS.theme,
+      historyColumnWidth: clampHistoryColumnWidth(fileFields.historyColumnWidth),
+      chromeImportPromptDismissed: fileFields.chromeImportPromptDismissed === true,
+      lastChromeImport: lastChromeImport(fileFields.lastChromeImport),
+      externalAgentCli: fileFields.externalAgentCli === true,
     };
-    this.migrateSecrets(parsed.provider?.id ?? selectedModel.providerId);
     return settings;
   }
 
   save(settings: AppSettings): void {
     mkdirSync(this.userData, { recursive: true });
     writeJsonAtomic(join(this.userData, "settings.json"), settings, 2);
-  }
-
-  /** One-time migration of the pre-multi-provider secrets.json: the single encrypted key moves to
-   * the old settings' provider slot before the legacy field is dropped. Never touches settings.json. */
-  private migrateSecrets(oldProviderId: string): void {
-    const file = this.secretsFile;
-    if (!existsSync(file)) return;
-    const parsed = this.readSecrets();
-    if (parsed.apiKey === undefined || parsed.keys) return;
-    const keys: Record<string, string> = { [oldProviderId]: parsed.apiKey };
-    mkdirSync(this.userData, { recursive: true });
-    writeJsonAtomic(file, { keys });
   }
 
   private readSecrets(): SecretsFile {

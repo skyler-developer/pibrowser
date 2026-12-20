@@ -98,8 +98,9 @@ async function main() {
     await writeFile(settingsFile, JSON.stringify({ workspaceDir, chromeImportPromptDismissed: true }));
     const { window, js } = await launchShell(profile);
     const only = process.env.PI_BROWSER_VERIFY_ONLY;
-    if (only && only !== "model" && only !== "downloads" && only !== "shell" && only !== "newtab" && only !== "visual") throw new Error(`Unknown PI_BROWSER_VERIFY_ONLY: ${only}`);
+    if (only && only !== "model" && only !== "downloads" && only !== "shell" && only !== "newtab" && only !== "visual" && only !== "omnibox") throw new Error(`Unknown PI_BROWSER_VERIFY_ONLY: ${only}`);
     if (only === "model") await verifyModelSwitcher(window, js, settingsFile);
+    else if (only === "omnibox") await verifyOmniboxSuggestions(window, js);
     else if (only === "downloads") await verifyDownloadsTab(window, js, profile);
     else if (only === "newtab") await verifyNewTabWindow(window, js);
     else if (only === "visual") await verifySurfaceColors(window, js);
@@ -857,11 +858,13 @@ async function verifyModelSwitcher(window, js, settingsFile) {
     kind: "browser-receipt", requestId: "receipt-review", status: "uncertain", issues: [], outcome: evidence.outcome,
     recovery: { cancellation: { source: "deadline", phase: "running" }, pageStillResponsive: null, retainedTabIds: ["tab-result"] },
   });
-  sendReceipt({ kind: "handoff", callId: "", category: "login", reason: "需要登录后继续。", tabIds: ["tab-result"] });
   // A receipt that never reports a result must not read as success once the task ends.
   sendReceipt({ kind: "browser-receipt", requestId: "receipt-unfinished", status: "running", ...evidence });
   sendReceipt({ kind: "file", path: "/tmp/pibrowser-ai-report.txt" });
-  sendReceipt({ kind: "done", id: 100, text: "需要接管", sessionFile: "", completion: "needs-handoff" });
+  // A needs-handoff turn keeps no result row: the receipts carry the state and the user must act.
+  // Renderer-scope check only: this synthetic done bypasses the shell's completion() classification,
+  // which verify:task-browser covers on the host side.
+  sendReceipt({ kind: "done", id: 100, text: "", sessionFile: "", completion: "needs-handoff" });
   await until("receipt rows read as quiet state lines without evidence text", () => js(() => {
     // The step tree is collapsed once the task is over, so a reader opens it level by level.
     document.querySelector('.tool-group-head[aria-expanded="false"]')?.click();
@@ -869,14 +872,14 @@ async function verifyModelSwitcher(window, js, settingsFile) {
     const log = document.querySelector(".agent-log");
     const result = [...document.querySelectorAll(".entry.result")].at(-1);
     // A completed receipt renders no tree row (B-038, Tabbit alignment); a problem receipt renders its own step row.
-    // A hand-off turn gets no result row: the hand-off row carries it, and the last result row stays the previous turn's.
-    return log?.textContent.includes("浏览了网页") && log.textContent.includes("已完成") && log.textContent.includes("涉及 1 个标签页") &&
-      log.textContent.includes("需你接手") && log.textContent.includes("需要登录后继续。") && !result?.textContent.includes("需要接管") &&
+    // A needs-handoff turn gets no result row, so the last result row stays the previous turn's.
+    return log?.textContent.includes("浏览了网页") && log.textContent.includes("已完成") &&
+      !result?.textContent.includes("需要接管") &&
       !log.textContent.includes("NAVIGATION_HTTP_ERROR") &&
       !log.textContent.includes("浏览器任务 · 完成") &&
       !log.textContent.includes("保留 1 个标签") && !log.textContent.includes("[object Object]");
   }));
-  // Open every collapsed group one at a time — a lone receipt after the handoff forms its own
+  // Open every collapsed group one at a time — a lone receipt after the turn ends forms its own
   // group, and its stage head only exists once that group's body renders.
   for (let opened = true; opened;) {
     opened = await js(() => {
@@ -1007,7 +1010,7 @@ async function verifyModelSwitcher(window, js, settingsFile) {
       document.querySelector(".agent-panel").style.width = "";
     });
   }
-  console.log("PASS: browser receipts preserve queued/running across tabs and render evidence, recovery and handoff at 280/360/560px");
+  console.log("PASS: browser receipts preserve queued/running across tabs and render evidence, recovery and unfinished receipts at 280/360/560px");
 
   ipcMain.removeHandler("agent:prompt");
   ipcMain.handle("agent:prompt", respondWithModel);
@@ -2721,8 +2724,8 @@ async function verifyShellUi(window, js) {
     const nav = [...document.querySelectorAll(".history-nav .history-nav-item")].map((button) => button.textContent.trim());
     const filters = [...document.querySelectorAll(".history-tabs .history-tab")].map((button) => [button.textContent.trim(), button.getAttribute("aria-pressed")]);
     return JSON.stringify(nav) === JSON.stringify(["对话", "项目"]) &&
-      JSON.stringify(filters) === JSON.stringify([["对话", "false"], ["本机", "true"]]);
-  }), "the history column puts 对话/项目 on top, keeps only 对话/本机 filters and opens on 本机");
+      JSON.stringify(filters) === JSON.stringify([["本机", "true"], ["对话", "false"]]);
+  }), "the history column puts 对话/项目 on top, keeps only 本机/对话 filters and opens on 本机");
   await click(".history-nav-item:nth-child(2)");
   await until("the projects view opens with its folder action", () => js(() =>
     document.querySelector(".history-nav-item:nth-child(2)")?.getAttribute("aria-current") === "page" &&
@@ -3827,8 +3830,9 @@ async function verifyOmniboxSuggestions(window, js) {
     return Boolean(page?.getVisible());
   });
   // The suggestions view is the visible child that is neither the shell nor the tab view under test.
+  // The shell's own document, not a tab's page: a second tab opened below would otherwise pass for it.
   const suggestionView = () => window.contentView.children.find((child) => child.webContents &&
-    child.webContents !== window.webContents && child !== page && child.getVisible());
+    child.webContents !== window.webContents && child.getVisible() && child.webContents.getURL().includes("out/renderer/index.html"));
   const type = (value) => js((value) => {
     const input = document.querySelector(".omnibox input");
     input.focus();
@@ -3839,25 +3843,48 @@ async function verifyOmniboxSuggestions(window, js) {
   const focusedInput = () => js(() => document.activeElement?.matches(".omnibox input"));
   const shownRows = (view) => view.webContents.executeJavaScript(`[...document.querySelectorAll(".suggest-row")].map((row) => ({
     text: row.querySelector(".suggest-text").textContent, bold: row.querySelector(".suggest-text b")?.textContent ?? null,
-    on: row.classList.contains("on"), history: Boolean(row.querySelector(".suggest-remove")),
+    detail: row.querySelector(".suggest-detail")?.textContent ?? "", on: row.classList.contains("on"), history: row.classList.contains("kind-history"),
+    remove: Boolean(row.querySelector(".suggest-remove")), switchTab: Boolean(row.querySelector(".suggest-switch")),
   }))`);
+  // Row i of the view sits at 4px padding + i * 38px + half a row (the `.suggestions` and `.suggest-row` rules).
+  const rowY = (index) => Math.round(4 + index * 38 + 19);
+  // A synthetic pointer enters the view on one row and then moves onto the target, with a pause between
+  // the two as a hand on a mouse has; a view shown a moment ago may ignore its first movement, so this
+  // repeats until the target row reports the hover.
+  const hoverRow = async (view, index) => {
+    const other = index === 0 ? 1 : index - 1;
+    const end = Date.now() + untilTimeoutMs;
+    while (Date.now() < end) {
+      view.webContents.sendInputEvent({ type: "mouseEnter", x: 40, y: rowY(other) });
+      view.webContents.sendInputEvent({ type: "mouseMove", x: 40, y: rowY(other) });
+      await new Promise((resolve) => setTimeout(resolve, 120));
+      view.webContents.sendInputEvent({ type: "mouseMove", x: 40, y: rowY(index) });
+      await new Promise((resolve) => setTimeout(resolve, 120));
+      if (await view.webContents.executeJavaScript(`document.querySelectorAll(".suggest-row")[${index}]?.matches(":hover") === true`)) return;
+    }
+    assert.fail(`timed out: hovering row ${index}`);
+  };
+  const activeTabId = () => js(async () => (await window.piBrowser.tabs.list()).find((tab) => tab.active)?.id);
   const rows = [
     { kind: "history", text: "pibrowser first page", url: "https://first.example/", id: 11 },
-    { kind: "history", text: "https://second.example/pibrowser", url: "https://second.example/oab", id: 12 },
+    { kind: "history", text: "pibrowser second page", url: "https://second.example/oab", id: 12 },
+    { kind: "history", text: "pibrowser open page", url: pageUrl, id: 13 },
   ];
   const removed = [];
   ipcMain.removeHandler("omnibox:suggest");
   ipcMain.removeHandler("omnibox:search-suggest");
   ipcMain.removeHandler("omnibox:remove-history");
-  ipcMain.handle("omnibox:suggest", (_e, query) => rows.filter((row) => row.text.toLowerCase().includes(String(query).toLowerCase())));
-  ipcMain.handle("omnibox:search-suggest", () => [{ kind: "suggest", text: "pibrowser engine suggestion" }]);
+  ipcMain.handle("omnibox:suggest", (_e, query) => rows.filter((row) => `${row.text} ${row.url}`.toLowerCase().includes(String(query).toLowerCase())));
+  ipcMain.handle("omnibox:search-suggest", () => [{ kind: "suggest", text: "pibrowser engine suggestion", detail: " - Microsoft Bing 搜索" }]);
   ipcMain.handle("omnibox:remove-history", (_e, id) => { removed.push(id); rows.splice(rows.findIndex((row) => row.id === id), 1); });
   try {
     const pageBounds = page.getBounds();
     await type("pibrowser");
+    // Chrome's row order for a search term: the typed text, the engine suggestions (the first names the
+    // engine), then the visits, with pages open in another tab last; the first match is highlighted.
     await until("suggestions open in a native view above the page", async () => {
       const view = suggestionView();
-      return view?.getVisible() && await view.webContents.executeJavaScript('document.querySelectorAll(".suggest-row").length === 3');
+      return view?.getVisible() && await view.webContents.executeJavaScript('document.querySelectorAll(".suggest-row").length === 5');
     });
     const view = suggestionView();
     const bounds = view.getBounds();
@@ -3868,47 +3895,103 @@ async function verifyOmniboxSuggestions(window, js) {
       bounds.x < pageBounds.x + pageBounds.width && bounds.x + bounds.width > pageBounds.x, "the suggestions overlap the page area");
     assert(window.contentView.children.indexOf(view) > window.contentView.children.indexOf(page), "the suggestions view is stacked above the page view");
     assert(page.getVisible() && page.getBounds().y === pageBounds.y, "the page stays visible and in place under the suggestions");
+    assert.equal(bounds.height, 8 + 38 * 5, "the view is as tall as its rows");
     assert(await view.webContents.executeJavaScript('!window.piBrowser && document.querySelector("[role=listbox]").getAttribute("aria-label") === "地址与搜索建议"'),
       "the suggestions view has the listbox and no shell APIs");
     assert.deepEqual(await shownRows(view), [
-      { text: "pibrowser first page", bold: "pibrowser", on: false, history: true },
-      { text: "https://second.example/pibrowser", bold: "pibrowser", on: false, history: true },
-      { text: "pibrowser engine suggestion", bold: "pibrowser", on: false, history: false },
-    ], "history rows come first, the draft is bolded, and only history rows offer removal");
+      { text: "pibrowser", bold: null, detail: "", on: false, history: false, remove: false, switchTab: false },
+      { text: "pibrowser engine suggestion", bold: "pibrowser", detail: " - Microsoft Bing 搜索", on: true, history: false, remove: false, switchTab: false },
+      { text: "pibrowser first page", bold: "pibrowser", detail: " - first.example", on: false, history: true, remove: false, switchTab: false },
+      { text: "pibrowser second page", bold: "pibrowser", detail: " - second.example/oab", on: false, history: true, remove: false, switchTab: false },
+      { text: "pibrowser open page", bold: "pibrowser", detail: ` - ${pageUrl}`, on: false, history: true, remove: false, switchTab: false },
+    ], "typed-text row, engine suggestion with the engine's name, titled visits with their address, first match highlighted, no remove button until a visit is chosen; the current tab's own page is not an open tab");
+    assert(await view.webContents.executeJavaScript('document.querySelector(".suggest-row.kind-search .suggest-text").textContent === "pibrowser" && Boolean(document.querySelector(".suggest-row.kind-search .suggest-icon svg")) && Boolean(document.querySelector(".suggest-row.kind-history .suggest-icon svg"))'),
+      "the typed-text row and visits have their icons");
     await js(() => document.querySelector(".omnibox input").focus());
     await key("ArrowDown");
-    await until("ArrowDown highlights the first row in the view and the field shows its address", async () =>
-      (await shownRows(suggestionView())).map((row) => row.on).join() === "true,false,false" &&
+    await until("ArrowDown highlights the second visit in the view and the field shows its address", async () =>
+      (await shownRows(suggestionView())).map((row) => row.on).join() === "false,false,true,false,false" &&
       await js(() => document.querySelector(".omnibox input").value === "https://first.example/"));
     await key("ArrowDown");
-    await until("ArrowDown moves the highlight to the second row", async () =>
-      (await shownRows(suggestionView())).map((row) => row.on).join() === "false,true,false");
+    await until("ArrowDown moves the highlight to the third visit", async () =>
+      (await shownRows(suggestionView())).map((row) => row.on).join() === "false,false,false,true,false");
     const view2 = suggestionView();
-    const { height } = view2.getBounds();
-    view2.webContents.sendInputEvent({ type: "mouseMove", x: 40, y: Math.round(height - 7 - 30 / 2) });
+    await hoverRow(view2, 4);
     await until("hovering a row in the view moves the highlight through the shell", async () =>
-      (await shownRows(view2)).map((row) => row.on).join() === "false,false,true");
+      (await shownRows(view2)).map((row) => row.on).join() === "false,false,false,false,true");
     assert(await focusedInput(), "hovering the suggestions keeps keyboard focus in the address bar");
+    await hoverRow(view2, 1);
+    await until("hovering the engine suggestion highlights it", async () =>
+      (await shownRows(view2)).map((row) => row.on).join() === "false,true,false,false,false");
     const navigated = new Promise((resolve) => page.webContents.once("did-start-navigation", (_event, url) => resolve(url)));
-    view2.webContents.sendInputEvent({ type: "mouseDown", button: "left", clickCount: 1, x: 40, y: Math.round(height - 7 - 30 / 2) });
-    view2.webContents.sendInputEvent({ type: "mouseUp", button: "left", clickCount: 1, x: 40, y: Math.round(height - 7 - 30 / 2) });
+    view2.webContents.sendInputEvent({ type: "mouseDown", button: "left", clickCount: 1, x: 40, y: rowY(1) });
+    view2.webContents.sendInputEvent({ type: "mouseUp", button: "left", clickCount: 1, x: 40, y: rowY(1) });
     // The network is not part of this check: the navigation starting is the proof of the click.
     assert.equal(await navigated, "https://www.google.com/search?q=pibrowser%20engine%20suggestion", "clicking a search suggestion searches for it");
     page.webContents.stop();
     await until("the chosen suggestion closes the suggestions view", async () => !suggestionView()?.getVisible() && !(await focusedInput()));
+    // The stopped navigation settles on an error page; its address change would otherwise re-run the
+    // suggestions under the next hover.
+    await until("the stopped search navigation settles", () => js(async () => {
+      const tab = (await window.piBrowser.tabs.list()).find((candidate) => candidate.active);
+      return Boolean(tab) && !tab.loading;
+    }));
+
+    // A second tab at the same page: the visit's row then offers to switch to that tab.
+    const originalTabId = await activeTabId();
+    const otherTabId = await js(async (url) => {
+      await window.piBrowser.tabs.create(url);
+      return (await window.piBrowser.tabs.list()).find((tab) => tab.active)?.id;
+    }, pageUrl);
+    assert.notEqual(otherTabId, originalTabId, "the second tab opened");
+    // The visit matches the open tab by the tab's own address.
+    rows[2].url = await js(async (id) => (await window.piBrowser.tabs.list()).find((tab) => tab.id === id)?.url, otherTabId);
+    await js((id) => window.piBrowser.tabs.activate(id), originalTabId);
+    await until("the original tab is active again", async () => (await activeTabId()) === originalTabId && page.getVisible());
+    // The pointer rested on the dropdown's earlier position, and a hover freezes the rows; move it onto
+    // the page before typing again, as a user who goes back to the keyboard does.
+    window.webContents.sendInputEvent({ type: "mouseMove", x: 700, y: 600 });
+    suggestionView()?.webContents.sendInputEvent({ type: "mouseLeave", x: 40, y: 61 });
 
     await type("pibrowser");
-    await until("typing reopens the suggestions view", async () => {
+    const settled = () => until("typing reopens the suggestions view with every row", async () => {
       const reopened = suggestionView();
-      return reopened?.getVisible() && await reopened.webContents.executeJavaScript('document.querySelectorAll(".suggest-row").length === 3');
+      return reopened?.getVisible() && await reopened.webContents.executeJavaScript('document.querySelectorAll(".suggest-row").length === 5');
     });
-    await suggestionView().webContents.executeJavaScript('document.querySelector(".suggest-remove").click()');
+    // Rows that change under the pointer make the shell drop the hover, so wait until the final rows
+    // have been in place for a moment before moving onto one.
+    let previous = "";
+    let stableSince = 0;
+    await until("the reopened rows settle", async () => {
+      const texts = (await shownRows(suggestionView())).map((row) => row.text).join();
+      if (texts !== previous) { previous = texts; stableSince = Date.now(); return false; }
+      return texts.endsWith("pibrowser second page,pibrowser open page") && Date.now() - stableSince >= 400;
+    });
+    await shownRows(suggestionView());
+    await hoverRow(suggestionView(), 2);
+    await until("hovering the first visit highlights it", async () => (await shownRows(suggestionView()))[2].on === true);
+    await until("the hovered visit shows its remove button", async () => (await shownRows(suggestionView()))[2].remove === true);
+    await suggestionView().webContents.executeJavaScript('document.querySelector(".suggest-row.on .suggest-remove").click()');
     await until("the row's remove button deletes that history entry and row", async () =>
-      (await shownRows(suggestionView())).map((row) => row.text).join() === "https://second.example/pibrowser,pibrowser engine suggestion");
+      (await shownRows(suggestionView())).map((row) => row.text).join() === "pibrowser,pibrowser engine suggestion,pibrowser second page,pibrowser open page");
     assert.deepEqual(removed, [11], "removal goes through the history store");
     // A press in the view moved native focus to it; the shell must hold it again for typing and keys.
     await until("removing a row returns keyboard focus to the address bar", () => js(() => document.hasFocus() && document.activeElement?.matches(".omnibox input")));
-    assert(await js(() => document.querySelector(".omnibox input").value === "pibrowser"), "returning focus keeps the typed draft");
+    // With the visit gone the first match is highlighted again, and the field shows it, as in Chrome.
+    assert(await js(() => document.querySelector(".omnibox input").value === "pibrowser engine suggestion"), "returning focus shows the highlighted row");
+    await shownRows(suggestionView());
+    await hoverRow(suggestionView(), 3);
+    await until("hovering the open page's row highlights it", async () => (await shownRows(suggestionView()))[3].on === true);
+    await suggestionView().webContents.executeJavaScript('document.querySelector(".suggest-row.on .suggest-switch").click()');
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    await until("the switch button activates the tab that already shows the page and closes the suggestions", async () =>
+      (await activeTabId()) === otherTabId && !suggestionView()?.getVisible() && !(await focusedInput()));
+    await js((id) => window.piBrowser.tabs.activate(id), originalTabId);
+    await until("the original tab is active again after the switch check", async () => (await activeTabId()) === originalTabId && page.getVisible());
+
+    await type("pibrowser");
+    await until("typing reopens the suggestions view after the switch", async () => suggestionView()?.getVisible());
+    await new Promise((resolve) => setTimeout(resolve, 300));
     await key("Escape");
     await until("Escape closes the suggestions and keeps the typed text", async () => !suggestionView()?.getVisible() &&
       await js(() => document.querySelector(".omnibox input").value === "pibrowser"));
@@ -4006,7 +4089,7 @@ async function verifyOmniboxSuggestions(window, js) {
         if (tab.url !== url) await window.piBrowser.tabs.close(tab.id);
       }
     }, pageUrl);
-    console.log("PASS: omnibox suggestions render above the page in a native view; keyboard, hover, click, remove, Escape, chrome click, page focus and window blur");
+    console.log("PASS: omnibox suggestions render above the page in a native view with Chrome's rows (typed-text search, engine name on the first suggestion, titled visits with their address, switch to an open tab, remove on the highlighted visit); keyboard, hover, click, Escape, chrome click, page focus and window blur");
   } finally {
     ipcMain.removeHandler("omnibox:suggest");
     ipcMain.removeHandler("omnibox:search-suggest");

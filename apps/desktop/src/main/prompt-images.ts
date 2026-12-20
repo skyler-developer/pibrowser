@@ -8,10 +8,10 @@ import type { PromptImage, TaskAttachment } from "../shared/ipc";
 export const MAX_PROMPT_IMAGES = 9;
 /** Decoded byte limit per image. pi resizes oversized images for the model, but the original bytes
  * cross IPC and land on disk, so an extreme paste is refused up front. */
-export const MAX_PROMPT_IMAGE_BYTES = 20 * 1024 * 1024;
+const MAX_PROMPT_IMAGE_BYTES = 20 * 1024 * 1024;
 /** Decoded byte limit for one prompt's images together: they are read back as data URLs by every
  * history replay of the conversation. */
-export const MAX_PROMPT_TOTAL_BYTES = 50 * 1024 * 1024;
+const MAX_PROMPT_TOTAL_BYTES = 50 * 1024 * 1024;
 /** Display names are shown in tooltips and history only; longer ones are cut. */
 const MAX_NAME_LENGTH = 255;
 

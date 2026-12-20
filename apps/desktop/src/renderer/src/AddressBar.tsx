@@ -1,5 +1,6 @@
 import { t } from "./ui-text";
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { isUrlInput } from "../../shared/address";
 import { internalPageForUrl, type NavigateDisposition, type OmniboxPopupState, type OmniboxSuggestion, type TabSummary } from "../../shared/ipc";
 
 // Address bar (matrix D2–D9): URL/search input with a suggestions dropdown (history + engine
@@ -7,8 +8,22 @@ import { internalPageForUrl, type NavigateDisposition, type OmniboxPopupState, t
 // Chrome's reload variants. Enter navigates via the main process; editing always shows the full URL.
 // The dropdown hangs into the page area, which the tab's native view covers, so it is drawn by
 // OmniboxSuggestions in a native view the main process stacks above the pages.
+
+/** A dropdown row as the shell shows it (Chrome's single-line layout, measured on Tabbit): the rows
+ * for the typed text come first (search for it; open it as an address), then engine suggestions and
+ * history visits, whose address follows the title in dimmed text. */
+type Row =
+  | { kind: "search" | "url"; text: string }
+  | { kind: "suggest"; text: string; detail?: string }
+  | { kind: "history"; text: string; detail: string; url: string; id: number; tabId?: string };
+
+/** The most rows the dropdown shows (the suggestions view accepts no more). */
+const MAX_ROWS = 8;
+
 type AddressBarProps = {
   active?: TabSummary;
+  /** All tabs of the window: a history row whose address is open in another tab offers to switch to it. */
+  tabs: TabSummary[];
   showFullUrls: boolean;
   bookmarked: boolean;
   onToggleBookmark(): void;
@@ -18,7 +33,7 @@ type AddressBarProps = {
   onNavigateCurrentTab?(): void;
 };
 
-export function AddressBar({ active, showFullUrls, bookmarked, onToggleBookmark, onNavigateCurrentTab }: AddressBarProps) {
+export function AddressBar({ active, tabs, showFullUrls, bookmarked, onToggleBookmark, onNavigateCurrentTab }: AddressBarProps) {
   const url = active?.url ?? "";
   const context = `${active?.id ?? ""}:${url}`;
   const host = active?.navigationError ? "" : webHostOf(url);
@@ -35,7 +50,7 @@ export function AddressBar({ active, showFullUrls, bookmarked, onToggleBookmark,
       const updated = typeof next === "function" ? next(current.rows) : next;
       return { rows: updated, version: updated === current.rows ? current.version : current.version + 1 };
     });
-  const [selected, setSelected] = useState(-1);
+  const [selected, setSelected] = useState<number | null>(null);
   const [dismissed, setDismissed] = useState(false);
   const [composing, setComposing] = useState(false);
   const composition = useRef(false);
@@ -61,7 +76,7 @@ export function AddressBar({ active, showFullUrls, bookmarked, onToggleBookmark,
     ++requestSeq.current;
     setEdit(text === null ? null : { context, text });
     setSuggestions([]);
-    setSelected(-1);
+    setSelected(null);
     setDismissed(false);
   }, [context]);
   /** Set on focus; the layout effect selects all once the full-URL value has committed. Selecting
@@ -70,13 +85,54 @@ export function AddressBar({ active, showFullUrls, bookmarked, onToggleBookmark,
   const selectPending = useRef(false);
   const longPress = useRef<number | null>(null);
   const compact = displayUrl(url, showFullUrls || Boolean(active?.navigationError));
-  const open = draft !== null && !composing && !dismissed && suggestions.length > 0;
+  // Focusing the bar shows the page's address as the draft; the dropdown opens once the draft differs
+  // from it (Chrome does not suggest on focus either).
+  const pageAddress = url === "about:blank" ? "" : url;
+  const editing = draft !== null && draft !== pageAddress;
 
-  // Inline completion (D4): the top search suggestion appears selected after what was typed.
-  const top = open ? suggestions[0] : undefined;
-  const inline = inlineAllowed && selected < 0 && top && top.kind === "suggest" && draft && top.text.toLowerCase().startsWith(draft.toLowerCase()) && top.text.length > draft.length ? top.text : null;
-  const selectedRow = open && selected >= 0 ? suggestions[selected] : undefined;
-  const value = selectedRow ? (selectedRow.kind === "history" ? selectedRow.url ?? selectedRow.text : selectedRow.text) : draft !== null ? (inline ?? draft) : compact;
+  const list = useMemo<Row[]>(() => {
+    const typed = draft?.trim() ?? "";
+    if (!editing || !typed) return [];
+    const rows: Row[] = [{ kind: "search", text: typed }];
+    if (isUrlInput(typed)) rows.push({ kind: "url", text: typed });
+    const openTabs = new Map(tabs.filter((tab) => tab.id !== active?.id && tab.url).map((tab) => [tab.url, tab.id]));
+    const history: Row[] = [];
+    const engine: Row[] = [];
+    for (const row of suggestions) {
+      if (row.kind === "suggest") { engine.push({ kind: "suggest", text: row.text, detail: row.detail }); continue; }
+      const title = row.text.trim();
+      const address = row.url ?? row.text;
+      const shown = displayUrl(address, false);
+      history.push({
+        kind: "history",
+        text: title && title !== address ? title : shown,
+        detail: title && title !== address ? ` - ${shown}` : "",
+        url: address,
+        id: row.id ?? -1,
+        tabId: openTabs.get(address),
+      });
+    }
+    // Pages open in other tabs come after the other visits; an address reads as a URL first, so its
+    // visits outrank the engine's suggestions, while a search term gets the suggestions first.
+    const visited = history.filter((row) => row.kind === "history" && row.tabId === undefined);
+    const open = history.filter((row) => row.kind === "history" && row.tabId !== undefined);
+    return (isUrlInput(typed) ? [...rows, ...visited, ...open, ...engine] : [...rows, ...engine, ...visited, ...open]).slice(0, MAX_ROWS);
+  }, [draft, editing, suggestions, tabs, active?.id]);
+  const open = editing && !composing && !dismissed && list.length > 0;
+
+  // Inline completion (D4): the first row after the typed text fills in the rest of the field, a
+  // suggestion or a visited address, and is the row highlighted until the user moves.
+  const chosen = selected === null ? (list.length > 1 ? 1 : -1) : Math.min(selected, list.length - 1);
+  const current = open && chosen >= 0 ? list[chosen] : undefined;
+  const top = open ? list[1] : undefined;
+  const completion = top && draft && top.text.toLowerCase().startsWith(draft.toLowerCase()) && top.text.length > draft.length
+    ? top.kind === "history" ? (isUrlInput(draft) ? top.url : null) : top.text
+    : null;
+  const inline = inlineAllowed && chosen === 1 ? completion : null;
+  const value = current ? (current.kind === "history" ? current.url : current.text) : draft !== null ? (inline ?? draft) : compact;
+  // The typed-text search row is never highlighted by default (Chrome highlights the first match
+  // under it); Up reaches it, and then it shows the highlight.
+  const highlighted = chosen > 0 || (chosen === 0 && selected !== null) ? chosen : -1;
 
   useEffect(() => {
     if (draft === null || composing || dismissed) return;
@@ -87,7 +143,7 @@ export function AddressBar({ active, showFullUrls, bookmarked, onToggleBookmark,
     let engine: OmniboxSuggestion[] = [];
     const publish = () => {
       if (!live || seq !== requestSeq.current) return;
-      setSuggestions([...history, ...engine].slice(0, 8));
+      setSuggestions([...history, ...engine]);
     };
     // Keep both sources even when the network response wins the race.
     void window.piBrowser.omnibox.suggest(draft).then((rows) => {
@@ -130,8 +186,8 @@ export function AddressBar({ active, showFullUrls, bookmarked, onToggleBookmark,
   }, [draft]);
 
   /** `disposition` says where the entry opens when the choosing click or key press held a modifier. */
-  const choose = (row: OmniboxSuggestion, disposition?: NavigateDisposition) => {
-    const target = row.kind === "history" ? row.url ?? row.text : row.text;
+  const choose = (row: Row, disposition?: NavigateDisposition) => {
+    const target = row.kind === "history" ? row.url : row.text;
     if (disposition === "new-tab") {
       // A background tab keeps the edit alive, as in Chrome: the draft and the caret stay, with the
       // dropdown dismissed, ready to correct the terms and open another one.
@@ -145,15 +201,24 @@ export function AddressBar({ active, showFullUrls, bookmarked, onToggleBookmark,
     if (target.trim()) void window.piBrowser.tabs.navigate(target, disposition);
   };
 
-  const removeRow = async (row: OmniboxSuggestion) => {
-    if (row.kind !== "history" || row.id === undefined) return;
+  const removeRow = async (row: Row) => {
+    if (row.kind !== "history" || row.id < 0) return;
     const seq = ++requestSeq.current;
     try {
       await window.piBrowser.omnibox.removeHistory(row.id);
       if (!mounted.current || seq !== requestSeq.current) return;
       setSuggestions((current) => current.filter((existing) => existing.kind !== "history" || existing.id !== row.id));
-      setSelected(-1);
+      setSelected(null);
     } catch { /* Leave the row available to retry if removal fails. */ }
+  };
+
+  /** The row's "switch to this tab" button: the page is already open, so the dropdown closes and
+   * that tab comes to the front instead of loading the address again here. */
+  const switchTab = (row: Row) => {
+    if (row.kind !== "history" || !row.tabId) return;
+    setDraft(null);
+    input.current?.blur();
+    void window.piBrowser.tabs.activate(row.tabId);
   };
 
   const onKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
@@ -161,7 +226,7 @@ export function AddressBar({ active, showFullUrls, bookmarked, onToggleBookmark,
     if (event.key === "Enter") {
       event.preventDefault();
       const disposition = dispositionForKey(event);
-      const row = open && selected >= 0 ? suggestions[selected] : null;
+      const row = open ? current : undefined;
       if (row) choose(row, disposition);
       else if (disposition === "new-tab" && value.trim()) {
         // ⌘-Enter keeps the typed text and the caret while it opens a background tab, as in Chrome.
@@ -193,7 +258,7 @@ export function AddressBar({ active, showFullUrls, bookmarked, onToggleBookmark,
       if (open) {
         ++requestSeq.current;
         setDismissed(true);
-        setSelected(-1);
+        setSelected(null);
         setInlineAllowed(false);
       } else {
         setDraft(null);
@@ -204,21 +269,18 @@ export function AddressBar({ active, showFullUrls, bookmarked, onToggleBookmark,
     if (event.key === "ArrowDown" && open) {
       event.preventDefault();
       ++requestSeq.current; // Freeze row identities while the user is choosing.
-      setSelected((current) => Math.min(suggestions.length - 1, current + 1));
+      setSelected(Math.min(list.length - 1, chosen + 1));
       return;
     }
     if (event.key === "ArrowUp" && open) {
       event.preventDefault();
       ++requestSeq.current;
-      setSelected((current) => Math.max(-1, current - 1));
+      setSelected(Math.max(0, chosen - 1));
       return;
     }
-    if (event.key === "Backspace" && event.shiftKey && open && selected >= 0) {
-      const row = suggestions[selected];
-      if (row?.kind === "history") {
-        event.preventDefault();
-        void removeRow(row);
-      }
+    if (event.key === "Backspace" && event.shiftKey && open && current?.kind === "history") {
+      event.preventDefault();
+      void removeRow(current);
     }
   };
 
@@ -302,22 +364,23 @@ export function AddressBar({ active, showFullUrls, bookmarked, onToggleBookmark,
     const box = omnibox.current?.getBoundingClientRect();
     if (!box) return;
     popupShown.current = true;
-    const highlighted = selected < suggestions.length ? selected : -1;
     void window.piBrowser.shell.setOmniboxPopup({
       version: rows.version,
-      rows: suggestions.map(({ kind, text }) => ({ kind, text })),
+      rows: list.map((row) => row.kind === "history"
+        ? { kind: row.kind, text: row.text, detail: row.detail, open: row.tabId !== undefined }
+        : row.kind === "suggest" ? { kind: row.kind, text: row.text, detail: row.detail } : { kind: row.kind, text: row.text }),
       selected: highlighted,
       draft: draft ?? "",
       bounds: { x: box.left, y: box.bottom + 6, width: box.width },
     }).catch(() => undefined);
-  }, [open, suggestions, rows.version, selected, draft, windowWidth]);
+  }, [open, list, rows.version, highlighted, draft, windowWidth]);
   // Pointer reports arrive between renders, so they are resolved against the latest rows and handlers.
-  const latest = useRef({ suggestions, rowsVersion: rows.version, choose, removeRow });
-  useEffect(() => { latest.current = { suggestions, rowsVersion: rows.version, choose, removeRow }; });
+  const latest = useRef({ list, rowsVersion: rows.version, choose, removeRow, switchTab });
+  useEffect(() => { latest.current = { list, rowsVersion: rows.version, choose, removeRow, switchTab }; });
   useEffect(() => {
     // A report about rows the shell has since replaced must not land on the row now at that index.
     const current = (version: number, index: number) =>
-      latest.current.rowsVersion === version ? latest.current.suggestions[index] : undefined;
+      latest.current.rowsVersion === version ? latest.current.list[index] : undefined;
     const hover = window.piBrowser.shell.onOmniboxPopupHover((version, index) => {
       if (latest.current.rowsVersion === version) { ++requestSeq.current; setSelected(index); }
     });
@@ -329,7 +392,11 @@ export function AddressBar({ active, showFullUrls, bookmarked, onToggleBookmark,
       const row = current(version, index);
       if (row) latest.current.choose(row, disposition);
     });
-    return () => { hover(); remove(); chooseRow(); };
+    const switchRow = window.piBrowser.shell.onOmniboxPopupSwitch((version, index) => {
+      const row = current(version, index);
+      if (row) latest.current.switchTab(row);
+    });
+    return () => { hover(); remove(); chooseRow(); switchRow(); };
   }, []);
   // As in Chrome, the dropdown closes when the window loses focus (a click on the page, another app)
   // or when the main process reports that a page took focus; the address bar shows the page URL again.
@@ -534,7 +601,7 @@ export function OmniboxSuggestions() {
       {state.rows.map((row, index) => (
         <div
           key={index}
-          className={`suggest-row ${index === state.selected ? "on" : ""}`}
+          className={`suggest-row kind-${row.kind} ${index === state.selected ? "on" : ""}`}
           role="option"
           id={`omnibox-option-${index}`}
           aria-selected={index === state.selected}
@@ -542,9 +609,23 @@ export function OmniboxSuggestions() {
           onClick={(event) => popup.choose(state.version, index, dispositionForClick(event) ?? null)}
           onMouseEnter={() => popup.hover(state.version, index)}
         >
-          <span className="suggest-icon"><Icon name={row.kind === "history" ? "history" : "search"} /></span>
-          <span className="suggest-text">{highlight(row.text, state.draft)}</span>
-          {row.kind === "history" ? (
+          <span className="suggest-icon"><Icon name={row.kind === "history" ? "history" : row.kind === "url" ? "globe" : "search"} /></span>
+          <span className="suggest-text">{row.kind === "url" ? boldScheme(row.text) : row.kind === "search" ? row.text : highlight(row.text, state.draft)}</span>
+          {row.detail ? <span className="suggest-detail">{highlight(row.detail, state.draft)}</span> : null}
+          {row.open ? (
+            <button
+              className="suggest-switch"
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={(event) => {
+                event.stopPropagation();
+                popup.switchTab(state.version, index);
+              }}
+            >
+              <Icon name="tab" />
+              {t("切换到这个标签页", "Switch to this tab")}
+            </button>
+          ) : null}
+          {row.kind === "history" && index === state.selected ? (
             <button
               className="suggest-remove"
               aria-label={t("从历史记录移除", "Remove from history")}
@@ -615,7 +696,13 @@ function highlight(text: string, needle: string) {
   );
 }
 
-type IconName = "reload" | "warning" | "history" | "search" | "close" | "star" | "minus" | "plus";
+/** The address row for the typed text shows its scheme in bold, as Chrome does. */
+function boldScheme(url: string) {
+  const scheme = /^[a-z][a-z0-9+.-]*:\/\//i.exec(url)?.[0];
+  return scheme ? <><b>{scheme}</b>{url.slice(scheme.length)}</> : url;
+}
+
+type IconName = "reload" | "warning" | "history" | "search" | "close" | "star" | "minus" | "plus" | "globe" | "tab";
 
 function Icon({ name, filled = false }: { name: IconName; filled?: boolean }) {
   const paths: Record<IconName, React.ReactNode> = {
@@ -627,6 +714,8 @@ function Icon({ name, filled = false }: { name: IconName; filled?: boolean }) {
     star: <path d="m8 1.8 1.9 3.9 4.3.6-3.1 3 .7 4.3L8 11.6l-3.8 2 .7-4.3-3.1-3 4.3-.6Z" fill={filled ? "currentColor" : "none"} />,
     minus: <path d="M3 8h10" />,
     plus: <path d="M3 8h10M8 3v10" />,
+    globe: <><circle cx="8" cy="8" r="5.5" /><path d="M2.5 8h11M8 2.5c1.6 1.6 2.4 3.4 2.4 5.5S9.6 11.9 8 13.5C6.4 11.9 5.6 10.1 5.6 8S6.4 4.1 8 2.5Z" /></>,
+    tab: <><rect x="2.5" y="3.5" width="11" height="9" rx="1.5" /><path d="M2.5 6.5h11M5 3.5v3" /></>,
   };
   return <svg width={name === "close" ? undefined : 16} height={name === "close" ? undefined : 16} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">{paths[name]}</svg>;
 }

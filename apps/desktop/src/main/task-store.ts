@@ -9,7 +9,7 @@ import { CONVERSATION_TITLE_MAX, type AgentEvent, type AgentMode, type Conversat
 import { attachmentFor } from "./prompt-images";
 
 /** New tasks are kept, oldest removed beyond this count. */
-export const MAX_TASKS = 500;
+const MAX_TASKS = 500;
 
 /** Conversation grouping key: tasks of one session file form one conversation, others stand alone. */
 function conversationKey(task: TaskMeta): string {

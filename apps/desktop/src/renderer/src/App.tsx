@@ -467,7 +467,7 @@ export function App({ productPlugins }: { productPlugins: readonly ProductUiPlug
       )}
       {fullScreen ? <TrafficLights /> : null}
       <div className="topbar" style={{ left: railWidth, top: stripTop }}>
-        <AddressBar active={active} showFullUrls={showFullUrls} bookmarked={Boolean(currentBookmark)} onToggleBookmark={toggleBookmark}
+        <AddressBar active={active} tabs={tabs} showFullUrls={showFullUrls} bookmarked={Boolean(currentBookmark)} onToggleBookmark={toggleBookmark}
           onNavigateCurrentTab={() => {
             // Tabbit replaces its panel tab when a URL is typed over it (B-030): a current-tab
             // navigation away from the new-tab surface dismisses the Agent panel; the session

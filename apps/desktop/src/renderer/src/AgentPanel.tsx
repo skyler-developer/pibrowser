@@ -405,7 +405,6 @@ export const AgentPanel = forwardRef<
     // Entries are recorded by the conversation store for every conversation; the panel only reacts
     // to the conversation on screen (ADR 0020).
     const offEvent = window.piBrowser.agent.onEvent((taskId, event) => {
-      if (event.kind === "handoff" && conversations.owns(taskId)) setStatus("需要接管");
       // The queued message just fired ("queued"), joined the running turn ("steered") or was
       // dropped with a cancelled task ("queued-dropped"): the previous task's browser phase no
       // longer describes the status line.
@@ -1333,13 +1332,6 @@ export const AgentPanel = forwardRef<
             </button>
           </div>
         );
-      case "handoff":
-        return (
-          <div key={entry.key} className="entry handoff">
-            <span className="entry-tag">需你接手</span>
-            <span>{entry.text}</span>
-          </div>
-        );
       case "blocked":
         return (
           <div key={entry.key} className="entry blocked">
@@ -1747,7 +1739,7 @@ export const AgentPanel = forwardRef<
                 <span className="bar-at" aria-hidden>@</span>
               </button>
               <div className="mode-pills" role="group" aria-label="权限模式" data-mode={stickyMode ?? mode}>
-                {(["chat", "local"] as const).map((value) => {
+                {(["local", "chat"] as const).map((value) => {
                   // The pills say which mode this conversation runs in next. While a task runs (or the
                   // state is still loading) they are truly disabled — no focus, no click; the running
                   // status line explains why without hovering a dead control.

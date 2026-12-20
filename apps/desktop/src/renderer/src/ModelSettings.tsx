@@ -172,10 +172,7 @@ export function ModelSettings({ view, draft, updateDraft, onViewPatch }: {
     const hasApiKeys = { ...view.hasApiKeys };
     if (stored) hasApiKeys[id] = true;
     else delete hasApiKeys[id];
-    onViewPatch({
-      hasApiKeys,
-      hasApiKey: draft.selectedModel.providerId === id ? stored : view.hasApiKey,
-    });
+    onViewPatch({ hasApiKeys });
   };
 
   const saveKey = async (id: string, value: string) => {

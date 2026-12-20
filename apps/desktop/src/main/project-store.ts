@@ -9,7 +9,7 @@ import type { ProjectEntry, ProjectRef } from "../shared/ipc";
 
 export const MAX_PROJECTS = 24;
 /** Removed records stay only so reopening the same folder revives its id (and its task history). */
-export const MAX_REMOVED_PROJECTS = 24;
+const MAX_REMOVED_PROJECTS = 24;
 
 /** Visible entries in recent order; removed entries are kept in the file but not listed. */
 export interface ProjectsSnapshot {
