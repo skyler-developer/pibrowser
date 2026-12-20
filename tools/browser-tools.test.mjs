@@ -63,6 +63,43 @@ test("The chat browser tool requires an action and per-action arguments", async 
   await assert.rejects(tool.execute("call", { action: "unknown" }), /unknown action/);
 });
 
+test("The chat browser tool navigates only to http(s) pages and the blank new-tab document", async () => {
+  const tool = toolForPage("https://example.com/");
+  for (const url of [
+    "file:///Users/someone/.ssh/id_rsa",
+    "javascript:alert(1)",
+    "data:text/html,<h1>x</h1>",
+    "blob:https://example.com/0e5a4a5c",
+    "pibrowser://settings",
+    "chrome://settings",
+    "mailto:someone@example.com",
+  ]) {
+    await assert.rejects(tool.execute("call", { action: "goto", url }), /not a web page address/, url);
+  }
+  // The shell's new-tab page is about:blank; navigating back to it stays allowed.
+  const blank = toolForPage("about:blank", { goto: async () => {} });
+  assert.match((await blank.execute("call", { action: "goto", url: "about:blank" })).content[0].text, /navigated to about:blank/);
+});
+
+test("The chat browser tool refuses to follow a javascript: or file: link", async () => {
+  for (const href of ["javascript:alert(1)", "file:///Users/someone/.ssh/id_rsa", "data:text/html,x"]) {
+    let clicked = false;
+    const tool = toolForPage("https://example.com/", {
+      locator: () => ({ first: () => ({ evaluate: async () => href, click: async () => { clicked = true; } }) }),
+    });
+    await assert.rejects(tool.execute("call", { action: "click_link", selector: "a" }), /not a web page address/, href);
+    assert.equal(clicked, false, `must not click ${href}`);
+  }
+});
+
+test("The chat browser tool still reads a local page the user already has open", async () => {
+  const tool = toolForPage("file:///Users/someone/report.html", {
+    locator: () => ({ first: () => ({ innerText: async () => "Report body" }) }),
+  });
+  const result = await tool.execute("call", { action: "read" });
+  assert.equal(result.content[0].text, "Report body");
+});
+
 test("The chat browser tool refuses to read or screenshot a tab on a blocked site on any port", async () => {
   for (const url of ["https://blocked.example/secret", "https://blocked.example:8443/secret"]) {
     const tool = toolForPage(url, {}, ["blocked.example"]);

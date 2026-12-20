@@ -121,10 +121,12 @@ export function createChatBrowserTool(host: BrowserToolsHost): ExtensionFactory 
           case "goto": {
             if (!input.url) throw new Error("action goto requires url");
             assertAllowedUrl(host, input.url);
+            assertNavigableUrl(input.url);
             const { page } = await resolveTarget(host, input);
             await page.goto(input.url, { waitUntil: "load" });
             const url = page.url();
             assertAllowedUrl(host, url);
+            assertNavigableUrl(url);
             return text(`navigated to ${url}`);
           }
           case "click_link": {
@@ -134,8 +136,10 @@ export function createChatBrowserTool(host: BrowserToolsHost): ExtensionFactory 
             const href = await link.evaluate((element) => element.closest<HTMLAnchorElement>("a[href]")?.href ?? null);
             if (!href) throw new Error(`${selector} is not inside a link; click_link only follows anchors`);
             assertAllowedUrl(host, href);
+            assertNavigableUrl(href);
             await link.click();
             assertAllowedUrl(host, target.page.url());
+            assertNavigableUrl(target.page.url());
             return text(`followed link ${href}`);
           }
           case "scroll": {
@@ -206,4 +210,15 @@ function assertAllowedUrl(host: BrowserToolsHost, url: string): void {
   if (parsed?.hostname && isBlockedHost(parsed.hostname, host.blockedSites())) {
     throw new Error(`${parsed.hostname} is on the user's list of sites the agent may not access. Tell the user and stop.`);
   }
+}
+
+// Where a chat-mode action may navigate: web pages and the shell's blank new-tab document. A
+// read-only tool does not navigate to local files (file:), page scripts (javascript:), opaque
+// documents (data:, blob:) or browser pages (pibrowser:, chrome:). A file: page the user already
+// has open stays readable, so this guards navigation targets only, not resolveTarget's page check.
+function assertNavigableUrl(url: string): void {
+  const parsed = URL.parse(url);
+  const scheme = parsed?.protocol;
+  if (scheme === "http:" || scheme === "https:" || (scheme === "about:" && parsed?.href === "about:blank")) return;
+  throw new Error(`${url} is not a web page address; the browser tool navigates only to http(s) pages. Tell the user and stop.`);
 }
