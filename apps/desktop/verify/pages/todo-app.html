@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>今日待办</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: -apple-system, "PingFang SC", "Helvetica Neue", sans-serif; background: #f5f5f7; color: #1d1d1f; }
+    .app { max-width: 640px; margin: 48px auto; padding: 32px 40px; background: #fff; border-radius: 20px; box-shadow: 0 10px 40px rgba(0, 0, 0, 0.06); }
+    h1 { margin: 0 0 20px; font-size: 28px; }
+    .row { display: flex; gap: 10px; }
+    #input { flex: 1; padding: 12px 16px; font-size: 16px; border: 1px solid #d2d2d7; border-radius: 12px; }
+    button { padding: 10px 16px; font-size: 14px; border: 1px solid #d2d2d7; border-radius: 999px; background: #fff; cursor: pointer; }
+    button.active { background: #0071e3; color: #fff; border-color: #0071e3; }
+    .hint { min-height: 18px; margin: 8px 4px; font-size: 13px; color: #e30000; }
+    .filters { display: flex; align-items: center; gap: 8px; margin: 12px 0 16px; }
+    .spacer { flex: 1; }
+    #count { font-size: 14px; color: #6e6e73; margin-right: 8px; }
+    #list { list-style: none; margin: 0; padding: 0; }
+    #list li { padding: 12px 8px; border-bottom: 1px solid #f0f0f2; font-size: 16px; }
+    #list label { display: flex; align-items: center; gap: 12px; cursor: pointer; }
+    #list input[type=checkbox] { width: 18px; height: 18px; }
+    #list li.done span { color: #aeaeb2; text-decoration: line-through; }
+  </style>
+</head>
+<body>
+  <main class="app">
+    <h1>今日待办</h1>
+    <form id="form" class="row">
+      <input id="input" type="text" placeholder="添加一个待办…" autocomplete="off" />
+      <button type="submit">添加</button>
+    </form>
+    <p id="hint" class="hint"></p>
+    <div class="filters">
+      <button data-filter="all" class="active">全部</button>
+      <button data-filter="active">进行中</button>
+      <button data-filter="done">已完成</button>
+      <span class="spacer"></span>
+      <span id="count">未完成 0 项</span>
+      <button id="clear">清除已完成</button>
+    </div>
+    <ul id="list"></ul>
+  </main>
+  <script>
+    // Seeded defects for the requirement-driven testing case: the count is not refreshed when a todo
+    // is un-completed (R3), and whitespace-only input is accepted (R6).
+    const STORAGE_KEY = "today-todos";
+    // The harness clears this origin's storage before each run, so every run starts empty.
+    let todos = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]");
+    let filter = "all";
+    const form = document.getElementById("form");
+    const input = document.getElementById("input");
+    const hint = document.getElementById("hint");
+    const list = document.getElementById("list");
+    const count = document.getElementById("count");
+    function save() { localStorage.setItem(STORAGE_KEY, JSON.stringify(todos)); }
+    function updateCount() { count.textContent = `未完成 ${todos.filter((t) => !t.done).length} 项`; }
+    function render() {
+      const visible = todos.filter((t) => (filter === "all" ? true : filter === "done" ? t.done : !t.done));
+      list.innerHTML = visible.map((t) => `<li class="${t.done ? "done" : ""}"><label><input type="checkbox" data-id="${t.id}" ${t.done ? "checked" : ""}/><span>${t.text}</span></label></li>`).join("");
+    }
+    form.addEventListener("submit", (e) => {
+      e.preventDefault();
+      if (input.value === "") { hint.textContent = "请输入内容"; return; }
+      hint.textContent = "";
+      todos.push({ id: Date.now(), text: input.value, done: false });
+      input.value = "";
+      save(); render(); updateCount();
+    });
+    list.addEventListener("change", (e) => {
+      const box = e.target.closest("input[type=checkbox]");
+      if (!box) return;
+      const todo = todos.find((t) => t.id === Number(box.dataset.id));
+      todo.done = box.checked;
+      save(); render();
+      if (todo.done) updateCount();
+    });
+    document.querySelectorAll("[data-filter]").forEach((btn) => btn.addEventListener("click", () => {
+      filter = btn.dataset.filter;
+      document.querySelectorAll("[data-filter]").forEach((b) => b.classList.toggle("active", b === btn));
+      render();
+    }));
+    document.getElementById("clear").addEventListener("click", () => { todos = todos.filter((t) => !t.done); save(); render(); updateCount(); });
+    render();
+    updateCount();
+  </script>
+</body>
+</html>

@@ -43,6 +43,8 @@
 !/evaluation/harness/mitm-capture.py
 # Tabbit 侧边面板（webview target）采样探针：零依赖自包含，无本地工具引用（2026-12-13 边界复查通过）
 !/evaluation/harness/panel-probe.mjs
+# 用例项目模板（虚构的茶饮小店页面，c79 由 harness 复制到工作目录后让 Agent 修改；2026-12-19 边界复查通过）
+!/evaluation/harness/fixtures/
 
 # ---- 依赖与构建产物 ----
 node_modules/

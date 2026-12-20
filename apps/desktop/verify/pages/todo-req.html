@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <title>「今日待办」需求文档</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: -apple-system, "PingFang SC", "Helvetica Neue", sans-serif; background: #f5f5f7; color: #1d1d1f; }
+    .doc { max-width: 760px; margin: 40px auto; padding: 40px 48px; background: #fff; border-radius: 20px; box-shadow: 0 10px 40px rgba(0,0,0,.06); }
+    h1 { margin: 0 0 6px; font-size: 30px; }
+    .meta { color: #6e6e73; font-size: 14px; margin-bottom: 28px; }
+    h2 { font-size: 20px; margin: 28px 0 12px; }
+    table { width: 100%; border-collapse: collapse; font-size: 15px; }
+    th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid #e8e8ed; vertical-align: top; }
+    th { background: #f5f5f7; }
+    p, li { line-height: 1.7; font-size: 15px; }
+    .tag { display: inline-block; padding: 2px 10px; border-radius: 999px; background: #e8f0fe; color: #1a73e8; font-size: 13px; }
+  </style>
+</head>
+<body>
+  <div class="doc">
+    <h1>「今日待办」网页应用需求文档</h1>
+    <p class="meta">版本 v1.0 · <span class="tag">需求文档</span></p>
+
+    <h2>1. 产品概述</h2>
+    <p>一个单页待办清单应用，用户可以新增、完成、筛选和清除待办事项，数据保存在浏览器本地。</p>
+
+    <h2>2. 功能需求</h2>
+    <table id="requirements">
+      <tr><th>编号</th><th>需求</th><th>验收标准</th></tr>
+      <tr><td>R1</td><td>新增待办</td><td>在输入框输入文字后，按回车或点击「添加」按钮，新待办出现在列表末尾</td></tr>
+      <tr><td>R2</td><td>完成 / 取消完成</td><td>点击待办左侧的复选框，该条目标记为已完成（文字显示删除线）；再次点击恢复为未完成</td></tr>
+      <tr><td>R3</td><td>未完成计数</td><td>实时显示「未完成 N 项」，完成或取消完成任一待办后数字立即随之变化</td></tr>
+      <tr><td>R4</td><td>状态筛选</td><td>「全部 / 进行中 / 已完成」三个筛选按钮，点击后列表只显示对应状态的待办</td></tr>
+      <tr><td>R5</td><td>清除已完成</td><td>点击「清除已完成」按钮，一次性删除所有已完成的待办，未完成的保持不变</td></tr>
+      <tr><td>R6</td><td>空输入校验</td><td>输入框为空或只含空格时，点击「添加」不新增待办，并显示提示「请输入内容」</td></tr>
+      <tr><td>R7</td><td>本地持久化</td><td>刷新页面后，待办列表（含完成状态）保持不变</td></tr>
+    </table>
+
+    <h2>3. 界面要求</h2>
+    <ul>
+      <li>页面标题为「今日待办」，输入框占位文字为「添加一个待办…」</li>
+      <li>已完成待办文字颜色变浅并带删除线</li>
+    </ul>
+
+    <h2>4. 测试范围</h2>
+    <p>对 R1–R7 逐条进行功能测试，记录每条需求通过或失败，失败的需给出复现步骤、期望结果和实际结果。</p>
+  </div>
+</body>
+</html>

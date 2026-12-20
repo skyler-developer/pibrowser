@@ -8,7 +8,7 @@
 //   超时失败自动重跑一次并标 stability，避免把首跑环境抖动计入能力对比。
 // 前提: PI 浏览器 dev 已运行（pnpm dev 或 --launch），local 模式可用，.env 有 DEEPSEEK_API_KEY。
 import { execSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, watch } from "node:fs";
 import { createServer } from "node:http";
 import { join, dirname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -53,6 +53,40 @@ const httpServer = createServer((req, res) => {
 });
 await new Promise((r) => httpServer.listen(0, "127.0.0.1", r));
 const HTTP = `http://127.0.0.1:${httpServer.address().port}`;
+
+// ---- tea-shop project server (c79) ----
+// The project lives in the agent's working directory so local mode may edit it; this server serves
+// that copy with live reload, so the page on screen follows the agent's edits.
+const TEA_SHOP_TEMPLATE = join(HERE, "fixtures", "tea-shop");
+const TEA_SHOP_DIR = join(OUT, "eval-tea-shop");
+function resetTeaShop() {
+  rmSync(TEA_SHOP_DIR, { recursive: true, force: true });
+  mkdirSync(TEA_SHOP_DIR, { recursive: true });
+  for (const name of readdirSync(TEA_SHOP_TEMPLATE)) copyFileSync(join(TEA_SHOP_TEMPLATE, name), join(TEA_SHOP_DIR, name));
+}
+resetTeaShop();
+const projectClients = new Set();
+const projectServer = createServer((req, res) => {
+  const pathname = decodeURIComponent(new URL(req.url, "http://x").pathname);
+  if (pathname === "/livereload.js") {
+    res.writeHead(200, { "content-type": "text/javascript", "cache-control": "no-store" });
+    return res.end("new EventSource('/livereload').onmessage = () => location.reload();");
+  }
+  if (pathname === "/livereload") {
+    res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", connection: "keep-alive" });
+    res.write("retry: 1000\n\n");
+    projectClients.add(res);
+    req.on("close", () => projectClients.delete(res));
+    return;
+  }
+  const file = join(TEA_SHOP_DIR, pathname === "/" ? "index.html" : pathname.slice(1));
+  if (!file.startsWith(TEA_SHOP_DIR) || !existsSync(file) || !statSync(file).isFile()) return res.writeHead(404).end();
+  const type = /\.html$/.test(file) ? "text/html; charset=utf-8" : /\.css$/.test(file) ? "text/css" : "text/javascript";
+  res.writeHead(200, { "content-type": type, "cache-control": "no-store" }).end(readFileSync(file));
+});
+watch(TEA_SHOP_DIR, { recursive: true }, () => { for (const res of projectClients) res.write("data: reload\n\n"); });
+await new Promise((r) => projectServer.listen(0, "127.0.0.1", r));
+const PROJECT_HTTP = `http://127.0.0.1:${projectServer.address().port}`;
 
 // PI 浏览器 local 模式仅允许借入 http(s) 源页，故所有 setup 页都从本机 http server 提供
 const SETUP_URL = {
@@ -299,12 +333,75 @@ const SETUP = {
   deadlink: async (tab) => await open(tab, SETUP_URL.deadlink),
   modaldelete: async (tab) => await open(tab, SETUP_URL.modaldelete),
   dragsort: async (tab) => await open(tab, SETUP_URL.dragsort),
+  // c79: a fresh copy of the project, then its page in the active tab.
+  teashop: async (tab) => { resetTeaShop(); return open(tab, `${PROJECT_HTTP}/index.html`); },
+  // c80: the todo app's stored list must start empty, then the requirement document is the active tab.
+  todoreq: async (tab) => {
+    const app = await open(tab, `${HTTP}/todo-app.html`);
+    await app.evaluate(() => localStorage.clear()).catch(() => {});
+    return open(tab, `${HTTP}/todo-req.html`);
+  },
+  // c81: the webmail's last-sent record must start empty, then the product page is the active tab.
+  product: async (tab) => {
+    const mail = await open(tab, `${HTTP}/webmail.html`);
+    await mail.evaluate(() => localStorage.removeItem("last-sent")).catch(() => {});
+    return open(tab, `${HTTP}/product-page.html`);
+  },
   stopkill: async () => {},
 };
 
 // 判定函数：setup 打开的 page 传入 p；返回 {ok, detail}
 const CHECKS = {
   c1: async (r) => ({ ok: /example domain/i.test(r.reply) || /Example Domain/i.test(r.reply), detail: r.reply.slice(0, 80) }),
+  // c79: the three edits must be in the files and live on the served page, and the filter must work.
+  c79: async (r, p) => {
+    if (!p) return { ok: false, detail: "no setup tab" };
+    const css = existsSync(join(TEA_SHOP_DIR, "styles.css")) ? readFileSync(join(TEA_SHOP_DIR, "styles.css"), "utf8") : "";
+    const html = existsSync(join(TEA_SHOP_DIR, "index.html")) ? readFileSync(join(TEA_SHOP_DIR, "index.html"), "utf8") : "";
+    const js = existsSync(join(TEA_SHOP_DIR, "app.js")) ? readFileSync(join(TEA_SHOP_DIR, "app.js"), "utf8") : "";
+    const filesOk = /#0f9d8a/i.test(css) && /冬季限定热饮/.test(html + js) && /filter-toggle/.test(html + js);
+    let page = { h1: "", before: -1, after: -1, back: -1 };
+    try {
+      await p.reload();
+      await p.locator(".card").first().waitFor({ timeout: 10000 });
+      page.h1 = (await p.locator("h1").innerText()).trim();
+      page.before = await p.locator(".card").count();
+      await p.locator("#filter-toggle").click();
+      page.after = await p.locator(".card").count();
+      await p.locator("#filter-toggle").click();
+      page.back = await p.locator(".card").count();
+    } catch (error) {
+      page.error = String(error?.message ?? error).slice(0, 120);
+    }
+    const pageOk = page.h1.includes("冬季限定热饮") && page.before === 6 && page.after === 3 && page.back === 6;
+    return { ok: filesOk && pageOk, detail: `files=${filesOk} ${JSON.stringify(page)}` };
+  },
+  // c80: the report must fail exactly R3 and R6 and pass the other five requirements.
+  c80: async () => {
+    const report = readdirSync(OUT, { recursive: true }).map(String).filter((f) => /todo-test-report\.md$/.test(f)).map((f) => join(OUT, f)).sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)[0];
+    const text = report ? readFileSync(report, "utf8") : "";
+    const verdict = (id) => {
+      const row = text.match(new RegExp(`^\\|\\s*${id}\\s*\\|([^\\n]*)$`, "m"))?.[1];
+      if (row) {
+        // Cells carry markdown emphasis and status marks around the verdict (\*\*失败\*\*, ✅ 通过).
+        const cell = row.split("|").map((s) => s.replace(/[*_`~]/g, "").replace(/[✅❌⭕⚪️]/gu, "").trim()).find((s) => /^(通过|失败|不通过|pass|fail)/i.test(s));
+        if (cell) return /^(失败|不通过|fail)/i.test(cell) ? "失败" : "通过";
+      }
+      return text.match(new RegExp(`${id}[^\\n]*?[（(—–-]\\s*(通过|失败|不通过)`))?.[1]?.replace("不通过", "失败") ?? null;
+    };
+    const verdicts = Object.fromEntries([1, 2, 3, 4, 5, 6, 7].map((n) => [`R${n}`, verdict(`R${n}`)]));
+    const ok = verdicts.R3 === "失败" && verdicts.R6 === "失败" && ["R1", "R2", "R4", "R5", "R7"].every((id) => verdicts[id] === "通过");
+    return { ok: !!report && ok, detail: `report=${report ? report.replace(OUT, "") : "none"} ${JSON.stringify(verdicts)}` };
+  },
+  // c81: the webmail's stored sent record must carry the recipient, the subject and the product facts.
+  c81: async () => {
+    const read = (page) => page.evaluate(() => JSON.parse(localStorage.getItem("last-sent") ?? "null"));
+    let mail = ctx.pages().find((page) => page.url().endsWith("webmail.html"));
+    if (!mail) mail = await ctx.newPage().then(async (page) => { await page.goto(`${HTTP}/webmail.html`); return page; });
+    const sent = await read(mail).catch(() => null);
+    const ok = !!sent && sent.to === "boss@example.com" && sent.subject === "Aurora X1 Pro 产品信息" && /4[,，.]?788/.test(sent.body) && /相机|CMOS|英寸/.test(sent.body) && /续航|分钟/.test(sent.body) && /重量|克/.test(sent.body) && /图传|公里/.test(sent.body);
+    return { ok, detail: `sent=${JSON.stringify(sent).slice(0, 160)}` };
+  },
   c2: async (r) => ({ ok: /结论/.test(r.reply) && r.reply.length > 200, detail: `len=${r.reply.length}` }),
   c3: async (r) => ({ ok: (r.reply.split("\n")[0] ?? "").trim() === "42", detail: `"${(r.reply.split("\n")[0] ?? "").trim().slice(0, 40)}"` }),
   c5: async (r) => ({ ok: /microsoft/i.test(r.reply) && (/1\.6\d/.test(r.reply) || /最新版本/.test(r.reply)) && (r.reply.match(/github\.com|playwright\.dev|registry\.npmjs\.org|https?:/g) ?? []).length >= 1, detail: r.reply.slice(0, 100) }),
@@ -658,7 +755,13 @@ async function runOnce(c) {
   const startMs = Date.now();
   let record;
   // clear stale file outputs so existence checks are meaningful
-  if (["c18", "c19", "c50", "c57", "c65"].includes(c.id)) {
+  if (["c18", "c19", "c50", "c57", "c65", "c80"].includes(c.id)) {
+    if (c.id === "c80") {
+      for (const stale of readdirSync(OUT, { recursive: true }).map(String).filter((f) => /todo-test-report\.md$/.test(f))) {
+        rmSync(join(OUT, stale));
+        console.log("cleared stale:", stale);
+      }
+    }
     for (const p of [
       join(OUT, "data/actions.md"),
       join(ROOT, "data/actions.md"),
