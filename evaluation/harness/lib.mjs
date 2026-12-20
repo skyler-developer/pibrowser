@@ -91,12 +91,36 @@ export function findPiBrowserSession(prompt, sinceMs, sessionsDir = SESSIONS_DIR
     } catch {
       continue;
     }
-    // The local-mode system prompt alone can exceed 20 KB, so the first user message sits past
-    // any fixed head window; match against the whole session file.
-    if (segments.length > 0 && containsInOrder(text, segments)) candidates.push({ path, mtimeMs });
+    // Match only the session's first user message. Scanning the whole file lets a later session
+    // match an earlier case's prompt when a stale tab title or tool result echoes that prompt
+    // (2026-12-21: c1/c2/c3/c5/c18/c24/c27/c80 all resolved to one later session).
+    const first = firstUserMessageText(text);
+    if (segments.length > 0 && first !== null && containsInOrder(first, segments)) candidates.push({ path, mtimeMs });
   }
   candidates.sort((a, b) => b.mtimeMs - a.mtimeMs);
   return candidates[0] ?? null;
+}
+
+// Text of the session's first user message, or null when the file has none. Parses line by line
+// because the local-mode system prompt can exceed 20 KB, so the user message sits past any head window.
+// A first user message with no text (attachment-only) returns "" and matches nothing: failing to a
+// null session is preferred over falling through to a later echo of the prompt.
+function firstUserMessageText(raw) {
+  for (const line of raw.split("\n")) {
+    if (!line) continue;
+    let entry;
+    try {
+      entry = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (entry.type !== "message" || entry.message?.role !== "user") continue;
+    const content = entry.message.content;
+    if (typeof content === "string") return content;
+    if (Array.isArray(content)) return content.filter((item) => item?.type === "text" && typeof item.text === "string").map((item) => item.text).join("\n");
+    return "";
+  }
+  return null;
 }
 
 // Literal pieces of the first 40 prompt characters, with placeholders left as gaps.

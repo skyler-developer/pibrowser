@@ -1,6 +1,6 @@
 # 评测取证与对标方法论（PI 浏览器 vs 参考产品）
 
-- 版本：v2.9（2026-12-19）
+- 版本：v3.2（2026-12-21，文档修订号，与用例集版本号各自独立）
 - 用途：对 PI 浏览器与参考产品（对标浏览器）做能力、速度、轮次对比评测时，**先定义证据从哪来、可信到什么程度，再跑数字**。本文沉淀 2026-12-09/10 全量对比实测（28 用例）中验证过与踩过坑的取证方式。
 - 不适用：不需要跨产品对比的单侧自测（PI 浏览器本身只读原生日志即可）；参考产品不开放本机运行或流量不可见时，相关指标降级为「不可比」。
 
@@ -127,6 +127,11 @@ open -na "<App>.app" --args --remote-debugging-port=9333 \
 60. **用例集滚动规则与 13 个固定回归组冲突（2026-12-20）**：pinned 13 + 总数上限 20 只剩 7 个滚动位，若继续「每天至少新增 5 例」会每天淘汰 5/7 滚动用例，覆盖反而变差；同时 c79–c81 之后的新用例需要新的 fixture 页与双侧 setup/CHECKS，跨会话并发时会和别的会话的 harness WIP 撞车。本轮以 v3.2（当日新增 c79–c81）作为当日用例集并做其 A 线首测，不追加 5 例；规则修正待用户定夺（缩小 pinned / 提高上限 / 每 N 天批量滚动 5 例）。
 61. **Tabbit 逐例 wire 抽取要点（2026-12-20）**：按 `prompt_cache_key` 分组会话比按 prompt 文本匹配可靠——c19/c24 等长 prompt 的首个请求体常被 200KB 截断看不到用户消息，c18 会话中途换了 cache key（相邻 1s 内两段需合并）；请求体里 `（评测约定` 后缀前的文本可用来识别用例。按会话回算的逐例调用数与驱动 `toolCalls` 逐一吻合；同轮 Tabbit c80 FAIL 经核对 `todo-app.html` 源码（`.done span` 为浅灰 `#aeaeb2` + 删除线，需求只要求删除线+变浅）确认是代理误判 R2，非 checker 口径错配。
 
+62. **新用例 c86 的 checker 把「解释里提到被排除的书名」判成失败（2026-12-21）**：`excludes` 原为「回复不含 The Long Meridian / Atlas of Small Things」，双侧本轮回复都完整列出 4 本合格书并说明另外两本为何不符合，却双双 FAIL（同坑 7 的判定口径错配）。改为「提到被排除书名时必须同时出现排除措辞（不符合/排除/未计入/…）」，并用当轮两份回复离线复核改判通过。教训：含排除条件的汇总题，checker 判定的是「合格集合的呈现」，不是「被排除项一次都不出现」。
+63. **会话匹配扫全文会被后续用例的 stale 标签页标题命中（2026-12-21）**：上一例的 prompt 留在浏览器标签标题里，下一例 `pages()`/tabs 回执把标题带进 `toolResult`，于是 `findPiBrowserSession` 全文件 `containsInOrder` 让 c1/c2/c3/c5/c18/c24/c27/c80 全部匹配到同一份后跑会话（c80），`toolCalls / contaminated / browserJsRuns` 张冠李戴。修复：只匹配会话**首个 user 消息**的文本（`firstUserMessageText`，附回归测试）。
+64. **隔离实例跑次必须带 `PI_BROWSER_USER_DATA`（2026-12-21）**：驱动按该环境变量找会话目录，不传就读默认 `~/Library/Application Support/PI 浏览器/...`，隔离 profile 的会话找不到 → 整批 `toolCalls / contaminated` 为 null。开跑后检查 jsonl 首行 `toolCalls` 非空即可早发现；本轮 20 例全 null 已从隔离 profile 会话离线回算（84 calls、js 56、effectMissing 0、污染 0）。
+65. **用例集 v3.3 滚动执行（2026-12-21）**：按「每天 ≥5 新例、上限 20」执行一次完整滚动——删除 c69/c70/c71/c72/c78，新增 c82–c86（排序切换、搜索过滤、点击详情、异步加载汇总、条件筛选汇总；均为既有 fixture 页 sortable/searchfilter/catalog/feed/books，只补双侧 CHECKS，无新增 fixture）；pinned 13 未动。规则张力（坑 60）仍待用户定夺：沿用当前规则即每天淘汰全部 7 个滚动位中的 5 个。
+
 ## 6. 机制化工具（2026-12-11 落地，驱动的内置能力）
 
 共享库 `evaluation/harness/lib.mjs`（单测 `lib.test.mjs`），双侧驱动均已接入：
@@ -227,3 +232,5 @@ node evaluation/harness/ledger.mjs show
 - 2026-12-19 v2.9：新增坑 56（B 线步骤统计拆分 `protocolCommandCount` 与 `businessRoundCount`，避免协议命令把 PIB/Tabbit 总步数放大）；同步记录口径到 `cli-evaluation.md`（本地流程文档）。来源：cli-cases v1.4 三侧 CLI 复盘。属评测器改动，下一轮产品侧跑次前先重建基线。
 - 2026-12-20 v3.0：新增坑 57–61（PIB 会话匹配对含 `{SETUP_HTTP}` 占位符的 prompt 失效、c24 checker 把网络绕行判失败、辅助进程 cwd 经 lsof/ps 泄露仓库路径致 c79 污染、pinned 13 + cap 20 与「每天 ≥5 新例」的规则张力、Tabbit 逐例 wire 按 `prompt_cache_key` 抽取的要点）。来源：cases v3.2 夜间全量（PIB 19/20：c24 环境+口径；Tabbit 19/20：c80 代理误判 R2；c79–c81 Tabbit 首测）。本轮未改评测器与产品代码（工作区含另一会话的未提交改动），坑 57/58 的驱动修法留待下一轮；本轮末尾已按 pinned 13 例 ×3 跑完基线（39/39，台账 L-015），下一轮改评测器前以该行对照。
 - 2026-12-20 v3.1：修复坑 57（`findPiBrowserSession` 将 prompt 前 40 字符按 `{SETUP_HTTP}` 拆成字面段顺序匹配，附回归测试）与坑 58（c24 在 wiki 标签页落在网络错误页且读不到表格时，要求回复说明失败、点名 API 降级并给出一个一位小数份额，其余情况仍判失败并按环境故障重跑）；改动见 commit 746ca80。改后按同命令复跑 pinned 13 例 ×3（39/39 通过，c80 的 `toolCalls` 3/3 有值，台账 L-016 vs L-015，判定 no_change：秒数 +0.59、调用数 −0.16）；复跑中途遇 Wikipedia 不可达致 c18#2、c24#2 触发驱动 deadline（wedged 行已剔除，按规范重启隔离实例 `--resume` 补跑，其余全过）。
+
+- 2026-12-21 v3.2：新增坑 62–65（c86 checker 对「解释中提及被排除项」误伤并修复；`findPiBrowserSession` 只匹配首个 user 消息修复坑 63；驱动跑次须带 `PI_BROWSER_USER_DATA`；用例集 v3.3 滚动执行与规则张力）。`run-pibrowser.mjs`/`run-tabbit.mjs` 新增 c82–c86 CHECKS，`lib.mjs` 修会话匹配并补单测。来源：cases v3.3 夜间全量（双侧原判 19/20，c86 经离线复核改判后均 20/20）+ cli-cases v1.5 三侧 CLI（均 19/20，唯一未过为 c51 handoff）。属评测器改动，下一轮产品侧跑次前先重建基线（本轮末尾已跑 pinned 13 例 ×3，台账 L-018）。

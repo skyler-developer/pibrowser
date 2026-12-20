@@ -92,6 +92,24 @@ test("findPiBrowserSession matches when the user message follows a >20 KB system
   rmSync(dir, { recursive: true, force: true });
 });
 
+test("findPiBrowserSession ignores a prompt echoed in a later session's tool results", () => {
+  const dir = tempDir();
+  const own = join(dir, "own.jsonl");
+  const later = join(dir, "later.jsonl");
+  const prompt = "打开 https://example.com ，读取页面标题并回复给我。";
+  writeFileSync(own, JSON.stringify({ type: "message", message: { role: "user", content: [{ type: "text", text: prompt }] } }) + "\n");
+  // A later case's tab listing carries the earlier prompt as a stale tab title (toolResult), never as its own user message.
+  writeFileSync(later, [
+    JSON.stringify({ type: "message", message: { role: "user", content: [{ type: "text", text: "another case prompt" }] } }),
+    JSON.stringify({ type: "message", message: { role: "toolResult", content: [{ type: "text", text: `{"tabs":[{"title":"${prompt}"}]}` }] } }),
+  ].join("\n") + "\n");
+  const now = Date.now();
+  utimesSync(own, new Date(now - 3000), new Date(now - 3000));
+  utimesSync(later, new Date(now), new Date(now));
+  assert.equal(findPiBrowserSession(prompt, now - 10_000, dir).path, own);
+  rmSync(dir, { recursive: true, force: true });
+});
+
 test("findPiBrowserSession matches a prompt whose {SETUP_HTTP} placeholder was replaced before sending", () => {
   const dir = tempDir();
   const session = join(dir, "placeholder.jsonl");

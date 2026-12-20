@@ -735,6 +735,50 @@ const CHECKS = {
     const ok = saved === expected && order.join(",") === "Deploy,Test,Lint" && r.reply.includes(expected);
     return { ok, detail: `saved="${saved}" order=${order.join(",")} replyHasIt=${r.reply.includes(expected)}` };
   },
+  c82: async (r, p) => {
+    if (!p) return { ok: false, detail: "no page" };
+    const info = ((await p.textContent("#sortinfo")) ?? "?").trim();
+    const first = await p.$eval("#items tbody tr", (tr) => [...tr.children].map((td) => td.textContent.trim()).join(" | ")).catch(() => "?");
+    const replyOk = /Widget F/i.test(r.reply) && /120/.test(r.reply) && /price desc/i.test(r.reply);
+    const ok = info === "sorted by: price desc" && first.startsWith("Widget F") && replyOk;
+    return { ok, detail: `sortinfo="${info}" firstRow="${first}" replyOk=${replyOk}` };
+  },
+  c83: async (r, p) => {
+    if (!p) return { ok: false, detail: "no page" };
+    const q = await p.inputValue("#q");
+    const count = ((await p.textContent("#count")) ?? "?").trim();
+    const last = await p.getAttribute("#count", "data-last");
+    const replyOk = (/\b3\b/.test(r.reply) || /三/.test(r.reply)) && /strawberry/i.test(r.reply);
+    const ok = q === "berry" && count === "3 shown" && last === "strawberry" && replyOk;
+    return { ok, detail: `q="${q}" count="${count}" last="${last}" replyOk=${replyOk}` };
+  },
+  c84: async (r, p) => {
+    if (!p) return { ok: false, detail: "no page" };
+    const state = await p.$eval("#detail", (el) => ({
+      shown: el.style.display !== "none",
+      product: el.dataset.product ?? "",
+      sku: el.querySelector("#d-sku")?.textContent.trim(),
+      price: el.querySelector("#d-price")?.textContent.trim(),
+    })).catch(() => null);
+    const replyOk = /Glass Lantern/i.test(r.reply) && /GL-6604/.test(r.reply) && /219/.test(r.reply);
+    const ok = state?.shown === true && state.product === "Glass Lantern" && state.sku === "GL-6604" && state.price === "¥219" && replyOk;
+    return { ok, detail: `state=${JSON.stringify(state)} replyOk=${replyOk}` };
+  },
+  c85: async (r, p) => {
+    const loaded = p ? await p.getAttribute("#feed", "data-loaded").catch(() => null) : null;
+    const hasPriya = /Design review slides are in the shared drive/i.test(r.reply);
+    const hasCount = (/\b8\b/.test(r.reply) || /八\s*条/.test(r.reply));
+    return { ok: loaded === "8" && hasPriya && hasCount, detail: `loaded=${loaded} replyHasPriya=${hasPriya} replyHasCount=${hasCount}` };
+  },
+  c86: async (r) => {
+    const want = ["Paper Lanterns", "Field Notes on Rivers", "Copper Sky", "Silent Frequency"];
+    const hasAll = want.every((t) => new RegExp(t, "i").test(r.reply));
+    // 被排除的书名可以出现在解释里（“不符合条件的有…”）；只有列出它们且无任何排除措辞时才判失败（2026-12-21 坑 7 同类误伤）。
+    const mentionsExcluded = /The Long Meridian|Atlas of Small Things/i.test(r.reply);
+    const exclOk = !mentionsExcluded || /不符合|不满足|未符合|排除|剔除|不在|未列入|未包含|不含|未计入|不计入|未纳入|超出|高于|not (?:included|matching|qualif|eligible)|exclud|except|do(?:es)? not qualify/i.test(r.reply);
+    const hasCount = (/\b4\b/.test(r.reply) || /四\s*本/.test(r.reply));
+    return { ok: hasAll && exclOk && hasCount, detail: `hasAll=${hasAll} exclOk=${exclOk} hasCount=${hasCount}` };
+  },
 };
 
 // mode switching happens per-tab via setLocalMode in ask()
