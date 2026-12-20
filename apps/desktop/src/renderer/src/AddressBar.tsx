@@ -19,6 +19,8 @@ type Row =
 
 /** The most rows the dropdown shows (the suggestions view accepts no more). */
 const MAX_ROWS = 8;
+/** How long the dropdown waits for the engine's suggestions before showing the visits alone. */
+const OMNIBOX_ENGINE_WAIT_MS = 400;
 
 type AddressBarProps = {
   active?: TabSummary;
@@ -112,11 +114,12 @@ export function AddressBar({ active, tabs, showFullUrls, bookmarked, onToggleBoo
         tabId: openTabs.get(address),
       });
     }
-    // Pages open in other tabs come after the other visits; an address reads as a URL first, so its
-    // visits outrank the engine's suggestions, while a search term gets the suggestions first.
+    // Visits come before the engine's suggestions for every input: the engine rows arrive later and
+    // then only append at the bottom, never moving a row that is already on screen; pages open in
+    // other tabs come after the other visits.
     const visited = history.filter((row) => row.kind === "history" && row.tabId === undefined);
     const open = history.filter((row) => row.kind === "history" && row.tabId !== undefined);
-    return (isUrlInput(typed) ? [...rows, ...visited, ...open, ...engine] : [...rows, ...engine, ...visited, ...open]).slice(0, MAX_ROWS);
+    return [...rows, ...visited, ...open, ...engine].slice(0, MAX_ROWS);
   }, [draft, editing, suggestions, tabs, active?.id]);
   const open = editing && !composing && !dismissed && list.length > 0;
 
@@ -125,11 +128,16 @@ export function AddressBar({ active, tabs, showFullUrls, bookmarked, onToggleBoo
   const chosen = selected === null ? (list.length > 1 ? 1 : -1) : Math.min(selected, list.length - 1);
   const current = open && chosen >= 0 ? list[chosen] : undefined;
   const top = open ? list[1] : undefined;
-  const completion = top && draft && top.text.toLowerCase().startsWith(draft.toLowerCase()) && top.text.length > draft.length
-    ? top.kind === "history" ? (isUrlInput(draft) ? top.url : null) : top.text
-    : null;
+  const typed = draft?.toLowerCase() ?? "";
+  const fills = (text: string) => Boolean(draft) && text.toLowerCase().startsWith(typed) && text.length > typed.length;
+  const completion = !top || !draft ? null
+    : top.kind === "history" ? (isUrlInput(draft) && fills(top.url) ? top.url : null)
+    : fills(top.text) ? top.text : null;
   const inline = inlineAllowed && chosen === 1 ? completion : null;
-  const value = current ? (current.kind === "history" ? current.url : current.text) : draft !== null ? (inline ?? draft) : compact;
+  // As in Chrome, the field shows a row's content only when the user moved to it with the keyboard;
+  // the row highlighted by default fills the field only through the inline completion above, so a
+  // visit that merely contains the typed text never replaces what was typed.
+  const value = selected !== null && current ? (current.kind === "history" ? current.url : current.text) : draft !== null ? (inline ?? draft) : compact;
   // The typed-text search row is never highlighted by default (Chrome highlights the first match
   // under it); Up reaches it, and then it shows the highlight.
   const highlighted = chosen > 0 || (chosen === 0 && selected !== null) ? chosen : -1;
@@ -141,22 +149,31 @@ export function AddressBar({ active, tabs, showFullUrls, bookmarked, onToggleBoo
     let live = true;
     let history: OmniboxSuggestion[] = [];
     let engine: OmniboxSuggestion[] = [];
-    const publish = () => {
-      if (!live || seq !== requestSeq.current) return;
+    let historyDone = false;
+    let engineDone = false;
+    // The dropdown waits for both sources so it appears once, in its final order, instead of showing
+    // the visits and growing a moment later; a slow engine (or a late history reply) gets whatever
+    // has arrived after OMNIBOX_ENGINE_WAIT_MS, and later arrivals still publish.
+    let deadlinePassed = false;
+    const publish = (complete: boolean) => {
+      if (!live || seq !== requestSeq.current || (complete && !deadlinePassed && !(historyDone && engineDone))) return;
       setSuggestions([...history, ...engine]);
     };
     // Keep both sources even when the network response wins the race.
     void window.piBrowser.omnibox.suggest(draft).then((rows) => {
       history = rows;
-      publish();
-    }).catch(() => undefined);
+      historyDone = true;
+      publish(true);
+    }).catch(() => { historyDone = true; publish(true); });
     const timer = window.setTimeout(() => {
       void window.piBrowser.omnibox.searchSuggest(draft).then((rows) => {
         engine = rows;
-        publish();
-      }).catch(() => undefined);
+        engineDone = true;
+        publish(true);
+      }).catch(() => { engineDone = true; publish(true); });
     }, 180);
-    return () => { live = false; ++requests.current; window.clearTimeout(timer); };
+    const wait = window.setTimeout(() => { deadlinePassed = true; publish(false); }, OMNIBOX_ENGINE_WAIT_MS);
+    return () => { live = false; ++requests.current; window.clearTimeout(timer); window.clearTimeout(wait); };
   }, [draft, context, composing, dismissed]);
 
   useEffect(() => {
