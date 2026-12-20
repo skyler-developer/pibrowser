@@ -1,7 +1,8 @@
 # Package the desktop app for macOS (arm64 dmg + zip) and Windows (x64 NSIS + zip).
-# Pushing a `v*` tag publishes the four installers to a GitHub Release; a manual run on `main` publishes
-# them to the rolling `nightly` prerelease so users can grab the latest build without a tag
-# and without logging in (workflow artifacts require a GitHub account and expire).
+# Pushing a `v*` tag publishes the four installers to a GitHub Release; a scheduled or
+# manual run on `main` publishes them to the rolling `nightly` prerelease so users can
+# grab the latest build without a tag and without logging in (workflow artifacts
+# require a GitHub account and expire).
 # Both targets are unsigned: the app is ad-hoc signed on macOS and the Windows
 # installer triggers SmartScreen until a certificate exists (see ARCHITECTURE.md, "Packaging").
 name: Release
@@ -10,6 +11,10 @@ on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+  # Daily nightly build. 20:17 UTC = 04:17 Beijing time, after the day's commits; GitHub
+  # recommends an off-peak minute to reduce schedule delays.
+  schedule:
+    - cron: "17 20 * * *"
 
 permissions:
   contents: read
@@ -60,9 +65,9 @@ jobs:
   publish:
     name: Publish GitHub Release
     needs: package
-    # Tag pushes publish under the tag name; manual runs on `main` roll into the fixed `nightly`
-    # prerelease (a manual run from another branch only uploads workflow artifacts).
-    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+    # Tag pushes publish under the tag name; scheduled and manual runs on `main` roll into
+    # the fixed `nightly` prerelease (runs from other branches only upload workflow artifacts).
+    if: startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'))
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -79,7 +84,7 @@ jobs:
           TAG: ${{ github.ref_name }}
           SHA: ${{ github.sha }}
         run: |
-          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ] || [ "$GITHUB_EVENT_NAME" = "schedule" ]; then
             # Rolling prerelease: always overwrite the same assets and move the `nightly` tag to the
             # commit that was built, so the release page shows the source of what it hands out.
             # `gh release edit --target` would not do that: GitHub ignores target_commitish for an
@@ -90,7 +95,7 @@ jobs:
             else
               gh release create nightly release/* --prerelease --target "$SHA" \
                 --title "Nightly build" \
-                --notes "Latest build from the main branch, refreshed on every manual Release workflow run. Not a stable release; expect rough edges."
+                --notes "Latest build from the main branch, refreshed daily at 04:17 Beijing time and on every manual Release workflow run. Not a stable release; expect rough edges."
             fi
           elif gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" release/* --clobber

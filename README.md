@@ -25,7 +25,7 @@ M0 技术验证已完成，当前处于 MVP 迭代。产品已具备基础浏览
 | Windows (x64) | [`PI-Browser-win-x64.exe`](https://github.com/skyler-developer/pibrowser/releases/latest/download/PI-Browser-win-x64.exe) | 亦提供 [zip 版](https://github.com/skyler-developer/pibrowser/releases/latest/download/PI-Browser-win-x64.zip) |
 
 - 所有版本与完整更新记录：[GitHub Releases](https://github.com/skyler-developer/pibrowser/releases)
-- [Nightly 构建](https://github.com/skyler-developer/pibrowser/releases/tag/nightly)：main 分支最新构建，随时被覆盖，仅供尝鲜
+- [Nightly 构建](https://github.com/skyler-developer/pibrowser/releases/tag/nightly)：main 分支最新构建，每日自动更新，随时被覆盖，仅供尝鲜
 - 安装包未做商用代码签名：macOS 为 ad-hoc 签名，首次打开若被 Gatekeeper 拦截，在「系统设置 → 隐私与安全性」点「仍要打开」；Windows 首次运行会弹 SmartScreen，点「更多信息 → 仍要运行」
 
 ## 开发环境
