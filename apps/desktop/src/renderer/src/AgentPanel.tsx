@@ -6,6 +6,7 @@ import { copyText, Markdown } from "./Markdown";
 import { Composer, segmentsHtml, segmentsMarkup, type ComposerHandle, type ComposerImage, type ComposerKeyContext, type ComposerValue } from "./Composer";
 import { conversations, type QueuedPrompt } from "./conversations";
 import { browserPhaseLabel, formatClock, formatDuration, formatTokens, IMAGE_ONLY_TEXT, MODE_LABEL, OUTCOME_LABEL, recentOutput, runLabel, runsOf, STAGE_LABEL, stageStatusLabel, stepKind, toolCommand, toolStatusLabel, type Entry, type StepKind } from "./agent-entries";
+import { imageOnlyText } from "./image-only-text";
 import { modelAcceptsImages, resolveModelName, useModelCatalog } from "./ModelCatalogClient";
 import { ModelSwitcher, type ModelSelectionView } from "./ModelSwitcher";
 import { PanelIcon, type PanelIconName } from "./PanelIcon";
@@ -707,9 +708,10 @@ export const AgentPanel = forwardRef<
     const snapshot = composerRef.current?.snapshot() ?? [];
     const capsule = snapshot.find((segment) => segment.type === "capsule");
     const typedText = snapshot.flatMap((segment) => (segment.type === "text" ? [segment.text] : segment.type === "linebreak" ? ["\n"] : [])).join("").trim();
-    // Images alone are a valid prompt; the placeholder keeps the task record and the model in sync.
     const typed = capsule ? `${capsule.capsule.prompt}${typedText ? `\n\n${typedText}` : ""}` : input.trim();
-    const text = typed || (attachments.length ? IMAGE_ONLY_TEXT : "");
+    // Images alone are a valid prompt; their chips serialize as `@name`, which the model, the task
+    // record and the conversation's title all see (Tabbit parity).
+    const text = typed || (attachments.length ? imageOnlyText(attachments.map((image) => image.name)) : "");
     if (!text || busy || actionLock.current) return;
     if (conversations.sessionRunningElsewhere(active.sessionFile)) {
       setActionError("该会话正在另一个标签中执行任务，请等待完成或先停止后再发送。输入已保留。");
@@ -1096,11 +1098,10 @@ export const AgentPanel = forwardRef<
     if (!forkable || forkLock.current || actionLock.current) return;
     const sessionFile = active.sessionFile!;
     const turn = turnUserEntry(reply);
-    if (!turn || (!turn.text && !turn.images?.length) || turn.text === IMAGE_ONLY_TEXT && !turn.images?.length) {
+    if (!turn) {
       setActionError("无法重新回答：这一轮没有可重发的内容。");
       return;
     }
-    const text = turn.text || IMAGE_ONLY_TEXT;
     // Images of the turn ride along: a mixed turn regenerates whole, not text-only.
     const images: PromptImage[] | undefined = turn.images?.length
       ? turn.images.map((src, index) => ({
@@ -1109,6 +1110,13 @@ export const AgentPanel = forwardRef<
           data: src.slice(src.indexOf(",") + 1),
         }))
       : undefined;
+    // An image-only turn — or a legacy record whose text is the fixed placeholder — regenerates
+    // with its chips' serialized `@name` text, the same text a fresh image-only prompt sends.
+    const text = turn.text && turn.text !== IMAGE_ONLY_TEXT ? turn.text : imageOnlyText(images?.map((image) => image.name) ?? []);
+    if (!text) {
+      setActionError("无法重新回答：这一轮没有可重发的内容。");
+      return;
+    }
     const index = entries.findIndex((candidate) => candidate.key === reply.key);
     if (index < 0) return;
     const turnIndex = entries.slice(0, index + 1).filter((candidate) => candidate.kind === "user").length;
@@ -1135,7 +1143,10 @@ export const AgentPanel = forwardRef<
           mode: snapshot.mode ?? mode,
           ...(model ? { model } : {}),
           ...(images?.length ? { images } : {}),
-          ...(turn.markup && images?.length ? { markup: turn.markup } : {}),
+          // A markup keeps the replay rendering the chips only; a legacy turn without one gets the
+          // reserialized @name text as its markup — for an image-only prompt the two are the same
+          // serialization (B-1, CR 2026-12-20).
+          ...(images?.length ? { markup: turn.markup ?? (text === imageOnlyText(images.map((image) => image.name)) ? text : undefined) } : {}),
         })
           .then((taskId) => { if (taskId !== "queued") conversations.attach(conversationId, taskId); })
           .catch(() => {

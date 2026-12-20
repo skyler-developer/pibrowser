@@ -313,19 +313,36 @@ async function main() {
     assert.equal(await text(), "", "the composer is empty after a successful send");
     await capture("07-bubble-with-image.png");
 
-    // Image-only: no text in the composer, a fixed placeholder in the request, images only in the bubble.
+    // Image-only: no text in the composer, the chips' serialized @name in the request, images only in the bubble.
     await paste(1);
     await until("one new chip", async () => (await chips()) === 1);
     await pressEnter();
     await until("the model receives the image-only prompt", () => model.requests.length === 2, 30_000);
     const imageOnly = model.requests[1].body.messages.filter((message) => message.role === "user").at(-1).content;
-    assert.equal(imageOnly.find((block) => block.type === "text")?.text, IMAGE_ONLY_TEXT, "an image-only prompt carries the placeholder text");
+    assert.equal(imageOnly.find((block) => block.type === "text")?.text, "@image.png", "an image-only prompt serializes its chip as @name (Tabbit parity)");
     assert.equal(imageOnly.filter((block) => block.type === "image_url").length, 1);
     await waitReplied();
     assert.equal(await js(() => document.querySelectorAll(".entry.user").length), 2, "two user bubbles");
     assert.equal(await js(() => document.querySelectorAll(".entry.user")[1].querySelector(".md") !== null), false, "the image-only bubble shows no text");
     assert.deepEqual(await bubbleChips(), ["image.png", "image.png"], "both bubbles echo one chip each");
     assert.equal(await js(() => document.querySelectorAll(".entry.user")[1].querySelector(".entry-user-text") !== null), false, "an image-only message has no text piece");
+
+    // An image-only FIRST prompt names its conversation after the chip (Tabbit parity: the local
+    // session's tab and history row are titled @文件名).
+    await startFreshConversation();
+    await paste(1);
+    await until("one new chip in the fresh draft", async () => (await chips()) === 1);
+    await pressEnter();
+    await until("the model receives the fresh image-only prompt", () => model.requests.length === 3, 30_000);
+    assert.equal(
+      model.requests[2].body.messages.filter((message) => message.role === "user").at(-1).content.find((block) => block.type === "text")?.text,
+      "@image.png",
+      "the fresh image-only prompt serializes its chip as @name",
+    );
+    await waitReplied();
+    await until("the hosted tab is titled after the chip", () => js(() => document.querySelector(".strip-tab.active .title")?.textContent === "@image.png"));
+    const imageOnlyList = await js(() => window.piBrowser.history.list());
+    assert.ok(imageOnlyList.find((item) => item.title === "@image.png" && item.turnCount === 1), "the image-only conversation is titled after its chip");
 
     // History: the stored conversation replays with both images, read back from the task directory.
     const list = await js(() => window.piBrowser.history.list());
@@ -336,20 +353,20 @@ async function main() {
     assert.equal(detail.turns.length, 2, "both turns are stored");
     assert.deepEqual(detail.turns.map((turn) => turn.images?.length ?? 0), [1, 1], "each turn reads its image back as a data URL");
     assert.match(detail.turns[0].images[0], /^data:image\/png;base64,/);
-await startFreshConversation();
-await js(() => document.querySelector('.agent-head button[aria-label="展开历史会话"]').click());
-const historyTitle = "这张图是什么颜色？";
+    await startFreshConversation();
+    await js(() => document.querySelector('.agent-head button[aria-label="展开历史会话"]').click());
+    const historyTitle = "这张图是什么颜色？";
     await until("the history column lists the stored conversation", () => js((title) => [...document.querySelectorAll(".history-column .history-item:not(.live)")].some((row) => row.textContent.includes(title)), historyTitle));
     await js((title) => [...document.querySelectorAll(".history-column .history-item:not(.live)")].find((row) => row.textContent.includes(title)).querySelector(".history-item-main").click(), historyTitle);
     await until("the replayed conversation shows both images", () => js(() => document.querySelectorAll(".entry.user .composer-chip").length === 2 && !document.querySelector(".history-column")));
     assert.deepEqual(await bubbleImages(), [[320, 200], [320, 200]], "replayed images come from the task directory at full size");
     assert.deepEqual(await js(() => [...document.querySelector(".entry.user .entry-user-flow").children].map((child) => child.classList.contains("composer-chip") ? "chip" : child.textContent.trim())), ["这张图是什么颜色？", "chip"], "the replay keeps the chip where it was pasted");
     assert.equal(detail.turns[0].markup, "这张图是什么颜色？@image.png", "the task record keeps the layout the user typed");
-    // A record from before the layout was kept: no markup, and the image-only placeholder as text.
-    // The replay shows the chips without the placeholder.
+    // A record from before chips were serialized: the stored text is @name; the legacy replay
+    // path is exercised by rewriting it to the old fixed placeholder without a layout.
     const legacy = JSON.parse(readFileSync(join(profile, "tasks", detail.turns[1].id, "task.json"), "utf8"));
-    assert.equal(legacy.text, IMAGE_ONLY_TEXT, "the image-only turn carries the placeholder text");
-    writeFileSync(join(profile, "tasks", detail.turns[1].id, "task.json"), JSON.stringify({ ...legacy, markup: undefined }));
+    assert.equal(legacy.text, "@image.png", "the image-only turn serializes its chip as @name");
+    writeFileSync(join(profile, "tasks", detail.turns[1].id, "task.json"), JSON.stringify({ ...legacy, markup: undefined, text: IMAGE_ONLY_TEXT }));
     await startFreshConversation();
     await js(() => document.querySelector('.agent-head button[aria-label="展开历史会话"]').click());
     await until("the history column lists the stored conversation again", () => js((title) => [...document.querySelectorAll(".history-column .history-item:not(.live)")].some((row) => row.textContent.includes(title)), historyTitle));

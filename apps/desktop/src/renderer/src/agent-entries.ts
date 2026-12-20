@@ -60,8 +60,10 @@ export const OUTCOME_LABEL: Record<TaskOutcome, string> = {
   failed: "失败",
 };
 
-/** Text of a prompt that carried images but no typed text. It is what the model and the task record
- * see (a task needs a non-empty text for its title); the user bubble renders it as images only. */
+/** Text of an image-only prompt from before chips were serialized into it. Legacy records keep
+ * this fixed placeholder; the no-markup replay path and the regeneration of a legacy turn still
+ * compare against it. A stored-data sentinel first — it must equal the text old records carry —
+ * so it stays fixed rather than following the UI language. */
 export const IMAGE_ONLY_TEXT = "（只发送了图片）";
 
 /** The browser-receipt agent event, as a type alias so the renderer speaks the contract's shape. */
