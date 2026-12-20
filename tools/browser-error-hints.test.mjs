@@ -36,3 +36,9 @@ test("unrecognized errors stay unchanged and every message respects the limit", 
   assert.ok(receipt.length <= BROWSER_ERROR_MESSAGE_LIMIT);
   assert.match(receipt, /Hint: CSS selector syntax is invalid/);
 });
+
+test("certificate errors point to the user, not to a retry (ADR 0036)", () => {
+  const message = "page.goto: net::ERR_CERT_AUTHORITY_INVALID at https://self-signed.example/";
+  assert.match(browserErrorHint(message), /certificate failed validation/);
+  assert.match(withBrowserErrorHint(message), /仍要访问/);
+});

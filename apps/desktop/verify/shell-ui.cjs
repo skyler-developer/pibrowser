@@ -2176,22 +2176,29 @@ async function verifyServerAsks(window, js) {
     await until("swiping left goes forward", () => wc.getURL() === "https://asks.example/second");
     console.log("PASS: a swipe navigates back and forward in the active tab");
 
-    // Certificate error: the user chooses; proceeding is remembered for the host.
+    // Certificate error (ADR 0036): default deny with no blocking dialog; the failed load lands on
+    // the shell error surface, whose 仍要访问 grants the host and is remembered until the app quits.
     shown.length = 0;
-    answer.choice = 0;
     let allowed;
     app.emit("certificate-error", cancellable(), wc, "https://self-signed.example/page", "ERR_CERT_AUTHORITY_INVALID", {}, (value) => { allowed = value; });
-    await until("going back does not load the page", () => allowed === false);
-    answer.choice = 1;
+    await until("an unknown host is denied without asking", () => allowed === false);
+    assert.equal(shown.length, 0, "no dialog blocks the navigation");
+    wc.emit("did-fail-load", {}, -202, "ERR_CERT_AUTHORITY_INVALID", "https://self-signed.example/page", true);
+    await until("the shell error surface carries the certificate error", async () => (await js(() => window.piBrowser.tabs.list())).some((tab) => tab.active && tab.navigationError?.certificate === true));
+    // A mismatched grant (no current certificate error for that URL) is rejected.
+    await js((url) => window.piBrowser.tabs.allowInsecureHost(url), "https://other.example/");
+    allowed = undefined;
+    app.emit("certificate-error", cancellable(), wc, "https://other.example/page", "ERR_CERT_AUTHORITY_INVALID", {}, (value) => { allowed = value; });
+    await until("a host the error surface did not show stays denied", () => allowed === false);
+    await js((url) => window.piBrowser.tabs.allowInsecureHost(url), "https://self-signed.example/page");
     allowed = undefined;
     app.emit("certificate-error", cancellable(), wc, "https://self-signed.example/page", "ERR_CERT_AUTHORITY_INVALID", {}, (value) => { allowed = value; });
-    await until("proceeding loads the page", () => allowed === true);
-    assert.equal(shown.length, 2, "each decision asks once");
+    await until("a granted host loads the page", () => allowed === true);
+    assert.equal(shown.length, 0, "granting shows no dialog either");
     allowed = undefined;
     app.emit("certificate-error", cancellable(), wc, "https://self-signed.example/other", "ERR_CERT_AUTHORITY_INVALID", {}, (value) => { allowed = value; });
-    await until("the same host is not asked again", () => allowed === true);
-    assert.equal(shown.length, 2, "a remembered host shows no dialog");
-    console.log("PASS: a certificate error offers to go back or proceed, and remembers the choice per host");
+    await until("the same host is trusted without asking again", () => allowed === true);
+    console.log("PASS: a certificate error denies by default, and 仍要访问 is remembered per host");
 
     // Closing the tab that asked cancels its login and takes the form with it.
     const extraTab = await js(() => window.piBrowser.tabs.create("https://asks.example/third"));

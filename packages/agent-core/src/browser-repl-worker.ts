@@ -11,6 +11,7 @@ import type { ReplResult } from "./browser-repl.js";
 import {
   BrowserReceiptCollector,
   emptyBrowserEvidence,
+  PRINT_BLOCKED_MARKER,
   type BrowserIssueCode,
   type BrowserPageRole,
 } from "./browser-evidence.js";
@@ -85,6 +86,8 @@ const transport: ConnectOverCDPTransport = {
 // they can never be mistaken for a reply to a command Playwright issued.
 let nextHostCommand = -1;
 const hostCommands = new Map<number, { resolve(result: unknown): void; reject(error: Error): void }>();
+/** Synthetic CDP event the shell emits for prompts the model cannot see (ADR 0036). */
+const HOST_EVENT_METHOD = "PI_BROWSER.hostEvent";
 function hostCommand(method: string, params: object): Promise<unknown> {
   return new Promise((resolve, reject) => {
     const id = nextHostCommand--;
@@ -95,6 +98,23 @@ function hostCommand(method: string, params: object): Promise<unknown> {
 let adapter: BrowserAdapter | undefined;
 let repl: ReturnType<typeof startRepl> | undefined;
 let collector: BrowserReceiptCollector | undefined;
+type HostEventParams = Parameters<BrowserReceiptCollector["reportHostEvent"]>[0];
+/** Host events that arrive before the first collector exists are replayed on flush (ADR 0036). */
+const pendingHostEvents: HostEventParams[] = [];
+
+const emitHostEvent = (params: HostEventParams): void => {
+  if (!collector) {
+    if (pendingHostEvents.length < 20) pendingHostEvents.push(params);
+    return;
+  }
+  const issue = collector.reportHostEvent(params);
+  // Stream the issue to the REPL host as well, so running and deadline receipts carry it (P0 fix).
+  port.postMessage({ type: "hostIssue", issue });
+};
+
+const flushHostEvents = (): void => {
+  for (const params of pendingHostEvents.splice(0)) emitHostEvent(params);
+};
 let source: { url: string; title: string } | null = null;
 /** Pages behind tabs the model claimed; they stay the user's and never take a task page's role. */
 const claimedPages = new WeakSet<Page>();
@@ -231,6 +251,19 @@ async function evaluate({ code, requestId, tabs, activeTabId, source: original, 
       const server = startRepl({ input: new PassThrough(), output: new PassThrough(), terminal: false, useGlobal: false, prompt: "" });
       const receipts = new BrowserReceiptCollector(context, scope === "source" || !scoped ? "user-original" : "scratch");
       collector = receipts;
+      // window.print on a task page would freeze the renderer behind a native print panel the
+      // model cannot see (ADR 0036). Hook task-owned pages only — the current document and every
+      // future one — so the call becomes a PRINT_BLOCKED issue; user/source pages keep printing.
+      if (scope === "task") {
+        const hook = `window.print = () => console.warn(${JSON.stringify(PRINT_BLOCKED_MARKER)});`;
+        const hookPrint = (hooked: Page) => {
+          void hooked.addInitScript(hook).catch(() => {});
+          void hooked.evaluate(hook).catch(() => {});
+        };
+        for (const hooked of context.pages()) hookPrint(hooked);
+        context.on("page", hookPrint);
+      }
+      flushHostEvents();
       // The shell takes kept result pages back while the connection opens, so their addresses are
       // asked for here rather than sent with the run.
       if (scoped) receipts.restoreResults(((await hostCommand("PI_BROWSER.results", {})) as { results: string[] }).results, (open) => open.url());
@@ -420,6 +453,13 @@ port.on("message", (message: RunMessage | { type: "cdp"; message: object }) => {
       return;
     }
     identity.observeEvent(reply as WireMessage);
+    // Shell prompt events (ADR 0036) ride the CDP transport as synthetic events; they feed the
+    // receipt collector directly and never reach Playwright.
+    const eventMethod = (reply as { method?: unknown } | null)?.method;
+    if (eventMethod === HOST_EVENT_METHOD) {
+      emitHostEvent(((reply as { params?: unknown } | null)?.params ?? {}) as HostEventParams);
+      return;
+    }
     transport.onmessage?.(message.message);
   } else void evaluate(message).then((result) => port.postMessage({ type: "result", result }));
 });

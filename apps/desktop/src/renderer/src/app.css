@@ -328,7 +328,7 @@ body.omnibox-editing .top-tabs-slot {
 .navigation-error-content h1 { margin: 16px 0 12px; font-size: 24px; font-weight: 600; }
 .navigation-error-content p { margin: 0 0 8px; line-height: 21px; }
 .navigation-error-content code { font-size: 12px; }
-.navigation-error-content .surface-state-action { margin-top: 16px; }
+.navigation-error-actions { display: flex; gap: 8px; margin-top: 16px; }
 
 .nav {
   width: 28px;

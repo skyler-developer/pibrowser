@@ -425,7 +425,7 @@ export class ShellApp {
     }
     // A second request from the same page (a rejected retry) replaces the form; the first is
     // cancelled so its request does not wait forever.
-    this.cancelAuth(webContentsId);
+    this.cancelAuth(webContentsId, "superseded");
     const id = this.nextAuthId++;
     this.pendingAuth.set(id, { webContentsId, win, answer });
     win.webContents.send(IPC.AUTH_REQUEST, {
@@ -433,50 +433,50 @@ export class ShellApp {
       title: realm ? t(`登录到“${realm}”`, `Sign in to "${realm}"`) : t(`登录到 ${server}`, `Sign in to ${server}`),
       message: t(`${server} 要求输入用户名和密码。`, `${server} requires a username and password.`),
     });
+    this.notifyTaskHostEvent(webContentsId, { kind: "http-auth", state: "pending", origin: server });
   }
 
-  /** The page that asked for a login closed: nothing can receive the answer, so the form closes too.
-   * Runs after the tab has left its manager, hence the window is kept with the request. */
-  private cancelAuth(webContentsId: number): void {
+  /** Tells the task owning this page about a shell prompt the agent cannot see (ADR 0036), so the
+   * task's receipts say why an action is waiting on the user instead of only timing out. */
+  private notifyTaskHostEvent(webContentsId: number, event: { kind: "http-auth" | "permission" | "external-protocol"; state: "pending" | "resolved" | "blocked"; origin?: string; detail?: string }): void {
+    const shellRecord = [...this.shells.values()].find((s) => s.tabs.findByWebContentsId(webContentsId));
+    shellRecord?.agent?.notifyHostEvent(webContentsId, event);
+  }
+
+  /** System-side cancellation, not a user answer: the page that asked left (runs after the tab has
+   * left its manager, hence the window is kept with the request) or a newer request replaced the form. */
+  private cancelAuth(webContentsId: number, reason: "superseded" | "page closed" = "page closed"): void {
     for (const [id, pending] of this.pendingAuth) {
       if (pending.webContentsId !== webContentsId) continue;
       this.pendingAuth.delete(id);
       pending.answer(null);
       if (pending.win.isDestroyed()) continue;
       pending.win.webContents.send(IPC.AUTH_CANCEL, id);
+      this.notifyTaskHostEvent(webContentsId, { kind: "http-auth", state: "resolved", detail: reason });
     }
   }
 
-  /** Chromium refuses to load a page whose certificate fails verification; Chrome offers to proceed.
-   * Proceeding is remembered for the host until the app quits, as Chrome remembers it for the session. */
+  /** Chromium refuses to load a page whose certificate fails verification. No blocking dialog
+   * (ADR 0036): the default is deny and the shell navigation-error surface offers 仍要访问 for
+   * bypassable errors; proceeding is remembered for the host until the app quits, as Chrome
+   * remembers it for the session. */
   private registerCertificateOverride(): void {
     app.on("certificate-error", (event, _webContents, url, _error, _certificate, callback) => {
       event.preventDefault();
       let host = url;
       try { host = new URL(url).host || url; } catch { /* A URL Chromium rejected has no host to remember. */ }
-      if (this.insecureHosts.has(host)) {
-        callback(true);
-        return;
-      }
-      // Chromium accepts the answer late, so the question is asynchronous and the main process
-      // keeps serving every window while it is up.
-      void dialog.showMessageBox({
-        type: "warning",
-        message: t("要访问此网站吗？", "Visit this website?"),
-        detail: t(`${host} 的安全证书无效。攻击者可能会窃取你的信息。`, `The security certificate for ${host} is not valid. Attackers might be trying to steal your information.`),
-        buttons: [t("返回", "Go back"), t("仍要访问", "Visit anyway")],
-        defaultId: 0,
-        cancelId: 0,
-        noLink: true,
-      }).then(({ response }) => {
-        if (response !== 1) {
-          callback(false);
-          return;
-        }
-        this.insecureHosts.add(host);
-        callback(true);
-      });
+      callback(this.insecureHosts.has(host));
     });
+  }
+
+  /** The navigation-error surface's 仍要访问: trust this page's host until the app quits. */
+  private allowInsecureHost(url: string): void {
+    try {
+      const host = new URL(url).host;
+      if (host) this.insecureHosts.add(host);
+    } catch {
+      // A URL that does not parse has no host to trust; reject the request.
+    }
   }
 
   /** E4: turns a Chromium permission request into a renderer dialog in the owning window. */
@@ -503,6 +503,7 @@ export class ShellApp {
     const id = this.nextPermissionId++;
     this.pendingPermissions.set(id, { webContentsId, origin, permission: kind, callback });
     shellRecord.win.webContents.send(IPC.PERMISSION_REQUEST, { id, origin, kind, label: PERMISSION_LABELS[kind] });
+    this.notifyTaskHostEvent(webContentsId, { kind: "permission", state: "pending", origin, detail: kind });
   }
 
   /** With Warn Before Quitting on, Cmd-Q asks for confirmation first (C11; dialog instead of
@@ -765,6 +766,7 @@ export class ShellApp {
       openExternal: (url, ask) => this.openExternal(url, ask),
       requestAuth: (webContentsId, server, realm, answer) => this.requestAuth(webContentsId, server, realm, answer),
       cancelAuth: (webContentsId) => this.cancelAuth(webContentsId),
+      taskHostEvent: (webContentsId, event) => this.notifyTaskHostEvent(webContentsId, event),
       onTargetUrl: (url) => shellRecord.statusBubble?.setUrl(url),
       onMainFrameNavigated: (tabId) => shellRecord.translate?.navigated(tabId),
       onDocumentReady: (tabId) => shellRecord.translate?.noteDocumentReady(tabId),
@@ -1795,6 +1797,17 @@ export class ShellApp {
     ipcMain.handle(IPC.TABS_BACK, perWindow((s) => s.tabs.back()));
     ipcMain.handle(IPC.TABS_FORWARD, perWindow((s) => s.tabs.forward()));
     ipcMain.handle(IPC.TABS_RELOAD, perWindow((s) => s.tabs.reload()));
+    ipcMain.handle(IPC.TABS_ALLOW_INSECURE_HOST, (event, url) => {
+      // Only the shell window whose active tab currently shows this exact bypassable certificate
+      // error may grant the host (ADR 0036): no trusting arbitrary hosts off a bare URL.
+      const shellRecord = [...this.shells.values()].find((s) => s.win.webContents.id === event.sender.id);
+      const error = shellRecord?.tabs.activeNavigationError();
+      const pageUrl = String(url);
+      let https = false;
+      try { https = new URL(pageUrl).protocol === "https:"; } catch { /* rejected below */ }
+      if (error?.certificate !== true || error.url !== pageUrl || !https) return;
+      this.allowInsecureHost(pageUrl);
+    });
     ipcMain.handle(IPC.TABS_REOPEN_CLOSED, perWindow((s) => s.tabs.reopenClosedTab()));
     ipcMain.handle(IPC.TABS_DUPLICATE, perWindow((s, id) => s.tabs.duplicate(String(id))));
     ipcMain.handle(IPC.TABS_MOVE, perWindow((s, id, toIndex) => s.tabs.moveTab(String(id), Number(toIndex))));
@@ -1901,6 +1914,7 @@ export class ShellApp {
       this.pendingPermissions.delete(Number(id));
       if (decision !== "allow-once") this.permissionDecisions.set(`${pending.origin}|${pending.permission}`, decision);
       pending.callback(decision !== "deny");
+      this.notifyTaskHostEvent(pending.webContentsId, { kind: "permission", state: "resolved", origin: pending.origin, detail: decision });
     });
     ipcMain.handle(IPC.AUTH_RESPOND, (event, id: unknown, credentials: unknown) => {
       // Only the window showing the form may answer it, with a username and a password or nothing.
@@ -1909,6 +1923,7 @@ export class ShellApp {
       if (!pending || !valid || pending.win.webContents.id !== event.sender.id) return;
       this.pendingAuth.delete(id as number);
       pending.answer(credentials as string[] | null);
+      this.notifyTaskHostEvent(pending.webContentsId, { kind: "http-auth", state: "resolved", detail: credentials === null ? "cancelled" : "submitted" });
     });
     ipcMain.handle(IPC.SHELL_SET_PAGE_HIDDEN, perWindow((s, hidden) => {
       if (hidden) {

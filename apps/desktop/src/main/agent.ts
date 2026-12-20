@@ -531,6 +531,12 @@ export class AgentProcess {
     this.child?.kill();
   }
 
+  /** Fans a shell prompt event (ADR 0036) out to every task browser; the one owning the page
+   * forwards it to its worker's receipts. */
+  notifyHostEvent(contentsId: number, params: { kind: string; state: string; origin?: string; detail?: string }): void {
+    for (const browser of this.taskBrowsers.values()) browser.hostEventForContents(contentsId, params);
+  }
+
   /** Opens an external CLI task (ADR 0028): the same task-browser machinery a local prompt gets,
   * minus the model and the session. The CLI task claims no source tab; pages it opens join the
   * task group keyed by the task name, like panel tasks (PRD §10 第 47 项). Claiming a user tab

@@ -18,6 +18,9 @@ export function browserErrorHint(message: string): string | undefined {
   if (/Timeout \d+ms exceeded/i.test(message) && /waiting for (?:locator|selector)|locator\.(?:click|fill|check|selectOption|waitFor)/i.test(message)) {
     return `The element was not found or actionable in time. Inspect the page first (locator count or visible text), prefer role/text locators, and quote attribute values in CSS selectors.`;
   }
+  if (/net::ERR_CERT/i.test(message)) {
+    return `The site's certificate failed validation and cannot be bypassed programmatically. Tell the user; they can choose 仍要访问 on the tab's error surface, after which the site loads.`;
+  }
   return undefined;
 }
 

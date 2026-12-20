@@ -629,9 +629,17 @@ export function App({ productPlugins }: { productPlugins: readonly ProductUiPlug
             <h1 id="navigation-error-title">{t("无法访问此网站", "This site can't be reached")}</h1>
             <p>{active.navigationError.detail}</p>
             <p><code>{active.navigationError.code}</code></p>
-            <button type="button" className="surface-state-action" disabled={active.loading} onClick={() => void window.piBrowser.tabs.reload()}>
-              {active.loading ? t("正在重新加载…", "Reloading…") : t("重新加载", "Reload")}
-            </button>
+            <div className="navigation-error-actions">
+              <button type="button" className="surface-state-action" disabled={active.loading} onClick={() => void window.piBrowser.tabs.reload()}>
+                {active.loading ? t("正在重新加载…", "Reloading…") : t("重新加载", "Reload")}
+              </button>
+              {active.navigationError.certificate ? (
+                <button type="button" className="surface-state-action" disabled={active.loading}
+                  onClick={() => void window.piBrowser.tabs.allowInsecureHost(active.navigationError!.url).then(() => window.piBrowser.tabs.reload())}>
+                  {t("仍要访问", "Visit anyway")}
+                </button>
+              ) : null}
+            </div>
           </div>
         </main>
       ) : null}

@@ -127,3 +127,38 @@ test("a popup whose address is not yet committed still shows up in the receipt",
   assert.deepEqual(evidence.outcome.openedPages, ["about:blank"]);
   assert.ok(evidence.outcome.pageRoles.some((entry) => entry.pageUrl === "about:blank" && entry.role === "scratch"));
 });
+
+test("host prompt events become WAITING_FOR_USER / USER_ACTION / NAVIGATION_BLOCKED issues (ADR 0036)", () => {
+  const noopPage = { url: () => "http://fixture.local/form", isClosed: () => false, on: () => {},
+    goto: () => {}, reload: () => {}, goBack: () => {}, goForward: () => {}, waitForNavigation: () => {}, waitForURL: () => {} };
+  const context = { pages: () => [noopPage], on: () => {} };
+  const collector = new BrowserReceiptCollector(context, "scratch");
+  const mark = collector.begin(noopPage);
+  collector.reportHostEvent({ kind: "http-auth", state: "pending", origin: "fixture.local:443" });
+  collector.reportHostEvent({ kind: "permission", state: "pending", origin: "http://fixture.local", detail: "geolocation" });
+  collector.reportHostEvent({ kind: "http-auth", state: "resolved", detail: "submitted" });
+  collector.reportHostEvent({ kind: "external-protocol", state: "blocked", detail: "mailto:someone@example.com" });
+  const codes = collector.finish(mark, noopPage).issues.map((issue) => [issue.code, issue.severity]);
+  assert.deepEqual(codes, [
+    ["WAITING_FOR_USER", "warning"],
+    ["WAITING_FOR_USER", "warning"],
+    ["USER_ACTION", "info"],
+    ["NAVIGATION_BLOCKED", "warning"],
+  ]);
+});
+
+test("the task-page print hook surfaces PRINT_BLOCKED instead of freezing the renderer", () => {
+  let consoleListener;
+  const page = { url: () => "http://fixture.local/report", isClosed: () => false,
+    on: (event, cb) => { if (event === "console") consoleListener = cb; },
+    goto: () => {}, reload: () => {}, goBack: () => {}, goForward: () => {}, waitForNavigation: () => {}, waitForURL: () => {} };
+  const context = { pages: () => [page], on: () => {} };
+  const collector = new BrowserReceiptCollector(context, "scratch");
+  const mark = collector.begin(page);
+  consoleListener({ text: () => "__PI_BROWSER_PRINT_BLOCKED__" });
+  consoleListener({ text: () => "unrelated page log" });
+  const issues = collector.finish(mark, page).issues;
+  assert.equal(issues.length, 1);
+  assert.equal(issues[0].code, "PRINT_BLOCKED");
+  assert.equal(issues[0].severity, "info");
+});

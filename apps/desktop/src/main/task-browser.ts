@@ -39,6 +39,8 @@ export class TaskBrowser {
   private readonly browserSessions = new Set<string>();
   private listeners: (() => void)[] = [];
   private connection?: Connection;
+  /** Shell prompt events that arrived while no connection existed (ADR 0036), replayed on connect. */
+  private readonly pendingHostEvents: { contentsId: number; params: Json }[] = [];
   private creating?: Promise<Target>;
   private released = false;
   private lastConnection = 0;
@@ -125,6 +127,33 @@ export class TaskBrowser {
     this.releaseAdopted();
     this.releaseClaimed();
     this.publishSnapshot();
+  }
+
+  /** Forwards a shell prompt event (ADR 0036) to the worker as a synthetic CDP event when this
+   * page belongs to the connection's visible targets (task pages, claimed tabs, the source page),
+   * so the task's receipts can say why an action is waiting. While no connection exists the
+   * event is buffered and flushed on the next connection. */
+  hostEventForContents(contentsId: number, params: Json): void {
+    const active = this.connection;
+    if (!active) {
+      if (this.pendingHostEvents.length < 20) this.pendingHostEvents.push({ contentsId, params });
+      return;
+    }
+    for (const target of this.visibleTargets(active)) {
+      if (target.contents.id !== contentsId) continue;
+      try {
+        active.send({ method: "PI_BROWSER.hostEvent", params });
+      } catch {
+        // The connection is already gone; the prompt's own UI still carries the answer.
+      }
+      return;
+    }
+  }
+
+  /** Replays events buffered while no connection existed; called once a connection is up. */
+  private flushHostEvents(): void {
+    if (!this.connection || !this.pendingHostEvents.length) return;
+    for (const pending of this.pendingHostEvents.splice(0)) this.hostEventForContents(pending.contentsId, pending.params);
   }
 
   /** Tabs the model may claim besides the original tab and the task's own pages. Internal and
@@ -244,6 +273,7 @@ export class TaskBrowser {
       this.closeConnection();
       this.lastConnection = connectionId;
       this.connection = { id: connectionId, scope, send, ready: false };
+      this.flushHostEvents();
     }
     const active = this.connection;
     const reply = (response: Json) => {

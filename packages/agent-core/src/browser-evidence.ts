@@ -13,7 +13,11 @@ export type BrowserIssueCode =
   | "BLOCKING_DIALOG"
   | "RENDERER_CRASH"
   | "BROWSER_ERROR_PAGE"
-  | "TARGET_NOT_READY";
+  | "TARGET_NOT_READY"
+  | "WAITING_FOR_USER"
+  | "USER_ACTION"
+  | "NAVIGATION_BLOCKED"
+  | "PRINT_BLOCKED";
 
 export type BrowserPageRole = "scratch" | "result" | "login-handoff" | "user-original";
 
@@ -133,6 +137,10 @@ const MAX_EVENTS = 4000;
 const MAX_MESSAGE = 500;
 const wrappedNavigations = new WeakSet<Page>();
 
+/** Emitted by the task-page print hook (ADR 0036): window.print is a no-op there, so the call
+ * shows up as an issue instead of freezing the renderer behind a native print panel. */
+export const PRINT_BLOCKED_MARKER = "__PI_BROWSER_PRINT_BLOCKED__";
+
 /** Persistent page listeners with per-call sequence marks. Events between calls remain available to
  * the next receipt, while an immutable completed receipt is never rewritten. */
 export class BrowserReceiptCollector {
@@ -194,6 +202,25 @@ export class BrowserReceiptCollector {
     this.issue({ code, operation: "content check", ...(page ? { pageUrl: this.pageUrl(page) } : {}) });
   }
 
+  /** A shell prompt the model cannot see (ADR 0036): an HTTP-auth form or permission dialog the
+   * user's answer is holding up, or an external-protocol navigation the shell silently blocked.
+   * The event arrives between calls and lands in the next receipt; the returned issue is also
+   * streamed to the REPL host so running and deadline receipts carry it too. */
+  reportHostEvent(input: { kind: "http-auth" | "permission" | "external-protocol"; state: "pending" | "resolved" | "blocked"; origin?: string; detail?: string }): BrowserIssue {
+    if (input.kind === "external-protocol") {
+      const target = input.detail ? safeBrowserUrl(input.detail) || safeBrowserText(input.detail) : undefined;
+      return this.issue({ code: "NAVIGATION_BLOCKED", operation: "navigation", pageUrl: input.origin, message: `The shell blocked an external-protocol navigation${target ? ` to ${target}` : ""}: it would open outside the browser and the task cannot follow it.` });
+    }
+    const label = input.kind === "http-auth" ? "HTTP authentication" : `a permission (${input.detail ?? "unknown"})`;
+    if (input.state === "pending") {
+      return this.issue({ code: "WAITING_FOR_USER", operation: "user prompt", pageUrl: input.origin, message: `The shell is asking the user for ${label}. The action is waiting on the user's answer; report this to the user instead of retrying.` });
+    }
+    if (input.kind === "permission" || input.detail === "submitted" || input.detail === "cancelled") {
+      return this.issue({ code: "USER_ACTION", operation: "user prompt", pageUrl: input.origin, message: `The user answered the shell's ${label} prompt: ${input.detail ?? "responded"}.` });
+    }
+    return this.issue({ code: "USER_ACTION", operation: "user prompt", pageUrl: input.origin, message: `The shell closed its ${label} prompt without a user answer: ${input.detail ?? "dismissed"}.` });
+  }
+
   setRole(role: "scratch" | "result", page: Page): void {
     this.roles.set(page, role);
   }
@@ -236,9 +263,10 @@ export class BrowserReceiptCollector {
     if (this.events.length > MAX_EVENTS) this.events.splice(0, this.events.length - MAX_EVENTS);
   }
 
-  private issue(input: BrowserIssueInput): void {
-    const warning = ["SITE_RATE_LIMITED", "AUTHENTICATION_REQUIRED", "SITE_ACCESS_BLOCKED", "BLOCKING_DIALOG", "BROWSER_ERROR_PAGE", "TARGET_NOT_READY"].includes(input.code)
+  private issue(input: BrowserIssueInput): BrowserIssue {
+    const warning = ["SITE_RATE_LIMITED", "AUTHENTICATION_REQUIRED", "SITE_ACCESS_BLOCKED", "BLOCKING_DIALOG", "BROWSER_ERROR_PAGE", "TARGET_NOT_READY", "WAITING_FOR_USER", "NAVIGATION_BLOCKED"].includes(input.code)
       || (input.code === "NAVIGATION_HTTP_ERROR" && input.status !== undefined && input.status < 500);
+    const info = input.code === "USER_ACTION" || input.code === "PRINT_BLOCKED";
     const recoverable = !["PAGE_SCRIPT_ERROR", "RENDERER_CRASH"].includes(input.code);
     const operation = input.operation ?? (input.code.startsWith("NAVIGATION_") || input.code === "AUTHENTICATION_REQUIRED" || input.code === "SITE_ACCESS_BLOCKED"
       ? "navigation"
@@ -253,15 +281,17 @@ export class BrowserReceiptCollector {
       if (parsed && (parsed.protocol === "http:" || parsed.protocol === "https:")) origin = parsed.origin;
     }
     const { message, ...fields } = input;
-    this.push({ kind: "issue", issue: {
+    const issue: BrowserIssue = {
       ...fields,
-      severity: warning ? "warning" : "error",
+      severity: info ? "info" : warning ? "warning" : "error",
       operation,
       ...(origin ? { origin } : {}),
       recoverable,
       ...(message ? { details: safeBrowserText(message) } : {}),
       timestamp: new Date().toISOString(),
-    } });
+    };
+    this.push({ kind: "issue", issue });
+    return issue;
   }
 
   private track(page: Page): void {
@@ -283,6 +313,11 @@ export class BrowserReceiptCollector {
     page.on("dialog", (dialog) => {
       this.issue({ code: "BLOCKING_DIALOG", pageUrl: this.pageUrl(page), message: safeBrowserText(`${dialog.type()}: ${dialog.message()}`) });
       void dialog.dismiss().catch(() => {});
+    });
+    page.on("console", (message) => {
+      if (message.text() === PRINT_BLOCKED_MARKER) {
+        this.issue({ code: "PRINT_BLOCKED", operation: "print", pageUrl: this.pageUrl(page), message: "window.print() is unavailable on task pages; deliver reports as self-contained HTML instead." });
+      }
     });
     page.on("requestfailed", (request) => {
       const type = request.resourceType();

@@ -56,6 +56,8 @@ export interface NavigationError {
   url: string;
   detail: string;
   code: string;
+  /** The failure is a certificate error the user may bypass; the error surface offers 仍要访问. */
+  certificate?: boolean;
 }
 
 export type TaskPageRole = "scratch" | "result" | "login-handoff" | "user-original";
@@ -115,6 +117,8 @@ export interface TabsApi {
   back(): Promise<void>;
   forward(): Promise<void>;
   reload(): Promise<void>;
+  /** Trusts this page's certificate until the app quits (the error surface's 仍要访问), then the caller reloads. */
+  allowInsecureHost(url: string): Promise<void>;
   /** Closes and reopens the most recently closed tab (Shift-Cmd-T). */
   reopenClosedTab(): Promise<TabSummary | null>;
   duplicate(id: string): Promise<void>;
@@ -1106,6 +1110,7 @@ export const IPC = {
   AUTH_REQUEST: "auth:request",
   AUTH_RESPOND: "auth:respond",
   AUTH_CANCEL: "auth:cancel",
+  TABS_ALLOW_INSECURE_HOST: "tabs:allow-insecure-host",
   SHELL_PASTE_AND_GO: "shell:paste-and-go",
   TABS_DRAG_END: "tabs:drag-end",
   SHELL_OPEN_HISTORY: "shell:open-history",

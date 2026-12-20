@@ -8,6 +8,7 @@ import {
   emptyBrowserEvidence,
   type BrowserCancellationSource,
   type BrowserEvidence,
+  type BrowserIssue,
   type BrowserTargetSnapshot,
 } from "./browser-evidence.js";
 
@@ -346,7 +347,12 @@ export class BrowserRepl {
     call.phase = "running";
     this.append({ ...start, at: new Date().toISOString(), phase: "running" });
     this.publish(call);
-    const execution = await this.execute(code, scope, deadlineMs, false, call.id);
+    const execution = await this.execute(code, scope, deadlineMs, false, call.id, (issue) => {
+      // Host prompt issues stream in while the script runs (ADR 0036 P0): a waiting call and a
+      // deadline receipt must both carry them, not just a normally finished one.
+      const duplicate = call.evidence.issues.some((existing) => existing.code === issue.code && existing.details === issue.details && existing.pageUrl === issue.pageUrl);
+      if (!duplicate) call.evidence = { ...call.evidence, issues: [...call.evidence.issues, issue] };
+    });
     const result = execution.status === "error" && effect === "mutate"
       ? { ...execution, message: `${execution.message}\nA failed script may have applied some changes; inspect the page before retrying.` }
       : execution;
@@ -370,7 +376,7 @@ export class BrowserRepl {
     return final;
   }
 
-  private async execute(code: string, scope: TaskBrowserScope, deadlineMs: number, inventory = false, requestId?: string): Promise<ReplResult> {
+  private async execute(code: string, scope: TaskBrowserScope, deadlineMs: number, inventory = false, requestId?: string, onStreamedIssue?: (issue: BrowserIssue) => void): Promise<ReplResult> {
     const taskSignal = this.options.signal;
     const startedAt = Date.now();
     clearTimeout(this.idle);
@@ -396,9 +402,11 @@ export class BrowserRepl {
           worker.off("exit", exited);
           resolve(result);
         };
+        const streamedIssues: BrowserIssue[] = [];
         let stopReason: { message: string; source: BrowserCancellationSource } | undefined;
         const uncertain = (message: string, source: BrowserCancellationSource): ReplResult => ({
           ...emptyBrowserEvidence(),
+          ...(streamedIssues.length ? { issues: [...streamedIssues] } : {}),
           status: "uncertain",
           message,
           recovery: { cancellation: { source, phase: "running" }, pageStillResponsive: null, retainedTabIds: [] },
@@ -418,7 +426,12 @@ export class BrowserRepl {
           ? uncertain(stopReason.message, stopReason.source)
           : uncertain("Browser worker exited; verify page state before retrying.", this.closed ? "finish" : "worker_exit"));
         const timer = setTimeout(timedOut, deadlineMs);
-        const completed = (message: { type: string; result?: ReplResult }) => {
+        const completed = (message: { type: string; result?: ReplResult; issue?: BrowserIssue }) => {
+          if (message.type === "hostIssue" && message.issue) {
+            streamedIssues.push(message.issue);
+            onStreamedIssue?.(message.issue);
+            return;
+          }
           if (!stopReason && message.type === "result" && message.result) settle(message.result);
         };
         worker.on("message", completed);

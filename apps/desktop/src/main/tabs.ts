@@ -128,6 +128,8 @@ export interface TabManagerOptions {
   requestAuth: (webContentsId: number, server: string, realm: string, answer: (credentials: string[] | null) => void) => void;
   /** The page that asked is gone: its request is cancelled and its form closed. */
   cancelAuth: (webContentsId: number) => void;
+  /** Forwards a shell-side block to the owning task's receipts (ADR 0036); no-op for plain user tabs. */
+  taskHostEvent?: (webContentsId: number, event: { kind: "http-auth" | "permission" | "external-protocol"; state: "pending" | "resolved" | "blocked"; origin?: string; detail?: string }) => void;
   /** The link under the pointer in the active page ("" when none), for the status bubble. */
   onTargetUrl: (url: string) => void;
   /** The pointer moved over or left the active page, in page coordinates, for the status bubble's
@@ -213,7 +215,10 @@ export class TabManager {
     const contents = view.webContents;
     tab.releaseTask = () => {};
     contents.on("will-frame-navigate", (event) => {
-      if ((tab.releaseTask || tab.borrowedForTask) && !isTaskPageUrl(event.url)) event.preventDefault();
+      if ((tab.releaseTask || tab.borrowedForTask) && !isTaskPageUrl(event.url)) {
+        event.preventDefault();
+        this.options.taskHostEvent?.(contents.id, { kind: "external-protocol", state: "blocked", detail: event.url });
+      }
     });
     try {
       // Start the renderer on an inert document before issuing renderer-scoped debugger commands.
@@ -600,9 +605,10 @@ export class TabManager {
     // E7: preventDefault on 'will-prevent-unload' means "allow leaving" - the reverse of the DOM event.
     // The dialog is blocking so the answer is known synchronously.
     view.webContents.on("will-prevent-unload", (event) => {
-      // A page the task owns or a close the model asked for never asks: the model cannot answer a
-      // native dialog, which would block the main process and the task's CDP bridge with it.
-      if (tab.releaseTask || tab.taskCloseUnderway) {
+      // A page the task owns, a tab the user lent to a task, or a close the model asked for never
+      // asks: the model cannot answer a native dialog, which would block the main process and the
+      // task's CDP bridge with it (ADR 0036). Claiming the tab hands its unload decision to the task.
+      if (tab.releaseTask || tab.borrowedForTask || tab.taskCloseUnderway) {
         event.preventDefault();
         return;
       }
@@ -633,12 +639,24 @@ export class TabManager {
     // A mailto:, tel: or app link opens in its application (Chrome asks first when a page asked).
     // A file dropped on the page opens as a tab of its own instead of replacing the page, as in Chrome;
     // links between local files stay in the tab.
+    // External-protocol navigations (mailto: and friends) surface here, not in will-navigate:
+    // a claimed tab gets the same visible block as a task page (ADR 0036).
+    view.webContents.on("will-frame-navigate", (event) => {
+      if (tab.borrowedForTask && !isTaskPageUrl(event.url)) {
+        event.preventDefault();
+        this.options.taskHostEvent?.(view.webContents.id, { kind: "external-protocol", state: "blocked", detail: event.url });
+      }
+    });
     view.webContents.on("will-redirect", (event) => {
-      if (internalPageForUrl(event.url) || ((tab.releaseTask || tab.borrowedForTask) && !isTaskPageUrl(event.url))) event.preventDefault();
+      if (internalPageForUrl(event.url) || ((tab.releaseTask || tab.borrowedForTask) && !isTaskPageUrl(event.url))) {
+        event.preventDefault();
+        if (!internalPageForUrl(event.url)) this.options.taskHostEvent?.(webContentsId, { kind: "external-protocol", state: "blocked", detail: event.url });
+      }
     });
     view.webContents.on("will-navigate", (event, url) => {
       if ((tab.releaseTask || tab.borrowedForTask) && !isTaskPageUrl(url)) {
         event.preventDefault();
+        this.options.taskHostEvent?.(webContentsId, { kind: "external-protocol", state: "blocked", detail: url });
       } else if (internalPageForUrl(url)) {
         event.preventDefault();
       } else if (externalProtocolOf(url)) {
@@ -699,9 +717,10 @@ export class TabManager {
    * as always. Until the adoption completes the popup is an ordinary, untracked tab. */
   private openFromTaskPage(opener: Tab, details: Electron.HandlerDetails): Electron.WindowOpenHandlerResponse {
     if (internalPageForUrl(details.url)) return { action: "deny" };
-    // window.open("mailto:…") has no page to show, so the application opens instead of a blank tab.
+    // window.open("mailto:…") from a task page: the model cannot answer the external-application
+    // confirmation, so block it and say so in the task's receipts (ADR 0036).
     if (externalProtocolOf(details.url)) {
-      this.options.openExternal(details.url, true);
+      this.options.taskHostEvent?.(opener.view.webContents.id, { kind: "external-protocol", state: "blocked", detail: details.url });
       return { action: "deny" };
     }
     if (details.disposition !== "foreground-tab" && details.disposition !== "background-tab" && details.disposition !== "new-window") {
@@ -909,6 +928,11 @@ export class TabManager {
 
   private activeTab(): Tab | undefined {
     return (this.activeId && this.tabs.get(this.activeId)) || undefined;
+  }
+
+  /** The active tab's current navigation error; the 仍要访问 grant IPC validates against it (ADR 0036). */
+  activeNavigationError(): NavigationError | undefined {
+    return this.activeTab()?.navigationError;
   }
 
   /** Reads the page's selection after a mouse-up in the active tab and reports it (F1). Same text

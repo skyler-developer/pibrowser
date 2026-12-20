@@ -37,6 +37,7 @@ const tabs: TabsApi = {
   back: () => ipcRenderer.invoke(IPC.TABS_BACK),
   forward: () => ipcRenderer.invoke(IPC.TABS_FORWARD),
   reload: () => ipcRenderer.invoke(IPC.TABS_RELOAD),
+  allowInsecureHost: (url) => ipcRenderer.invoke(IPC.TABS_ALLOW_INSECURE_HOST, url),
   reopenClosedTab: () => ipcRenderer.invoke(IPC.TABS_REOPEN_CLOSED),
   duplicate: (id) => ipcRenderer.invoke(IPC.TABS_DUPLICATE, id),
   moveTab: (id, toIndex) => ipcRenderer.invoke(IPC.TABS_MOVE, id, toIndex),
