@@ -562,7 +562,9 @@ export class AgentProcess {
         // cleared cliTasks; publishing now would register a ghost entry against the dead process.
         if (this.port !== port) throw new Error("agent process stopped while opening the CLI task; retry.");
       } catch (error) {
-        this.taskBrowsers.delete(id);
+        // The task never opened, so nothing would ever finish its browser: let the implicit task
+        // page and the task-page policy go before the error reaches the caller.
+        this.releaseTaskBrowser(id);
         if (taskFrameSent) this.orphanReceiptDirs.add(taskDir);
         throw error;
       }
