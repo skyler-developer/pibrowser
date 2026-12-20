@@ -310,7 +310,8 @@ async function verify() {
     // The two mode pills use the native button keyboard path. Choosing one returns to the composer,
     // matching Tabbit and avoiding the old menu trigger's focus loss while the preference saves.
     await modeButton("chat").focus();
-    await ui.keyboard.press("Tab");
+    // Pills render in local→chat order, so Shift+Tab walks back to local.
+    await ui.keyboard.press("Shift+Tab");
     assert.equal(await modeButton("local").evaluate((button) => button === document.activeElement), true);
     await modeButton("local").press("Enter");
     await ui.waitForFunction(() => document.querySelector('.mode-pills button[aria-label="本机"]')?.getAttribute("aria-pressed") === "true");
@@ -422,6 +423,10 @@ async function verify() {
     await ui.evaluate((url) => window.piBrowser.tabs.navigate(url), `${fixtureUrl}#history`);
     await historyButton.click();
     const history = ui.locator(".history-overlay");
+    const historyFilters = history.getByRole("group", { name: "按模式筛选历史会话", exact: true });
+    // The overlay opens on the default local filter; the fixture chats below ran in chat mode.
+    assert.equal(await historyFilters.getByRole("button", { name: "本机", exact: true }).getAttribute("aria-pressed"), "true");
+    await historyFilters.getByRole("button", { name: "对话", exact: true }).click();
     const relatedHistory = history.getByRole("region", { name: "与当前页面相关对话", exact: true });
     const allHistory = history.getByRole("region", { name: "全部对话", exact: true });
     const relatedRows = relatedHistory.locator(".history-item-main");
@@ -454,10 +459,9 @@ async function verify() {
     await capture("13-history-light-360");
     await ui.emulateMedia({ colorScheme: null });
 
-    const historyFilters = history.getByRole("group", { name: "按模式筛选历史会话", exact: true });
     const historySearch = history.getByRole("textbox", { name: "搜索项目或会话", exact: true });
     await historyFilters.getByRole("button", { name: "本机", exact: true }).click();
-    assert.equal(await history.getByText("没有匹配的历史会话。", { exact: true }).count(), 2);
+    assert.equal(await history.getByText("暂无历史", { exact: true }).count(), 2);
     assert.equal(await historyRows.count(), 0);
     await historyFilters.getByRole("button", { name: "对话", exact: true }).click();
     assert.equal(await relatedRows.count(), 1);
@@ -537,6 +541,7 @@ async function verify() {
     assert.equal((await list()).length, 3);
     assert.equal((await get(conversation.id)).turns.length, 3, "history fork leaves its source unchanged");
     await historyButton.click();
+    await historyFilters.getByRole("button", { name: "对话", exact: true }).click();
     await historyRows.filter({ hasText: "First question" }).last().click();
     await ui.locator(".history").waitFor({ state: "detached" });
     assert.deepEqual(await userTexts(), detail.turns.map(({ text }) => text));
@@ -589,8 +594,26 @@ async function verify() {
     assert.equal((await list()).length, 5);
     assert.equal((await get(conversation.id)).turns.length, 4);
 
+    // Regenerating a single-turn conversation has no earlier turn to fork from, so it starts a new
+    // conversation with the same user message instead of calling fork with turn 0.
+    const singleSource = (await list()).find((item) => item.title === "First question" && item.turnCount === 1);
+    assert.ok(singleSource, "the reply fork is a single-turn conversation");
+    const singleRequests = requests.length;
+    await ui.locator(".entry.agent:not(.error) .model-trigger").last().click();
+    await ui.getByRole("menuitem", { name: "用当前模型重新回答", exact: true }).click();
+    await ui.locator(".entry.result").waitFor({ state: "detached" });
+    await ui.locator(".entry.result").waitFor();
+    assert.match(await ui.locator(".entry.result").textContent(), /完成/);
+    // The fixture's "First question" requests a list_tabs tool call, so one regenerated turn
+    // reaches the mock model twice: the tool-call request and the follow-up carrying its result.
+    assert.equal(requests.length, singleRequests + 2);
+    assert.ok(requests.at(-1).at(-1).startsWith("First question"), "single-turn regeneration resends its only user message");
+    assert.equal((await list()).length, 6, "single-turn regeneration starts a new conversation");
+    assert.equal((await get(singleSource.id)).turns.length, 1, "single-turn regeneration leaves its source untouched");
+
     await composer.fill("Unsent source draft");
     await historyButton.click();
+    await historyFilters.getByRole("button", { name: "对话", exact: true }).click();
     await historyRows.filter({ hasText: "Standalone failure" }).first().click();
     await ui.locator(".history").waitFor({ state: "detached" });
     assert.deepEqual(await userTexts(), ["Standalone failure"]);
@@ -611,7 +634,7 @@ async function verify() {
     assert.match(await result.textContent(), /完成/);
     assert.deepEqual(requests.at(-1), ["Fresh question\nSecond line"]);
     assert.equal(await ui.locator(".agent-log .entry.user .user-bubble").last().innerText(), "Fresh question\nSecond line");
-    assert.equal((await list()).length, 6);
+    assert.equal((await list()).length, 7);
     assert.equal((await get(conversation.id)).turns.length, 4);
 
     await composer.fill("Keep running until stopped");

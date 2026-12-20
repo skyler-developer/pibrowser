@@ -1096,7 +1096,8 @@ export const AgentPanel = forwardRef<
 
   /** Regenerates a reply: fork the conversation up to the turn BEFORE the reply's turn, then send
    * that turn's user message again — with the chosen model when one is picked, else the configured
-   * one. The fork makes regeneration non-destructive: the source conversation keeps its own tail. */
+   * one. The fork makes regeneration non-destructive: the source conversation keeps its own tail.
+   * A single-turn conversation has no earlier turn to fork, so it reruns in a new draft instead. */
   const regenerateFromReply = (reply: Entry, model?: { providerId: string; modelId: string }) => {
     if (!forkable || forkLock.current || actionLock.current) return;
     const sessionFile = active.sessionFile!;
@@ -1126,6 +1127,35 @@ export const AgentPanel = forwardRef<
     if (turnIndex < 1) return;
     forkLock.current = true;
     setActionError("");
+    if (turnIndex === 1) {
+      // The first turn has no earlier turn to fork from. Regenerate it in a new conversation instead,
+      // keeping the source conversation and its reply untouched.
+      const promptMode = active.mode ?? mode;
+      const conversationId = conversations.startDraft(active.project);
+      switchDraft(conversationId, "正在重新回答…");
+      const draftImages = (turn.images ?? []).map((src, index) => ({
+        name: turn.imageNames?.[index] ?? `image-${index + 1}`,
+        src,
+      }));
+      conversations.beginPrompt(text, draftImages, images?.length && turn.markup ? turn.markup : undefined, promptMode);
+      void window.piBrowser.agent.prompt(text, {
+        projectId: active.project?.id ?? null,
+        mode: promptMode,
+        ...(model ? { model } : {}),
+        ...(images?.length ? { images } : {}),
+        ...(images?.length && turn.markup ? { markup: turn.markup } : {}),
+      })
+        .then((taskId) => {
+          forkLock.current = false;
+          if (taskId !== "queued") conversations.attach(conversationId, taskId);
+        })
+        .catch(() => {
+          forkLock.current = false;
+          conversations.failPrompt(conversationId);
+          if (mounted.current) setActionError("重新回答发送失败，请重试。");
+        });
+      return;
+    }
     void window.piBrowser.history.fork(sessionFile, turnIndex - 1).then(
       (forked) => {
         forkLock.current = false;
