@@ -1,8 +1,7 @@
 // The images of a sent user message, echoed the way Tabbit does: not large previews but small inline
 // chips (thumbnail + file name) among the words inside the bubble, each with the picture at its own
 // size on hover. The chip positions come from the prompt's `markup`, which keeps each image as
-// `@name` where the user pasted it. Without a layout (a record from before it was kept) the images
-// lead and the text follows.
+// `@name` where the user pasted it. Without a layout the images lead and the text follows.
 import { ImageChip } from "./ImageChip";
 import { Markdown } from "./Markdown";
 

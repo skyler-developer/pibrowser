@@ -5,7 +5,7 @@ import { resolveInput } from "../../shared/address";
 import { copyText, Markdown } from "./Markdown";
 import { Composer, segmentsHtml, segmentsMarkup, type ComposerHandle, type ComposerImage, type ComposerKeyContext, type ComposerValue } from "./Composer";
 import { conversations, type QueuedPrompt } from "./conversations";
-import { browserPhaseLabel, formatClock, formatDuration, formatTokens, IMAGE_ONLY_TEXT, MODE_LABEL, OUTCOME_LABEL, recentOutput, runLabel, runsOf, STAGE_LABEL, stageStatusLabel, stepKind, toolCommand, toolStatusLabel, type Entry, type StepKind } from "./agent-entries";
+import { browserPhaseLabel, formatClock, formatDuration, formatTokens, MODE_LABEL, OUTCOME_LABEL, recentOutput, runLabel, runsOf, STAGE_LABEL, stageStatusLabel, stepKind, toolCommand, toolStatusLabel, type Entry, type StepKind } from "./agent-entries";
 import { imageOnlyText } from "./image-only-text";
 import { modelAcceptsImages, resolveModelName, useModelCatalog } from "./ModelCatalogClient";
 import { ModelSwitcher, type ModelSelectionView } from "./ModelSwitcher";
@@ -28,11 +28,11 @@ const CHAT_SUGGESTIONS = [
 
 type UserChip = { kind: "capsule"; label: string; icon: PanelIconName; text: string } | { kind: "selection"; label: string; text: string };
 
-/** The chips a user row shows for a capsule prompt: read from the task record's markup, in order —
+/** The chips a user row shows for a capsule prompt: read from the row's `capsuleMarkup`, in order —
  * the capsule, then each selection quote sent beside it (Tabbit's user row shows both as chips,
- * never the prompt text). Rows without a capsule render their text as before. */
-function userMarkupChips(markup: string | undefined): { chips: UserChip[]; text: string } | null {
-  if (!markup || !markup.includes('data-type="capsule"')) return null;
+ * never the prompt text). Rows without capsule chips render their text as before. */
+function capsuleChips(markup: string | undefined): { chips: UserChip[]; text: string } | null {
+  if (!markup) return null;
   const doc = new DOMParser().parseFromString(markup, "text/html");
   const chips: UserChip[] = [];
   for (const element of doc.querySelectorAll("pibrowser-reference")) {
@@ -43,6 +43,7 @@ function userMarkupChips(markup: string | undefined): { chips: UserChip[]; text:
     else if (type === "selection") chips.push({ kind: "selection", label, text });
     element.remove();
   }
+  if (!chips.length) return null;
   return { chips, text: (doc.body.textContent ?? "").trim() };
 }
 
@@ -663,7 +664,8 @@ export const AgentPanel = forwardRef<
   };
 
   /** Chips become references the agent reads before the prompt runs: a tab chip names a page, a
-   * selection quote names its text and the page it came from. */
+   * selection quote names its text and the page it came from. The structured form travels whenever
+   * any chip does (a capsule prompt has no references but still replays as chips). */
   const draftContext = (snapshot: ReturnType<ComposerHandle["snapshot"]>) => {
     const markup = segmentsMarkup(snapshot);
     const references: PromptReference[] = snapshot.flatMap((segment): PromptReference[] => {
@@ -671,7 +673,8 @@ export const AgentPanel = forwardRef<
       if (segment.type === "quote" && segment.quote.tabId && segment.quote.url) return [{ type: "selection", tabId: segment.quote.tabId, title: segment.quote.origin, url: segment.quote.url, text: segment.quote.text }];
       return [];
     });
-    return { markup, references, htmlContent: references.length ? segmentsHtml(snapshot) : undefined };
+    const chips = references.length > 0 || snapshot.some((segment) => segment.type === "capsule");
+    return { markup, references, htmlContent: chips ? segmentsHtml(snapshot) : undefined };
   };
 
   /** Puts a refused prompt's draft back in front of anything typed meanwhile. Only typed text goes
@@ -736,7 +739,8 @@ export const AgentPanel = forwardRef<
       mode: promptMode,
       ...(pageDetached ? { sourceDetached: true } : {}),
       ...(images.length ? { images, markup } : {}),
-      ...(references.length ? { references, ...(htmlContent ? { htmlContent } : {}) } : {}),
+      ...(references.length ? { references } : {}),
+      ...(htmlContent ? { htmlContent } : {}),
     };
     if (running) {
       // Tabbit parity (2026-12-17 CDP): a running task takes follow-ups only in local mode, as a
@@ -773,7 +777,7 @@ export const AgentPanel = forwardRef<
     setStatus("");
     setQuery("");
     setSearchOpen(false);
-    const conversationId = conversations.beginPrompt(text, draftImages, images.length ? markup : capsule ? segmentsHtml(snapshot) : undefined, promptMode);
+    const conversationId = conversations.beginPrompt(text, draftImages, images.length ? markup : undefined, promptMode, capsule ? segmentsHtml(snapshot) : undefined);
     clearDraft();
     atBottomRef.current = true;
     setAtBottom(true);
@@ -1109,9 +1113,9 @@ export const AgentPanel = forwardRef<
           data: src.slice(src.indexOf(",") + 1),
         }))
       : undefined;
-    // An image-only turn — or a legacy record whose text is the fixed placeholder — regenerates
-    // with its chips' serialized `@name` text, the same text a fresh image-only prompt sends.
-    const text = turn.text && turn.text !== IMAGE_ONLY_TEXT ? turn.text : imageOnlyText(images?.map((image) => image.name) ?? []);
+    // An image-only turn regenerates with its chips' serialized `@name` text, the same text a
+    // fresh image-only prompt sends.
+    const text = turn.text || imageOnlyText(images?.map((image) => image.name) ?? []);
     if (!text) {
       setActionError("无法重新回答：这一轮没有可重发的内容。");
       return;
@@ -1142,10 +1146,8 @@ export const AgentPanel = forwardRef<
           mode: snapshot.mode ?? mode,
           ...(model ? { model } : {}),
           ...(images?.length ? { images } : {}),
-          // A markup keeps the replay rendering the chips only; a legacy turn without one gets the
-          // reserialized @name text as its markup — for an image-only prompt the two are the same
-          // serialization (B-1, CR 2026-12-20).
-          ...(images?.length ? { markup: turn.markup ?? (text === imageOnlyText(images.map((image) => image.name)) ? text : undefined) } : {}),
+          // A markup keeps the replay rendering the chips where the user pasted them (B-1, CR 2026-12-20).
+          ...(images?.length && turn.markup ? { markup: turn.markup } : {}),
         })
           .then((taskId) => { if (taskId !== "queued") conversations.attach(conversationId, taskId); })
           .catch(() => {
@@ -1191,15 +1193,14 @@ export const AgentPanel = forwardRef<
       case "user": {
         // The user row is a right-aligned column: the bubble, then its meta line (time + actions).
         // A capsule prompt renders as chips (the capsule, then its quoted selections) instead of its text.
-        const chips = entry.images?.length ? null : userMarkupChips(entry.markup);
+        const chips = entry.images?.length ? null : capsuleChips(entry.capsuleMarkup);
         return (
           <div key={entry.key} className="entry-row">
             <div className={`entry user ${entry.error ? "error" : ""}`}>
               <div className="user-bubble">
                 {entry.images?.length
                   ? <UserImages
-                      // A record from before the layout was kept has no markup; its image-only placeholder is not text.
-                      text={entry.markup || entry.text !== IMAGE_ONLY_TEXT ? entry.text : ""}
+                      text={entry.text}
                       markup={entry.markup}
                       names={entry.imageNames ?? []}
                       images={entry.images}

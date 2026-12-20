@@ -222,6 +222,20 @@ test("history replay restores the model from turn metadata and shows it on the t
   assert.equal(legacy.model, null);
 });
 
+test("history replay restores a capsule turn's chips from htmlContent; a quote-only turn stays text", () => {
+  const capsuleMarkup = '<pibrowser-reference data-type="capsule" data-title="总结" data-icon="summary">总结这个页面</pibrowser-reference>';
+  const replayed = replayEntries({ turns: [{ id: "t1", startedAt: "2026-12-20T00:00:00.000Z", text: "总结这个页面", mode: "chat", outcome: "done", htmlContent: capsuleMarkup, events: [] }] });
+  const capsuleRow = replayed.entries[0];
+  assert.equal(capsuleRow.kind, "user");
+  assert.equal(capsuleRow.capsuleMarkup, capsuleMarkup);
+  assert.equal(capsuleRow.markup, undefined, "an image layout and a capsule never share the field");
+
+  const quote = replayEntries({ turns: [{ id: "t2", startedAt: "2026-12-20T00:00:00.000Z", text: "这段是什么意思", mode: "chat", outcome: "done", htmlContent: '<pibrowser-reference data-type="selection" data-title="选段">这段是什么意思</pibrowser-reference>', events: [] }] });
+  const quoteRow = quote.entries[0];
+  assert.equal(quoteRow.capsuleMarkup, undefined, "a quote-only turn replays as plain text, matching its live row");
+  assert.equal(quoteRow.markup, undefined);
+});
+
 test("history replay folds browser receipts and keeps warning outcomes distinct", () => {
   const detail = {
     sessionFile: "receipt-session.jsonl",

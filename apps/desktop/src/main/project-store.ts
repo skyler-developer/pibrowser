@@ -6,6 +6,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { realpath, stat } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { ProjectEntry, ProjectRef } from "../shared/ipc";
+import { SerializedQueue } from "./serialized-queue";
 
 export const MAX_PROJECTS = 24;
 /** Removed records stay only so reopening the same folder revives its id (and its task history). */
@@ -26,13 +27,13 @@ interface ProjectsFile {
   projects?: unknown;
 }
 
-/** The shape task.json-style reading accepts before normalization; older files lack addedAt/pinned. */
+/** The shape projects.json reading accepts before normalization. */
 interface LoadedProject {
   id: string;
   name: string;
   path: string;
   lastOpenedAt: string;
-  addedAt?: unknown;
+  addedAt: string;
   pinned?: unknown;
   removed?: unknown;
 }
@@ -43,7 +44,8 @@ function validProject(value: unknown): value is LoadedProject {
   return typeof project.id === "string" && project.id.length > 0 && project.id.length <= 64 &&
     typeof project.name === "string" && project.name.length > 0 && project.name.length <= 256 &&
     typeof project.path === "string" && project.path.length > 0 && project.path.length <= 4096 &&
-    typeof project.lastOpenedAt === "string" && project.lastOpenedAt.length > 0;
+    typeof project.lastOpenedAt === "string" && project.lastOpenedAt.length > 0 &&
+    typeof project.addedAt === "string" && project.addedAt.length > 0;
 }
 
 function normalizeProject(project: LoadedProject): StoredProject {
@@ -52,7 +54,7 @@ function normalizeProject(project: LoadedProject): StoredProject {
     name: project.name,
     path: project.path,
     lastOpenedAt: project.lastOpenedAt,
-    addedAt: typeof project.addedAt === "string" && project.addedAt.length > 0 ? project.addedAt : project.lastOpenedAt,
+    addedAt: project.addedAt,
     pinned: project.pinned === true,
     ...(project.removed === true ? { removed: true } : {}),
   };
@@ -103,7 +105,7 @@ export async function allowedRevealPath(target: string, roots: readonly string[]
 export class ProjectStore {
   private projects: StoredProject[] = [];
   private selectedProjectId: string | null = null;
-  private mutation: Promise<void> = Promise.resolve();
+  private readonly mutations = new SerializedQueue();
   private readonly userData: string;
 
   constructor(userData: string) {
@@ -177,9 +179,7 @@ export class ProjectStore {
   }
 
   private serialize<T>(operation: () => Promise<T>): Promise<T> {
-    const result = this.mutation.then(operation, operation);
-    this.mutation = result.then(() => undefined, () => undefined);
-    return result;
+    return this.mutations.run(operation);
   }
 
   /** Registers and selects a native-picker result. Reopening the same realpath preserves its id,

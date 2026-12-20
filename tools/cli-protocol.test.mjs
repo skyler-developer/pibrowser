@@ -69,9 +69,9 @@ test("validateTaskName and validateClaims accept and reject", () => {
   assert.throws(() => validateClaims("tab:1"));
 });
 
-test("a declared mutating run needs a request id; reads and legacy frames without an effect pass", () => {
-  assert.doesNotThrow(() => validateEffect(undefined, undefined));
-  assert.doesNotThrow(() => validateEffect(undefined, "r-1"), "a legacy CLI signals mutation through the request id alone");
+test("every run declares an effect; a mutating run needs a request id", () => {
+  assert.throws(() => validateEffect(undefined, undefined), /read or mutate/);
+  assert.throws(() => validateEffect(undefined, "r-1"), /read or mutate/);
   assert.doesNotThrow(() => validateEffect("read", undefined));
   assert.doesNotThrow(() => validateEffect("read", "r-1"));
   assert.doesNotThrow(() => validateEffect("mutate", "buy-1"));

@@ -14,8 +14,11 @@ export interface Entry {
   text: string;
   /** User rows: data URLs of the images pasted with the prompt, in attachment order. */
   images?: string[];
-  /** User rows: the prompt's text form with each image as `@name` where it sat; absent when unknown. */
+  /** User rows: the prompt's text form with each image as `@name` where it sat; present only on rows with images. */
   markup?: string;
+  /** User rows: a reference-capsule prompt's serialized chips (`<pibrowser-reference>` elements),
+   * the same string the task record keeps as `htmlContent`; present only on rows without images. */
+  capsuleMarkup?: string;
   /** User rows: file names of the pasted images, in the same order as `images`. */
   imageNames?: string[];
   running?: boolean;
@@ -59,12 +62,6 @@ export const OUTCOME_LABEL: Record<TaskOutcome, string> = {
   cancelled: "已暂停生成",
   failed: "失败",
 };
-
-/** Text of an image-only prompt from before chips were serialized into it. Legacy records keep
- * this fixed placeholder; the no-markup replay path and the regeneration of a legacy turn still
- * compare against it. A stored-data sentinel first — it must equal the text old records carry —
- * so it stays fixed rather than following the UI language. */
-export const IMAGE_ONLY_TEXT = "（只发送了图片）";
 
 /** The browser-receipt agent event, as a type alias so the renderer speaks the contract's shape. */
 export type BrowserReceiptEvent = Extract<AgentEvent, { kind: "browser-receipt" }>;
@@ -421,7 +418,11 @@ export function replayEntries(conversation: ConversationDetail) {
       modelId: turn.modelId,
       modelName: turn.modelName ?? turn.modelId,
     } : null;
-    entries.push({ key: ++key.current, kind: "user", text: turn.text, at: Date.parse(turn.startedAt), ...(turn.images?.length ? { images: turn.images, ...(turn.imageNames ? { imageNames: turn.imageNames } : {}), ...(turn.markup ? { markup: turn.markup } : {}) } : {}) });
+    entries.push({ key: ++key.current, kind: "user", text: turn.text, at: Date.parse(turn.startedAt), ...(turn.images?.length
+      ? { images: turn.images, ...(turn.imageNames ? { imageNames: turn.imageNames } : {}), ...(turn.markup ? { markup: turn.markup } : {}) }
+      // The persisted form marks a capsule turn by its capsule element: a quote-only turn keeps
+      // plain text in both live and replayed rows.
+      : turn.htmlContent?.includes('data-type="capsule"') ? { capsuleMarkup: turn.htmlContent } : {}) });
     for (const event of turn.events) {
       if (event.kind === "usage") {
         usage.input += event.input;

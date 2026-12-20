@@ -7,7 +7,7 @@ import { t } from "./ui-text";
 // The typed text and the images are read from the editor state and reported through `onChange`, so
 // the panel never keeps a second copy of the draft. The structured form (`segmentsHtml`) is built
 // from the same state when the prompt is sent.
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState, type ReactElement, type ReactNode, type Ref } from "react";
+import { Component, forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState, type ReactElement, type ReactNode, type Ref } from "react";
 import {
   $getRoot, $getSelection, $isElementNode, $isLineBreakNode, $isRangeSelection, $isTextNode, $setSelection,
   BLUR_COMMAND, COMMAND_PRIORITY_HIGH, DecoratorNode, FOCUS_COMMAND, KEY_DOWN_COMMAND, KEY_ENTER_COMMAND,
@@ -909,9 +909,20 @@ async function insertImageChips(files: File[], editor: LexicalEditor, props: Com
 
 // ---------------------------------------------------------------- component
 
-/** Chips render through React portals inside the editor; a failing chip must not take the panel down. */
-function ComposerErrorBoundary({ children }: { onError: (error: Error) => void; children?: ReactNode }) {
-  return children;
+/** Chips render through React portals inside the editor; a failing chip must not take the panel
+ * down. A failed subtree renders nothing and reports through onError, and the rest of the editor
+ * keeps rendering. */
+class ComposerErrorBoundary extends Component<{ onError: (error: Error) => void; children: ReactNode }, { failed: boolean }> {
+  override state: { failed: boolean } = { failed: false };
+  static getDerivedStateFromError(): { failed: boolean } {
+    return { failed: true };
+  }
+  override componentDidCatch(error: Error): void {
+    this.props.onError(error);
+  }
+  override render(): ReactNode {
+    return this.state.failed ? null : this.props.children;
+  }
 }
 
 export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Composer(props, ref) {

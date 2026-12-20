@@ -30,11 +30,11 @@ export type CliFrame =
   | { type: "hello.result"; ok: true }
   | { type: "hello.result"; ok: false; error: string }
   | { type: "request"; command: "diagnose"; id: number; task?: string }
-  | { type: "request"; command: "nodejs"; id: number; task: string; requestId?: string; effect?: CliRunEffect; claims?: string[]; code: string; timeoutMs?: number }
+  | { type: "request"; command: "nodejs"; id: number; task: string; requestId?: string; effect: CliRunEffect; claims?: string[]; code: string; timeoutMs?: number }
   | { type: "request"; command: "claim"; id: number; task: string; claims: string[] }
   | { type: "request"; command: "resume"; id: number; task: string }
   | { type: "request"; command: "receipt"; id: number; task: string; requestId: string; waitMs?: number }
-  | { type: "request"; command: "finish"; id: number; task: string; discard?: boolean }
+  | { type: "request"; command: "finish"; id: number; task: string }
   | { type: "response"; id: number; ok: true; result: unknown }
   | { type: "response"; id: number; ok: false; error: CliErrorName; message: string };
 
@@ -72,11 +72,9 @@ export function validateTaskName(task: unknown): string {
   return task;
 }
 
-/** Checks a frame's declared effect. An omitted effect is allowed: an older CLI only signalled
- * mutation by passing a request id. A declared mutation must carry a request id, the same rule
- * BrowserRepl.run enforces. */
+/** Checks a `nodejs` frame's declared effect: every run declares read or mutate explicitly, and a
+ * mutation must carry a request id, the same rule BrowserRepl.run enforces. */
 export function validateEffect(effect: unknown, requestId: unknown): void {
-  if (effect === undefined) return;
   if (effect !== "read" && effect !== "mutate") throw new Error("Declare effect as read or mutate.");
   if (effect === "mutate" && (typeof requestId !== "string" || requestId.length === 0)) {
     throw new Error("Mutating runs require an explicit request id (--request-id).");

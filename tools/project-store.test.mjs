@@ -5,8 +5,12 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { register } from "node:module";
 import { test } from "node:test";
 
+// project-store's own relative imports are extensionless (the app bundler resolves them); plain
+// Node needs the hook to retry with a .ts suffix.
+register("./ts-resolve.mjs", import.meta.url);
 const { ProjectStore, MAX_PROJECTS, allowedRevealPath } = await import("../apps/desktop/src/main/project-store.ts");
 
 function directories() {
@@ -158,17 +162,20 @@ test("pins stay in the recent order, removal hides the project and picking the f
   assert.equal(saved.projects.some((project) => project.id === alpha.id && project.removed === true), false, "the revived record is visible again");
 });
 
-test("older project files without addedAt or pinned load with lastOpenedAt and the unpinned default", () => {
+test("a project without addedAt is dropped; one with the full shape loads", () => {
   const { userData, a } = directories();
   mkdirSync(userData, { recursive: true });
   writeFileSync(join(userData, "projects.json"), JSON.stringify({
     selectedProjectId: "legacy",
-    projects: [{ id: "legacy", name: "alpha", path: realpathSync(a), lastOpenedAt: "2026-12-01T00:00:00.000Z" }],
+    projects: [
+      { id: "legacy", name: "alpha", path: realpathSync(a), lastOpenedAt: "2026-12-01T00:00:00.000Z" },
+      { id: "current", name: "beta", path: realpathSync(a), lastOpenedAt: "2026-12-02T00:00:00.000Z", addedAt: "2026-12-01T00:00:00.000Z", pinned: false },
+    ],
   }));
   const store = new ProjectStore(userData);
   assert.deepEqual(store.view(), {
-    selectedProjectId: "legacy",
-    projects: [{ id: "legacy", name: "alpha", path: realpathSync(a), lastOpenedAt: "2026-12-01T00:00:00.000Z", addedAt: "2026-12-01T00:00:00.000Z", pinned: false }],
+    selectedProjectId: null,
+    projects: [{ id: "current", name: "beta", path: realpathSync(a), lastOpenedAt: "2026-12-02T00:00:00.000Z", addedAt: "2026-12-01T00:00:00.000Z", pinned: false }],
   });
 });
 

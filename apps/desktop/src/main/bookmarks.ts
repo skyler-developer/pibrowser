@@ -45,10 +45,15 @@ export class BookmarkStore {
         entries?: Array<{ id?: number; title?: string; url?: string; favicon?: string | null; createdAt?: string; parentId?: number | null; kind?: string }>;
         nextId?: number;
       };
-      // Files written before folders and icons existed hold plain pages on the bar.
-      this.entries = (parsed.entries ?? []).map((entry): BookmarkEntry => entry.kind === "folder"
-        ? { kind: "folder", id: entry.id ?? 0, title: entry.title ?? "", createdAt: entry.createdAt ?? new Date().toISOString(), parentId: entry.parentId ?? null }
-        : { kind: "bookmark", id: entry.id ?? 0, title: entry.title ?? "", url: entry.url ?? "", favicon: entry.favicon ?? null, createdAt: entry.createdAt ?? new Date().toISOString(), parentId: entry.parentId ?? null });
+      // Entries that do not carry the current kind field (a hand edit, an older format) are
+      // dropped rather than half-defaulted into a bookmark.
+      this.entries = (parsed.entries ?? []).flatMap((entry): BookmarkEntry[] => {
+        if (entry.kind !== "folder" && entry.kind !== "bookmark") return [];
+        const base = { id: entry.id ?? 0, title: entry.title ?? "", createdAt: entry.createdAt ?? new Date().toISOString(), parentId: entry.parentId ?? null };
+        return entry.kind === "folder"
+          ? [{ kind: "folder", ...base }]
+          : [{ kind: "bookmark", url: entry.url ?? "", favicon: entry.favicon ?? null, ...base }];
+      });
       this.nextId = parsed.nextId ?? Math.max(0, ...this.entries.map((entry) => entry.id)) + 1;
     } catch {
       // A truncated or hand-corrupted file is moved aside like settings.json instead of being

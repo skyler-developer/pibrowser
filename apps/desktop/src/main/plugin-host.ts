@@ -6,6 +6,7 @@ import { z } from "zod";
 import type { TabSummary } from "../shared/ipc";
 import type { PluginAction, PluginInfo, PluginResult, PluginView } from "../shared/plugins";
 import { actionSchema, manifestSchema, MAX_PLUGIN_INPUT, MAX_PLUGIN_OUTPUT, MAX_PLUGIN_SOURCE, outputSchema, pluginId, targetSchema, type CommandTarget, type PluginManifest, type PluginMenu } from "./plugin-contract";
+import { SerializedQueue } from "./serialized-queue";
 
 const MAX_PLUGINS = 12;
 const MAX_MANIFEST = 16 * 1024;
@@ -59,7 +60,7 @@ export class PluginHost {
   private readonly entries = new Map<string, Entry>();
   private readonly incompatible = new Map<string, SavedPlugin>();
   private readonly catalog: string;
-  private mutation: Promise<unknown> = Promise.resolve();
+  private readonly mutations = new SerializedQueue();
   private catalogUnreadable = false;
 
   constructor(userData: string, private readonly changed: () => void) {
@@ -303,9 +304,7 @@ export class PluginHost {
   }
 
   private edit<T>(operation: () => Promise<T>): Promise<T> {
-    const next = this.mutation.then(operation);
-    this.mutation = next.catch(() => undefined);
-    return next;
+    return this.mutations.run(operation);
   }
 
   private async persist(change?: { id: string; replacement?: Installed }): Promise<void> {

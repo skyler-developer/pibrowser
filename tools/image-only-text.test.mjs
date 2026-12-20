@@ -1,6 +1,5 @@
 // imageOnlyText serializes an image-only prompt's chips as @name each, matching segmentsMarkup
-// (B-063, Tabbit parity). The legacy fixed placeholder stays in agent-entries.ts (pending t()
-// migration). Run: pnpm test
+// (B-063, Tabbit parity). Run: pnpm test
 import assert from "node:assert/strict";
 import test from "node:test";
 import { imageOnlyText } from "../apps/desktop/src/renderer/src/image-only-text.ts";
@@ -19,6 +18,3 @@ test("several chips join with no separator, in order", () => {
   assert.equal(imageOnlyText(["截图 01.png", "截图 02.png", "截图 03.png"]), "@截图 01.png@截图 02.png@截图 03.png");
 });
 
-test("the serialized text is never the legacy fixed placeholder", () => {
-  assert.notEqual(imageOnlyText(["image.png"]), "（只发送了图片）");
-});

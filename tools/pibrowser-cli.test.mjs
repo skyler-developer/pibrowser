@@ -31,8 +31,7 @@ test("parseArgs accepts every flag shape", () => {
   assert.deepEqual(parsed.claims, ["tab:17", "tab:42"]);
   assert.equal(parsed.timeoutMs, 5000);
   assert.equal(parseArgs(["nodejs", "--task", "Research", "--effect", "read"]).effect, "read");
-  const finish = parseArgs(["finish", "--task", "Research", "--discard"]);
-  assert.equal(finish.discard, true);
+  assert.throws(() => parseArgs(["finish", "--task", "Research", "--discard"]), /Unknown argument/);
   const diagnose = parseArgs(["diagnose"]);
   assert.equal(diagnose.command, "diagnose");
   assert.deepEqual(parseArgs(["skill", "install"]).skillAction, "install");
@@ -112,7 +111,7 @@ test("nodejs pipes stdin as the script frame and prints the receipt", async (t) 
   const stdin = Readable.from([Buffer.from('return "hello";\n')]);
   const stdout = new Writable({ write(chunk, _enc, cb) { this.chunks ??= []; this.chunks.push(String(chunk)); cb(); } });
   const stderr = new Writable({ write(chunk, _enc, cb) { this.chunks ??= []; this.chunks.push(String(chunk)); cb(); } });
-  const code = await cliMain(["nodejs", "--task", "Research", "--request-id", "r-1"], { userData, stdin, stdout, stderr });
+  const code = await cliMain(["nodejs", "--task", "Research", "--effect", "mutate", "--request-id", "r-1"], { userData, stdin, stdout, stderr });
   assert.equal(code, 0);
   const out = JSON.parse(stdout.chunks.join(""));
   assert.equal(out.status, "ok");
@@ -149,12 +148,14 @@ test("an explicit --effect reaches the control plane and a declared mutation wit
   };
   assert.equal((await run(["nodejs", "--task", "t", "--effect", "read"])).code, 0);
   assert.equal((await run(["nodejs", "--task", "t", "--effect", "mutate", "--request-id", "buy-1"])).code, 0);
-  assert.equal((await run(["nodejs", "--task", "t", "--request-id", "r-2"])).code, 0);
-  assert.deepEqual(seen, ["read", "mutate", null], "explicit effect is sent; an omitted one stays undefined for the host inference");
+  const undeclared = await run(["nodejs", "--task", "t"]);
+  assert.equal(undeclared.code, 1);
+  assert.match(undeclared.stderr, /requires --effect/);
+  assert.deepEqual(seen, ["read", "mutate"], "only runs with a declared effect reach the control plane");
   const refused = await run(["nodejs", "--task", "t", "--effect", "mutate"]);
   assert.equal(refused.code, 1);
   assert.match(refused.stderr, /explicit request id/);
-  assert.equal(seen.length, 3, "a refused command never reaches the control plane");
+  assert.equal(seen.length, 2, "a refused command never reaches the control plane");
 });
 
 test("a wrong token yields CLI_UNAUTHORIZED and exit 2", async (t) => {
@@ -205,7 +206,7 @@ test("a timed-out nodejs command names the receipt command for the same request 
   const stdin = Readable.from([Buffer.from("return 1;")]);
   const stdout = new Writable({ write(chunk, _enc, cb) { this.chunks ??= []; this.chunks.push(String(chunk)); cb(); } });
   const stderr = new Writable({ write(chunk, _enc, cb) { this.chunks ??= []; this.chunks.push(String(chunk)); cb(); } });
-  const code = await cliMain(["nodejs", "--task", "Research", "--request-id", "r-9"], { userData: "/tmp/unused", stdin, stdout, stderr, address: fakePath, token: "whatever", responseTimeoutMs: 80 });
+  const code = await cliMain(["nodejs", "--task", "Research", "--effect", "mutate", "--request-id", "r-9"], { userData: "/tmp/unused", stdin, stdout, stderr, address: fakePath, token: "whatever", responseTimeoutMs: 80 });
   assert.equal(code, 2);
   const error = JSON.parse(stderr.chunks.join(""));
   assert.equal(error.error, "CLI_TRANSPORT_ERROR");

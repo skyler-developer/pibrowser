@@ -85,21 +85,27 @@ async function main() {
   const diagnose = await cliCommand(endpoint, { type: "request", command: "diagnose", id: 1 });
   assert.ok(Array.isArray(diagnose.tabs), `diagnose tabs: ${JSON.stringify(diagnose).slice(0, 200)}`);
 
-  // 2. nodejs (read): a script over the task runtime — the same REPL the panel uses.
-  const read = await cliCommand(endpoint, { type: "request", command: "nodejs", id: 2, task: "Verify", code: "return 40 + 2;" });
+  // 2. nodejs (read): a script over the task runtime — the same REPL the panel uses. Every run
+  // declares its effect explicitly; a frame without one is refused at the control plane.
+  const read = await cliCommand(endpoint, { type: "request", command: "nodejs", id: 2, task: "Verify", effect: "read", code: "return 40 + 2;" });
   assert.equal(read.status, "ok", JSON.stringify(read).slice(0, 300));
   assert.equal(read.value, "42");
+  await assert.rejects(
+    () => cliCommand(endpoint, { type: "request", command: "nodejs", id: 31, task: "Verify", code: "return 1;" }),
+    /Declare effect as read or mutate/,
+    "a nodejs frame without a declared effect is refused",
+  );
 
   // 2a. Two frames on the same task run concurrently without one swallowing the other's receipt.
   const [firstFrame, secondFrame] = await Promise.all([
-    cliCommand(endpoint, { type: "request", command: "nodejs", id: 27, task: "Verify", code: "await new Promise((resolve) => setTimeout(resolve, 80)); return 'first';" }),
-    cliCommand(endpoint, { type: "request", command: "nodejs", id: 28, task: "Verify", code: "return 'second';" }),
+    cliCommand(endpoint, { type: "request", command: "nodejs", id: 27, task: "Verify", effect: "read", code: "await new Promise((resolve) => setTimeout(resolve, 80)); return 'first';" }),
+    cliCommand(endpoint, { type: "request", command: "nodejs", id: 28, task: "Verify", effect: "read", code: "return 'second';" }),
   ]);
   assert.equal(firstFrame.value, "first", JSON.stringify(firstFrame).slice(0, 300));
   assert.equal(secondFrame.value, "second", JSON.stringify(secondFrame).slice(0, 300));
 
   // 2a2. A bad request id comes back as an error receipt and leaves the agent process alive.
-  const badRequest = await cliCommand(endpoint, { type: "request", command: "nodejs", id: 29, task: "Verify", requestId: "bad id", code: "return 1;" });
+  const badRequest = await cliCommand(endpoint, { type: "request", command: "nodejs", id: 29, task: "Verify", effect: "read", requestId: "bad id", code: "return 1;" });
   assert.equal(badRequest.status, "error", JSON.stringify(badRequest).slice(0, 300));
   assert.match(badRequest.message, /Invalid request_id/);
   const stillAlive = await cliCommand(endpoint, { type: "request", command: "diagnose", id: 30 });
@@ -107,7 +113,7 @@ async function main() {
 
   // 2b. A hidden task page in a fresh window still has a layout viewport for actionability; a popup
   // task page click opens must surface through page.waitForEvent('popup') without extra retries.
-  const pageRun = await cliCommand(endpoint, { type: "request", command: "nodejs", id: 20, task: "Verify", requestId: "page-1", code: `
+  const pageRun = await cliCommand(endpoint, { type: "request", command: "nodejs", id: 20, task: "Verify", effect: "mutate", requestId: "page-1", code: `
     await page.goto(\`${base}/popups.html\`, { waitUntil: 'domcontentloaded' });
     const viewport = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
     const [popup] = await Promise.all([
@@ -125,7 +131,7 @@ async function main() {
   assert.equal(pageValue.info, "popup-ok");
 
   // 2c. Deliverable helper and dynamic import both work in the REPL script.
-  const artifacts = await cliCommand(endpoint, { type: "request", command: "nodejs", id: 21, task: "Verify", code: `
+  const artifacts = await cliCommand(endpoint, { type: "request", command: "nodejs", id: 21, task: "Verify", effect: "read", code: `
     const { readFileSync } = await import('node:fs');
     const direct = writeArtifact('note.txt', 'hello artifact');
     const dynamic = artifactPath('dynamic.txt');
@@ -157,7 +163,7 @@ async function main() {
   assert.match(artifactsValue.absolute, /artifactPath expects/);
 
   // 2c2. fetchPage reads a download link target through the task page context and saves an artifact.
-  const fetched = await cliCommand(endpoint, { type: "request", command: "nodejs", id: 25, task: "Verify", code: `
+  const fetched = await cliCommand(endpoint, { type: "request", command: "nodejs", id: 25, task: "Verify", effect: "read", code: `
     await page.goto(\`${base}/download-page.html\`, { waitUntil: 'domcontentloaded' });
     const href = await page.locator('#dl').getAttribute('href');
     const text = await fetchPage(href, { as: 'text' });
@@ -189,7 +195,7 @@ async function main() {
   assert.match(fetchedValue.overwrite, /refuses to overwrite/);
 
   // 2d. An unawaited promise rejection must not kill the worker and upgrade a known outcome.
-  const orphan = await cliCommand(endpoint, { type: "request", command: "nodejs", id: 22, task: "Verify", code: `
+  const orphan = await cliCommand(endpoint, { type: "request", command: "nodejs", id: 22, task: "Verify", effect: "read", code: `
     setTimeout(() => { void Promise.reject(new Error('orphan wait')); }, 10);
     await new Promise((resolve) => setTimeout(resolve, 80));
     return 'worker-alive';
@@ -198,7 +204,7 @@ async function main() {
   assert.equal(orphan.value, "worker-alive");
 
   // 2d2. Script errors append actionable hints for common Playwright mistakes.
-  const hinted = await cliCommand(endpoint, { type: "request", command: "nodejs", id: 26, task: "Verify", code: `await page.click('button[aria-label=Sign up]'); return 'unreachable';` });
+  const hinted = await cliCommand(endpoint, { type: "request", command: "nodejs", id: 26, task: "Verify", effect: "read", code: `await page.click('button[aria-label=Sign up]'); return 'unreachable';` });
   assert.equal(hinted.status, "error", JSON.stringify(hinted).slice(0, 400));
   assert.match(hinted.message, /Hint: CSS selector syntax is invalid/);
 
@@ -213,9 +219,9 @@ async function main() {
   assert.match(pageEntry?.reason ?? "", /another task/);
 
   // 3. nodejs (mutate, request-id idempotent): the same id replays the same receipt.
-  const mutate = await cliCommand(endpoint, { type: "request", command: "nodejs", id: 3, task: "Verify", requestId: "mut-1", code: "return 'mutated';" });
+  const mutate = await cliCommand(endpoint, { type: "request", command: "nodejs", id: 3, task: "Verify", effect: "mutate", requestId: "mut-1", code: "return 'mutated';" });
   assert.equal(mutate.status, "ok");
-  const replay = await cliCommand(endpoint, { type: "request", command: "nodejs", id: 4, task: "Verify", requestId: "mut-1", code: "return 'mutated';" });
+  const replay = await cliCommand(endpoint, { type: "request", command: "nodejs", id: 4, task: "Verify", effect: "mutate", requestId: "mut-1", code: "return 'mutated';" });
   assert.equal(replay.value, mutate.value);
 
   // 4. resume: the task is open.

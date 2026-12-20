@@ -1,5 +1,5 @@
-import { Fragment, useEffect, useRef, useState } from "react";
-import { draggedAddress, TAB_DRAG_TYPE, TAB_TEAR_OFF_DISTANCE, type ProductTab, type ProductTabs, type ProductUiRegions } from "@pibrowser/plugin-sdk";
+import { Fragment, useEffect, useRef, useState, type DragEvent as ReactDragEvent } from "react";
+import { draggedAddress, stripEntries, TabIcon, TabItem, TabTaskRow, tabDropIndex, TAB_DRAG_TYPE, TAB_TEAR_OFF_DISTANCE, type ProductTab, type ProductUiRegions } from "@pibrowser/plugin-sdk";
 
 // The vertical tab rail (matrix C1): favicon (spinner while loading), audio indicator,
 // pinned tabs as a top block, right-click for Chrome's native tab menu, middle-click to close,
@@ -23,130 +23,25 @@ export function TabRail({ tabs, collapsed }: ProductUiRegions["window.verticalTa
       return next;
     });
 
-  // The task's own row: an ordinary tab row (same box and hover as every other tab) whose
-  // favicon slot holds the task dot and whose title is the conversation's group name. It is not a
-  // real tab — no id to activate, close or drag — so clicking it only toggles its member tabs.
-  // While the task operates any member tab, the dot pulses so a collapsed group still shows it.
-  const renderTask = (group: { id: string; name: string }, members: number, operating: boolean) => {
-    const collapsed = collapsedGroups.has(group.id);
-    const action = `${collapsed ? "展开" : "折叠"} ${group.name}（${members} 个标签页）`;
-    return <div
-      className="rail-task"
-      data-group-id={group.id}
-      role="button"
-      tabIndex={0}
-      aria-expanded={!collapsed}
-      aria-label={action}
-      title={action}
-      onClick={() => toggleGroup(group.id)}
-      onKeyDown={(event) => {
-        if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-        if (event.key === "Enter" || event.key === " ") {
-          event.preventDefault();
-          toggleGroup(group.id);
-        }
-      }}
-    >
-      <span className={`dot${operating ? " operating" : ""}`} aria-hidden />
-      <span className="name">{group.name}</span>
-      <span className="chevron" aria-hidden><TabIcon name={collapsed ? "chevron-right" : "chevron-left"} /></span>
-    </div>;
-  };
   const activeId = tabs.items.find((tab) => tab.active)?.id;
   useEffect(() => {
     scroll.current?.querySelector(".rail-tab.active")?.scrollIntoView({ block: "nearest" });
   }, [activeId]);
 
-  const renderTab = (tab: ProductTab, index: number) => <div
-    key={tab.id}
-    data-tab-id={tab.id}
-    className={`rail-tab ${tab.active ? "active" : ""} ${tab.pinned ? "pinned" : ""} ${dragId === tab.id ? "dragging" : ""} ${tab.taskOperating ? "operating" : ""} ${dropTarget === index && dragId !== tab.id ? "drop-before" : ""} ${dropTarget === tabs.items.length && index === tabs.items.length - 1 && dragId !== tab.id ? "drop-after" : ""}`}
-    title={`${tab.title || tab.url}${tab.taskGroup ? `（${tab.taskGroup.name}）` : ""}`}
-    role="tab"
-    tabIndex={0}
-    aria-selected={tab.active}
-    aria-label={`${tabLabel(tab)}${tab.pinned ? "，已固定" : ""}${tab.muted ? "，已静音" : tab.audible ? "，正在播放音频" : ""}${tab.taskGroup ? `，属于${tab.taskGroup.name}` : ""}${tab.taskOperating ? "，Agent 正在操作" : ""}`}
-    onKeyDown={(event) => {
-      if (event.target !== event.currentTarget || event.nativeEvent.isComposing || event.keyCode === 229) return;
-      if (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey)) {
-        event.preventDefault();
-        event.stopPropagation();
-        void tabs.openContextMenu(tab.id);
-        return;
-      }
-      if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
-      if (event.key === "Enter" || event.key === " ") {
-        event.preventDefault();
-        void tabs.activate(tab.id);
-      } else if (["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) {
-        event.preventDefault();
-        const visible = Array.from(event.currentTarget.parentElement?.querySelectorAll<HTMLElement>(".rail-tab") ?? []);
-        const position = visible.indexOf(event.currentTarget);
-        const next = event.key === "Home" ? 0 : event.key === "End" ? visible.length - 1 : (position + (event.key === "ArrowDown" ? 1 : -1) + visible.length) % visible.length;
-        visible[next]?.focus();
-      }
-    }}
-    onClick={(event) => { if (event.detail === 0) void tabs.activate(tab.id); }}
-    onMouseDown={(event) => {
-      if (event.button === 0 && !tab.active && !(event.target as HTMLElement).closest("button")) void tabs.activate(tab.id);
-    }}
-    onAuxClick={(event) => {
-      // Middle click closes the tab, as in Chrome.
-      if (event.button === 1) {
-        event.preventDefault();
-        void tabs.close(tab.id);
-      }
-    }}
-    onContextMenu={(event) => {
-      // The native menu lives in the main process (it needs Menu.popup).
-      event.preventDefault();
-      void tabs.openContextMenu(tab.id);
-    }}
-    draggable={!tab.pinned}
-    onDragStart={(event) => {
-      dragFrom.current = [window.screenX + event.clientX, window.screenY + event.clientY];
-      setDragId(tab.id);
-      event.dataTransfer.effectAllowed = "move";
-      event.dataTransfer.setData(TAB_DRAG_TYPE, tab.id);
-    }}
-    onDragEnd={(event) => {
-      clearDrag();
-      // Dropped off every window, the tab becomes its own window where the pointer is, as in Chrome.
-      const from = dragFrom.current;
-      const x = window.screenX + event.clientX;
-      const y = window.screenY + event.clientY;
-      if (from && Math.hypot(x - from[0], y - from[1]) >= TAB_TEAR_OFF_DISTANCE) void tabs.dragEnd(tab.id, x, y);
-    }}
-  >
-    {tab.loading ? (
-      <span className="spinner" aria-label="Loading" />
-    ) : tab.favicon ? (
-      <img className="favicon" src={tab.favicon} alt="" draggable={false} />
-    ) : (
-      <span className="favicon fallback" aria-hidden><TabIcon name="page" /></span>
-    )}
-    {!tab.pinned && !collapsed && (
-      <>
-        <span className="title">{tabLabel(tab)}</span>
-        {tab.audible || tab.muted ? (
-          <span className={`audio ${tab.muted ? "muted" : ""}`} aria-hidden>
-            <TabIcon name={tab.muted ? "muted" : "audio"} />
-          </span>
-        ) : null}
-        <button
-          className="close"
-          aria-label="Close tab"
-          title={`关闭 ${tabLabel(tab)}`}
-          onClick={(event) => {
-            event.stopPropagation();
-            void tabs.close(tab.id);
-          }}
-        >
-          <TabIcon name="close" />
-        </button>
-      </>
-    )}
-  </div>;
+  const onDragStart = (tab: ProductTab, event: ReactDragEvent<HTMLDivElement>) => {
+    dragFrom.current = [window.screenX + event.clientX, window.screenY + event.clientY];
+    setDragId(tab.id);
+    event.dataTransfer.effectAllowed = "move";
+    event.dataTransfer.setData(TAB_DRAG_TYPE, tab.id);
+  };
+  const onDragEnd = (tab: ProductTab, event: ReactDragEvent<HTMLDivElement>) => {
+    clearDrag();
+    // Dropped off every window, the tab becomes its own window where the pointer is, as in Chrome.
+    const from = dragFrom.current;
+    const x = window.screenX + event.clientX;
+    const y = window.screenY + event.clientY;
+    if (from && Math.hypot(x - from[0], y - from[1]) >= TAB_TEAR_OFF_DISTANCE) void tabs.dragEnd(tab.id, x, y);
+  };
 
   return (
     <nav className="rail" data-pibrowser-tab-view data-collapsed={collapsed || undefined} aria-label="标签页侧栏">
@@ -164,7 +59,7 @@ export function TabRail({ tabs, collapsed }: ProductUiRegions["window.verticalTa
             event.dataTransfer.dropEffect = "link";
             return;
           }
-          const target = verticalDropIndex(event.currentTarget, event.clientY, tabs.items);
+          const target = tabDropIndex(event.currentTarget, event.clientY, tabs.items, "rail");
           if (target === null) return;
           event.preventDefault();
           event.dataTransfer.dropEffect = "move";
@@ -180,7 +75,7 @@ export function TabRail({ tabs, collapsed }: ProductUiRegions["window.verticalTa
             if (address) void tabs.create(address);
             return;
           }
-          const boundary = verticalDropIndex(event.currentTarget, event.clientY, tabs.items);
+          const boundary = tabDropIndex(event.currentTarget, event.clientY, tabs.items, "rail");
           if (boundary !== null) {
             event.preventDefault();
             const from = tabs.items.findIndex(({ id }) => id === dragId);
@@ -190,70 +85,24 @@ export function TabRail({ tabs, collapsed }: ProductUiRegions["window.verticalTa
           clearDrag();
         }}
       >
-        {collapsed ? tabs.items.map((tab, index) => renderTab(tab, index)) : stripEntries(tabs.items).map((entry) =>
-          "group" in entry ? (
-            // The task row and its member tabs are siblings in the one rail: the task reads as a
-            // normal tab, the members as the normal tabs right after it. Collapsed, the members
-            // leave the rail and only the task row stays.
-            <Fragment key={entry.group.id}>
-              {renderTask(entry.group, entry.tabs.length, entry.tabs.some(({ tab }) => tab.taskOperating))}
-              {collapsedGroups.has(entry.group.id) ? null : entry.tabs.map((item) => renderTab(item.tab, item.index))}
-            </Fragment>
-          ) : renderTab(entry.tab, entry.index)
-        )}
+        {collapsed
+          ? tabs.items.map((tab, index) => <TabItem key={tab.id} tab={tab} index={index} itemCount={tabs.items.length} variant="rail" showTitle={false} dragId={dragId} dropTarget={dropTarget} tabs={tabs} onDragStart={onDragStart} onDragEnd={onDragEnd} />)
+          : stripEntries(tabs.items).map((entry) =>
+            "group" in entry ? (
+              // The task row and its member tabs are siblings in the one rail: the task reads as a
+              // normal tab, the members as the normal tabs right after it. Collapsed, the members
+              // leave the rail and only the task row stays.
+              <Fragment key={entry.group.id}>
+                <TabTaskRow group={entry.group} memberCount={entry.tabs.length} operating={entry.tabs.some(({ tab }) => tab.taskOperating)} collapsed={collapsedGroups.has(entry.group.id)} variant="rail" onToggle={toggleGroup} />
+                {collapsedGroups.has(entry.group.id) ? null : entry.tabs.map((item) => <TabItem key={item.tab.id} tab={item.tab} index={item.index} itemCount={tabs.items.length} variant="rail" showTitle dragId={dragId} dropTarget={dropTarget} tabs={tabs} onDragStart={onDragStart} onDragEnd={onDragEnd} />)}
+              </Fragment>
+            ) : <TabItem key={entry.tab.id} tab={entry.tab} index={entry.index} itemCount={tabs.items.length} variant="rail" showTitle dragId={dragId} dropTarget={dropTarget} tabs={tabs} onDragStart={onDragStart} onDragEnd={onDragEnd} />
+          )}
       </div>
       <button className={collapsed ? "new icon-only" : "new"} aria-label="New tab" title="新标签页（⌘T）" onClick={() => void tabs.create()}>
-        <TabIcon name="plus" />
+        <TabIcon name="plus" size={16} />
         {!collapsed && <span className="new-label">新标签页</span>}
       </button>
     </nav>
   );
-}
-
-function verticalDropIndex(root: HTMLElement, clientY: number, items: ProductTabs["items"]): number | null {
-  const regular = Array.from(root.querySelectorAll<HTMLElement>(".rail-tab:not(.pinned)"));
-  if (!regular.length) return null;
-  for (const element of regular) {
-    const rect = element.getBoundingClientRect();
-    if (clientY < rect.top + rect.height / 2) return items.findIndex(({ id }) => id === element.dataset.tabId);
-  }
-  return items.length;
-}
-
-function TabIcon({ name }: { name: "page" | "audio" | "muted" | "close" | "plus" | "chevron-left" | "chevron-right" }) {
-  return <svg width={name === "close" ? undefined : 16} height={name === "close" ? undefined : 16} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
-    {name === "page" ? <><circle cx="8" cy="8" r="5.5" /><path d="M2.5 8h11M8 2.5c-3 3-3 8 0 11 3-3 3-8 0-11Z" /></> : null}
-    {name === "audio" || name === "muted" ? <><path d="M2 6h3l3-3v10l-3-3H2Z" />{name === "muted" ? <path d="m11 6 3 4m0-4-3 4" /> : <path d="M11 5a4 4 0 0 1 0 6m2-8a7 7 0 0 1 0 10" />}</> : null}
-    {name === "close" ? <path d="m4 4 8 8M12 4l-8 8" /> : null}
-    {name === "plus" ? <path d="M3 8h10M8 3v10" /> : null}
-    {name === "chevron-left" ? <path d="m9.5 4-4 4 4 4" /> : null}
-    {name === "chevron-right" ? <path d="m6.5 4 4 4-4 4" /> : null}
-  </svg>;
-}
-
-/** The in-shell new-tab page has no document title; Chrome labels its tab "New Tab". */
-function tabLabel(tab: ProductTabs["items"][number]): string {
-  if (tab.url === "about:blank" || tab.url === "") return "新标签页";
-  return tab.title || tab.url;
-}
-
-/** The rail's render order (expanded rail): plain tabs at their canonical positions, and for each
- * task group its task row before its first member, followed by the member tabs. Collapsed members
- * are simply not rendered, so drag boundaries keep mapping to canonical indexes through
- * `data-tab-id`. The collapsed rail keeps the favicon-only column without groups. */
-function stripEntries(items: ProductTabs["items"]): Array<{ tab: ProductTab; index: number } | { group: { id: string; name: string }; tabs: Array<{ tab: ProductTab; index: number }> }> {
-  const entries: Array<{ tab: ProductTab; index: number } | { group: { id: string; name: string }; tabs: Array<{ tab: ProductTab; index: number }> }> = [];
-  const grouped = new Set<string>();
-  items.forEach((tab, index) => {
-    const id = tab.taskGroup?.id;
-    if (!id) {
-      entries.push({ tab, index });
-      return;
-    }
-    if (grouped.has(id)) return;
-    grouped.add(id);
-    const members = items.flatMap((item, memberIndex) => item.taskGroup?.id === id ? [{ tab: item, index: memberIndex }] : []);
-    entries.push({ group: { id, name: tab.taskGroup.name }, tabs: members });
-  });
-  return entries;
 }

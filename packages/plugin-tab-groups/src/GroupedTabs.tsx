@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent } from "react";
-import type { ProductMenuItem, ProductTabs, ProductUiRegions } from "@pibrowser/plugin-sdk";
+import { TabIcon, tabLabel, type ProductMenuItem, type ProductTabs, type ProductUiRegions } from "@pibrowser/plugin-sdk";
 
 type Props = ProductUiRegions["window.topTabs" | "window.verticalTabs"];
 type Tab = ProductTabs["items"][number];
@@ -17,8 +17,6 @@ const COLORS: readonly { id: GroupColor; label: string; light: string; dark: str
   { id: "cyan", label: "青色", light: "#007b83", dark: "#78d9ec" },
   { id: "orange", label: "橙色", light: "#c4530a", dark: "#fcad70" },
 ];
-
-const label = (tab: Tab) => tab.title || (tab.url === "about:blank" ? "新标签页" : tab.url) || "新标签页";
 
 /** Chrome-style tab groups: a colored header owns an inline run of tabs. The host still owns
  * identity, order and lifecycle; this plugin only projects that snapshot into group membership. */
@@ -102,7 +100,7 @@ export function GroupedTabs(props: Props) {
   function groupMenuLabel(group: Group): string {
     if (group.name) return group.name;
     const first = tabs.items.find(({ id }) => group.members.includes(id));
-    const title = first ? label(first) : "New Tab";
+    const title = first ? tabLabel(first) : "New Tab";
     const short = title.length > 20 ? `${title.slice(0, 20)}…` : title;
     return group.members.length > 1 ? `"${short}" and ${group.members.length - 1} other tabs` : `"${short}"`;
   }
@@ -237,8 +235,8 @@ export function GroupedTabs(props: Props) {
         role="tab"
         tabIndex={tab.active ? 0 : -1}
         aria-selected={tab.active}
-        title={label(tab)}
-        aria-label={`${label(tab)}${tab.muted ? "，已静音" : tab.audible ? "，正在播放音频" : ""}`}
+        title={tabLabel(tab)}
+        aria-label={`${tabLabel(tab)}${tab.muted ? "，已静音" : tab.audible ? "，正在播放音频" : ""}`}
         draggable={!tab.pinned}
         onDragStart={(event) => {
           setDragId(tab.id);
@@ -262,11 +260,11 @@ export function GroupedTabs(props: Props) {
       >
         {tab.loading ? <span className="spinner" aria-label="Loading" /> : tab.favicon
           ? <img className="favicon" alt="" draggable={false} src={tab.favicon} />
-          : <span className="favicon fallback" aria-hidden><Icon name="page" /></span>}
-        {!slim && !tab.pinned && <span className="grouped-label">{label(tab)}</span>}
-        {!slim && !tab.pinned && (tab.audible || tab.muted) && <span className="audio" aria-hidden><Icon name={tab.muted ? "muted" : "audio"} /></span>}
+          : <span className="favicon fallback" aria-hidden><TabIcon name="page" size={16} /></span>}
+        {!slim && !tab.pinned && <span className="grouped-label">{tabLabel(tab)}</span>}
+        {!slim && !tab.pinned && (tab.audible || tab.muted) && <span className="audio" aria-hidden><TabIcon name={tab.muted ? "muted" : "audio"} size={16} /></span>}
       </button>
-      {!tab.pinned && !slim && <button type="button" className="grouped-close" aria-label={`关闭 ${label(tab)}`} title={`关闭 ${label(tab)}`} onClick={() => void tabs.close(tab.id)}><Icon name="close" /></button>}
+      {!tab.pinned && !slim && <button type="button" className="grouped-close" aria-label={`关闭 ${tabLabel(tab)}`} title={`关闭 ${tabLabel(tab)}`} onClick={() => void tabs.close(tab.id)}><TabIcon name="close" size={16} /></button>}
     </div>;
   }
 
@@ -334,7 +332,7 @@ export function GroupedTabs(props: Props) {
             onClick={() => setGroups(liveGroups.map((item) => item.id === group.id ? { ...item, color: color.id } : item))}
           />)}
         </div>
-        <button type="submit" aria-label="完成分组编辑" title="完成"><Icon name="check" /></button>
+        <button type="submit" aria-label="完成分组编辑" title="完成"><TabIcon name="check" size={16} /></button>
       </form> : <button
         type="button"
         className="grouped-heading"
@@ -355,7 +353,7 @@ export function GroupedTabs(props: Props) {
           }
         }}
       >
-        {orientation === "vertical" && !slim && <span className="grouped-chevron" aria-hidden><Icon name="chevron" /></span>}
+        {orientation === "vertical" && !slim && <span className="grouped-chevron" aria-hidden><TabIcon name="chevron-down" size={16} /></span>}
         <span className="grouped-dot" aria-hidden />
         <span className="grouped-label">{slim ? group.members.length : group.name || (orientation === "vertical" ? "未命名分组" : "")}</span>
         {!slim && <span className="grouped-count">{group.members.length}</span>}
@@ -406,19 +404,9 @@ export function GroupedTabs(props: Props) {
     </div>
     <div className="grouped-actions">
       <button type="button" className="grouped-new-tab" aria-label="新建标签页" title="新建标签页（⌘T）" onClick={() => void tabs.create()}>
-        <Icon name="plus" />{!slim && orientation === "vertical" && <span>新标签页</span>}
+        <TabIcon name="plus" size={16} />{!slim && orientation === "vertical" && <span>新标签页</span>}
       </button>
     </div>
   </section>;
 }
 
-function Icon({ name }: { name: "plus" | "close" | "page" | "chevron" | "check" | "audio" | "muted" }) {
-  return <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
-    {name === "page" ? <><circle cx="8" cy="8" r="5.5" /><path d="M2.5 8h11M8 2.5c-3 3-3 8 0 11 3-3 3-8 0-11Z" /></> : null}
-    {name === "plus" ? <path d="M3 8h10M8 3v10" /> : null}
-    {name === "close" ? <path d="m4 4 8 8m0-8-8 8" /> : null}
-    {name === "chevron" ? <path d="m5 6 3 3 3-3" /> : null}
-    {name === "check" ? <path d="m3 8 3 3 7-7" /> : null}
-    {name === "audio" || name === "muted" ? <><path d="M2 6h3l3-3v10l-3-3H2Z" />{name === "muted" ? <path d="m11 6 3 4m0-4-3 4" /> : <path d="M11 5a4 4 0 0 1 0 6m2-8a7 7 0 0 1 0 10" />}</> : null}
-  </svg>;
-}

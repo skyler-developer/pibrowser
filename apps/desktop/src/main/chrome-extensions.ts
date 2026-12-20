@@ -8,6 +8,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { cp, lstat, mkdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import type { ChromeExtensionEntry, ChromeExtensionsView } from "../shared/ipc";
+import { SerializedQueue } from "./serialized-queue";
 
 const STORE_URL = "https://chromewebstore.google.com/";
 const STORE_ORIGIN = new URL(STORE_URL).origin;
@@ -61,7 +62,7 @@ export class ChromeExtensionHost {
   private readonly recordsFile: string;
   private readonly localPath: string;
   private records = new Map<string, ExtensionRecord>();
-  private mutationQueue: Promise<void> = Promise.resolve();
+  private readonly mutations = new SerializedQueue();
   private revision = 0;
   private api: ElectronChromeExtensions | null = null;
   private started = false;
@@ -545,9 +546,7 @@ export class ChromeExtensionHost {
   }
 
   private serializeMutation<T>(operation: () => Promise<T>): Promise<T> {
-    const result = this.mutationQueue.then(operation, operation);
-    this.mutationQueue = result.then(() => undefined, () => undefined);
-    return result;
+    return this.mutations.run(operation);
   }
 }
 

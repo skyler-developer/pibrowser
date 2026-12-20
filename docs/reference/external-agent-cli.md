@@ -26,11 +26,11 @@
 | 命令 | 形态 | 语义 |
 |---|---|---|
 | `diagnose` | `pibrowser-cli diagnose [--task NAME]` | 直接读取宿主标签清单（id/url/title/是否可认领及原因）与已开任务名；不创建临时任务、REPL worker 或空白页；模型可读 JSON |
-| `nodejs` | `pibrowser-cli nodejs --task NAME [--effect read\|mutate] [--request-id ID] [--claim tab:ID]... [--timeout-ms MS] < script.js` | stdin 整段 Playwright JS，注入 REPL 运行时；`--effect` 显式声明只读或变更（见行为契约），外部变更必须带 `--request-id`（幂等） |
+| `nodejs` | `pibrowser-cli nodejs --task NAME --effect read\|mutate [--request-id ID] [--claim tab:ID]... [--timeout-ms MS] < script.js` | stdin 整段 Playwright JS，注入 REPL 运行时；`--effect` 必须显式声明只读或变更（见行为契约），变更必须带 `--request-id`（幂等） |
 | `claim` | `pibrowser-cli claim --task NAME --claim tab:ID` | 打开任务；实际认领在脚本内 `claimTab(tabId)`（与面板同路径） |
 | `resume` | `pibrowser-cli resume --task NAME` | 检查任务存活；不存在报错 |
 | `receipt` | `pibrowser-cli receipt --task NAME --request-id ID [--wait-ms MS]` | 轮询回执 |
-| `finish` | `pibrowser-cli finish --task NAME [--discard]` | 结束任务；保留标签页与回执（`--discard` 未实现，收到即报错，见已知限制） |
+| `finish` | `pibrowser-cli finish --task NAME` | 结束任务；保留标签页与回执 |
 | `skill` | `pibrowser-cli skill install / uninstall` | 安装/卸载 Skill 包到 `~/.agents/skills/pibrowser`（复制 + 整体替换 + `.pibrowser-managed` 托管标记） |
 
 ## 回执 schema（stdout JSON）
@@ -64,7 +64,7 @@
 ## 行为契约
 
 - 外部任务权限 = 面板本机任务：站点名单、终点动作行为契约、认领页规则全部适用（ADR 0028 决策 3）。
-- `nodejs` 的 effect：`--effect read|mutate` 显式声明本次运行是否变更，省略时沿用兼容推断（带 `--request-id` 即 mutate，不带即 read）。`effect` 为 `mutate` 的帧必须带 `--request-id`，否则 CLI 侧按参数错误拒绝（退出码 1），控制面以 `CLI_INVALID_ARGUMENT` 拒绝（与任务 REPL 对变更脚本的规则一致）；不带 `--request-id` 的运行按只读处理：不幂等，失败回执也不带「可能已产生变更」提示。
+- `nodejs` 的 effect：`--effect read|mutate` 必须显式声明本次运行是否变更（省略即拒绝，退出码 1，控制面 `CLI_INVALID_ARGUMENT`）。`effect` 为 `mutate` 的帧必须带 `--request-id`，否则 CLI 侧按参数错误拒绝（退出码 1），控制面以 `CLI_INVALID_ARGUMENT` 拒绝（与任务 REPL 对变更脚本的规则一致）；读运行（`--effect read`）不幂等，失败回执也不带「可能已产生变更」提示。
 - 任务名限非空且不超过 200 字符，单独的 `.` 与 `..` 被拒绝；回执目录名取任务名的路径安全形式（非字母、数字、下划线、点、连字符的字符换成 `-`，去掉首尾的点与连字符，空时用 `task`）。
 - `diagnose` 读取宿主 tab registry，不启动任务或 worker；正在被任务使用的页面以不可认领及原因返回。
 - `nodejs` / `claim` 首次开新任务时预开一个隐式任务首页（对齐 Tabbit 的 implicitPage），首个脚本可以直接使用 `page`；`diagnose` 不开页（见 ExecPlan 12 节真机验收）。
@@ -77,7 +77,7 @@
 ## 已知限制（一期）
 
 - `diagnose` 的 `tasks` 字段为已开 CLI 任务名数组，尚未提供 owned/claimed/idle 细分；`--task` 参数当前忽略。
-- `finish --discard` 未实现：控制面收到即报错（`CLI_INVALID_ARGUMENT`，提示「tabs and receipts are always kept」），不做静默空操作；丢弃范围待定案后回写 ADR 0028。`nodejs --claim` 在开新任务时忽略（认领统一走脚本内 `claimTab`）。
+- `finish` 只有释放语义：丢弃场景（是否关任务页、清回执）从未定案，`--discard` 标志已于 2026-12-20 删除（协议从未实现过它，无用户依赖）。`nodejs --claim` 在开新任务时忽略（认领统一走脚本内 `claimTab`）。
 - `~/.local/bin` 安装器未随 App 分发实现；开发期用 `node packages/cli/bin/pibrowser-cli.mjs`。
 
 ## Skill 包（`~/.agents/skills/pibrowser`）

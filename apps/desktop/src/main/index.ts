@@ -2026,7 +2026,8 @@ export class ShellApp {
         ...(raw.continued === true ? { continued: true } : {}),
         project,
         ...(images.length ? { images, ...(markup ? { markup } : {}) } : {}),
-        ...(references.length ? { references, ...(htmlContent ? { htmlContent } : {}) } : {}),
+        ...(references.length ? { references } : {}),
+        ...(htmlContent ? { htmlContent } : {}),
         ...(modelOverride ? { modelOverride } : {}),
         // The conversation's sticky mode (F5), validated above.
         ...(promptMode ? { mode: promptMode } : {}),
@@ -2163,68 +2164,68 @@ export class ShellApp {
     ipcMain.handle(IPC.PROJECTS_OPEN_MANAGER, perWindow((s) => s.tabs.openInternalPage("projects")));
   }
 
-    private publishSettingsChange(): void {
+  private publishSettingsChange(): void {
     for (const { win } of this.shells.values()) {
-    if (!win.isDestroyed()) win.webContents.send(IPC.SETTINGS_CHANGED);
+      if (!win.isDestroyed()) win.webContents.send(IPC.SETTINGS_CHANGED);
     }
-    }
+  }
 
-    /** The pages of one folder (or of the bar) as a native menu below `x`/`y`, with nested folders as submenus. */
-    private popupBookmarkFolder(shell: Shell, folderId: number | null, x: number, y: number, onlyIds: readonly number[] | null): void {
+  /** The pages of one folder (or of the bar) as a native menu below `x`/`y`, with nested folders as submenus. */
+  private popupBookmarkFolder(shell: Shell, folderId: number | null, x: number, y: number, onlyIds: readonly number[] | null): void {
     const children = this.bookmarks.list().filter((entry) => entry.parentId === folderId && (!onlyIds || onlyIds.includes(entry.id)));
     if (!children.length || shell.win.isDestroyed()) return;
     Menu.buildFromTemplate(children.map((entry) => this.bookmarkMenuItem(shell, entry))).popup({ window: shell.win, x: Math.round(x), y: Math.round(y) });
-    }
+  }
 
-    private bookmarkMenuItem(shell: Shell, entry: BookmarkEntry): Electron.MenuItemConstructorOptions {
+  private bookmarkMenuItem(shell: Shell, entry: BookmarkEntry): Electron.MenuItemConstructorOptions {
     if (entry.kind === "bookmark") {
-    // A menu item opens in the current tab, like clicking the page on the bar.
-        return { label: entry.title || entry.url, click: () => void shell.tabs.navigate(entry.url) };
+      // A menu item opens in the current tab, like clicking the page on the bar.
+      return { label: entry.title || entry.url, click: () => void shell.tabs.navigate(entry.url) };
     }
     const children = this.bookmarks.list().filter((child) => child.parentId === entry.id);
     return {
-    label: entry.title || t("文件夹", "Folder"),
-    submenu: children.length ? children.map((child) => this.bookmarkMenuItem(shell, child)) : [{ label: t("空文件夹", "Empty folder"), enabled: false }],
+      label: entry.title || t("文件夹", "Folder"),
+      submenu: children.length ? children.map((child) => this.bookmarkMenuItem(shell, child)) : [{ label: t("空文件夹", "Empty folder"), enabled: false }],
     };
-    }
+  }
 
-    /** Right-click menu of one entry on the bar: open it, or delete it (a folder together with its contents). */
-    private popupBookmarkItemMenu(shell: Shell, id: number, x: number, y: number): void {
+  /** Right-click menu of one entry on the bar: open it, or delete it (a folder together with its contents). */
+  private popupBookmarkItemMenu(shell: Shell, id: number, x: number, y: number): void {
     const entry = this.bookmarks.list().find((candidate) => candidate.id === id);
     if (!entry || shell.win.isDestroyed()) return;
     const template: Electron.MenuItemConstructorOptions[] = [];
     if (entry.kind === "bookmark") {
-    template.push(
-    { label: t("打开", "Open"), click: () => void shell.tabs.navigate(entry.url) },
-    { label: t("在新标签页中打开", "Open in New Tab"), click: () => void shell.tabs.create(entry.url) },
-    );
+      template.push(
+        { label: t("打开", "Open"), click: () => void shell.tabs.navigate(entry.url) },
+        { label: t("在新标签页中打开", "Open in New Tab"), click: () => void shell.tabs.create(entry.url) },
+      );
     } else {
-    template.push({ label: t("打开文件夹中的书签", "Open bookmarks in folder"), submenu: this.bookmarks.list().filter((child) => child.parentId === entry.id).map((child) => this.bookmarkMenuItem(shell, child)) });
+      template.push({ label: t("打开文件夹中的书签", "Open bookmarks in folder"), submenu: this.bookmarks.list().filter((child) => child.parentId === entry.id).map((child) => this.bookmarkMenuItem(shell, child)) });
     }
     template.push({ type: "separator" }, {
-    label: entry.kind === "folder" ? t("删除文件夹", "Delete folder") : t("删除书签", "Delete bookmark"),
-    click: () => void this.removeBookmark(shell, entry),
+      label: entry.kind === "folder" ? t("删除文件夹", "Delete folder") : t("删除书签", "Delete bookmark"),
+      click: () => void this.removeBookmark(shell, entry),
     });
     Menu.buildFromTemplate(template).popup({ window: shell.win, x: Math.round(x), y: Math.round(y) });
-    }
+  }
 
-    /** A folder with pages asks first, because deleting it discards every page below it. */
-    private async removeBookmark(shell: Shell, entry: BookmarkEntry): Promise<void> {
+  /** A folder with pages asks first, because deleting it discards every page below it. */
+  private async removeBookmark(shell: Shell, entry: BookmarkEntry): Promise<void> {
     const pages = this.bookmarks.countPages(entry.id);
     if (entry.kind === "folder" && pages > 0) {
-    if (shell.win.isDestroyed()) return;
-    const { response } = await dialog.showMessageBox(shell.win, {
-    type: "warning",
-    buttons: [t("取消", "Cancel"), t("删除", "Delete")],
-    defaultId: 0,
-    cancelId: 0,
-    message: t(`删除文件夹“${entry.title}”？`, `Delete folder “${entry.title}”?`),
-    detail: t(`其中的 ${pages} 个书签会一并删除。此操作无法撤销。`, `Its ${pages} bookmarks will be deleted too. This cannot be undone.`),
-    });
-    if (response !== 1) return;
+      if (shell.win.isDestroyed()) return;
+      const { response } = await dialog.showMessageBox(shell.win, {
+        type: "warning",
+        buttons: [t("取消", "Cancel"), t("删除", "Delete")],
+        defaultId: 0,
+        cancelId: 0,
+        message: t(`删除文件夹“${entry.title}”？`, `Delete folder “${entry.title}”?`),
+        detail: t(`其中的 ${pages} 个书签会一并删除。此操作无法撤销。`, `Its ${pages} bookmarks will be deleted too. This cannot be undone.`),
+      });
+      if (response !== 1) return;
     }
     this.bookmarks.remove(entry.id);
-    }
+  }
 
     /** Rebuilds the application menu (C11). Re-run when settings that the menu reflects change. */
     rebuildMenu(): void {

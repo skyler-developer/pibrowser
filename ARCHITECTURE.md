@@ -42,6 +42,7 @@ apps/desktop/            Electron shell
                          interrupted or still-running call never settles a newer frame of the same task
     cli-endpoint.ts      endpoint.json contract (userData path, socket, token); the CLI reads the same file
     cli-validate.ts      shell-side input validation copy for the CLI control plane (desktop never imports agent-core values)
+    serialized-queue.ts  the shared mutation serialization (a failure-safe promise chain) the stores and hosts run their writes through
     settings.ts          settings.json / secrets.json (safeStorage) and the dev .env loader
     keychain.ts          OS-keychain adapter SettingsStore uses to encrypt provider keys
     discovery-request.ts hardened model-discovery requests (keeps a stored key from being redirected to another endpoint)
@@ -182,7 +183,9 @@ packages/browser-adapter/ Browser access layer. The only place that imports Play
   src/index.ts           BrowserAdapter: connect over CDP, tab registry, tab -> Page by target id
   src/page-context.ts    generic DOM -> markdown renderer plus per-site content recipes (bilibili etc.)
   verify/                Utility-process CDP worker used by the phase 2 verification
-packages/plugin-sdk/     Public product UI contracts and theme defaults; no desktop or Electron dependency
+packages/plugin-sdk/     Public product UI contracts and theme defaults; no desktop or Electron dependency. Also
+                       exports the shared tab-view atoms: the icon set, labels and render order all
+                       three tab plugins use, plus the tab rows and drop index the strip and rail render through
 packages/plugin-top-tabs/ Default horizontal tab view
 packages/plugin-vertical-tabs/ Default vertical tab view
 packages/plugin-tab-groups/ Optional provider for both tab regions
@@ -404,7 +407,7 @@ Run from the repository root with Node 24 (`.nvmrc`) and the pnpm version pinned
 | `pnpm verify:translate` | Built shell with a disposable profile, a loopback fixture page and a stubbed `translate.batch`: right-click Translate streams bilingual blocks with progress, failure retry, cancel-keeps-partial and restore-to-original all hold |
 | `pnpm verify:cdp` | Phase 2 check: Playwright over CDP from a utility process (opens a window briefly) |
 | `pnpm verify:task-browser` | Real shell, utility, pi and scoped REPL with loopback fixtures: HTTP/API/navigation issues, auth handoff, content review, async receipts, deadline/Stop recovery, roles, tab inventory, claiming other tabs, reuse of kept result pages, settling a duplicate onto the original tab, closing beforeunload-guarded pages without a dialog, idempotency and chat parity |
-| `pnpm verify:external-cli` | Real shell plus the external Agent CLI control plane (ADR 0028): endpoint.json publication, token-gated unix socket, diagnose/nodejs (read + idempotent mutate)/resume/receipt/finish, business refusals after finish |
+| `pnpm verify:external-cli` | Real shell plus the external Agent CLI control plane (ADR 0028): endpoint.json publication, token-gated unix socket, diagnose/nodejs (declared effect, read + idempotent mutate, refusal without one)/resume/receipt/finish, business refusals after finish |
 | `pnpm verify:extensions` | Real Electron check of the bundled/local MV3 extension lifecycle: install, disable/enable restore across process boundaries, one disposable profile; `PI_BROWSER_VERIFY_EXTENSION_DIR` opts into an unpacked third-party smoke, `PI_BROWSER_VERIFY_EXTENSION_DNR=1` adds modifyHeaders |
 | `pnpm verify:extensions:store` | Opt-in network check against the real Chrome Web Store (store markup, versions and remote rules can change; kept separate from the deterministic suite) |
 | `pnpm verify:ui` | Built shell in Electron with a disposable profile and local pages: tab visuals, shell surfaces and the panel (stubs the model catalog and never starts the agent) |
@@ -496,7 +499,7 @@ The composer (`Composer.tsx`, a Lexical plain-text editor; ADR 0020; inline-chip
 - `TaskStore.begin` writes `attachment-<n>.<ext>` beside `task.json` and records `{ file, name, mimeType }` in `TaskMeta.attachments`; the bytes never enter `task.json`, which every history listing parses. `readConversation` returns them as `TaskDetail.images` data URLs for the replay, `forkCopy` copies the files, and deleting or pruning a task removes them. Both only follow entries whose `file` matches `attachment-<n>.<ext>`, since `task.json` is data read back from disk.
 - pi normalises each image when the prompt is sent (PNG/JPEG/GIF/WebP pass through, other formats become PNG; auto-resize to a 2000px long edge and 4.5 MB, with a size note appended to the text). The conversation file keeps the image, so later turns and a resumed session still see it.
 - A model without `image` input gets a placeholder instead of the picture (pi-ai does this silently), so the composer refuses the send with an error when `modelAcceptsImages` is false and keeps the draft; an unknown selection is not blocked.
-- A prompt with images and no typed text is sent with its chips serialized as `@name` each (`imageOnlyText`, Tabbit parity — the same text becomes the task record's and the history list's title, and the hosted tab's title). Regenerating such a turn — including a legacy record that still carries the old fixed placeholder — reserializes the same text and passes it as the markup, so the replay keeps rendering the chips only. Queued image-only follow-ups and copied user messages show the `@name` text too.
+- A prompt with images and no typed text is sent with its chips serialized as `@name` each (`imageOnlyText`, Tabbit parity — the same text becomes the task record's and the history list's title, and the hosted tab's title). Regenerating such a turn passes its stored `markup` through, so the replay keeps rendering the chips where the user pasted them. Queued image-only follow-ups and copied user messages show the `@name` text too.
 - The history list itself shows titles only (Tabbit does too); the chips appear in the replayed conversation, read back from the task directory with their names (`attachments[].name`) and layout (`markup`).
 
 ### References
@@ -505,7 +508,7 @@ A prompt can reference pages the way Tabbit's composer does: `@` opens a picker 
 
 Page content is two layers (`packages/browser-adapter/src/page-context.ts`): a generic DOM → markdown pass (root `article` → `main` → `body`; headings, paragraphs, lists, links, code blocks, tables, quotes; `nav`/`aside`/`footer`/forms skipped; `DEFAULT_MAX_CHARS` 20 000 with a truncation marker) preceded, on sites with a registered recipe, by that recipe's section. A `SiteRecipe` matches by URL and runs in the page through Playwright; the first built-in one is `bilibili` for `/video/` pages: it reads the state the player already loaded (`window.__INITIAL_STATE__.videoData`, `window.__playinfo__.data.subtitle.subtitles`), asks the site's own player API only when that state carries no subtitle URLs, fetches each subtitle document inside the page and renders `# 📹 视频字幕` with the title, uploader, video id and one timestamped block per language (`RECIPE_MAX_LINES` 2 000). Add a recipe by appending to `SITE_RECIPES`.
 
-The draft is also sent in its structured form (`htmlContent`, `segmentsHtml` in `Composer.tsx`): text and line breaks as they stand, each reference chip as an `<pibrowser-reference data-type data-tab-id data-url data-title>` element. `TaskStore.begin` keeps it on `TaskMeta.htmlContent` as the source for restoring reference chips in a later replay implementation; the current replay still uses the text form.
+The draft is also sent in its structured form (`htmlContent`, `segmentsHtml` in `Composer.tsx`) whenever it carries any chip: text and line breaks as they stand, each reference chip as an `<pibrowser-reference data-type data-tab-id data-url data-title>` element. `TaskStore.begin` keeps it on `TaskMeta.htmlContent`; the replay uses it (a capsule element marks a capsule turn) to restore the user row's chips, and quote-only turns keep plain text.
 
 ## User data and settings
 
@@ -520,7 +523,7 @@ Everything lives under Electron's `userData` (`~/Library/Application Support/PI 
 | `tasks/<id>/task.json` + `task.jsonl` | one record per task: the prompt, mode, outcome, model/project snapshots, optional source-page URL, conversation file, and every agent event as a JSON line; newest 500 kept. Pasted prompt images are stored beside them as `attachment-<n>.<ext>` | — |
 | `agent/sessions/<mode>/*.jsonl` | pi conversation files, one per conversation | 「新对话」 switches to an empty conversation; files stay |
 | `history.json` | browser history (title, URL, visited time; newest 500, 30 s de-duplication) | 历史页「清空」 |
-| `bookmarks.json` | pages and folders; a `parentId` of null is the bookmarks bar. Files written before folders existed load as pages on the bar | 取消收藏；书签栏右键菜单删除 |
+| `bookmarks.json` | pages and folders; a `parentId` of null is the bookmarks bar. An entry without the current `kind` field is dropped (ADR 0037) | 取消收藏；书签栏右键菜单删除 |
 | `Extensions/` + `chrome-extensions.json` | Chrome extension bundles and enabled/source registry | 设置 → 插件 → Chrome 扩展 → 移除 |
 | `zoom.json` | per-site zoom levels | 重置缩放 |
 | `network/<window>/<tabId>/` | per-tab network log (below) | tab close; wiped on every launch |

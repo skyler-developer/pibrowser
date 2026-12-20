@@ -13,7 +13,7 @@ belong to the user — every run has exactly the permissions of the app's own lo
 **Quick start: a new task page**
 
 ```bash
-pibrowser-cli nodejs --task "Read example" --request-id open-1 <<'JS'
+pibrowser-cli nodejs --task "Read example" --effect mutate --request-id open-1 <<'JS'
 await page.goto("https://example.com/", {waitUntil: "domcontentloaded"});
 return await page.title();
 JS
@@ -30,19 +30,18 @@ worker or blank tab.
 | Command | Form |
 |---|---|
 | List tabs | `pibrowser-cli diagnose` |
-| Run JavaScript | `pibrowser-cli nodejs --task NAME [--effect read|mutate] [--request-id ID] [--timeout-ms MS] < script.js` |
+| Run JavaScript | `pibrowser-cli nodejs --task NAME --effect read|mutate [--request-id ID] [--timeout-ms MS] < script.js` |
 | Finish a task | `pibrowser-cli finish --task NAME` |
 | Poll a receipt | `pibrowser-cli receipt --task NAME --request-id ID [--wait-ms MS]` |
 
 ## Rules that keep the browser safe
 
 1. **Declare mutations.** Any script that changes external state — clicks, forms, submits,
-   purchases — must run with `--effect mutate --request-id ID` (passing `--request-id` alone also
-   marks it a mutation). Before clicking, wait for the control to be visible and enabled and
-   check that the page is not asking for login. Retrying the same ID returns the original
-   receipt without running the script again. Never re-send a mutation with a new ID after an
-   unclear outcome; check the receipt and visible page state first. A run without
-   `--request-id` is treated as read-only: it is not idempotent, and a failed one carries no
+   purchases — must run with `--effect mutate --request-id ID`. Before clicking, wait for the
+   control to be visible and enabled and check that the page is not asking for login. Retrying
+   the same ID returns the original receipt without running the script again. Never re-send a
+   mutation with a new ID after an unclear outcome; check the receipt and visible page state
+   first. A read run (`--effect read`) is not idempotent, and a failed one carries no
    "may have applied changes" warning.
 2. **One task, one name.** `--task NAME` names a REPL whose globals persist across calls.
    Finish it (`finish`) when done to release its thread; its pages stay open as tabs in the

@@ -49,16 +49,15 @@ export interface ParsedCommand {
   claims: string[];
   timeoutMs?: number;
   waitMs?: number;
-  /** `nodejs` only: explicit read/mutate declaration; omitted keeps the request-id inference. */
+  /** `nodejs` only: the required read/mutate declaration; a mutation needs a request id. */
   effect?: CliRunEffect;
-  discard: boolean;
   skillAction?: "install" | "uninstall";
 }
 
 /** Parses argv into one command. Throws a plain Error whose message is user-facing. */
 export function parseArgs(argv: string[]): ParsedCommand {
   const [command, ...rest] = argv;
-  const parsed: ParsedCommand = { command: (command ?? "help") as ParsedCommand["command"], claims: [], discard: false };
+  const parsed: ParsedCommand = { command: (command ?? "help") as ParsedCommand["command"], claims: [] };
   for (let index = 0; index < rest.length; index++) {
     const flag = rest[index];
     const next = rest[index + 1];
@@ -103,10 +102,6 @@ export function parseArgs(argv: string[]): ParsedCommand {
         index += 1;
         break;
       }
-      case "--discard": {
-        parsed.discard = true;
-        break;
-      }
       case "install":
       case "uninstall": {
         parsed.skillAction = flag;
@@ -120,7 +115,7 @@ export function parseArgs(argv: string[]): ParsedCommand {
   if (parsed.claims.some((claim) => !/^tab:\d+$/.test(claim))) throw new Error("Claims must be repeated tab:<id> values.");
   if (parsed.task !== undefined) validateTaskName(parsed.task);
   if (parsed.effect !== undefined && parsed.command !== "nodejs") throw new Error("--effect is only valid for nodejs.");
-  validateEffect(parsed.effect, parsed.requestId);
+  if (parsed.effect !== undefined) validateEffect(parsed.effect, parsed.requestId);
   return parsed;
 }
 
@@ -278,6 +273,10 @@ export async function cliMain(argv: string[], options: CliOptions): Promise<numb
     options.stderr.write("pibrowser-cli: nodejs requires --task NAME.\n");
     return CLI_EXIT_BUSINESS;
   }
+  if (parsed.command === "nodejs" && parsed.effect === undefined) {
+    options.stderr.write("pibrowser-cli: nodejs requires --effect read or mutate.\n");
+    return CLI_EXIT_BUSINESS;
+  }
   if (parsed.command === "receipt" && !parsed.requestId) {
     options.stderr.write("pibrowser-cli: receipt requires --request-id ID.\n");
     return CLI_EXIT_BUSINESS;
@@ -320,7 +319,7 @@ function frameFor(parsed: ParsedCommand, code: string): CliFrame & { type: "requ
     case "diagnose":
       return { type: "request", command: "diagnose", id, ...(parsed.task ? { task: parsed.task } : {}) };
     case "nodejs":
-      return { type: "request", command: "nodejs", id, task: parsed.task!, requestId: parsed.requestId, ...(parsed.effect ? { effect: parsed.effect } : {}), claims: parsed.claims, code, timeoutMs: parsed.timeoutMs };
+      return { type: "request", command: "nodejs", id, task: parsed.task!, requestId: parsed.requestId, effect: parsed.effect!, claims: parsed.claims, code, timeoutMs: parsed.timeoutMs };
     case "claim":
       return { type: "request", command: "claim", id, task: parsed.task!, claims: parsed.claims };
     case "resume":
@@ -328,7 +327,7 @@ function frameFor(parsed: ParsedCommand, code: string): CliFrame & { type: "requ
     case "receipt":
       return { type: "request", command: "receipt", id, task: parsed.task!, requestId: parsed.requestId!, waitMs: parsed.waitMs };
     case "finish":
-      return { type: "request", command: "finish", id, task: parsed.task!, ...(parsed.discard ? { discard: true } : {}) };
+      return { type: "request", command: "finish", id, task: parsed.task! };
     default:
       throw new Error(`Unsupported command: ${parsed.command}`);
   }
@@ -336,9 +335,9 @@ function frameFor(parsed: ParsedCommand, code: string): CliFrame & { type: "requ
 
 const USAGE = `usage: pibrowser-cli <command> [options]
   diagnose [--task NAME]
-  nodejs --task NAME [--effect read|mutate] [--request-id ID] [--claim tab:ID]... [--timeout-ms MS]   (script on stdin)
+  nodejs --task NAME --effect read|mutate [--request-id ID] [--claim tab:ID]... [--timeout-ms MS]   (script on stdin)
   claim --task NAME --claim tab:ID
   resume --task NAME
   receipt --task NAME --request-id ID [--wait-ms MS]
-  finish --task NAME [--discard]   (--discard is not implemented yet; the scene is always kept)
+  finish --task NAME
 `;

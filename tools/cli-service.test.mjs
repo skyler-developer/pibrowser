@@ -139,7 +139,7 @@ test("invalid task names and claims are refused before the delegate", async (t) 
   c.end();
 });
 
-test("a declared mutating run must carry a request id; reads and legacy frames pass", async (t) => {
+test("a declared mutating run must carry a request id; an undeclared effect is refused", async (t) => {
   const { service, handled } = await startedService(t);
   const { address, token } = JSON.parse(readFileSync(service.endpointFile, "utf8"));
   const c = client(address);
@@ -152,26 +152,26 @@ test("a declared mutating run must carry a request id; reads and legacy frames p
   assert.match(missingId.message, /explicit request id/);
   c.send({ type: "request", command: "nodejs", id: 2, task: "ok", code: "return 1;", effect: "write" });
   assert.equal((await c.next()).error, "CLI_INVALID_ARGUMENT");
+  c.send({ type: "request", command: "nodejs", id: 4, task: "ok", code: "return 1;" });
+  const undeclared = await c.next();
+  assert.equal(undeclared.error, "CLI_INVALID_ARGUMENT");
+  assert.match(undeclared.message, /Declare effect as read or mutate/);
   assert.equal(handled.length, 0, "refused frames never reach the delegate");
   c.send({ type: "request", command: "nodejs", id: 3, task: "ok", code: "return 1;", effect: "mutate", requestId: "buy-1" });
   assert.equal((await c.next()).ok, true);
-  c.send({ type: "request", command: "nodejs", id: 4, task: "ok", code: "return 1;" });
-  assert.equal((await c.next()).ok, true, "a frame from an older CLI carries no effect and still passes");
-  assert.deepEqual(handled.map((frame) => frame.effect), ["mutate", undefined]);
+  assert.deepEqual(handled.map((frame) => frame.effect), ["mutate"]);
   c.end();
 });
 
-test("the bridge keeps a legacy request-id mutation signal and lets an explicit effect win", async () => {
+test("the bridge forwards the declared effect to the task runtime", async () => {
   const { CliBridge } = await import("../apps/desktop/src/main/cli-bridge.ts");
   const runs = [];
   const bridge = new CliBridge({
     shells: () => [{ agent: { cliTaskNames: () => ["t1"], runCliTask: async (task, input) => (runs.push({ task, ...input }), { status: "ok" }) } }],
   });
-  await bridge.handle({ type: "request", command: "nodejs", id: 1, task: "t1", code: "return 1;" });
-  await bridge.handle({ type: "request", command: "nodejs", id: 2, task: "t1", code: "click();", requestId: "r-1" });
-  await bridge.handle({ type: "request", command: "nodejs", id: 3, task: "t1", code: "return 1;", requestId: "r-2", effect: "read" });
-  await bridge.handle({ type: "request", command: "nodejs", id: 4, task: "t1", code: "click();", requestId: "r-3", effect: "mutate" });
-  assert.deepEqual(runs.map((input) => input.effect), ["read", "mutate", "read", "mutate"]);
+  await bridge.handle({ type: "request", command: "nodejs", id: 3, task: "t1", code: "return 1;", effect: "read", requestId: "r-2" });
+  await bridge.handle({ type: "request", command: "nodejs", id: 4, task: "t1", code: "click();", effect: "mutate", requestId: "r-3" });
+  assert.deepEqual(runs.map((input) => input.effect), ["read", "mutate"]);
 });
 
 test("delegate errors surface as CLI_INVALID_ARGUMENT with the message", async (t) => {
@@ -181,7 +181,7 @@ test("delegate errors surface as CLI_INVALID_ARGUMENT with the message", async (
   await c.connected;
   c.send({ type: "hello", token });
   await c.next();
-  c.send({ type: "request", command: "nodejs", id: 9, task: "work", code: "boom" });
+  c.send({ type: "request", command: "nodejs", id: 9, task: "work", effect: "read", code: "boom" });
   const response = await c.next();
   assert.equal(response.ok, false);
   assert.equal(response.error, "CLI_INVALID_ARGUMENT");
@@ -240,7 +240,7 @@ test("a client that disconnects mid-request does not block later connections", a
   await first.connected;
   first.send({ type: "hello", token });
   await first.next();
-  first.send({ type: "request", command: "nodejs", id: 1, task: "work", code: "return 1;" });
+  first.send({ type: "request", command: "nodejs", id: 1, task: "work", effect: "read", code: "return 1;" });
   await requestedPromise;
   first.end();
   await new Promise((resolve) => setTimeout(resolve, 20));
@@ -289,18 +289,13 @@ test("stop closes the socket and removes the endpoint and runtime directory", as
   rmSync(userData, { recursive: true, force: true });
 });
 
-test("finish --discard is refused loudly instead of silently ignored", async () => {
+test("finish without flags finishes the task; the discard flag no longer exists", async () => {
   const { CliBridge } = await import("../apps/desktop/src/main/cli-bridge.ts");
   const finished = [];
   const bridge = new CliBridge({
     shells: () => [{ agent: { finishCliTask: async (task) => (finished.push(task), { status: "ok" }) } }],
   });
-  await assert.rejects(
-    bridge.handle({ type: "request", command: "finish", id: 1, task: "t1", discard: true }),
-    /finish --discard is not implemented/,
-    "the unimplemented flag is refused, not ignored",
-  );
-  assert.equal(finished.length, 0, "the task is not finished behind the refusal");
+  await bridge.handle({ type: "request", command: "finish", id: 1, task: "t1" });
   await bridge.handle({ type: "request", command: "finish", id: 2, task: "t1" });
-  assert.deepEqual(finished, ["t1"], "a plain finish still goes through");
+  assert.deepEqual(finished, ["t1", "t1"], "a plain finish goes through");
 });

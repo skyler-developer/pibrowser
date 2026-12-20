@@ -37,6 +37,10 @@ import { renderReferences, resolveReferences, referenceSources, type ResolvedRef
 import { translateBatch } from "./translate.js";
 import type { AgentEvent, AgentMode, AgentPrompt, AgentSettings, AgentSteer, AgentToHost, AgentTranslateBatch, BrowserInventoryResult, DiscoverModelsRequest, HostToAgent, ModelProviderSettings, TaskBrowserScope } from "./protocol.js";
 
+/** The `cli.task.*` requests `answerCli` serves: each carries the task's prompt-space id and the
+ * host-side call id the answer is routed by. */
+type CliTaskMessage = Extract<HostToAgent, { type: "cli.task.inventory" | "cli.task.run" | "cli.task.query" | "cli.task.finish" }>;
+
 /** The subset of Electron's MessagePortMain / parentPort that this worker relies on, declared structurally. */
 export interface PortLike {
   on(event: "message", listener: (event: { data: unknown }) => void): unknown;
@@ -452,50 +456,26 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
         send({ type: "cli.task.result", id: msg.id, callId: msg.callId, receipt: { status: "error", message: String((error as Error)?.message ?? error) } });
       }
     } else if (msg.type === "cli.task.inventory") {
-      const repl = replays.get(msg.id);
-      if (!repl) send({ type: "cli.task.result", id: msg.id, callId: msg.callId, receipt: { status: "error", message: "No CLI task with this name is open; open it with nodejs first." } });
-      else void repl.inventory().then((result) => {
+      // A REPL operation answers exactly one cli.task.result: the operation sends its success
+      // receipt, and answerCli covers the missing-task refusal plus sync and async errors.
+      answerCli(msg, (repl) => repl.inventory().then((result) => {
         send({ type: "cli.task.result", id: msg.id, callId: msg.callId, receipt: result });
-      }, (error: unknown) => send({ type: "cli.task.result", id: msg.id, callId: msg.callId, receipt: { status: "error", message: String((error as Error)?.message ?? error) } }));
+      }));
     } else if (msg.type === "cli.task.run") {
-      const repl = replays.get(msg.id);
-      if (!repl) send({ type: "cli.task.result", id: msg.id, callId: msg.callId, receipt: { status: "error", message: "No CLI task with this name is open; open it with nodejs first." } });
-      else {
-        // repl.run validates synchronously; a bad request id, wait value or script size must come back
-        // as an error receipt rather than escaping the message handler and killing the agent process.
-        try {
-          void repl.run({ code: msg.code, effect: msg.effect, request_id: msg.requestId, wait_ms: msg.waitMs, deadline_ms: msg.deadlineMs }).then((receipt) => {
-            send({ type: "cli.task.result", id: msg.id, callId: msg.callId, requestId: receipt.request_id, receipt });
-          }, (error: unknown) => send({ type: "cli.task.result", id: msg.id, callId: msg.callId, receipt: { status: "error", message: String((error as Error)?.message ?? error) } }));
-        } catch (error) {
-          send({ type: "cli.task.result", id: msg.id, callId: msg.callId, receipt: { status: "error", message: String((error as Error)?.message ?? error) } });
-        }
-      }
+      // repl.run validates synchronously; a bad request id, wait value or script size must come back
+      // as an error receipt rather than escaping the message handler and killing the agent process.
+      answerCli(msg, (repl) => repl.run({ code: msg.code, effect: msg.effect, request_id: msg.requestId, wait_ms: msg.waitMs, deadline_ms: msg.deadlineMs }).then((receipt) => {
+        send({ type: "cli.task.result", id: msg.id, callId: msg.callId, requestId: receipt.request_id, receipt });
+      }));
     } else if (msg.type === "cli.task.query") {
-      const repl = replays.get(msg.id);
-      if (!repl) send({ type: "cli.task.result", id: msg.id, callId: msg.callId, receipt: { status: "error", message: "No CLI task with this name is open; open it with nodejs first." } });
-      else {
-        try {
-          void repl.query({ request_id: msg.requestId, wait_ms: msg.waitMs }).then((receipt) => {
-            send({ type: "cli.task.result", id: msg.id, callId: msg.callId, requestId: receipt.request_id, receipt });
-          }, (error: unknown) => send({ type: "cli.task.result", id: msg.id, callId: msg.callId, receipt: { status: "error", message: String((error as Error)?.message ?? error) } }));
-        } catch (error) {
-          send({ type: "cli.task.result", id: msg.id, callId: msg.callId, receipt: { status: "error", message: String((error as Error)?.message ?? error) } });
-        }
-      }
+      answerCli(msg, (repl) => repl.query({ request_id: msg.requestId, wait_ms: msg.waitMs }).then((receipt) => {
+        send({ type: "cli.task.result", id: msg.id, callId: msg.callId, requestId: receipt.request_id, receipt });
+      }));
     } else if (msg.type === "cli.task.finish") {
-      const repl = replays.get(msg.id);
-      if (!repl) send({ type: "cli.task.result", id: msg.id, callId: msg.callId, receipt: { status: "error", message: "No CLI task with this name is open." } });
-      else {
-        try {
-          void repl.finish().then(() => {
-            replays.delete(msg.id);
-            send({ type: "cli.task.result", id: msg.id, callId: msg.callId, receipt: { status: "ok", value: "task-finished" } });
-          }, (error: unknown) => send({ type: "cli.task.result", id: msg.id, callId: msg.callId, receipt: { status: "error", message: String((error as Error)?.message ?? error) } }));
-        } catch (error) {
-          send({ type: "cli.task.result", id: msg.id, callId: msg.callId, receipt: { status: "error", message: String((error as Error)?.message ?? error) } });
-        }
-      }
+      answerCli(msg, (repl) => repl.finish().then(() => {
+        replays.delete(msg.id);
+        send({ type: "cli.task.result", id: msg.id, callId: msg.callId, receipt: { status: "ok", value: "task-finished" } });
+      }));
     } else if (msg.type === "prompt") {
       const cancelSignal = new AbortController();
       cancelSignals.set(msg.id, cancelSignal);
@@ -637,6 +617,23 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
         reject(String((error as Error)?.message ?? error));
       }
     })();
+  }
+
+  /** Answers one `cli.task.*` REPL request: the operation sends its own success receipt, and this
+   * helper answers the missing-task refusal plus sync and async errors, so every request gets
+   * exactly one `cli.task.result` (a REPL method's validation can throw synchronously). */
+  function answerCli(request: CliTaskMessage, operation: (repl: BrowserRepl) => void | Promise<void>): void {
+    const errorReceipt = (error: unknown) => send({ type: "cli.task.result", id: request.id, callId: request.callId, receipt: { status: "error", message: String((error as Error)?.message ?? error) } });
+    const repl = replays.get(request.id);
+    if (!repl) {
+      send({ type: "cli.task.result", id: request.id, callId: request.callId, receipt: { status: "error", message: "No CLI task with this name is open; open it with nodejs first." } });
+      return;
+    }
+    try {
+      void Promise.resolve(operation(repl)).catch((error: unknown) => errorReceipt(error));
+    } catch (error) {
+      errorReceipt(error);
+    }
   }
 
   /** Fetches a custom endpoint's model list. Every request is answered, including superseded ones

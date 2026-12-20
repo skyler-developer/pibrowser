@@ -68,7 +68,7 @@ async function seededStore() {
   const userData = mkdtempSync(join(tmpdir(), "pibrowser-prompt-images-"));
   const store = new TaskStore(userData);
   const sessionFile = join(userData, "sessions", "chat", "a.jsonl");
-  const first = store.begin({ text: "（只发送了图片）", mode: "chat", images: [image(), image({ mimeType: "image/jpeg" })], markup: "@image.png@image.png" });
+  const first = store.begin({ text: "两张测试图片", mode: "chat", images: [image(), image({ mimeType: "image/jpeg" })], markup: "@image.png@image.png" });
   store.finish(first.id, "done");
   store.attachSession(first.id, sessionFile);
   await delay(2);

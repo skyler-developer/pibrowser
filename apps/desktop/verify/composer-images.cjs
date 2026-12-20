@@ -19,8 +19,6 @@ const { app, BrowserWindow, ipcMain, nativeTheme } = require("electron");
 const { removeProfile } = require("./cleanup-profile.cjs");
 const { COMPOSER, composerInstall, composerText } = require("./composer.cjs");
 
-const IMAGE_ONLY_TEXT = "（只发送了图片）";
-
 async function until(label, predicate, timeout = 15_000) {
   const end = Date.now() + timeout;
   while (Date.now() < end) {
@@ -362,18 +360,6 @@ async function main() {
     assert.deepEqual(await bubbleImages(), [[320, 200], [320, 200]], "replayed images come from the task directory at full size");
     assert.deepEqual(await js(() => [...document.querySelector(".entry.user .entry-user-flow").children].map((child) => child.classList.contains("composer-chip") ? "chip" : child.textContent.trim())), ["这张图是什么颜色？", "chip"], "the replay keeps the chip where it was pasted");
     assert.equal(detail.turns[0].markup, "这张图是什么颜色？@image.png", "the task record keeps the layout the user typed");
-    // A record from before chips were serialized: the stored text is @name; the legacy replay
-    // path is exercised by rewriting it to the old fixed placeholder without a layout.
-    const legacy = JSON.parse(readFileSync(join(profile, "tasks", detail.turns[1].id, "task.json"), "utf8"));
-    assert.equal(legacy.text, "@image.png", "the image-only turn serializes its chip as @name");
-    writeFileSync(join(profile, "tasks", detail.turns[1].id, "task.json"), JSON.stringify({ ...legacy, markup: undefined, text: IMAGE_ONLY_TEXT }));
-    await startFreshConversation();
-    await js(() => document.querySelector('.agent-head button[aria-label="展开历史会话"]').click());
-    await until("the history column lists the stored conversation again", () => js((title) => [...document.querySelectorAll(".history-column .history-item:not(.live)")].some((row) => row.textContent.includes(title)), historyTitle));
-    await js((title) => [...document.querySelectorAll(".history-column .history-item:not(.live)")].find((row) => row.textContent.includes(title)).querySelector(".history-item-main").click(), historyTitle);
-    await until("the legacy record replays", () => js(() => document.querySelectorAll(".entry.user").length === 2 && !document.querySelector(".history-column")));
-    assert.equal(await js(() => document.querySelectorAll(".entry.user")[1].querySelector(".md") !== null), false, "an image-only record without a layout shows no placeholder text");
-    assert.deepEqual(await bubbleImages(), [[320, 200], [320, 200]], "a record without a layout still shows both images");
     const replay = await capture("08-history-replay.png");
 
     // Narrow sidebar (280px): a normal page shows the side panel; three chips wrap inside the

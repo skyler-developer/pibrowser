@@ -1,4 +1,4 @@
-// Bookmarks keep folders: files written before folders existed load as pages on the bar, an imported
+// Bookmarks keep folders: an entry without the current kind field is dropped, an imported
 // tree keeps its structure and order, importing twice adds nothing, and removing a folder removes its
 // contents. Run with: pnpm test
 
@@ -15,16 +15,19 @@ const { HistoryStore } = await import("../apps/desktop/src/main/history-store.ts
 
 const userData = () => mkdtempSync(join(tmpdir(), "pibrowser-bookmarks-"));
 
-test("a file written before folders existed loads as pages on the bar", () => {
+test("an entry without the current kind field is dropped instead of half-defaulted", () => {
   const dir = userData();
   writeFileSync(join(dir, "bookmarks.json"), JSON.stringify({
-    entries: [{ id: 1, title: "One", url: "https://one.example/", favicon: null, createdAt: "2026-01-01T00:00:00.000Z" }],
-    nextId: 2,
+    entries: [
+      { id: 1, title: "One", url: "https://one.example/", favicon: null, createdAt: "2026-01-01T00:00:00.000Z" },
+      { kind: "bookmark", id: 2, title: "Two", url: "https://two.example/", favicon: null, createdAt: "2026-01-01T00:00:00.000Z", parentId: null },
+    ],
+    nextId: 3,
   }));
   const store = new BookmarkStore(dir);
-  assert.deepEqual(store.list(), [{ kind: "bookmark", id: 1, title: "One", url: "https://one.example/", favicon: null, createdAt: "2026-01-01T00:00:00.000Z", parentId: null }]);
-  store.add("Two", "https://two.example/");
-  assert.equal(store.list()[1].id, 2);
+  assert.deepEqual(store.list(), [{ kind: "bookmark", id: 2, title: "Two", url: "https://two.example/", favicon: null, createdAt: "2026-01-01T00:00:00.000Z", parentId: null }]);
+  store.add("Three", "https://three.example/");
+  assert.equal(store.list()[1].id, 3);
   assert.equal(store.list()[1].parentId, null);
 });
 

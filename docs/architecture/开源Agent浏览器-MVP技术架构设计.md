@@ -1,7 +1,7 @@
 # PI 浏览器 MVP 技术架构设计
 
 - 项目名：**PI 浏览器**（仓库与代码标识 `pibrowser`，ADR 0023；文档文件名保留旧代号供既有链接使用）
-- 版本：v0.28（2026-12-20：安全默认值改为本机默认（ADR 0034）；§2.3 工具层按 ADR 0024 与现行交付物工具更正；§4.3 更正 Chrome 数据导入已实现；§10 会话分区引用改为 PRD §10 第 21 项；v0.27：§7.1 CLI 更新为已落地的 pibrowser-cli 接口（ADR 0028）；§10 同步 ADR 0030 的本机拦截取消；v0.26：§6.3 同步 ADR 0030，本机模式 bash 命令不再有类别门；v0.25：项目名与代码标识统一为 PI 浏览器 / `pibrowser`，ADR 0023；v0.24：文档瘦身，§11 排期下沉、§12.1 验证记录下沉、§12.2 改为指向源码地图）
+- 版本：v0.29（2026-12-20：§7.1 命令面同步 ADR 0028 的 2026-12-20 修订，`nodejs` 必填 `--effect`、删 `finish --discard`；v0.28：安全默认值改为本机默认（ADR 0034）；§2.3 工具层按 ADR 0024 与现行交付物工具更正；§4.3 更正 Chrome 数据导入已实现；§10 会话分区引用改为 PRD §10 第 21 项；v0.27：§7.1 CLI 更新为已落地的 pibrowser-cli 接口（ADR 0028）；§10 同步 ADR 0030 的本机拦截取消；v0.26：§6.3 同步 ADR 0030，本机模式 bash 命令不再有类别门；v0.25：项目名与代码标识统一为 PI 浏览器 / `pibrowser`，ADR 0023；v0.24：文档瘦身，§11 排期下沉、§12.1 验证记录下沉、§12.2 改为指向源码地图）
 - 对应 PRD：见 [PRD](../product/开源Agent浏览器-需求文档-v0.1.md) 文首版本（本文不逐次同步修订号）
 - 目标：维护系统设计与演进方向。当前源码、运行时契约与验证命令见 [源码地图](../../ARCHITECTURE.md)；产品范围见 [PRD](../product/开源Agent浏览器-需求文档-v0.1.md)，取舍见 [ADR 索引](../adr/README.md)。图示和接口中的未落地方案不视为现行能力。
 
@@ -330,11 +330,11 @@ sequenceDiagram
 
 ```bash
 pibrowser-cli diagnose [--task NAME]
-pibrowser-cli nodejs --task NAME [--request-id ID] [--claim tab:ID] [--timeout-ms MS]   # 脚本经 stdin
+pibrowser-cli nodejs --task NAME --effect read|mutate [--request-id ID] [--claim tab:ID] [--timeout-ms MS]   # 脚本经 stdin，effect 必填（2026-12-20 起）
 pibrowser-cli claim --task NAME --claim tab:ID
 pibrowser-cli resume --task NAME
 pibrowser-cli receipt --task NAME --request-id ID [--wait-ms MS]
-pibrowser-cli finish --task NAME [--discard]
+pibrowser-cli finish --task NAME
 ```
 
 每个 `request_id` 动作返回回执，支持超时后的状态对账；外部 Agent 经 Skill 包接入（`packages/cli/skill/`）。
@@ -484,3 +484,4 @@ M0 / 能力深化时期的 8 项验证记录已下沉到 [日常可用 ExecPlan 
 | 2026-12-17 | v0.26 | §6.3 同步 ADR 0030：本机模式 bash 命令不做执行层拦截；登录、密码、验证码和支付仍按行为契约交接。 |
 | 2026-12-18 | v0.27 | §7.1 由占位协议（agent-browser task create/status/replay）更新为已落地的 `pibrowser-cli` 接口（ADR 0028）；§10「本机模式保留终点动作类别门」同步 ADR 0030/0018 修订：bash 不做执行层拦截，浏览器终点按模型行为契约交还用户。 |
 | 2026-12-20 | v0.28 | §1 安全默认值改为未保存配置默认本机（ADR 0034）；§2.3 对话浏览器工具按 ADR 0024 改为单一 `browser` 工具加 pi `read`，交付物工具改为 `create_docx`/`create_xlsx` 与 pi `write`；§4.3 更正 Chrome 数据导入已实现；§10 会话分区引用由 PRD §10 第 22 项改为第 21 项。 |
+| 2026-12-20 | v0.29 | §7.1 命令面同步 ADR 0028 的 2026-12-20 修订：`nodejs` 帧必须显式声明 `--effect`（省略即拒），`finish --discard` 已删除。 |

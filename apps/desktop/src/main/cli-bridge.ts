@@ -39,10 +39,7 @@ export class CliBridge {
         return this.diagnose(agent, frame.task);
       case "nodejs": {
         if (!agent.cliTaskNames().includes(frame.task)) await agent.openCliTask(frame.task);
-        // An older CLI sends no effect: a request id was its only mutation signal. The service has
-        // already refused a declared mutation without a request id.
-        const effect = frame.effect ?? (frame.requestId === undefined ? "read" : "mutate");
-        return agent.runCliTask(frame.task, { code: frame.code, effect, requestId: frame.requestId, waitMs: frame.timeoutMs });
+        return agent.runCliTask(frame.task, { code: frame.code, effect: frame.effect, requestId: frame.requestId, waitMs: frame.timeoutMs });
       }
       case "claim": {
         if (!agent.cliTaskNames().includes(frame.task)) await agent.openCliTask(frame.task);
@@ -54,12 +51,8 @@ export class CliBridge {
       }
       case "receipt":
         return agent.cliQuery(frame.task, frame.requestId, frame.waitMs);
-      case "finish": {
-        // The flag is part of the ADR 0028 command set but its semantics are not decided yet; a
-        // loud refusal beats silently ignoring it, which would claim the scene was discarded.
-        if (frame.discard) throw new Error("finish --discard is not implemented; tabs and receipts are always kept.");
+      case "finish":
         return await agent.finishCliTask(frame.task);
-      }
       default:
         throw new Error("Unknown command.");
     }

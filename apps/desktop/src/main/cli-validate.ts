@@ -18,11 +18,9 @@ export function validateTaskName(task: unknown): string {
   return task;
 }
 
-/** Checks a `nodejs` frame's declared effect; an omitted effect keeps the older inference (a
- * request id marks a mutation). A declared mutation must carry a request id, the same rule the
- * task REPL enforces. */
+/** Checks a `nodejs` frame's declared effect: every run declares read or mutate explicitly, and
+ * a mutation must carry a request id, the same rule the task REPL enforces. */
 export function validateEffect(effect: unknown, requestId: unknown): void {
-  if (effect === undefined) return;
   if (effect !== "read" && effect !== "mutate") throw new Error("Declare effect as read or mutate.");
   if (effect === "mutate" && (typeof requestId !== "string" || requestId.length === 0)) {
     throw new Error("Mutating runs require an explicit request id (--request-id).");

@@ -269,7 +269,8 @@ export class AgentProcess {
       ...(project ? { projectId: project.id, projectName: project.name, projectPath: project.path } : {}),
       ...(source ? { sourceUrl: source.url } : {}),
       ...(images?.length ? { images, ...(markup ? { markup } : {}) } : {}),
-      ...(references?.length ? { references, ...(htmlContent ? { htmlContent } : {}) } : {}),
+      ...(references?.length ? { references } : {}),
+      ...(htmlContent ? { htmlContent } : {}),
     });
     // Announce the resolved model with the task established but before the prompt reaches the
     // worker, so the panel and the task log can say which model is actually answering.
