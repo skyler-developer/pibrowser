@@ -21,11 +21,11 @@ Tabbit 2.0.47/2.0.50 随包一手实测（已回写 07 号调研）给出了成�
 
 1. **对外入口是 `pibrowser-cli`（可执行物）+ 主进程 unix socket 控制面**，对齐 Tabbit 现行形态。命名按 ADR 0023 词干；环境变量走 `PI_BROWSER_` 前缀。主进程启动时在随机临时目录创建 socket（0700 目录），端点元数据写用户数据目录 `LocalAgent/endpoint.json`（0600）：socket 地址、browserPid、generation、token、transport、version，每次启动重新生成，CLI 按固定路径读取后经 Bearer/等价 token 鉴权，无 token 一律拒绝。Windows 后续用 named pipe（macOS 先行）。**不开放全局 CDP 调试端口给外部**（ADR 0003 的端口仅供 utility process 内部连接）。浏览器未运行 / endpoint.json 缺失时 CLI 报错并指引启动 PI 浏览器（对齐 Tabbit `Cannot launch Tabbit Browser` 语义）。
 
-2. **协议「JS 进、JSON 出」，命令集对齐 Tabbit 语义**：`diagnose` / `nodejs --task NAME [--request-id ID] [--claim tab:ID]` / `claim` / `resume` / `receipt --task --request-id [--wait-ms]` / `finish [--discard]`。最终命令名实现期可收敛，语义保留：标签清单与归属、stdin 整段 JS、回执轮询、释放现场。结构化回执（`ok/queued/running/error/uncertain`、`issues/outcome`、错误带 `nextAction`）按 ADR 0018 的 2026-12-08 修订直接对外。`finish --discard` 的丢弃范围（是否关任务页、清回执）尚未定案：目前收到即明确报错（CLI_INVALID_ARGUMENT，提示「tabs and receipts are always kept」），不做静默空操作，定案后回写本条。
+2. **协议「JS 进、JSON 出」，命令集对齐 Tabbit 语义**：`diagnose` / `nodejs --task NAME [--request-id ID] [--claim tab:ID]` / `claim` / `resume` / `receipt --task --request-id [--wait-ms]` / `finish [--discard]`。最终命令名实现期可收敛，语义保留：标签清单与归属、stdin 整段 JS、回执轮询、释放现场。结构化回执（`ok/queued/running/error/uncertain`、`issues/outcome`；错误不单设 `nextAction` 字段，下一步提示写在 `message` 里，2026-12-20 修订，见 [外部 Agent CLI 契约](../reference/external-agent-cli.md)）按 ADR 0018 的 2026-12-08 修订直接对外。`finish --discard` 的丢弃范围（是否关任务页、清回执）尚未定案：目前收到即明确报错（CLI_INVALID_ARGUMENT，提示「tabs and receipts are always kept」），不做静默空操作，定案后回写本条。
 
 3. **执行运行时复用 ADR 0018 的 per-task REPL，不新建执行路径**。外部 CLI 任务与面板本机任务是同一运行时的两种调用方（面板 / 外部 CLI）；requestId 幂等、回执落盘、空闲超时销毁、终点动作行为契约、站点名单对本任务全部适用。**外部任务不比面板本机任务多任何权限**。
 
-4. **页面归属复用 ADR 0021**：`diagnose` 列出当前窗口全部标签页（是否可认领及原因），输出含 `tasks`（owned/claimed/idle）机器可读状态；CLI 任务与面板任务共用同一认领池，一个标签页同一时间只归一个任务；认领页不可关闭、用户导航即归还。多实例选择（Tabbit 的 `TABBIT_PLAYWRIGHT_INSTANCE` 等价物）一期不做，PIB 单实例。
+4. **页面归属复用 ADR 0021**：`diagnose` 列出当前窗口全部标签页（是否可认领及原因），输出含 `tasks`（已开 CLI 任务名数组；owned/claimed/idle 细分尚未提供，列为契约文档的已知限制；2026-12-20 修订）；CLI 任务与面板任务共用同一认领池，一个标签页同一时间只归一个任务；认领页不可关闭、用户导航即归还。多实例选择（Tabbit 的 `TABBIT_PLAYWRIGHT_INSTANCE` 等价物）一期不做，PIB 单实例。
 
 5. **Skill 分发按 `~/.agents/skills/pibrowser` 用户级协议**：SKILL.md 主文档保持短 + `references/` 分层按需读；文件由应用托管，版本更新整体替换（同 Tabbit `.tabbit-dance-managed` 思路，标记「应用管理、勿手改」）。**安装是显式动作**：设置页开关（默认关，只管控制面启停）或 `pibrowser-cli skill install`（复制+整体替换，带托管标记）；不做 25 类宿主自动探测、不默认抢占外部 Agent 的浏览器默认路径（Tabbit 的社区抱怨点，明确不采纳）。
 
@@ -67,3 +67,4 @@ Tabbit 2.0.47/2.0.50 随包一手实测（已回写 07 号调研）给出了成�
 | 2026-12-15 | 草案起草；四项待确认项（packages/cli 落点、token 文件、CLI 安装位置、面板呈现）经本机 Tabbit 2.0.50 实测定稿对齐：endpoint.json（unix socket + token）、`~/.local/bin`、任务组呈现、无任务列表条目；控制面由回环 HTTP 修订为 unix socket（对齐 Tabbit 现行形态）；状态改「已采纳」并登记 PRD §10 第 52 项 |
 | 2026-12-15 | 实现补充（阶段 A–E 落地）：控制面按设置页开关（`externalAgentCli`，默认关）启停；Skill 安装为复制+整体替换（非软链）加 `.pibrowser-managed` 标记，独立走 `pibrowser-cli skill install`；CLI 任务认领用户标签页经脚本内 `claimTab`（与面板同路径）；CLI 任务 id 用负数空间隔离；阶段 F 真实外部 Agent 验收待做 |
 | 2026-12-18 | 明确 `finish --discard` 现状：未实现，控制面收到即报错（不做静默空操作），丢弃范围待定案；阶段 F 真实外部 Agent 验收已 10/10 通过（见 ExecPlan） |
+| 2026-12-20 | 修订决策 2、4 的回执与 diagnose 表述，以 [外部 Agent CLI 契约](../reference/external-agent-cli.md) 为准：回执不单设 `nextAction` 字段，下一步提示写在 `message` 里；`diagnose` 的 `tasks` 为已开 CLI 任务名数组，owned/claimed/idle 细分尚未提供 |

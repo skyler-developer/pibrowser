@@ -1,7 +1,7 @@
 # PI 浏览器 MVP 技术架构设计
 
 - 项目名：**PI 浏览器**（仓库与代码标识 `pibrowser`，ADR 0023；文档文件名保留旧代号供既有链接使用）
-- 版本：v0.27（2026-12-18：§7.1 CLI 更新为已落地的 pibrowser-cli 接口（ADR 0028）；§10 同步 ADR 0030 的本机拦截取消；v0.26：§6.3 同步 ADR 0030，本机模式 bash 命令不再有类别门；v0.25：项目名与代码标识统一为 PI 浏览器 / `pibrowser`，ADR 0023；v0.24：文档瘦身，§11 排期下沉、§12.1 验证记录下沉、§12.2 改为指向源码地图）
+- 版本：v0.28（2026-12-20：安全默认值改为本机默认（ADR 0034）；§2.3 工具层按 ADR 0024 与现行交付物工具更正；§4.3 更正 Chrome 数据导入已实现；§10 会话分区引用改为 PRD §10 第 21 项；v0.27：§7.1 CLI 更新为已落地的 pibrowser-cli 接口（ADR 0028）；§10 同步 ADR 0030 的本机拦截取消；v0.26：§6.3 同步 ADR 0030，本机模式 bash 命令不再有类别门；v0.25：项目名与代码标识统一为 PI 浏览器 / `pibrowser`，ADR 0023；v0.24：文档瘦身，§11 排期下沉、§12.1 验证记录下沉、§12.2 改为指向源码地图）
 - 对应 PRD：见 [PRD](../product/开源Agent浏览器-需求文档-v0.1.md) 文首版本（本文不逐次同步修订号）
 - 目标：维护系统设计与演进方向。当前源码、运行时契约与验证命令见 [源码地图](../../ARCHITECTURE.md)；产品范围见 [PRD](../product/开源Agent浏览器-需求文档-v0.1.md)，取舍见 [ADR 索引](../adr/README.md)。图示和接口中的未落地方案不视为现行能力。
 
@@ -79,7 +79,7 @@ flowchart TB
 - **Playwright 驱动，CDP 连接**：对话用只读工具；本机通过任务 REPL 调用 Playwright，由宿主限定可访问的浏览器目标（见 ADR 0018）。
 - **复用 pi**：Agent 核心基于 pi 的 SDK、扩展机制与 codemode 沙箱构建，自研限于浏览器适配、交付物与任务编排（见 ADR 0002）。
 - **纯本地**：无项目服务端；模型请求直连厂商；交付物写本地磁盘。
-- **安全默认值**：默认对话模式，浏览器能力按任务限定，执行可观测且可打断。用户接管与硬拦截的区别见 §6。
+- **安全默认值**：未保存默认模式的配置以本机模式启动（ADR 0034，取代原「默认对话模式」）；浏览器能力按任务限定，执行可观测且可打断。用户接管与硬拦截的区别见 §6。
 
 ## 2. 模块划分
 
@@ -110,9 +110,9 @@ flowchart TB
 
 ### 2.3 工具层
 
-- **浏览器工具**：对话模式保留只读 `page_*` 镜像；本机模式以 pi 扩展注册单一 `browser_js`，在任务 REPL 内注入真实 `browser/context/page/pages()` 等 Playwright 对象，支持 `query_receipt`、`reportIssue` 与页面角色。Playwright 只由 `browser-adapter` 驱动，桌面壳不依赖 Playwright；任务 CDP 通道仍复用唯一 MessagePort。
+- **浏览器工具**：对话模式收敛为单一 `browser` 工具（`action` 枚举即只读白名单，ADR 0024）加 pi 内建 `read`；本机模式以 pi 扩展注册单一 `browser_js`，在任务 REPL 内注入真实 `browser/context/page/pages()` 等 Playwright 对象，支持 `query_receipt`、`reportIssue` 与页面角色。Playwright 只由 `browser-adapter` 驱动，桌面壳不依赖 Playwright；任务 CDP 通道仍复用唯一 MessagePort。
 - **文件工具**：读取 PDF/Word/Excel/Markdown/图片；授权目录白名单。
-- **交付物工具**：`generate_markdown`、`generate_docx`、`generate_xlsx`、`generate_html`（自包含，资源内联）。
+- **交付物工具**：`create_docx`、`create_xlsx`，以及 pi 内建 `write` 写 Markdown 与自包含 HTML 等文件；写入所选项目目录，未选项目时写交付目录（见源码地图 Deliverables）。
 - **Skill 运行时**：加载 `SKILL.md` 与妙招脚本；支持 Prompt 型与脚本型；脚本按 URL glob 注入。
 - **外部接口**：本地 CLI、MCP Server（P1）。
 
@@ -233,7 +233,7 @@ flowchart LR
 
 ### 4.3 核心接口
 
-下方为设计草案，不是当前导出的接口；Chrome 数据导入尚未实现。
+下方为设计草案，不是当前导出的接口；Chrome 数据导入（登录态、书签、最近 500 条历史与扩展列表）已实现（ADR 0026，见 [Chrome 扩展兼容现状](../reference/chrome-extensions.md) 与源码地图）。
 
 ```ts
 interface ExtensionHost {
@@ -410,7 +410,7 @@ pibrowser-cli finish --task NAME [--discard]
 - 存储：SQLite + JSONL 任务日志
 - 壳与 Agent 之间一条 `MessagePort`：`init` / `tabs` / `prompt` / `cancel` 下行，`ready` / `tabs.request` / `event` 上行（协议定义在 `packages/agent-core/src/protocol.ts`）
 - 地址栏输入非 URL 时转为必应搜索；新标签页默认打开必应
-- 会话分区参数化；**已实现**（ADR 0007）：主窗口用持久分区 `persist:pibrowser-main`，「新临时窗口」（⧉ 按钮 / ⌘⇧N）用内存分区，设置页可清除浏览数据（保留任务历史）；不做首次启动提示（PRD §10 第 22 项）
+- 会话分区参数化；**已实现**（ADR 0007）：主窗口用持久分区 `persist:pibrowser-main`，「新临时窗口」（⧉ 按钮 / ⌘⇧N）用内存分区，设置页可清除浏览数据（保留任务历史）；不做首次启动提示（PRD §10 第 21 项）
 - 设置页（渲染进程内视图）：提供商 / 模型 / Key / 默认模式 / 交付目录 / AI 不可访问的网站名单（导航与所有工具调用按域名拒绝，两种模式都生效）
 - 任务历史：侧栏「历史」抽屉，列表 → 详情 → 「继续对话」；「新对话」丢弃当前会话文件引用
 - 应用取得 Electron 单实例锁：同一 profile 双开时第二个实例直接退出
@@ -483,3 +483,4 @@ M0 / 能力深化时期的 8 项验证记录已下沉到 [日常可用 ExecPlan 
 | 2026-12-12 | v0.25 | 项目名改为 PI 浏览器，代码与仓库标识统一为 `pibrowser`（ADR 0023）；不改变架构结论。 |
 | 2026-12-17 | v0.26 | §6.3 同步 ADR 0030：本机模式 bash 命令不做执行层拦截；登录、密码、验证码和支付仍按行为契约交接。 |
 | 2026-12-18 | v0.27 | §7.1 由占位协议（agent-browser task create/status/replay）更新为已落地的 `pibrowser-cli` 接口（ADR 0028）；§10「本机模式保留终点动作类别门」同步 ADR 0030/0018 修订：bash 不做执行层拦截，浏览器终点按模型行为契约交还用户。 |
+| 2026-12-20 | v0.28 | §1 安全默认值改为未保存配置默认本机（ADR 0034）；§2.3 对话浏览器工具按 ADR 0024 改为单一 `browser` 工具加 pi `read`，交付物工具改为 `create_docx`/`create_xlsx` 与 pi `write`；§4.3 更正 Chrome 数据导入已实现；§10 会话分区引用由 PRD §10 第 22 项改为第 21 项。 |

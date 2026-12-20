@@ -54,8 +54,8 @@
 | CLI 错误码 | 含义 |
 |---|---|
 | `CLI_ENDPOINT_MISSING` | endpoint.json 不存在——浏览器未运行 |
-| `CLI_ENDPOINT_STALE` | endpoint.json 指向的进程已死或 token 失配（浏览器重启后旧凭据失效；当前仅校验文件可解析与协议版本，不校验 browserPid 存活） |
-| `CLI_UNAUTHORIZED` | token 校验失败 |
+| `CLI_ENDPOINT_STALE` | endpoint.json 存在但不可用：读不出或 JSON 解析失败，或缺少 `address`/`token`、`version` 与当前协议版本不一致（例如升级后的旧格式）；提示重启 PI 浏览器。不校验 browserPid 存活——进程已死时表现为后续连接失败，报 `CLI_TRANSPORT_ERROR` |
+| `CLI_UNAUTHORIZED` | 控制面拒绝鉴权：hello 携带的 token 与当前运行实例不匹配（含浏览器重启后旧 token 失效，CLI 提示重新启动浏览器换取新 token），或未 hello 就发送请求 |
 | `CLI_INVALID_ARGUMENT` | 参数缺失/非法、任务名不存在、request_id 未知、帧超限 |
 | `CLI_TRANSPORT_ERROR` | socket 连接中断、响应不可解析或客户端等待超时（执行结果未知，禁自动重放；先查 receipt / `diagnose`，`diagnose` 也超时再重启浏览器） |
 

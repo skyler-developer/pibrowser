@@ -127,10 +127,10 @@
 
 - 双侧全量（OAB 20/20 24.6s 均值 / Tabbit 19/19 修正口径 60.7s 均值；调用数 124 vs 287），报告见 `evaluation/evidence/2026-12-11_v2.0-caseset-bilateral/report.md`。
 - 新证据支持本计划主线：Tabbit 的劣势集中在「无原生读取/交付工具→多轮探索」，OAB 优势正是 read 聚合 + create_docx 一步交付；c18/c19/c32 调用差 +24/+15/+14 全部归因于此。
-- 落码：`browser-repl-worker.ts` tabList 标题 5s 超时降级（c29 实测 93.8s 单次 list_tabs 阻塞 REPL 串行队列；修复后 c29 188.7s→79.3s）。验证：typecheck/lint/128 测试全绿 + c29/c33 复跑通过。
+- 落码：`browser-repl-worker.ts` tabList 标题 5s 超时降级（c29 实测 93.8s 单次 list_tabs 阻塞 REPL 串行队列；修复后 c29 188.7s→79.3s）。验证：typecheck/lint/128 测试全绿 + c29/c33 复跑通过（该次复跑在 §12 弹窗收养改动之前，改动后的复跑见 §12 未验证项）。
 - 新 P1（待用户决策）：源页 window.open 弹窗对任务 scope 不可见（c29/c33 用 curl 绕道）——属 ADR 0018 权限边界（「任务专用页或显式借入的用户源页」是否涵盖衍生弹窗）。→ 已决策并实施，见 §12。
 - 新坑：评测代理可读仓库/harness 源码（c33 实证，只读未写）——评测隔离列 P2。
-- 终验（CR 后）：harness 扩展名路由 404 修复后，弹窗夹具真实打开——c29 37.6s / c33 88.9s 双 PASS（leftoverPopups=0）。tabTitle 抽为 `packages/agent-core/src/tab-title.ts` + `tools/tab-title.test.mjs`；CR 通过，typecheck/lint/4 用例全绿，已提交（见 git log `fix(agent-core): ...`）。
+- 终验（CR 后）：harness 扩展名路由 404 修复后，弹窗夹具真实打开——c29 37.6s / c33 88.9s 双 PASS（leftoverPopups=0）。tabTitle 抽为 `packages/agent-core/src/tab-title.ts` + `tools/tab-title.test.mjs`；CR 通过，typecheck/lint/4 用例全绿，已提交（见 git log `fix(agent-core): ...`）。（注：本次双 PASS 在 §12 弹窗收养改动之前；那项改动改变了弹窗行为契约，按规则需复跑，见 §12 未验证项。页首「待验收」即指此事。）
 
 ## 12. 2026-12-11 追加：源页弹窗自动收养（方案 A，用户确认）
 

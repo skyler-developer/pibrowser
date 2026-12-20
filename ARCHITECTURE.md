@@ -38,6 +38,8 @@ apps/desktop/            Electron shell
     cli-service.ts       external Agent CLI control plane (ADR 0028): one token-gated unix socket, framing and
                          routing to an injected delegate; no business logic
     cli-bridge.ts        CliService delegate: diagnose from the tab registry, task commands via AgentProcess
+    cli-calls.ts         host-side call-id registry correlating CLI task frames: a late result from an
+                         interrupted or still-running call never settles a newer frame of the same task
     cli-endpoint.ts      endpoint.json contract (userData path, socket, token); the CLI reads the same file
     cli-validate.ts      shell-side input validation copy for the CLI control plane (desktop never imports agent-core values)
     settings.ts          settings.json / secrets.json (safeStorage) and the dev .env loader
@@ -112,14 +114,18 @@ apps/desktop/            Electron shell
   src/shared/            IPC channel names, payload shapes, the LAYOUT constants shared with the
                        main process, the pure URL-vs-search resolver shared by the address bar
                        and the new-tab composer (address.ts), the plugin registry list (plugins.ts),
-                       the history column layout (history-column.ts) and the UI-language helpers
-                       (ui-language.ts)
+                       the history column layout (history-column.ts), the UI-language helpers
+                       (ui-language.ts) and the hosted-conversation tab title (session-title.ts,
+                       80 code points, no ellipsis)
   verify/                Electron checks; shell-ui.cjs is the broad shell/panel surface check, extensions.cjs the
                          deterministic local MV3 lifecycle check and store-extensions.cjs the opt-in real-store
                          network check kept separate from it; chrome-import.cjs, external-cli.cjs,
                          task-browser.cjs, page-menu.cjs, translate.cjs, plugins.cjs, tab-visual.cjs cover their
                          named surfaces; composer.cjs drives the Lexical composer for the scripts and
-                         composer-images.cjs drives pasted images through the real agent to a local fake model
+                         composer-images.cjs drives pasted images through the real agent to a local fake model;
+                         main.cjs is the `verify:cdp` entry, vendor.mjs vendors the files the verify pages load
+                         over file:// (`pnpm --filter @pibrowser/desktop vendor`), cleanup-profile.cjs removes a
+                         verify profile, and pages/, plugins/ and extension-fixture/ hold the fixtures
 packages/agent-core/     Agent core on the pi SDK. No Electron, no Playwright.
   src/index.ts           createBrowserAgentSession: pi session with coding-agent defaults off
   src/project-context.ts project rule files (AGENTS.md/CLAUDE.md chain) for a selected project,
@@ -129,6 +135,8 @@ packages/agent-core/     Agent core on the pi SDK. No Electron, no Playwright.
   src/permission-gate.ts URL-allowlist policy on the browser tool's goto action (unused; kept as an example)
   src/browser-repl*.ts   per-task Playwright REPL thread, queued/running waits, deadline/Stop and persistent receipts
   src/browser-evidence.ts runtime navigation/network/page issues, outcome, recovery and page roles
+  src/browser-error-hints.ts  actionable guidance appended to common Playwright script failures in receipt
+                         messages, inside the 4000-character message budget
   src/browser-js-tool.ts  the local browser_js tool, including query_receipt and structured receipt events
   src/references.ts      resolves the pages a prompt references into inline content (bounded reads, 15 s each)
   src/site-blocklist.ts  user-declared off-limits domains; tool-level refusal in chat, navigation checks in local
@@ -328,8 +336,9 @@ The toolbar's 对话 toggle carries the product mark while closed and a collapse
 Showing or hiding the sidebar uses the shared `panelSidebarWidth` state: main and renderer ease the
 native page and panel between 0 and the preferred width together, quick reversals continue from the
 current frame, and reduced-motion requests snap instead. Browser receipts join adjacent tool calls in
-the same execution-step disclosure; terminal warnings and uncertain outcomes remain named in its
-summary, with issue and recovery details available on expansion.
+the same execution-step disclosure, with issue and recovery details available on expansion; a failed
+step or an unconfirmed outcome is named once on that step's own row, not in the turn or phase rows
+(PRD §10 item 56).
 
 Consequences worth remembering:
 
@@ -420,6 +429,8 @@ In chat, the single `browser` tool (ADR 0024) is defined by `createChatBrowserTo
 | `markdown` | `page.evaluate(domToMarkdown)`: the page as markdown (headings, lists, links, code, tables), truncated; starts with site-specific content on supported sites (bilibili video subtitles) |
 | `wait_for` | `locator(selector).waitFor({ state })` |
 | `screenshot` | `page.screenshot()` |
+
+Both navigation actions are limited to web pages and the blank new-tab document: `goto` and `click_link` accept only `http:`/`https:` URLs and `about:blank`; `file:`, `javascript:`, `data:`, `blob:`, internal `pibrowser:`/`chrome:` pages and other schemes are refused before anything is clicked or loaded. A `file:` page the user already has open stays readable.
 
 The tool takes an optional `tab` id and selector-based actions can take a nested `frame` chain. Local mode instead exposes only `browser_js` for browsing. Its task thread holds real Playwright objects connected through a host-scoped CDP transport over the existing MessagePort. The task's REPL scope persists across the runs of one task, and reusable logic has two task-scoped forms: a value or function kept on `globalThis`, or an ES module saved with `writeHelper(name, code)` under the task's `browser-helpers/` directory, listed by `helpers()` and imported by `loadHelper(name)` (the import URL is keyed on the file's mtime and size, so a rewrite is always the version loaded); helpers never outlive their task or reach other tasks. Locating degrades in the same REPL rather than through separate tools: Playwright locators first; for targets with no DOM node (canvas apps) the prompt directs a screenshot plus `page.mouse.click(x / dpr, y / dpr)`, and a screenshot receipt carries `value` with the image's pixel size, the current page's `devicePixelRatio` and viewport so image pixels map to CSS pixels (otherwise Retina clicks land off); and a raw CDP session is the last resort: `context.newCDPSession(page)` opens one on a target the task owns (the host accepts `Target.attachToTarget` with `flatten: true`) whose commands reach the page with the method allowlist and the method-level guards lifted — only the target-level invariants remain (the user's original tab cannot be closed, the user's tabs keep their site blocklist, auto-attachment stays host-managed) — under the prompt's contract alone (ADR 0035). Task scope starts with no new pages apart from result pages that earlier turns of the same conversation kept and the user has not moved; `context.newPage()` creates background tabs, up to 16 per task, in the window's existing partition. Source scope is borrowed for a request about the page the user sent the turn from, or that this tab can serve instead of opening or reusing a task page (ADR 0019, revised 2026-12-16), and can never close the user's tab. The `list_tabs` action lists, on demand and without running code or writing a receipt, the original tab, the turn's pages with address, title and role, and every other tab of the window with its id and whether it can be claimed. It reads the shell's own registry through an independent `task.browser.inventory` request, never joining the REPL queue, so a stuck source script cannot delay it. The utility waits at most 5 s for that host response and otherwise returns a tool error without falling back to the queue; `claimTab(tabId)` lends a tab the user named to the task without reloading it, brings it to the front, and returns its page for use with task pages in the same script; the worker resolves the claimed page by the shell's CDP target id (attachment events name each session's target and one token evaluate identifies a page's session on the wire), falling back to address matching when a page cannot be identified. A claimed tab stays the user's: it keeps the site blocklist, takes no role, is not settled onto the original tab, and goes back when the user navigates it, when a run closes it, or when the turn ends (ADR 0021); `settleToOriginal(page)` closes a task page and reloads the original tab when both are on the same address (ADR 0019). Closes the model asks for (`Page.close`, `Target.closeTarget`, `settleToOriginal`) never raise the page's beforeunload dialog — the model cannot answer one and its modal loop would stall the CDP bridge — and a page session's emulated viewport lays the page out at the requested size without resizing the native view (`task-page-cdp.ts`). Finishing/Stop drops the connection and releases tabs without closing them; scratch/result/login-handoff/user-original roles survive as display metadata.
 
@@ -520,7 +531,7 @@ Everything lives under Electron's `userData` (`~/Library/Application Support/PI 
 | `tasks/<id>/browser-receipts.jsonl` + `browser-artifacts/` | the task's browser journal (one line per receipt; an unfinished record settles as `uncertain + transport_closed` after a process restart) and REPL artifacts | with the task record, newest 500 |
 
 - Settings opens as an ordinary tab at `pibrowser://settings`; opening it again activates that tab instead of creating a duplicate. Its native view loads only a CSP-locked, script-free stub so Chromium has a history entry, while the renderer draws `SettingsPage` (left section nav) over the hidden native views. Page-initiated navigation, redirects and `window.open` to this URL are intercepted, and the agent-facing tab list excludes it. A second internal page, `pibrowser://projects` (我的项目, DESIGN §7.10), opens from the project dialog's 管理项目 or the sidebar's 项目 view and renders `ProjectManagerPage` over the hidden native views the same way. `ModelSettings` searches pi's offline single-key provider/catalog DTO and manages a separate key per provider; `CustomProviderDialog` manages multiple OpenAI Completions / Anthropic Messages endpoints and manual or discovered model lists. The composer's `ModelSwitcher` lists only configured models and changes the default for later prompts, never a running prompt.
-- Selecting a row in the history drawer opens the conversation and restores the stored mode and project. The next prompt resumes that session file. Task turns and individual answers retain their actual provider/model metadata. Drawer rows carry per-conversation actions — pin (persisted as the existing `starred` flag on `task.json`; a pinned conversation inherits the flag when turns are pruned), fork into a new conversation, and delete — and the drawer's title search covers persisted conversations by title substring.
+- Selecting a row in the history drawer opens the conversation and restores the stored mode and project. The next prompt resumes that session file. Task turns and individual answers retain their actual provider/model metadata. Drawer rows carry per-conversation actions — pin (persisted as the existing `starred` flag on `task.json`; a pinned conversation inherits the flag when turns are pruned), rename (the 重命名会话 dialog, PRD §10 item 66; a real rename moves the row to the top of its group and the stored name is capped at 500 characters), fork into a new conversation, and delete — and the drawer's title search covers persisted conversations by title substring.
 - If `safeStorage` is unavailable the key is not stored and the page says so; `DEEPSEEK_API_KEY` from the environment (or the repo's `.env` in development) is the DeepSeek-only fallback. Custom keyless local endpoints use pi's placeholder-credential convention; built-in providers still require their key.
 - The app takes Electron's single-instance lock: a second launch on the same profile quits immediately (two instances would fight over the profile's databases).
 - The persistent partition is named after the product identifier (ADR 0023). A profile created under the earlier name `Partitions/oab-main` is moved to `Partitions/pibrowser-main` on the first launch, after the single-instance lock and before any session opens it, so logins, site storage and installed extensions carry over. A deliverables directory still set to the earlier default `~/Downloads/OpenAgentBrowser` follows the new default; any other directory is the user's choice and stays. Files already written to the earlier directory are not moved.
@@ -537,7 +548,8 @@ Everything lives under Electron's `userData` (`~/Library/Application Support/PI 
   action menu lists 打开网址 above a still-available 发送对话, and ⌘↵ keeps forcing the Bing
   search (the new-tab search is always Bing, independent of the address-bar engine).
   A session is a tab (Tabbit): while the tab is the new-tab page its title shows the hosted
-  conversation's title (the first prompt, capped at 60 characters) through `shell.setTabTitle`, and any
+  conversation's title (the first prompt, capped at 80 code points without an ellipsis) through
+  `shell.setTabTitle`, and any
   main-frame navigation clears it back to the page's own title. Clicking a history conversation
   loads it into the current tab in place.
 - Deliverables go to the conversation's project directory when one is selected; otherwise they use the configured directory (default `~/Downloads/PI 浏览器/`), which remains the no-project local-mode working directory.

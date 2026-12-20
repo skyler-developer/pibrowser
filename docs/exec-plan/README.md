@@ -45,6 +45,7 @@ exec-plan/
 进行中（`active/`）：
 
 - [外部 Agent 接入：CLI 与 Skill 分发](active/2026-12-15-external-agent-cli.md)：ADR 0028 已采纳；A–F 全部落地（协议、控制面、`packages/cli`、任务接线、Skill 包与设置开关），单测 250 全绿、`verify:external-cli` 端到端 PASS、真机外部 Agent 验收 10/10 pass；余项见计划 §12 待办遗留。
+- [Agent 能力沉淀：提示词引导 + 内置 skill-creator / extension-creator](active/2026-12-18-agent-capability-promotion.md)：定稿实现与测试已完成（内置技能、安装器、`LOCAL_PROMPT` 引导与文档回写），待 CR 与真实验收。
 - [界面语言跟随浏览器运行语言](active/2026-12-14-ui-language.md)：阶段 1 完成、阶段 2 基本完成（余 `AgentPanel.tsx` / `agent-entries.ts`），阶段 3（产品插件文案）、4（主进程剩余文案、矩阵与 PRD）待排期。
 - [任务标签页按会话分组（B-034）](active/2026-12-14-task-tab-group.md)：分组与组首页已落地（2026-12-15 任务组由 chip 胶囊改为普通样式的任务标签页），验证进行中。
 - [会话流展示对齐 Tabbit](active/2026-12-12-conversation-stream-tabbit-alignment.md)：ADR 0022 落地推进中；待办表第 1、4 行已完成，剩第 2（回合元信息行）、3（当前页条）行。
@@ -59,6 +60,7 @@ exec-plan/
 - [Tabbit 富文本专项](completed/research/2026-12-08-tabbit-rich-text.md)：调研与已确认的实现追齐项已入库；剩候选追齐项（数学公式 katex、图片渲染、文件路径 chip、长用户消息折叠、流式分块渲染）待用户确认取舍。
 - [认领页的稳定身份识别](completed/2026-12-13-claim-target-identity.md)：真实模型 / 真机复验同地址认领与地址漂移场景。
 - [原标签页使用规则与结果页复用](completed/2026-12-11-original-tab-and-result-pages.md)：真实模型复跑「装修主页」类任务，确认 source 作用域与指代规则。
+- [Agent 执行效率优化：回执协议、探索降本与行为一致性](completed/2026-12-10-agent-efficiency-optimization.md)：代码全部完成并归档为待验收；仅剩 c29/c33 用例集真实模型复跑（§12 弹窗收养改动之后，此前双 PASS 在改动之前）。
 
 - [本机 REPL](completed/2026-12-07-local-mode-repl.md)：真实 BYOK A/B benchmark 未跑；[异常恢复补充计划](completed/2026-12-08-browser-exception-recovery.md) 已结项，不替代性能验收。
 - [页面引用](completed/2026-12-07-references-inline-context.md)、[Tabbit 四项交互](completed/2026-12-07-tabbit-parity-interactions.md)、[会话历史操作](completed/2026-12-06-conversation-delete-star-fork.md)：保留专项真机验收，不以提交或静态检查代替。
