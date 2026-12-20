@@ -3,7 +3,7 @@
 // session file, and forkCopy replays a prefix of turns onto the forked session file. Run: pnpm test
 
 import assert from "node:assert/strict";
-import { mkdtempSync, existsSync, mkdirSync, rmSync, writeFileSync, appendFileSync } from "node:fs";
+import { mkdtempSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync, appendFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -203,6 +203,46 @@ test("a tampered task.json id is quarantined and never reaches a filesystem path
     const next = store.begin({ text: "下一轮", mode: "local" });
     store.finish(next.id, "done");
     assert.ok(existsSync(join(userData, "tasks", good.id, "task.json")), "the good record survives prune");
+  } finally {
+    rmSync(userData, { recursive: true, force: true });
+  }
+});
+
+test("task.json writes go through a temp file, and an unreadable record is skipped, not quarantined", () => {
+  const userData = mkdtempSync(join(tmpdir(), "pibrowser-tasks-"));
+  try {
+    const store = new TaskStore(userData);
+    const task = store.begin({ text: "原子写", mode: "local" });
+    store.attachSession(task.id, "session-atomic.jsonl");
+    store.finish(task.id, "done");
+    store.renameConversation(task.id, "新名字");
+    assert.deepEqual(readdirSync(join(userData, "tasks", task.id)).sort(), ["task.json"], "no temp file is left behind");
+    assert.equal(JSON.parse(readFileSync(join(userData, "tasks", task.id, "task.json"), "utf8")).title, "新名字");
+
+    // An I/O error says nothing about the record: a directory where task.json belongs is skipped
+    // for this read and stays where it is (a parse failure, by contrast, is quarantined above).
+    const unreadable = join(userData, "tasks", "unreadable-task");
+    mkdirSync(join(unreadable, "task.json"), { recursive: true });
+    assert.deepEqual(store.listConversations().map((item) => item.id), [task.id]);
+    assert.equal(existsSync(join(unreadable, "task.json.corrupt")), false, "an unreadable path is not renamed away");
+    assert.equal(existsSync(join(unreadable, "task.json")), true);
+  } finally {
+    rmSync(userData, { recursive: true, force: true });
+  }
+});
+
+test("a CLI task name always becomes one directory directly under cli-tasks", () => {
+  const userData = mkdtempSync(join(tmpdir(), "pibrowser-cli-dirs-"));
+  try {
+    const store = new TaskStore(userData);
+    const root = join(userData, "cli-tasks");
+    for (const name of ["..", ".", "...", "../escape", "Read example", "a/b", "任务"]) {
+      const directory = store.cliReceiptDirectory(name);
+      assert.equal(join(directory, ".."), root, `${name} resolves to a direct child of cli-tasks`);
+      assert.match(directory.slice(root.length + 1), /^[A-Za-z0-9_][\w.-]*$/, `${name} is one safe path segment`);
+    }
+    assert.equal(store.cliReceiptDirectory("research"), join(root, "research"));
+    assert.equal(store.cliReceiptDirectory("Read example"), join(root, "Read-example"));
   } finally {
     rmSync(userData, { recursive: true, force: true });
   }

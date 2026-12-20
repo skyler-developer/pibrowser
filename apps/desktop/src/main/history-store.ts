@@ -27,6 +27,8 @@ export class HistoryStore {
   private entries: HistoryEntry[] = [];
   private nextId = 1;
   private loaded = false;
+  /** The file exists but could not be read or moved aside; never write over it in this session. */
+  private fileUnreadable = false;
   private readonly userData: string;
 
   constructor(userData: string) {
@@ -41,17 +43,29 @@ export class HistoryStore {
     if (this.loaded) return;
     this.loaded = true;
     if (!existsSync(this.file)) return;
+    let raw: string;
     try {
-      const parsed = JSON.parse(readFileSync(this.file, "utf8")) as { entries?: HistoryEntry[]; nextId?: number };
+      raw = readFileSync(this.file, "utf8");
+    } catch {
+      // A file that exists but cannot be read (a lock, a permission problem) may be readable again
+      // next launch: show an empty history now and never write over what we could not read.
+      this.fileUnreadable = true;
+      return;
+    }
+    try {
+      const parsed = JSON.parse(raw) as { entries?: HistoryEntry[]; nextId?: number };
       this.entries = parsed.entries ?? [];
       this.nextId = parsed.nextId ?? Math.max(0, ...this.entries.map((entry) => entry.id)) + 1;
     } catch {
-      // A corrupt history file is not worth crashing the shell over; start empty.
+      // A truncated or hand-corrupted file is moved aside like settings.json instead of being
+      // overwritten on the next visit, so whatever a repair could still recover stays on disk.
+      try { renameSync(this.file, `${this.file}.corrupt`); } catch { this.fileUnreadable = true; }
       this.entries = [];
     }
   }
 
   private persist(): void {
+    if (this.fileUnreadable) return;
     mkdirSync(this.userData, { recursive: true });
     // Write through a temp file + rename: a crash mid-write leaves the previous history instead of
     // a truncated file that load() would treat as empty.

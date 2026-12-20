@@ -3,7 +3,7 @@
 // contents. Run with: pnpm test
 
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { register } from "node:module";
@@ -71,6 +71,35 @@ test("removing a folder removes every folder and page below it", () => {
   store.remove(outer.id);
   assert.deepEqual(store.list().map((entry) => entry.title), ["Loose"]);
   assert.equal(JSON.parse(readFileSync(join(dir, "bookmarks.json"), "utf8")).entries.length, 1);
+});
+
+test("a corrupt history or bookmarks file is moved aside before the next write replaces it", () => {
+  const dir = userData();
+  writeFileSync(join(dir, "history.json"), "{ truncated");
+  writeFileSync(join(dir, "bookmarks.json"), "{ truncated");
+  const history = new HistoryStore(dir);
+  history.record("https://after.example/", "After");
+  assert.equal(readFileSync(join(dir, "history.json.corrupt"), "utf8"), "{ truncated", "the corrupt history file is preserved, not overwritten");
+  assert.equal(JSON.parse(readFileSync(join(dir, "history.json"), "utf8")).entries[0].url, "https://after.example/");
+  const bookmarks = new BookmarkStore(dir);
+  bookmarks.add("After", "https://after.example/");
+  assert.equal(readFileSync(join(dir, "bookmarks.json.corrupt"), "utf8"), "{ truncated", "the corrupt bookmarks file is preserved");
+  assert.equal(JSON.parse(readFileSync(join(dir, "bookmarks.json"), "utf8")).entries.length, 1);
+});
+
+test("an unreadable history or bookmarks file is never written over in this session", () => {
+  const dir = userData();
+  // A directory where the file belongs makes every read fail with an I/O error, not a parse error.
+  mkdirSync(join(dir, "history.json"));
+  mkdirSync(join(dir, "bookmarks.json"));
+  const history = new HistoryStore(dir);
+  history.record("https://lost.example/", "Lost");
+  assert.equal(statSync(join(dir, "history.json")).isDirectory(), true, "the unreadable path is left as it was");
+  assert.equal(existsSync(join(dir, "history.json.corrupt")), false, "an I/O error is not treated as corruption");
+  const bookmarks = new BookmarkStore(dir);
+  bookmarks.add("Lost", "https://lost.example/");
+  assert.equal(statSync(join(dir, "bookmarks.json")).isDirectory(), true);
+  assert.equal(existsSync(join(dir, "bookmarks.json.corrupt")), false);
 });
 
 test("history merge keeps the newest visits, drops repeats and respects the cap", () => {

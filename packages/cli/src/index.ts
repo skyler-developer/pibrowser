@@ -13,10 +13,12 @@ import {
   ENDPOINT_VERSION,
   exitCodeForError,
   readEndpoint,
+  validateEffect,
   validateTaskName,
   type CliEndpoint,
   type CliFrame,
   type CliErrorName,
+  type CliRunEffect,
 } from "@pibrowser/agent-core/cli";
 import { installSkill, skillVersion, uninstallSkill } from "./skill-install.js";
 
@@ -47,6 +49,8 @@ export interface ParsedCommand {
   claims: string[];
   timeoutMs?: number;
   waitMs?: number;
+  /** `nodejs` only: explicit read/mutate declaration; omitted keeps the request-id inference. */
+  effect?: CliRunEffect;
   discard: boolean;
   skillAction?: "install" | "uninstall";
 }
@@ -86,6 +90,13 @@ export function parseArgs(argv: string[]): ParsedCommand {
         index += 1;
         break;
       }
+      case "--effect": {
+        if (next === undefined) throw new Error("--effect expects a value.");
+        if (next !== "read" && next !== "mutate") throw new Error("--effect expects read or mutate.");
+        parsed.effect = next;
+        index += 1;
+        break;
+      }
       case "--claim": {
         if (next === undefined) throw new Error("--claim expects a tab:<id> value; repeat the flag to claim several.");
         parsed.claims.push(next);
@@ -108,6 +119,8 @@ export function parseArgs(argv: string[]): ParsedCommand {
   }
   if (parsed.claims.some((claim) => !/^tab:\d+$/.test(claim))) throw new Error("Claims must be repeated tab:<id> values.");
   if (parsed.task !== undefined) validateTaskName(parsed.task);
+  if (parsed.effect !== undefined && parsed.command !== "nodejs") throw new Error("--effect is only valid for nodejs.");
+  validateEffect(parsed.effect, parsed.requestId);
   return parsed;
 }
 
@@ -307,7 +320,7 @@ function frameFor(parsed: ParsedCommand, code: string): CliFrame & { type: "requ
     case "diagnose":
       return { type: "request", command: "diagnose", id, ...(parsed.task ? { task: parsed.task } : {}) };
     case "nodejs":
-      return { type: "request", command: "nodejs", id, task: parsed.task!, requestId: parsed.requestId, claims: parsed.claims, code, timeoutMs: parsed.timeoutMs };
+      return { type: "request", command: "nodejs", id, task: parsed.task!, requestId: parsed.requestId, ...(parsed.effect ? { effect: parsed.effect } : {}), claims: parsed.claims, code, timeoutMs: parsed.timeoutMs };
     case "claim":
       return { type: "request", command: "claim", id, task: parsed.task!, claims: parsed.claims };
     case "resume":
@@ -323,7 +336,7 @@ function frameFor(parsed: ParsedCommand, code: string): CliFrame & { type: "requ
 
 const USAGE = `usage: pibrowser-cli <command> [options]
   diagnose [--task NAME]
-  nodejs --task NAME [--request-id ID] [--claim tab:ID]... [--timeout-ms MS]   (script on stdin)
+  nodejs --task NAME [--effect read|mutate] [--request-id ID] [--claim tab:ID]... [--timeout-ms MS]   (script on stdin)
   claim --task NAME --claim tab:ID
   resume --task NAME
   receipt --task NAME --request-id ID [--wait-ms MS]

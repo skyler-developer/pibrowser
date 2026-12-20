@@ -22,12 +22,15 @@ export interface CliEndpoint {
   version: number;
 }
 
+/** What a `nodejs` run declares it does: read-only, or a mutation that needs a request id. */
+export type CliRunEffect = "read" | "mutate";
+
 export type CliFrame =
   | { type: "hello"; token: string }
   | { type: "hello.result"; ok: true }
   | { type: "hello.result"; ok: false; error: string }
   | { type: "request"; command: "diagnose"; id: number; task?: string }
-  | { type: "request"; command: "nodejs"; id: number; task: string; requestId?: string; claims?: string[]; code: string; timeoutMs?: number }
+  | { type: "request"; command: "nodejs"; id: number; task: string; requestId?: string; effect?: CliRunEffect; claims?: string[]; code: string; timeoutMs?: number }
   | { type: "request"; command: "claim"; id: number; task: string; claims: string[] }
   | { type: "request"; command: "resume"; id: number; task: string }
   | { type: "request"; command: "receipt"; id: number; task: string; requestId: string; waitMs?: number }
@@ -62,10 +65,22 @@ export function validateClaims(claims: unknown): string[] {
   return claims as string[];
 }
 
-/** Task name: non-empty, at most 200 characters. */
+/** Task name: non-empty, at most 200 characters, and never a bare `.` or `..` path segment. */
 export function validateTaskName(task: unknown): string {
   if (typeof task !== "string" || !task.trim() || task.length > 200) throw new Error("Provide a task name of at most 200 characters.");
+  if (task === "." || task === "..") throw new Error("A task name cannot be '.' or '..'.");
   return task;
+}
+
+/** Checks a frame's declared effect. An omitted effect is allowed: an older CLI only signalled
+ * mutation by passing a request id. A declared mutation must carry a request id, the same rule
+ * BrowserRepl.run enforces. */
+export function validateEffect(effect: unknown, requestId: unknown): void {
+  if (effect === undefined) return;
+  if (effect !== "read" && effect !== "mutate") throw new Error("Declare effect as read or mutate.");
+  if (effect === "mutate" && (typeof requestId !== "string" || requestId.length === 0)) {
+    throw new Error("Mutating runs require an explicit request id (--request-id).");
+  }
 }
 
 /** Reads endpoint.json; throws ENOENT (browser not running) or a protocol-mismatch error. */

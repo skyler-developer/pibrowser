@@ -11,7 +11,7 @@ import { test } from "node:test";
 
 register("./ts-resolve.mjs", import.meta.url);
 
-const { ENDPOINT_VERSION, readEndpoint, validateClaims, validateTaskName } = await import("../packages/agent-core/src/cli-protocol.ts");
+const { ENDPOINT_VERSION, readEndpoint, validateClaims, validateEffect, validateTaskName } = await import("../packages/agent-core/src/cli-protocol.ts");
 const { CliCallRegistry } = await import("../apps/desktop/src/main/cli-calls.ts");
 const { createRuntimeDir, removeEndpoint, writeEndpoint } = await import("../apps/desktop/src/main/cli-endpoint.ts");
 
@@ -60,11 +60,24 @@ test("validateTaskName and validateClaims accept and reject", () => {
   assert.throws(() => validateTaskName(""));
   assert.throws(() => validateTaskName(42));
   assert.throws(() => validateTaskName("x".repeat(201)));
+  assert.throws(() => validateTaskName("."), /\.' or '\.\.'/);
+  assert.throws(() => validateTaskName(".."), /\.' or '\.\.'/);
   assert.deepEqual(validateClaims(undefined), []);
   assert.deepEqual(validateClaims(["tab:1", "tab:42"]), ["tab:1", "tab:42"]);
   assert.throws(() => validateClaims(["window:3"]));
   assert.throws(() => validateClaims(["tab:abc"]));
   assert.throws(() => validateClaims("tab:1"));
+});
+
+test("a declared mutating run needs a request id; reads and legacy frames without an effect pass", () => {
+  assert.doesNotThrow(() => validateEffect(undefined, undefined));
+  assert.doesNotThrow(() => validateEffect(undefined, "r-1"), "a legacy CLI signals mutation through the request id alone");
+  assert.doesNotThrow(() => validateEffect("read", undefined));
+  assert.doesNotThrow(() => validateEffect("read", "r-1"));
+  assert.doesNotThrow(() => validateEffect("mutate", "buy-1"));
+  assert.throws(() => validateEffect("mutate", undefined), /explicit request id/);
+  assert.throws(() => validateEffect("mutate", ""), /explicit request id/);
+  assert.throws(() => validateEffect("write", "buy-1"), /read or mutate/);
 });
 
 test("CliCallRegistry routes each result by call id and ignores late or already failed calls", async () => {

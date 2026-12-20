@@ -41,10 +41,12 @@ export class TaskStore {
   }
 
   /** Receipt directory for an external CLI task (ADR 0028): CLI tasks have no task record, so
-   * their journals live in a name-keyed directory. The name is sanitized to a path segment;
-   * the caller has already validated it as a non-empty string of at most 200 characters. */
+   * their journals live in a name-keyed directory. The name becomes one path segment: anything
+   * outside letters, digits, underscores, dots and dashes turns into a dash, and leading/trailing
+   * dots and dashes are stripped so `.` or `..` can never name the directory above `cli-tasks`.
+   * The caller has already validated the name as a non-empty string of at most 200 characters. */
   cliReceiptDirectory(task: string): string {
-    const safe = task.replace(/[^\w.-]+/g, "-").replace(/^-+|-+$/g, "") || "task";
+    const safe = task.replace(/[^\w.-]+/g, "-").replace(/^[.-]+|[.-]+$/g, "") || "task";
     return join(this.userData, "cli-tasks", safe);
   }
 
@@ -76,7 +78,7 @@ export class TaskStore {
       ...(attachments?.length && input.markup ? { markup: input.markup } : {}),
       ...(input.htmlContent ? { htmlContent: input.htmlContent } : {}),
     };
-    writeFileSync(join(this.dir(id), "task.json"), JSON.stringify(meta));
+    this.writeMeta(meta);
     return meta;
   }
 
@@ -97,7 +99,7 @@ export class TaskStore {
     const earlier = this.list().find((task) => task.sessionFile === sessionFile);
     const starred = earlier?.starred;
     const title = meta.title ?? earlier?.title;
-    writeFileSync(file, JSON.stringify({ ...meta, sessionFile, ...(starred ? { starred } : {}), ...(title ? { title } : {}) } satisfies TaskMeta));
+    this.writeMeta({ ...meta, sessionFile, ...(starred ? { starred } : {}), ...(title ? { title } : {}) } satisfies TaskMeta);
   }
 
   finish(id: string, outcome: TaskOutcome, extra: { sessionFile?: string } = {}): void {
@@ -108,16 +110,24 @@ export class TaskStore {
       this.prune();
       return;
     }
-    writeFileSync(file, JSON.stringify({ ...meta, ...extra, outcome, endedAt: new Date().toISOString() } satisfies TaskMeta));
+    this.writeMeta({ ...meta, ...extra, outcome, endedAt: new Date().toISOString() } satisfies TaskMeta);
     this.prune();
   }
 
   /** Reads one task.json as data. A truncated, hand-corrupted or foreign-shaped file must not
    * break the history listing, finish() or prune(), so it is moved aside like settings.json and
-   * skipped; an id outside the generated shapes never reaches dir(). */
+   * skipped; an id outside the generated shapes never reaches dir(). A file that exists but cannot
+   * be read at all (an I/O error) says nothing about its contents: it is skipped for this read and
+   * left in place, never renamed away. */
   private readMeta(file: string): TaskMeta | null {
+    let raw: string;
     try {
-      const meta = JSON.parse(readFileSync(file, "utf8")) as TaskMeta;
+      raw = readFileSync(file, "utf8");
+    } catch {
+      return null;
+    }
+    try {
+      const meta = JSON.parse(raw) as TaskMeta;
       if (typeof meta.id !== "string" || !SAFE_TASK_ID.test(meta.id)) throw new Error("task id is not a generated shape");
       return meta;
     } catch {
@@ -298,7 +308,7 @@ export class TaskStore {
         starred: undefined,
       };
       mkdirSync(this.dir(id), { recursive: true });
-      writeFileSync(join(this.dir(id), "task.json"), JSON.stringify(meta));
+      this.writeMeta(meta);
       const log = join(this.dir(task.id), "task.jsonl");
       if (existsSync(log)) copyFileSync(log, join(this.dir(id), "task.jsonl"));
       // The copied records keep their attachment metadata, so the fork needs the image files too.
@@ -334,8 +344,13 @@ export class TaskStore {
     return tasks.sort((a, b) => b.startedAt.localeCompare(a.startedAt) || b.id.localeCompare(a.id));
   }
 
+  /** Writes one task.json through a temp file + rename: a crash mid-write leaves the previous
+   * record instead of a truncated file that readMeta() would quarantine and hide from history. */
   private writeMeta(meta: TaskMeta): void {
-    writeFileSync(join(this.dir(meta.id), "task.json"), JSON.stringify(meta));
+    const file = join(this.dir(meta.id), "task.json");
+    const temporary = `${file}.${process.pid}.tmp`;
+    writeFileSync(temporary, JSON.stringify(meta));
+    renameSync(temporary, file);
   }
 
   private readEvents(id: string): AgentEvent[] {

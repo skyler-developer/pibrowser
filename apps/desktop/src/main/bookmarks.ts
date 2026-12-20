@@ -14,6 +14,8 @@ export class BookmarkStore {
   private entries: BookmarkEntry[] = [];
   private nextId = 1;
   private loaded = false;
+  /** The file exists but could not be read or moved aside; never write over it in this session. */
+  private fileUnreadable = false;
   private readonly listeners = new Set<() => void>();
   private readonly userData: string;
 
@@ -29,8 +31,17 @@ export class BookmarkStore {
     if (this.loaded) return;
     this.loaded = true;
     if (!existsSync(this.file)) return;
+    let raw: string;
     try {
-      const parsed = JSON.parse(readFileSync(this.file, "utf8")) as {
+      raw = readFileSync(this.file, "utf8");
+    } catch {
+      // A file that exists but cannot be read (a lock, a permission problem) may be readable again
+      // next launch: show an empty bookmark bar now and never write over what we could not read.
+      this.fileUnreadable = true;
+      return;
+    }
+    try {
+      const parsed = JSON.parse(raw) as {
         entries?: Array<{ id?: number; title?: string; url?: string; favicon?: string | null; createdAt?: string; parentId?: number | null; kind?: string }>;
         nextId?: number;
       };
@@ -40,17 +51,24 @@ export class BookmarkStore {
         : { kind: "bookmark", id: entry.id ?? 0, title: entry.title ?? "", url: entry.url ?? "", favicon: entry.favicon ?? null, createdAt: entry.createdAt ?? new Date().toISOString(), parentId: entry.parentId ?? null });
       this.nextId = parsed.nextId ?? Math.max(0, ...this.entries.map((entry) => entry.id)) + 1;
     } catch {
+      // A truncated or hand-corrupted file is moved aside like settings.json instead of being
+      // overwritten on the next bookmark, so whatever a repair could still recover stays on disk.
+      try { renameSync(this.file, `${this.file}.corrupt`); } catch { this.fileUnreadable = true; }
       this.entries = [];
     }
   }
 
   private persist(): void {
-    mkdirSync(this.userData, { recursive: true });
-    // Write through a temp file + rename: a crash mid-write leaves the previous bookmarks instead of
-    // a truncated file that load() would treat as empty.
-    const temporary = `${this.file}.${process.pid}.tmp`;
-    writeFileSync(temporary, JSON.stringify({ entries: this.entries, nextId: this.nextId }));
-    renameSync(temporary, this.file);
+    // The in-memory list and its listeners keep working even when the file could not be read;
+    // only the write is skipped so the unreadable file is never overwritten.
+    if (!this.fileUnreadable) {
+      mkdirSync(this.userData, { recursive: true });
+      // Write through a temp file + rename: a crash mid-write leaves the previous bookmarks instead of
+      // a truncated file that load() would treat as empty.
+      const temporary = `${this.file}.${process.pid}.tmp`;
+      writeFileSync(temporary, JSON.stringify({ entries: this.entries, nextId: this.nextId }));
+      renameSync(temporary, this.file);
+    }
     for (const listener of this.listeners) listener();
   }
 

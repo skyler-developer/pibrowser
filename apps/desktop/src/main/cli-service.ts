@@ -8,7 +8,7 @@ import { createServer, type Server, type Socket } from "node:net";
 import { join } from "node:path";
 import type { CliFrame } from "@pibrowser/agent-core/cli";
 import { createRuntimeDir, ENDPOINT_DIR, ENDPOINT_FILE, removeEndpoint, writeEndpoint } from "./cli-endpoint";
-import { validateClaims, validateTaskName } from "./cli-validate";
+import { validateClaims, validateEffect, validateTaskName } from "./cli-validate";
 
 /** A frame longer than this is refused and its connection closed. Frames stay small except for
  * `nodejs` scripts, and an unbounded buffer would let any local socket client grow the shell's memory. */
@@ -147,6 +147,7 @@ export class CliService {
     try {
       if ("task" in frame) validateTaskName(frame.task);
       if ("claims" in frame) validateClaims(frame.claims);
+      if (frame.command === "nodejs") validateEffect(frame.effect, frame.requestId);
     } catch (error) {
       this.write(state, { type: "response", id: frame.id, ok: false, error: "CLI_INVALID_ARGUMENT", message: (error as Error).message });
       return;

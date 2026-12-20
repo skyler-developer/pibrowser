@@ -1,7 +1,7 @@
 ---
 name: pibrowser
 description: Drive PI 浏览器 (a real Chromium browser with the user's logins) from any agent that can run shell commands. Use it when the user asks to browse, read, fill, scrape or automate web pages with their existing sessions — the CLI takes whole Playwright JavaScript programs on stdin and returns JSON receipts.
-version: 0.1.2
+version: 0.1.3
 ---
 
 # PI 浏览器 CLI
@@ -30,17 +30,20 @@ worker or blank tab.
 | Command | Form |
 |---|---|
 | List tabs | `pibrowser-cli diagnose` |
-| Run JavaScript | `pibrowser-cli nodejs --task NAME [--request-id ID] [--timeout-ms MS] < script.js` |
+| Run JavaScript | `pibrowser-cli nodejs --task NAME [--effect read|mutate] [--request-id ID] [--timeout-ms MS] < script.js` |
 | Finish a task | `pibrowser-cli finish --task NAME` |
 | Poll a receipt | `pibrowser-cli receipt --task NAME --request-id ID [--wait-ms MS]` |
 
 ## Rules that keep the browser safe
 
 1. **Declare mutations.** Any script that changes external state — clicks, forms, submits,
-   purchases — must run with `--request-id`. Before clicking, wait for the control to be
-   visible and enabled and check that the page is not asking for login. Retrying the same ID
-   returns the original receipt without running the script again. Never re-send a mutation
-   with a new ID after an unclear outcome; check the receipt and visible page state first.
+   purchases — must run with `--effect mutate --request-id ID` (passing `--request-id` alone also
+   marks it a mutation). Before clicking, wait for the control to be visible and enabled and
+   check that the page is not asking for login. Retrying the same ID returns the original
+   receipt without running the script again. Never re-send a mutation with a new ID after an
+   unclear outcome; check the receipt and visible page state first. A run without
+   `--request-id` is treated as read-only: it is not idempotent, and a failed one carries no
+   "may have applied changes" warning.
 2. **One task, one name.** `--task NAME` names a REPL whose globals persist across calls.
    Finish it (`finish`) when done to release its thread; its pages stay open as tabs in the
    browser (they show up as claimable tabs for other tasks afterwards).

@@ -30,7 +30,7 @@ the shell's tab registry directly and creates no task, REPL worker or blank tab.
 page appears as not claimable because another task is using it. Running it before starting a
 task is unnecessary; use it to inspect the window or recover after a restart.
 
-### `nodejs --task NAME [--request-id ID] [--timeout-ms MS]`
+### `nodejs --task NAME [--effect read|mutate] [--request-id ID] [--timeout-ms MS]`
 
 Reads the whole script from stdin and runs it in the named task's REPL. Injected values are
 real Playwright objects, including `writeArtifact(name, data, encoding?)`, which creates the
@@ -42,7 +42,11 @@ selected page's context (cookies, CORS/CSP, relative URLs resolved against the p
 overwrite. It returns `{ok, status, url, contentType, bytes, headers, text | json | path}`;
 HTTP errors return `ok: false`, while network, parsing and size failures throw. Use it instead of
 waiting for Playwright download events, which this connection does not emit. Dynamic `import()`
-works inside scripts. `--request-id` is required for mutating runs and makes them idempotent.
+works inside scripts. `--effect` declares whether the run reads or mutates; without it, a
+request id marks the run a mutation and no request id means read-only. `--effect mutate`
+without `--request-id` is refused before anything runs, and `--request-id` is required for
+mutating runs and makes them idempotent. A run without `--request-id` is read-only: not
+idempotent, and a failed one gets no may-have-applied-changes warning.
 `--timeout-ms` only bounds how long this call waits for the receipt — the script keeps running;
 poll with `receipt`. The CLI itself also has a bounded client wait (server wait plus 15 s grace;
 30 s for control commands and 120 s for `finish`): if the browser answers nothing it exits 2 with

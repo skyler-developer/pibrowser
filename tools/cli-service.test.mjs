@@ -139,6 +139,41 @@ test("invalid task names and claims are refused before the delegate", async (t) 
   c.end();
 });
 
+test("a declared mutating run must carry a request id; reads and legacy frames pass", async (t) => {
+  const { service, handled } = await startedService(t);
+  const { address, token } = JSON.parse(readFileSync(service.endpointFile, "utf8"));
+  const c = client(address);
+  await c.connected;
+  c.send({ type: "hello", token });
+  await c.next();
+  c.send({ type: "request", command: "nodejs", id: 1, task: "ok", code: "return 1;", effect: "mutate" });
+  const missingId = await c.next();
+  assert.equal(missingId.error, "CLI_INVALID_ARGUMENT");
+  assert.match(missingId.message, /explicit request id/);
+  c.send({ type: "request", command: "nodejs", id: 2, task: "ok", code: "return 1;", effect: "write" });
+  assert.equal((await c.next()).error, "CLI_INVALID_ARGUMENT");
+  assert.equal(handled.length, 0, "refused frames never reach the delegate");
+  c.send({ type: "request", command: "nodejs", id: 3, task: "ok", code: "return 1;", effect: "mutate", requestId: "buy-1" });
+  assert.equal((await c.next()).ok, true);
+  c.send({ type: "request", command: "nodejs", id: 4, task: "ok", code: "return 1;" });
+  assert.equal((await c.next()).ok, true, "a frame from an older CLI carries no effect and still passes");
+  assert.deepEqual(handled.map((frame) => frame.effect), ["mutate", undefined]);
+  c.end();
+});
+
+test("the bridge keeps a legacy request-id mutation signal and lets an explicit effect win", async () => {
+  const { CliBridge } = await import("../apps/desktop/src/main/cli-bridge.ts");
+  const runs = [];
+  const bridge = new CliBridge({
+    shells: () => [{ agent: { cliTaskNames: () => ["t1"], runCliTask: async (task, input) => (runs.push({ task, ...input }), { status: "ok" }) } }],
+  });
+  await bridge.handle({ type: "request", command: "nodejs", id: 1, task: "t1", code: "return 1;" });
+  await bridge.handle({ type: "request", command: "nodejs", id: 2, task: "t1", code: "click();", requestId: "r-1" });
+  await bridge.handle({ type: "request", command: "nodejs", id: 3, task: "t1", code: "return 1;", requestId: "r-2", effect: "read" });
+  await bridge.handle({ type: "request", command: "nodejs", id: 4, task: "t1", code: "click();", requestId: "r-3", effect: "mutate" });
+  assert.deepEqual(runs.map((input) => input.effect), ["read", "mutate", "read", "mutate"]);
+});
+
 test("delegate errors surface as CLI_INVALID_ARGUMENT with the message", async (t) => {
   const { service } = await startedService(t);
   const { address, token } = JSON.parse(readFileSync(service.endpointFile, "utf8"));

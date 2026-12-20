@@ -23,12 +23,14 @@ function streams() {
 }
 
 test("parseArgs accepts every flag shape", () => {
-  const parsed = parseArgs(["nodejs", "--task", "Research", "--request-id", "open-1", "--claim", "tab:17", "--claim", "tab:42", "--timeout-ms", "5000"]);
+  const parsed = parseArgs(["nodejs", "--task", "Research", "--effect", "mutate", "--request-id", "open-1", "--claim", "tab:17", "--claim", "tab:42", "--timeout-ms", "5000"]);
   assert.equal(parsed.command, "nodejs");
   assert.equal(parsed.task, "Research");
   assert.equal(parsed.requestId, "open-1");
+  assert.equal(parsed.effect, "mutate");
   assert.deepEqual(parsed.claims, ["tab:17", "tab:42"]);
   assert.equal(parsed.timeoutMs, 5000);
+  assert.equal(parseArgs(["nodejs", "--task", "Research", "--effect", "read"]).effect, "read");
   const finish = parseArgs(["finish", "--task", "Research", "--discard"]);
   assert.equal(finish.discard, true);
   const diagnose = parseArgs(["diagnose"]);
@@ -45,6 +47,10 @@ test("parseArgs rejects unknown flags, bad values and bare commands", () => {
   assert.throws(() => parseArgs(["nodejs", "--task", "x", "--request-id", "bad id"]), /Invalid --request-id/);
   assert.throws(() => parseArgs(["receipt", "--task", "x", "--request-id", "r", "--wait-ms", "200001"]), /non-negative integer/);
   assert.throws(() => parseArgs(["resume", "--task", ""]), /task name/);
+  assert.throws(() => parseArgs(["nodejs", "--task", "x", "--effect", "write"]), /read or mutate/);
+  assert.throws(() => parseArgs(["nodejs", "--task", "x", "--effect", "mutate"]), /explicit request id/);
+  assert.throws(() => parseArgs(["diagnose", "--effect", "read"]), /only valid for nodejs/);
+  assert.throws(() => parseArgs(["nodejs", "--task", ".."]), /\.' or '\.\.'/);
 });
 
 test("help prints usage and exits 0", async () => {
@@ -112,6 +118,43 @@ test("nodejs pipes stdin as the script frame and prints the receipt", async (t) 
   assert.equal(out.status, "ok");
   assert.match(out.value, /ran return "hello"/);
   assert.match(out.value, /for Research/);
+});
+
+test("an explicit --effect reaches the control plane and a declared mutation without an id is refused", async (t) => {
+  const userData = mkdtempSync(join(tmpdir(), "pib-cli-effect-"));
+  const seen = [];
+  const service = new CliService({
+    userData,
+    browserPid: process.pid,
+    delegate: {
+      async handle(command) {
+        if (command.command === "nodejs") {
+          seen.push(command.effect ?? null);
+          return { status: "ok", value: "ran" };
+        }
+        return { echo: command.command };
+      },
+    },
+  });
+  await service.start();
+  t.after(() => {
+    service.stop();
+    rmSync(userData, { recursive: true, force: true });
+  });
+  const run = async (args) => {
+    const stdout = new Writable({ write(chunk, _enc, cb) { this.chunks ??= []; this.chunks.push(String(chunk)); cb(); } });
+    const stderr = new Writable({ write(chunk, _enc, cb) { this.chunks ??= []; this.chunks.push(String(chunk)); cb(); } });
+    const code = await cliMain(args, { userData, stdin: Readable.from([Buffer.from("return 1;")]), stdout, stderr });
+    return { code, stdout: stdout.chunks?.join("") ?? "", stderr: stderr.chunks?.join("") ?? "" };
+  };
+  assert.equal((await run(["nodejs", "--task", "t", "--effect", "read"])).code, 0);
+  assert.equal((await run(["nodejs", "--task", "t", "--effect", "mutate", "--request-id", "buy-1"])).code, 0);
+  assert.equal((await run(["nodejs", "--task", "t", "--request-id", "r-2"])).code, 0);
+  assert.deepEqual(seen, ["read", "mutate", null], "explicit effect is sent; an omitted one stays undefined for the host inference");
+  const refused = await run(["nodejs", "--task", "t", "--effect", "mutate"]);
+  assert.equal(refused.code, 1);
+  assert.match(refused.stderr, /explicit request id/);
+  assert.equal(seen.length, 3, "a refused command never reaches the control plane");
 });
 
 test("a wrong token yields CLI_UNAUTHORIZED and exit 2", async (t) => {

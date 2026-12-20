@@ -39,7 +39,10 @@ export class CliBridge {
         return this.diagnose(agent, frame.task);
       case "nodejs": {
         if (!agent.cliTaskNames().includes(frame.task)) await agent.openCliTask(frame.task);
-        return agent.runCliTask(frame.task, { code: frame.code, effect: frame.requestId === undefined ? "read" : "mutate", requestId: frame.requestId, waitMs: frame.timeoutMs });
+        // An older CLI sends no effect: a request id was its only mutation signal. The service has
+        // already refused a declared mutation without a request id.
+        const effect = frame.effect ?? (frame.requestId === undefined ? "read" : "mutate");
+        return agent.runCliTask(frame.task, { code: frame.code, effect, requestId: frame.requestId, waitMs: frame.timeoutMs });
       }
       case "claim": {
         if (!agent.cliTaskNames().includes(frame.task)) await agent.openCliTask(frame.task);
