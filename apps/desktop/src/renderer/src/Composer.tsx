@@ -20,7 +20,7 @@ import { HistoryPlugin } from "@lexical/react/LexicalHistoryPlugin";
 import { ContentEditable } from "@lexical/react/LexicalContentEditable";
 import { useLexicalComposerContext } from "@lexical/react/LexicalComposerContext";
 import { ImageChip } from "./ImageChip";
-import { PanelIcon } from "./PanelIcon";
+import { PanelIcon, type PanelIconName } from "./PanelIcon";
 
 /** Most images one prompt may carry; the main process refuses more, so extra ones are not added. */
 const MAX_PASTE_IMAGES = 9;
@@ -69,7 +69,17 @@ export interface ComposerValue {
 
 /** One piece of the editor content in order, for snapshot and restore. Images are editor content
  * (inline chips), so a snapshot carries them at the position they were pasted at. */
-export type ComposerSegment = { type: "text"; text: string } | { type: "linebreak" } | { type: "image"; image: ComposerImage } | { type: "quote"; quote: ComposerQuote } | { type: "reference"; reference: ComposerReference };
+export type ComposerSegment = { type: "text"; text: string } | { type: "linebreak" } | { type: "image"; image: ComposerImage } | { type: "quote"; quote: ComposerQuote } | { type: "reference"; reference: ComposerReference } | { type: "capsule"; capsule: ComposerCapsule };
+
+/** A suggestion capsule picked from the empty-chat row (Tabbit's sidebar capsules): the chip shows
+ * the icon and label only, and its text form is the prompt, so the prompt never floods the editor
+ * and a page selection quoted beside it stays in view. */
+export interface ComposerCapsule {
+  id: number;
+  label: string;
+  icon: PanelIconName;
+  prompt: string;
+}
 
 /** What the panel may ask of the editor. */
 export interface ComposerHandle {
@@ -78,6 +88,9 @@ export interface ComposerHandle {
   /** Replaces the draft with the current image chips (kept, as the attachment cards above the
    * text used to be) followed by `text`. */
   setText(text: string): void;
+  /** Puts a suggestion capsule in front of the draft as a chip: typed text goes, the other chips
+   * (page selection, references, images) stay, and any earlier capsule is replaced. */
+  insertCapsule(capsule: ComposerCapsule): void;
   getValue(): ComposerValue;
   /** The content in order; `restore` puts exactly that back. */
   snapshot(): ComposerSegment[];
@@ -191,6 +204,89 @@ class QuoteChipNode extends DecoratorNode<ReactElement> {
 
 function $createQuoteChipNode(quote: ComposerQuote): QuoteChipNode {
   return new QuoteChipNode(quote);
+}
+
+interface SerializedCapsuleChipNode extends Spread<{ capsule: ComposerCapsule }, SerializedLexicalNode> {
+  type: "composer-capsule-chip";
+  version: 1;
+}
+
+/** An inline atomic chip for a suggestion capsule; its text form is the capsule's prompt. */
+class CapsuleChipNode extends DecoratorNode<ReactElement> {
+  __capsule: ComposerCapsule;
+
+  constructor(capsule: ComposerCapsule, key?: NodeKey) {
+    super(key);
+    this.__capsule = capsule;
+  }
+
+  static override getType(): string {
+    return "composer-capsule-chip";
+  }
+
+  static override clone(node: CapsuleChipNode): CapsuleChipNode {
+    return new CapsuleChipNode(node.__capsule, node.__key);
+  }
+
+  override isInline(): boolean {
+    return true;
+  }
+
+  override createDOM(): HTMLElement {
+    const dom = document.createElement("span");
+    dom.className = "composer-chip-node";
+    return dom;
+  }
+
+  override updateDOM(): boolean {
+    return false;
+  }
+
+  override getTextContent(): string {
+    return this.__capsule.prompt;
+  }
+
+  override exportDOM(): { element: HTMLElement } {
+    const element = document.createElement("span");
+    element.textContent = this.getTextContent();
+    return { element };
+  }
+
+  override decorate(): ReactElement {
+    return <CapsuleChip node={this} />;
+  }
+
+  override exportJSON(): SerializedCapsuleChipNode {
+    return { type: "composer-capsule-chip", version: 1, capsule: this.__capsule };
+  }
+
+  static override importJSON(json: SerializedLexicalNode): CapsuleChipNode {
+    return new CapsuleChipNode((json as SerializedCapsuleChipNode).capsule);
+  }
+}
+
+function $createCapsuleChipNode(capsule: ComposerCapsule): CapsuleChipNode {
+  return new CapsuleChipNode(capsule);
+}
+
+/** Decorates a capsule chip: icon, label and a Remove control; the full prompt is the tooltip. */
+function CapsuleChip({ node }: { node: CapsuleChipNode }) {
+  const [editor] = useLexicalComposerContext();
+  const capsule = node.__capsule;
+  const remove = () => {
+    editor.update(() => {
+      node.selectPrevious();
+      node.remove();
+    });
+    editor.focus();
+  };
+  return (
+    <span className="composer-capsule-chip" title={capsule.prompt}>
+      <PanelIcon name={capsule.icon} />
+      <span className="composer-capsule-label">{capsule.label}</span>
+      <button type="button" className="composer-capsule-remove" aria-label={t(`移除建议 ${capsule.label}`, `Remove the ${capsule.label} suggestion`)} onMouseDown={(event) => event.preventDefault()} onClick={remove}>×</button>
+    </span>
+  );
 }
 
 interface SerializedReferenceChipNode extends Spread<{ reference: ComposerReference }, SerializedLexicalNode> {
@@ -404,7 +500,7 @@ function ReferenceChip({ node }: { node: ReferenceChipNode }) {
  * with the task so a replay can put the chips back among the words. */
 export function segmentsMarkup(segments: ComposerSegment[]): string {
   const quote = (segment: Extract<ComposerSegment, { type: "quote" }>) => `“${segment.quote.text}”（选自 ${segment.quote.origin}）`; // not-ui-text: sent to the model and stored with the task
-  return segments.map((segment) => (segment.type === "text" ? segment.text : segment.type === "linebreak" ? "\n" : segment.type === "image" ? `@${segment.image.name}` : segment.type === "reference" ? `@${segment.reference.title || segment.reference.url}` : quote(segment))).join("");
+  return segments.map((segment) => (segment.type === "text" ? segment.text : segment.type === "linebreak" ? "\n" : segment.type === "image" ? `@${segment.image.name}` : segment.type === "reference" ? `@${segment.reference.title || segment.reference.url}` : segment.type === "capsule" ? segment.capsule.prompt : quote(segment))).join("");
 }
 
 const escapeHtml = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -413,8 +509,8 @@ const escapeHtml = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "
  * reference as an `<pibrowser-reference>` element whose data-* attributes carry the tab and page it names,
  * and each selection quote as one of type `selection`. A replay restores chips from these attributes. */
 export function segmentsHtml(segments: ComposerSegment[]): string {
-  const reference = (type: "webpage" | "selection", tabId: string | undefined, url: string | undefined, title: string, text: string) => {
-    const attributes = [`data-type="${type}"`, `data-tab-id="${escapeHtml(tabId ?? "")}"`, `data-url="${escapeHtml(url ?? "")}"`, `data-title="${escapeHtml(title)}"`].join(" ");
+  const reference = (type: "webpage" | "selection" | "capsule", tabId: string | undefined, url: string | undefined, title: string, text: string, icon = "") => {
+    const attributes = [`data-type="${type}"`, `data-tab-id="${escapeHtml(tabId ?? "")}"`, `data-url="${escapeHtml(url ?? "")}"`, `data-title="${escapeHtml(title)}"`, ...(icon ? [`data-icon="${escapeHtml(icon)}"`] : [])].join(" ");
     return `<pibrowser-reference ${attributes}>${escapeHtml(text)}</pibrowser-reference>`;
   };
   const body = segments.map((segment) => {
@@ -422,6 +518,7 @@ export function segmentsHtml(segments: ComposerSegment[]): string {
     if (segment.type === "linebreak") return "\n";
     if (segment.type === "image") return `<span data-chip-type="image" data-name="${escapeHtml(segment.image.name)}">@${escapeHtml(segment.image.name)}</span>`;
     if (segment.type === "reference") return reference("webpage", segment.reference.tabId, segment.reference.url, segment.reference.title, `@${segment.reference.title || segment.reference.url}`);
+    if (segment.type === "capsule") return reference("capsule", undefined, undefined, segment.capsule.label, segment.capsule.prompt, segment.capsule.icon);
     return reference("selection", segment.quote.tabId, segment.quote.url, segment.quote.origin, segment.quote.text);
   }).join("");
   return `<p>${body}</p>`;
@@ -433,7 +530,7 @@ export function segmentsHtml(segments: ComposerSegment[]): string {
  * as `@title`. Image chips are not text (the image travels as its own prompt block), so they read
  * as nothing — the same rule the verify's composer text reader applies. */
 function readText(editorState: EditorState): string {
-  return readSegments(editorState).flatMap((segment) => (segment.type === "text" ? [segment.text] : segment.type === "linebreak" ? ["\n"] : segment.type === "quote" ? [segment.quote.text] : segment.type === "reference" ? [`@${segment.reference.title || segment.reference.url}`] : [])).join("");
+  return readSegments(editorState).flatMap((segment) => (segment.type === "text" ? [segment.text] : segment.type === "linebreak" ? ["\n"] : segment.type === "quote" ? [segment.quote.text] : segment.type === "reference" ? [`@${segment.reference.title || segment.reference.url}`] : segment.type === "capsule" ? [segment.capsule.prompt] : [])).join("");
 }
 
 /** The pasted images of the editor, in the order they stand in the text. */
@@ -452,6 +549,7 @@ function readSegments(editorState: EditorState): ComposerSegment[] {
         if ($isTextNode(child)) segments.push({ type: "text", text: child.getTextContent() });
         else if ($isLineBreakNode(child)) segments.push({ type: "linebreak" });
         else if (child instanceof QuoteChipNode) segments.push({ type: "quote", quote: child.__quote });
+        else if (child instanceof CapsuleChipNode) segments.push({ type: "capsule", capsule: child.__capsule });
         else if (child instanceof ReferenceChipNode) segments.push({ type: "reference", reference: child.__reference });
         else if (child instanceof ImageChipNode) segments.push({ type: "image", image: child.__image });
       }
@@ -484,6 +582,7 @@ function $writeSegments(segments: ComposerSegment[], select: boolean) {
     else if (segment.type === "linebreak") paragraph.append(new LineBreakNode());
     else if (segment.type === "reference") paragraph.append($createReferenceChipNode(segment.reference));
     else if (segment.type === "image") paragraph.append($createImageChipNode(segment.image));
+    else if (segment.type === "capsule") paragraph.append($createCapsuleChipNode(segment.capsule));
     else paragraph.append($createQuoteChipNode(segment.quote));
   }
   const root = $getRoot();
@@ -639,11 +738,26 @@ function Editor({ props, handleRef }: { props: ComposerProps; handleRef: Ref<Com
     },
     setText: (text) => {
       rewrite((focused) => {
-        // The image chips live in the editor flow now; replacing the text keeps them, the way the
-        // attachment cards above the text used to survive a setText (B-003).
-        const images = readImages(editor.getEditorState());
-        const segments: ComposerSegment[] = images.map((image) => ({ type: "image" as const, image }));
-        $writeSegments([...segments, { type: "text", text }], focused);
+        // Chips are the user's context, not typed text: replacing the text keeps images (the way the
+        // attachment cards above the text survived a setText, B-003), page selections and references,
+        // so a suggestion picked after a page selection still quotes the selection (F1).
+        const chips: ComposerSegment[] = [];
+        for (const segment of readSegments(editor.getEditorState())) {
+          if (segment.type === "image" || segment.type === "quote" || segment.type === "reference" || segment.type === "capsule") chips.push(segment);
+        }
+        $writeSegments([...chips, { type: "text", text }], focused);
+      });
+    },
+    insertCapsule: (capsule) => {
+      rewrite((focused) => {
+        const chips: ComposerSegment[] = [];
+        for (const segment of readSegments(editor.getEditorState())) {
+          if (segment.type === "capsule") continue;
+          if (segment.type === "image" || segment.type === "quote" || segment.type === "reference") chips.push(segment);
+        }
+        // The capsule leads, the way Tabbit orders its chips, so the prompt precedes the quoted
+        // selection in what is sent and the user row.
+        $writeSegments([{ type: "capsule", capsule }, ...chips], focused);
       });
     },
     getValue: () => ({ text: readText(editor.getEditorState()), images: readImages(editor.getEditorState()) }),
@@ -803,7 +917,7 @@ function ComposerErrorBoundary({ children }: { onError: (error: Error) => void; 
 export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Composer(props, ref) {
   return (
     <div className="composer">
-      <LexicalComposer initialConfig={{ namespace: "pibrowser-composer", nodes: [QuoteChipNode, ReferenceChipNode, ImageChipNode], editable: true, onError: (error: Error) => { throw error; } }}>
+      <LexicalComposer initialConfig={{ namespace: "pibrowser-composer", nodes: [QuoteChipNode, ReferenceChipNode, ImageChipNode, CapsuleChipNode], editable: true, onError: (error: Error) => { throw error; } }}>
         <Editor props={props} handleRef={ref} />
       </LexicalComposer>
     </div>

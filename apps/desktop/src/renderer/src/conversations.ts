@@ -471,7 +471,8 @@ export class ConversationStore {
 
   /** Records the user's message and marks the conversation running before the prompt is sent.
    * Returns the conversation's id: the task id arrives later, possibly after the user moved on.
-   * `images` are the data URLs of the pasted images; `markup` says where each stood in the text.
+   * `images` are the data URLs of the pasted images; `markup` says where each stood in the text, or
+   * (without images) carries a suggestion capsule's chips for the user row.
    * `mode` is the prompt's mode; recorded here it becomes the conversation's sticky mode. */
   beginPrompt = (text: string, images: { src: string; name: string }[] = [], markup?: string, mode?: AgentMode): string => {
     const snapshot = revise(this.active());
@@ -480,7 +481,7 @@ export class ConversationStore {
       kind: "user",
       text,
       at: Date.now(),
-      ...(images.length ? { images: images.map((image) => image.src), imageNames: images.map((image) => image.name), ...(markup ? { markup } : {}) } : {}),
+      ...(images.length || markup ? { ...(images.length ? { images: images.map((image) => image.src), imageNames: images.map((image) => image.name) } : {}), ...(markup ? { markup } : {}) } : {}),
     }];
     snapshot.title ||= text;
     snapshot.task = { startedAt: Date.now() };

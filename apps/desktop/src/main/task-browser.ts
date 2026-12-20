@@ -20,7 +20,7 @@ interface Connection {
   source?: Target;
   releaseSource?(): void;
 }
-interface Session { target: Target; native?: string; runtimeInitialized?: boolean }
+interface Session { target: Target; native?: string; runtimeInitialized?: boolean; /** A raw CDP session the model opened with Target.attachToTarget: every command reaches the page, so the method allowlist and the method-level guards do not apply (ADR 0035). */ raw?: boolean }
 const CONTEXT = "pibrowser-task";
 const MAX_PAGES = 16;
 const SOURCE_READ_WORLD = 1001;
@@ -35,6 +35,8 @@ export function isTaskPageUrl(url: string): boolean {
 export class TaskBrowser {
   private readonly targets = new Map<string, Target>();
   private readonly sessions = new Map<string, Session>();
+  /** Browser-level sessions the model opened with Target.attachToBrowserTarget: they dispatch as the root (ADR 0035). */
+  private readonly browserSessions = new Set<string>();
   private listeners: (() => void)[] = [];
   private connection?: Connection;
   private creating?: Promise<Target>;
@@ -100,6 +102,7 @@ export class TaskBrowser {
     this.connection = undefined;
     for (const remove of this.listeners.splice(0)) remove();
     this.sessions.clear();
+    this.browserSessions.clear();
     for (const target of this.visibleTargets(active)) {
       if (!target.contents.isDestroyed()) void target.contents.debugger.sendCommand("Target.setAutoAttach", { autoAttach: false, waitForDebuggerOnStart: false, flatten: true }).catch(() => {});
     }
@@ -258,7 +261,8 @@ export class TaskBrowser {
     }
   }
 
-  private async dispatch({ id, method, params = {}, sessionId }: Command, active: Connection): Promise<unknown> {
+  private async dispatch({ id, method, params = {}, sessionId: requestedSessionId }: Command, active: Connection): Promise<unknown> {
+    const sessionId = requestedSessionId !== undefined && this.browserSessions.has(requestedSessionId) ? undefined : requestedSessionId;
     if (sessionId !== undefined) {
       const session = this.sessions.get(sessionId);
       if (!session || session.target.contents.isDestroyed()) throw new Error("Unknown task page session");
@@ -294,19 +298,27 @@ export class TaskBrowser {
         return {};
       }
       if (method === "Page.bringToFront") return {}; // User focus stays in the shell's control.
-      if (method === "Page.setBypassCSP" && params.enabled !== false) throw new Error("Task page security policy cannot be disabled");
-      if (method === "Page.navigate") {
-        if (typeof params.url !== "string" || !isTaskPageUrl(params.url)) throw new Error("This URL scheme is unavailable to task pages");
-        if (active.scope === "source" || usersPage) this.checkSourceUrl(params.url, active.scope === "source" ? undefined : usersPage);
+      // The guards below are about what a task page may do at all; a raw session skips them and
+      // reaches the page directly, under the prompt's contract alone (ADR 0035).
+      if (!session.raw) {
+        if (method === "Page.setBypassCSP" && params.enabled !== false) throw new Error("Task page security policy cannot be disabled");
+        if (method === "Page.navigate") {
+          if (typeof params.url !== "string" || !isTaskPageUrl(params.url)) throw new Error("This URL scheme is unavailable to task pages");
+          if (active.scope === "source" || usersPage) this.checkSourceUrl(params.url, active.scope === "source" ? undefined : usersPage);
+        }
+        if (method === "Network.setBypassServiceWorker" && params.bypass !== true) throw new Error("Task pages always bypass Service Workers");
+      } else if (method === "Page.navigate" && (active.scope === "source" || usersPage) && typeof params.url === "string") {
+        // The user's own tab keeps the user's site blocklist whichever session navigates it (ADR 0021).
+        this.checkSourceUrl(params.url, active.scope === "source" ? undefined : usersPage);
       }
-      if (method === "Network.setBypassServiceWorker" && params.bypass !== true) throw new Error("Task pages always bypass Service Workers");
       if (method === "Target.setAutoAttach") {
         if (params.autoAttach !== true || params.flatten !== true || params.waitForDebuggerOnStart !== true) throw new Error("Task page auto-attachment is managed by the host");
         return target.contents.debugger.sendCommand(method, { ...params, filter: [{ type: "iframe", exclude: false }, { exclude: true }] }, native);
       }
       // Page-local Playwright primitives. Browser/Storage/ServiceWorker/Target/Security are not
-      // passed through: Security would let a task page ignore certificate errors.
-      if (!/^(?:Page|Runtime|DOM|DOMSnapshot|Input|Network|Emulation|Accessibility|Log|Performance|CSS|Debugger|Overlay|IO)\./.test(method)) {
+      // passed through: Security would let a task page ignore certificate errors. A raw session
+      // opened by the model passes every domain through (ADR 0035).
+      if (!session.raw && !/^(?:Page|Runtime|DOM|DOMSnapshot|Input|Network|Emulation|Accessibility|Log|Performance|CSS|Debugger|Overlay|IO)\./.test(method)) {
         throw new Error(`CDP command unavailable on task pages: ${method}`);
       }
       if (method === "Runtime.enable" && !session.runtimeInitialized) {
@@ -336,6 +348,22 @@ export class TaskBrowser {
         return params.targetId === undefined ? { targetInfo: { targetId: "", type: "browser", title: "", url: "", attached: true } } : { targetInfo: this.info(this.target(active, params.targetId)) };
       case "Target.getTargets": return { targetInfos: this.visibleTargets(active).map((target) => this.info(target)) };
       case "Target.getBrowserContexts": return { browserContextIds: [] };
+      case "Target.attachToBrowserTarget": {
+        // Playwright opens a browser-level session before attaching to a page (Target.attachToTarget
+        // arrives with this session id and dispatches as the root below); it stays host-managed.
+        const sessionId = randomUUID();
+        this.browserSessions.add(sessionId);
+        return { sessionId };
+      }
+      case "Target.attachToTarget": {
+        // The model's raw CDP session (ADR 0035): bound to a target this task owns, commands go through
+        // the page session path above with the method allowlist lifted.
+        if (params.flatten !== true) throw new Error("Only flat CDP sessions (flatten: true) are supported");
+        const target = this.target(active, params.targetId);
+        const sessionId = randomUUID();
+        this.sessions.set(sessionId, { target, raw: true });
+        return { sessionId };
+      }
       case "Target.createTarget": {
         if (active.scope === "source") throw new Error("Use the task scope to open a new tab");
         if (!active.ready || params.browserContextId !== undefined || params.url !== "about:blank") throw new Error("Open a task page with context.newPage() and then navigate it");
@@ -804,10 +832,14 @@ export class TaskBrowser {
 
   private detachTarget(target: Target): void {
     const attached = this.sessions.has(target.primary);
+    const rawSessions = [...this.sessions].filter(([, session]) => session.target === target && session.raw).map(([id]) => id);
     for (const [id, session] of this.sessions) if (session.target === target) this.sessions.delete(id);
-    if (attached && this.connection) {
+    if (!this.connection) return;
+    // Playwright closes a CDPSession on Target.detachedFromTarget, so every raw session the model
+    // opened on this target is detached as well.
+    for (const sessionId of [...(attached ? [target.primary] : []), ...rawSessions]) {
       try {
-        this.connection.send({ method: "Target.detachedFromTarget", params: { sessionId: target.primary, targetId: target.id } });
+        this.connection.send({ method: "Target.detachedFromTarget", params: { sessionId, targetId: target.id } });
       } catch {
         // The port is already gone; the host side of this connection was torn down with it.
       }

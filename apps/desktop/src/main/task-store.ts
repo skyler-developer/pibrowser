@@ -126,9 +126,17 @@ export class TaskStore {
     }
   }
 
-  /** Most recently active conversations first. Tasks without a session remain independent. */
+  /** Most recently active conversations first, where a real rename counts as activity (Tabbit moves
+   * a renamed chat to the top) without changing the turn time the row shows. Tasks without a
+   * session remain independent. */
   listConversations(): ConversationSummary[] {
     const conversations = new Map<string, ConversationSummary>();
+    // The newest turn or rename per conversation, the key the returned list is ordered by.
+    const orderAt = new Map<ConversationSummary, string>();
+    const touch = (conversation: ConversationSummary, task: TaskMeta) => {
+      const at = task.renamedAt && task.renamedAt > task.startedAt ? task.renamedAt : task.startedAt;
+      if (at > (orderAt.get(conversation) ?? "")) orderAt.set(conversation, at);
+    };
     // Turn modes per conversation in iteration order (newest first); reversed below into the
     // chronological trajectory the tooltip shows.
     const modesByKey = new Map<string, AgentMode[]>();
@@ -145,8 +153,9 @@ export class TaskStore {
         existing.turnCount += 1;
         existing.starred ||= Boolean(task.starred);
         if (task.sourceUrl) existing.sourceUrls = [...new Set([...(existing.sourceUrls ?? []), task.sourceUrl])];
+        touch(existing, task);
       } else {
-        conversations.set(key, {
+        const conversation: ConversationSummary = {
           id: task.id,
           title: task.title ?? task.text,
           updatedAt: task.startedAt,
@@ -161,7 +170,9 @@ export class TaskStore {
           projectName: task.projectName,
           projectPath: task.projectPath,
           ...(task.sourceUrl ? { sourceUrls: [task.sourceUrl] } : {}),
-        });
+        };
+        conversations.set(key, conversation);
+        touch(conversation, task);
       }
     }
     for (const [key, conversation] of conversations) {
@@ -172,7 +183,8 @@ export class TaskStore {
       const trajectory = chronological.filter((mode, index) => mode !== chronological[index - 1]);
       if (trajectory.length > 1) conversation.modes = trajectory;
     }
-    return [...conversations.values()];
+    // A stable sort: conversations a rename did not touch keep the turn order they were built in.
+    return [...conversations.values()].sort((a, b) => (orderAt.get(b) ?? "").localeCompare(orderAt.get(a) ?? ""));
   }
 
   /** Returns the main-recorded project for a resumed session after its recent entry was evicted. */
@@ -234,15 +246,19 @@ export class TaskStore {
   }
 
   /** Sets the user's title on every task of one conversation, so a new turn inherits it and the
-   * title survives per-turn pruning. Refuses a blank title or one longer than the limit. */
+   * title survives per-turn pruning. A changed title also marks the conversation as recently active,
+   * which moves it to the top of `listConversations`. Refuses a blank title or one longer than the
+   * limit. */
   renameConversation(id: string, title: string): string {
     const name = title.trim();
     if (!name || name.length > CONVERSATION_TITLE_MAX) throw new Error(`会话名称须为 1–${CONVERSATION_TITLE_MAX} 个字符。`);
     const tasks = this.tasksOfConversation(id);
     if (!tasks) return name;
+    // Saving the title it already has is not a rename: the conversation keeps its place.
+    const renamedAt = tasks.some((task) => task.title !== name) ? new Date().toISOString() : undefined;
     for (const task of tasks) {
       if (task.title === name) continue;
-      this.writeMeta({ ...task, title: name });
+      this.writeMeta({ ...task, title: name, ...(renamedAt ? { renamedAt } : {}) });
     }
     return name;
   }

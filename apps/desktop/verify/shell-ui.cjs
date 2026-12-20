@@ -1344,9 +1344,9 @@ async function verifyProjectSelection(window, js, profile) {
       events: [{ kind: "message", text: `历史回复 ${id}` }],
     });
     const historyRows = [
-      { id: "history-project-saved", title: "已保存项目会话", updatedAt: new Date().toISOString(), turnCount: 1, mode: "chat", latestOutcome: "done", starred: false,
+      { id: "history-project-saved", title: "已保存项目会话", updatedAt: new Date().toISOString(), turnCount: 1, mode: "local", latestOutcome: "done", starred: false,
         sessionFile: "/tmp/history-project-saved.jsonl", projectId: historyProject.id, projectName: historyProject.name, projectPath: historyProject.path },
-      { id: "history-project-legacy", title: "未保存项目会话", updatedAt: new Date().toISOString(), turnCount: 1, mode: "chat", latestOutcome: "done", starred: false,
+      { id: "history-project-legacy", title: "未保存项目会话", updatedAt: new Date().toISOString(), turnCount: 1, mode: "local", latestOutcome: "done", starred: false,
         projectId: historyProject.id, projectName: historyProject.name, projectPath: historyProject.path },
     ];
     const historyDetails = {
@@ -2713,8 +2713,8 @@ async function verifyShellUi(window, js) {
     const nav = [...document.querySelectorAll(".history-nav .history-nav-item")].map((button) => button.textContent.trim());
     const filters = [...document.querySelectorAll(".history-tabs .history-tab")].map((button) => [button.textContent.trim(), button.getAttribute("aria-pressed")]);
     return JSON.stringify(nav) === JSON.stringify(["对话", "项目"]) &&
-      JSON.stringify(filters) === JSON.stringify([["对话", "true"], ["本机", "false"]]);
-  }), "the history column puts 对话/项目 on top and keeps only 对话/本机 filters");
+      JSON.stringify(filters) === JSON.stringify([["对话", "false"], ["本机", "true"]]);
+  }), "the history column puts 对话/项目 on top, keeps only 对话/本机 filters and opens on 本机");
   await click(".history-nav-item:nth-child(2)");
   await until("the projects view opens with its folder action", () => js(() =>
     document.querySelector(".history-nav-item:nth-child(2)")?.getAttribute("aria-current") === "page" &&
@@ -2786,7 +2786,8 @@ async function verifyShellUi(window, js) {
   } finally { gripDebugger.detach(); }
   await until("dragging the edge follows the pointer", async () => await columnWidth() === 360);
   await until("the column width persists in settings", async () => JSON.parse(await readFile(join(app.getPath("userData"), "settings.json"), "utf8")).historyColumnWidth === 360);
-  const historyFixture = [{ id: "shell-menu-row", title: "侧栏菜单测试", updatedAt: new Date().toISOString(), turnCount: 1, mode: "chat", latestOutcome: "done", starred: false, sessionFile: "/tmp/shell-menu-row.jsonl" }];
+  // The column opens on the 本机 filter (the profile default), so the row-menu fixture is a local chat.
+  const historyFixture = [{ id: "shell-menu-row", title: "侧栏菜单测试", updatedAt: new Date().toISOString(), turnCount: 1, mode: "local", latestOutcome: "done", starred: false, sessionFile: "/tmp/shell-menu-row.jsonl" }];
   window.webContents.ipc.handle("history:list", () => historyFixture);
   try {
     await click('.history-head button[aria-label="刷新列表"]');
@@ -3306,6 +3307,9 @@ async function verifyParallelConversations(window, js, until) {
   let seq = 0;
   ipcMain.removeHandler("agent:prompt");
   ipcMain.handle("agent:prompt", () => Promise.resolve(`synthetic-${++seq}`));
+  // The project-picker section left the window in chat mode; the history column opens on the 本机
+  // filter (the profile default), so the conversations submitted here must run in local mode to be listed.
+  await js(() => window.piBrowser.agent.setMode("local"));
   // A fresh blank tab guarantees the full-page panel (and its event subscription) is mounted.
   await js(() => window.piBrowser.tabs.create());
   await until("parallel test tab ready", () => js(() => Boolean(document.querySelector(".agent-panel.new-tab.empty [role='textbox'][aria-label='输入任务']"))));

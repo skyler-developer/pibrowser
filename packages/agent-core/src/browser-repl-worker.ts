@@ -182,6 +182,32 @@ type WorkerResult =
   | { status: "ok"; value?: string; image?: { data: string; mimeType: "image/png" | "image/jpeg" } }
   | { status: "error"; message: string };
 
+/** Pixel dimensions of a PNG or JPEG buffer read from its header. */
+function imageSize(buffer: Buffer): { width: number; height: number } {
+  if (buffer.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) return { width: buffer.readUInt32BE(16), height: buffer.readUInt32BE(20) };
+  let offset = 2;
+  while (offset + 9 <= buffer.length) {
+    if (buffer[offset] !== 0xff) break;
+    const marker = buffer[offset + 1] ?? 0;
+    // SOF0..SOF15 carry the frame header, except DHT (C4), JPG (C8) and DAC (CC).
+    if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) return { height: buffer.readUInt16BE(offset + 5), width: buffer.readUInt16BE(offset + 7) };
+    offset += 2 + buffer.readUInt16BE(offset + 2);
+  }
+  return { width: 0, height: 0 };
+}
+
+/** Pixel ratio and viewport of the task's current page, for mapping screenshot pixels to CSS pixels. */
+async function pageMetrics(): Promise<{ devicePixelRatio: number; viewport: { width: number; height: number } } | undefined> {
+  if (!repl) return undefined;
+  const target = (repl.context.page as Page | undefined) ?? (repl.context.pages() as Page[])[0];
+  if (!target) return undefined;
+  try {
+    return await target.evaluate(() => ({ devicePixelRatio: window.devicePixelRatio, viewport: { width: window.innerWidth, height: window.innerHeight } }));
+  } catch {
+    return undefined; // the page closed between the screenshot and this read
+  }
+}
+
 async function evaluate({ code, requestId, tabs, activeTabId, source: original, inventory }: RunMessage): Promise<ReplResult> {
   let mark: ReturnType<BrowserReceiptCollector["begin"]> | undefined;
   let result: WorkerResult;
@@ -351,7 +377,18 @@ async function evaluate({ code, requestId, tabs, activeTabId, source: original, 
       const png = value.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
       const jpeg = value[0] === 255 && value[1] === 216 && value[2] === 255;
       if ((!png && !jpeg) || value.length > 2_000_000) throw new Error("Return a PNG/JPEG screenshot up to 2 MB or save it with artifactPath().");
-      result = { status: "ok", image: { data: value.toString("base64"), mimeType: png ? "image/png" : "image/jpeg" } };
+      // The model maps a point seen in the image to CSS pixels with these numbers (image pixels are
+      // CSS pixels times devicePixelRatio); without them coordinate clicks land off on Retina screens.
+      const size = imageSize(value);
+      result = {
+        status: "ok",
+        value: JSON.stringify({
+          screenshot: { width: size.width, height: size.height },
+          currentPage: await pageMetrics(),
+          note: "Image pixels are CSS pixels times devicePixelRatio: click a point seen at image (x, y) with page.mouse.click(x / devicePixelRatio, y / devicePixelRatio).",
+        }),
+        image: { data: value.toString("base64"), mimeType: png ? "image/png" : "image/jpeg" },
+      };
     } else {
       const text = typeof value === "string" ? value : JSON.stringify(value);
       if (value !== undefined && text === undefined) throw new Error("Return a JSON value, a string, or a screenshot buffer.");

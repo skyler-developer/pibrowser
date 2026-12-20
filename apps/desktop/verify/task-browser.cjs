@@ -56,9 +56,12 @@ const script = () => `
   assert.ok(geometry.box.width && geometry.box.height, JSON.stringify(geometry));
   assert.match(await page.title(), /Task fixture/);
   assert.throws(() => page.request.get(page.url()), /Use page.evaluate/);
-  await assert.rejects(browser.newBrowserCDPSession(), /unavailable/);
-  await assert.rejects(context.newCDPSession(page), /unavailable/);
+  const browserSession = await browser.newBrowserCDPSession();
+  assert.match((await browserSession.send('Browser.getVersion')).product, /Chrome\\//, 'a browser-level session stays on host-managed root commands');
   await assert.rejects(browser.newContext(), /unavailable/);
+  const raw = await context.newCDPSession(page);
+  assert.match((await raw.send('Browser.getVersion')).product, /Chrome\\//);
+  assert.equal(await raw.send('Target.getTargetInfo').then((info) => info.targetInfo.type), 'page', 'a raw session is bound to its page');
   assert.equal(await page.evaluate(() => navigator.serviceWorker.register('/task-sw.js').then(() => false, () => true)), true, 'task documents cannot register Service Workers');
   const initial = page;
   const extra = await context.newPage();
@@ -333,6 +336,7 @@ const server = createServer(async (req, res) => {
       if (turn === 1) return request("browser_js", { effect: "read", request_id: "helpers-load", code: "const first = await loadHelper('greet.mjs'); writeHelper('greet.mjs', 'export const greet = (n) => \"v2 \" + n;\\n'); const second = await loadHelper('greet.mjs'); return { v1: first.greet(1), v2: second.greet(1), bump: globalThis.bump(41), listed: helpers().map(({ name }) => name) };" });
       return stream(res, { content: "helpers-ok" }, "stop");
     }
+    if (intent === "shot-mode") return turn === 0 ? request("browser_js", { effect: "read", request_id: "shot-take", code: "const p = pages()[0] ?? await context.newPage(); usePage(p); await p.goto(" + JSON.stringify(base + "/ordinary") + "); return await p.screenshot();" }) : stream(res, { content: "shot-ok" }, "stop");
     if (turn < 2) return request("browser_js", { effect: "mutate", request_id: "apply-once", code: script() });
     if (turn === 2) return request("browser_js", { effect: "read", code: "assert.equal(await firstPage.locator('#count').innerText(), '1'); return 'retained';" });
     if (turn === 3) return request("browser_js", { action: "finish" });
@@ -509,6 +513,13 @@ async function main() {
   assert.deepEqual(helperRuns[0], { suffix: true, saved: 1 }, "writeHelper saves the module and helpers() sees it");
   assert.deepEqual(helperRuns[1], { v1: "v1 1", v2: "v2 1", bump: 42, listed: ["greet.mjs"] }, "loadHelper returns the latest write, globalThis survives turns, helpers() lists modules");
   assert.equal(readFileSync(join(profile, "tasks", helpersTask, "browser-helpers", "greet.mjs"), "utf8"), 'export const greet = (n) => "v2 " + n;\n', "the helper module lands in the task directory");
+  const shotTask = await run("shot-mode", "local");
+  assert.equal(await outcome(shotTask), "done");
+  const shotReceipt = readLog(shotTask, "browser-receipts.jsonl").find(({ id, result }) => id === "shot-take" && result?.value);
+  const shot = JSON.parse(shotReceipt.result.value);
+  assert.ok(shot.screenshot.width > 0 && shot.screenshot.height > 0, "the screenshot receipt reports the image size");
+  assert.ok(shot.currentPage && shot.currentPage.devicePixelRatio >= 1 && shot.currentPage.viewport.width > 0, "the screenshot receipt reports devicePixelRatio and the viewport");
+  assert.match(shot.note, /page\.mouse\.click\(x \/ devicePixelRatio, y \/ devicePixelRatio\)/);
   const tabs = await js(() => window.piBrowser.tabs.list());
   assert.equal(tabs.find(({ active }) => active).id, original.id);
   assert.ok(!tabs.some(({ url, id }) => url === `${base}/original` && id !== original.id), "the original URL is not cloned");

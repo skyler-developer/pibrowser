@@ -40,7 +40,7 @@ async function verify() {
   const server = createServer(async (req, res) => {
     if (req.method === "GET") {
       res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-      res.end("<!doctype html><title>Sidebar test page</title>");
+      res.end("<!doctype html><title>Sidebar test page</title><p id=\"selectable\" style=\"user-select:text;margin:40px;font:16px/1.5 sans-serif\">我们团队在在推行远程办公，沟通成本明显的增加了。</p>");
       return;
     }
     const chunks = [];
@@ -174,6 +174,8 @@ async function verify() {
     }
 
     await composer.waitFor();
+    // A fresh profile may start in local mode (ADR 0034); this sidebar flow is the chat mode's.
+    await selectMode("chat");
     const initialTab = await ui.waitForFunction(async () => (await window.piBrowser.tabs.list()).find((tab) => tab.active)?.id);
     const blankTabId = await initialTab.jsonValue();
     await initialTab.dispose();
@@ -208,19 +210,78 @@ async function verify() {
     await pageTitle.waitFor({ state: "detached" });
     await ui.evaluate((id) => window.piBrowser.tabs.activate(id), fixtureTab.id);
     await pageTitle.waitFor();
-    // Tabbit's chat panel offers summary and explanation above the composer; neither auto-sends.
+    // The chat panel offers summary, explain and polish above the composer (Tabbit's capsules, verbatim
+    // prompts). Picking one inserts a chip (icon + label, the prompt as its tooltip) rather than typing
+    // the prompt, does not send, and focuses the composer (UI 与交互规范「侧栏空会话建议」).
+    const capsule = ui.locator("[role='textbox'][aria-label='输入任务'] .composer-capsule-chip");
     const chatSuggestions = ui.locator(".agent-suggestions");
     const messages = ui.locator(".agent-log .entry");
     await chatSuggestions.waitFor();
-    assert.equal(await chatSuggestions.locator(".agent-suggestion").count(), 2);
+    assert.equal(await chatSuggestions.locator(".agent-suggestion").count(), 3);
+    const capsuleLabel = () => capsule.locator(".composer-capsule-label").innerText();
+    const sendEnabled = (enabled) => ui.waitForFunction((value) => document.querySelector('button[aria-label="发送"]')?.disabled === !value, enabled);
     await ui.getByRole("button", { name: "总结", exact: true }).click();
-    assert.equal(await draftText(), "请阅读当前网页内容，扮演一位高效的信息分析师进行总结。请输出：1. 核心主旨；2. 关键要点；3. 结论与行动建议。");
+    assert.equal(await capsuleLabel(), "总结");
+    assert.equal(await capsule.getAttribute("title"), "请阅读当前网页内容，扮演一位高效的信息分析师进行总结。\n请输出：\n1. 核心主旨：用一句话概括这篇文章/页面讲了什么。\n2. 关键要点：提取 3-5 个最重要的信息点，使用无序列表展示。\n3. 结论/建议：如果有，简述作者的结论或对读者的建议。\n要求：语言精炼、客观中立，便于我快速获取信息。");
+    assert.equal(await draftText(), "", "the prompt is not typed into the draft");
     assert.equal(await composer.evaluate((editor) => editor === document.activeElement), true, "choosing a suggestion focuses the composer");
     assert.equal(await messages.count(), 0, "choosing a suggestion does not send it");
-    await composer.fill("");
+    await sendEnabled(true);
     await ui.getByRole("button", { name: "解释", exact: true }).click();
-    assert.equal(await draftText(), "请用通俗易懂、简单直白的语言解释当前选中的内容；如果未选中文本，则解释当前网页。");
-    await composer.fill("");
+    assert.equal(await capsule.count(), 1, "a new capsule replaces the previous one");
+    assert.equal(await capsuleLabel(), "解释");
+    await capsule.getByRole("button", { name: "移除建议 解释", exact: true }).click();
+    assert.equal(await capsule.count(), 0, "the capsule chip can be removed");
+    await sendEnabled(false);
+    // Tabbit's hover card: the full prompt fades in above the row after a 500ms dwell. Pointer hover is
+    // best effort here (a real pointer moving over the test window clears it); keyboard focus drives the
+    // same rule and is asserted unconditionally.
+    const summaryCard = ui.locator("#suggestion-summary");
+    const cardVisibility = () => summaryCard.evaluate((card) => getComputedStyle(card).visibility);
+    const summaryButton = ui.getByRole("button", { name: "总结", exact: true });
+    assert.equal(await summaryCard.getAttribute("role"), "tooltip");
+    assert.equal(await cardVisibility(), "hidden");
+    await summaryButton.hover();
+    let pointerShown = false;
+    for (let i = 0; i < 15 && !pointerShown; i++) { await delay(100); pointerShown = await cardVisibility() === "visible"; }
+    if (pointerShown) {
+      await ui.mouse.move(1, 1);
+      await delay(300);
+      assert.equal(await cardVisibility(), "hidden", "hover card hides after the pointer leaves");
+    } else {
+      console.log("SKIP: pointer hover was not registered in the test window; the hover card is verified through keyboard focus only");
+    }
+    for (let i = 0; i < 3; i++) await ui.keyboard.press("Shift+Tab");
+    assert.equal(await summaryButton.evaluate((row) => row === document.activeElement), true, "Shift+Tab from the composer reaches the summary capsule");
+    await delay(250);
+    assert.equal(await cardVisibility(), "hidden", "the card waits 500ms after focus");
+    await delay(500);
+    assert.equal(await cardVisibility(), "visible", "focus shows the hover card after 500ms");
+    assert.equal(await summaryCard.locator(".agent-suggestion-card-prompt").textContent(), await summaryButton.locator(".agent-suggestion-prompt").textContent(), "hover card carries the full prompt");
+    await ui.keyboard.press("Tab");
+    await delay(300);
+    assert.equal(await cardVisibility(), "hidden", "hover card hides when focus leaves");
+    // A page selection quoted into the composer (F1) survives picking a suggestion: 润色 after a
+    // drag-selection sends the selection with the prompt instead of dropping it.
+    const fixturePage = context.pages().find((page) => page.url().startsWith(fixtureUrl));
+    assert.ok(fixturePage, "the fixture page is a debuggable target");
+    const selectable = await fixturePage.locator("#selectable").boundingBox();
+    await fixturePage.mouse.move(selectable.x + 2, selectable.y + 8);
+    await fixturePage.mouse.down();
+    for (let step = 1; step <= 8; step++) { await fixturePage.mouse.move(selectable.x + 2 + (selectable.width - 4) * step / 8, selectable.y + 8 + (selectable.height - 12) * step / 8); await delay(16); }
+    await fixturePage.mouse.up();
+    const liveQuote = ui.locator("[role='textbox'][aria-label='输入任务'] .quote-chip");
+    await liveQuote.waitFor();
+    assert.match(await liveQuote.innerText(), /我们团队在在推行远程办公/);
+    await ui.getByRole("button", { name: "润色", exact: true }).click();
+    assert.equal(await liveQuote.count(), 1, "choosing a suggestion keeps the page selection quote");
+    assert.equal(await capsuleLabel(), "润色");
+    assert.ok(await composer.evaluate((editor) => [...editor.querySelectorAll(".composer-capsule-chip, .quote-chip")].map((node) => node.className).join(",").startsWith("composer-capsule-chip")), "the capsule leads, the quoted selection follows");
+    assert.ok(await liveQuote.evaluate((node) => { const editor = node.closest("[role='textbox']"); const quote = node.getBoundingClientRect(); const box = editor.getBoundingClientRect(); return quote.top >= box.top && quote.bottom <= box.bottom; }), "the quoted selection stays in view beside the capsule");
+    await capsule.getByRole("button", { name: "移除建议 润色", exact: true }).click();
+    assert.equal(await capsule.count(), 0, "the capsule chip can be removed");
+    await liveQuote.getByRole("button", { name: /移除来自 .* 的选文引用/ }).click();
+    assert.equal(await liveQuote.count(), 0, "the quoted selection can be removed");
     await referenceButton.click();
     await picker.waitFor();
     await picker.getByRole("option").filter({ hasText: "Sidebar test page" }).click();
@@ -283,9 +344,9 @@ async function verify() {
         };
       });
       const expected = colorScheme === "dark"
-        ? { panel: "rgb(35, 35, 36)", composer: "rgba(178, 178, 178, 0.35)", suggestion: "rgba(255, 255, 255, 0.07)", title: "rgba(255, 255, 255, 0.9)", suggestionIcon: "rgb(96, 165, 250)", accent: "light-dark(#1d4ed8, #60a5fa)" }
-        : { panel: "rgb(244, 244, 246)", composer: "rgba(255, 255, 255, 0.9)", suggestion: "rgba(0, 0, 0, 0.05)", title: "rgb(0, 0, 0)", suggestionIcon: "rgb(29, 78, 216)", accent: "light-dark(#1d4ed8, #60a5fa)" };
-      assert.deepEqual(palette, expected, `Tabbit neutral palette with the PIB accent in ${colorScheme} mode`);
+        ? { panel: "rgb(35, 35, 36)", composer: "rgba(178, 178, 178, 0.35)", suggestion: "rgba(255, 255, 255, 0.07)", title: "rgba(255, 255, 255, 0.9)", suggestionIcon: "rgb(0, 199, 209)", accent: "light-dark(#1d4ed8, #60a5fa)" }
+        : { panel: "rgb(244, 244, 246)", composer: "rgba(255, 255, 255, 0.9)", suggestion: "rgba(0, 0, 0, 0.05)", title: "rgb(0, 0, 0)", suggestionIcon: "rgb(0, 199, 209)", accent: "light-dark(#1d4ed8, #60a5fa)" };
+      assert.deepEqual(palette, expected, `Tabbit neutral palette, capsule icon colour and PIB accent in ${colorScheme} mode`);
       await capture(`04-empty-${colorScheme}-${width}`);
       await firstSuggestion.hover();
       await firstSuggestion.evaluate(async (row) => { await Promise.all(row.getAnimations().map((animation) => animation.finished)); });
@@ -716,6 +777,42 @@ async function verify() {
     }, undefined, { timeout: 5_000 });
     await failed.dispose();
     assert.equal(child.exitCode, null, "closing a window with a running Agent leaves the other window alive");
+    // Sending a capsule beside a page selection (Tabbit): the user row shows the capsule chip and the
+    // quoted selection as chips instead of the prompt text, and the model receives the prompt first
+    // with the selection as a reference after it. The window that survived the scenario is the shell.
+    const alive = otherWindow;
+    const aliveComposer = alive.getByRole("textbox", { name: "输入任务", exact: true });
+    await alive.evaluate((url) => window.piBrowser.tabs.create(url), fixtureUrl);
+    await alive.locator(".agent-page-title").filter({ hasText: /^Sidebar test page$/ }).waitFor();
+    const againPage = context.pages().filter((page) => page.url().startsWith(fixtureUrl) && !page.isClosed()).at(-1);
+    assert.ok(againPage, "the fixture page opens again in the surviving window");
+    await alive.locator(".agent-panel:not(.new-tab) .agent-thread").waitFor();
+    await alive.getByRole("button", { name: "对话", exact: true }).click();
+    await alive.locator(".agent-suggestions").waitFor();
+    const aliveQuote = alive.locator("[role='textbox'][aria-label='输入任务'] .quote-chip");
+    const aliveCapsule = alive.locator("[role='textbox'][aria-label='输入任务'] .composer-capsule-chip");
+    await againPage.waitForSelector("#selectable");
+    const selectableAgain = await againPage.locator("#selectable").boundingBox();
+    await againPage.mouse.move(selectableAgain.x + 2, selectableAgain.y + 8);
+    await againPage.mouse.down();
+    for (let step = 1; step <= 8; step++) { await againPage.mouse.move(selectableAgain.x + 2 + (selectableAgain.width - 4) * step / 8, selectableAgain.y + 8 + (selectableAgain.height - 12) * step / 8); await delay(16); }
+    await againPage.mouse.up();
+    await aliveQuote.waitFor();
+    await alive.getByRole("button", { name: "润色", exact: true }).click();
+    await aliveCapsule.waitFor();
+    const aliveResults = alive.locator(".agent-log .entry.result");
+    const resultsBefore = await aliveResults.count();
+    await aliveComposer.press("Enter");
+    await alive.waitForFunction((count) => document.querySelectorAll(".agent-log .entry.result").length === count + 1, resultsBefore);
+    await alive.waitForFunction(() => document.querySelector('button[aria-label="新对话"]')?.disabled === false);
+    const sentChips = alive.locator(".agent-log .entry.user .user-capsule-chip");
+    assert.equal(await sentChips.count(), 2, "the user row shows the capsule and the quoted selection as chips");
+    assert.match(await sentChips.nth(0).innerText(), /润色/);
+    assert.match(await sentChips.nth(1).innerText(), /我们团队在在推行远程办公/);
+    assert.equal((await alive.locator(".agent-log .entry.user .user-bubble").last().innerText()).includes("你是一位专业的文字编辑"), false, "the user row does not spell out the prompt");
+    const sent = requests.at(-1).at(-1);
+    assert.ok(sent.startsWith("你是一位专业的文字编辑"), "the prompt leads what the model receives");
+    assert.ok(sent.indexOf("我们团队在在推行远程办公") > sent.indexOf("你是一位专业的文字编辑"), "the quoted selection follows the prompt");
     await browser.close();
     console.log("PASS: sidebar composer, stop and draft, page context, mode selector, grouped history, replay, session resume, safe new-tab flow and active-task window shutdown");
   } finally {

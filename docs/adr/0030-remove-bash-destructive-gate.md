@@ -1,6 +1,6 @@
 # 0030. 本机模式取消 bash 破坏性命令门
 
-- 状态：已采纳（2026-12-17 用户确认；已登记 PRD §10 第 59 项）
+- 状态：已采纳（2026-12-17 用户确认；已登记 PRD §10 第 59 项。后果中「默认对话模式……仍然保留」一句已由 [ADR 0034](0034-local-mode-by-default.md) 修订：默认模式改为本机）
 - 日期：2026-12-17
 - 关联：修订 [ADR 0006](0006-terminal-action-gate.md)（`bash` 一行）、[ADR 0018](0018-local-mode-repl.md) 第 4 条（「bash 破坏性命令门保留」）、[ADR 0029](0029-goal-mode.md) 第 4 条、[ADR 0016](0016-project-selection.md) 第 4 条（「终点动作门不变」的 bash 部分）；[ADR 0005](0005-mode-based-permissions.md)（双模式与已知风险不变）；[Tabbit 权限与安全调研](../research/tabbit/05-权限与安全.md) §3.1
 

@@ -45,6 +45,13 @@ test("local prompt offers task-scoped reusable helpers", () => {
 
 test("local prompt gates capability promotion on showing a draft and user agreement", () => {
   assert.match(LOCAL_PROMPT, /Persisting a capability/);
+  assert.match(LOCAL_PROMPT, /When locators cannot reach a target/);
+  assert.match(LOCAL_PROMPT, /page\.mouse\.click\(x \/ dpr, y \/ dpr\)/);
+  assert.match(LOCAL_PROMPT, /screenshot receipt reports the image size and the current page's devicePixelRatio/);
+  assert.match(LOCAL_PROMPT, /If you cannot see images, say so instead of guessing coordinates/);
+  assert.match(LOCAL_PROMPT, /As a last resort, when Playwright exposes no way to do something, a raw CDP session/);
+  assert.match(LOCAL_PROMPT, /context\.newCDPSession\(page\)/);
+  assert.match(LOCAL_PROMPT, /do not use it to defeat a setting the user made/);
   assert.match(LOCAL_PROMPT, /__AGENT_DIR__\/skills\/<name>\/SKILL\.md/);
   assert.match(LOCAL_PROMPT, /read the skill-creator skill from the skills list first and follow its guide/);
   assert.match(LOCAL_PROMPT, /__AGENT_DIR__\/extensions\/<name>\/index\.ts/);

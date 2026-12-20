@@ -7,7 +7,7 @@ import { MessageChannelMain, utilityProcess, type MessagePortMain, type UtilityP
 import { randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import { type AgentEvent, type AgentFork, type AgentMode, type AgentSettings, type AgentToHost, type BrowserInventoryResult, type BrowserInventoryTab, type BrowserTrace, type HostToAgent, type DiscoverModelsRequest, type DiscoverModelsResult, type ModelCatalogProvider, type ModelProviderSettings, type TaskCompletion } from "@pibrowser/agent-core";
-import type { AgentState, ProjectRef, PromptImage, PromptReference, TaskOutcome, TranslateBatchOutcome, TranslateBatchRequest, TranslateBatchResult } from "../shared/ipc";
+import { DEFAULT_AGENT_MODE, type AgentState, type ProjectRef, type PromptImage, type PromptReference, type TaskOutcome, type TranslateBatchOutcome, type TranslateBatchRequest, type TranslateBatchResult } from "../shared/ipc";
 import type { TabManager } from "./tabs";
 import type { TaskStore } from "./task-store";
 import { blockedTaskHost } from "./blocked-host";
@@ -149,7 +149,8 @@ export class AgentProcess {
 
   constructor(private readonly options: AgentProcessOptions) {
     options.tabs.onChange(() => this.pushTabs());
-    this.mode = "chat";
+    // Main applies the saved default right after construction; this names the mode until then.
+    this.mode = DEFAULT_AGENT_MODE;
   }
 
   /** Starts the process if it is not running. Safe to call repeatedly. */

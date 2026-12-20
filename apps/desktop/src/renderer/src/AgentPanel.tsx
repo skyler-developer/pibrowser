@@ -1,5 +1,5 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent } from "react";
-import { type AgentMode, type AgentState, type ConversationDetail, type ModelSelectionUpdate, type ProjectRef, type PromptImage, type PromptReference, type TabSummary } from "../../shared/ipc";
+import { DEFAULT_AGENT_MODE, type AgentMode, type AgentState, type ConversationDetail, type ModelSelectionUpdate, type ProjectRef, type PromptImage, type PromptReference, type TabSummary } from "../../shared/ipc";
 import { t } from "./ui-text";
 import { resolveInput } from "../../shared/address";
 import { copyText, Markdown } from "./Markdown";
@@ -18,10 +18,47 @@ const SEARCH_SUGGEST_DELAY_MS = 250;
 /** How long the chat-mode "still generating" hint stays in the status row (Tabbit's transient toast). */
 const BUSY_HINT_MS = 3_000;
 const BUSY_HINT_TEXT = "正在生成中，请稍后尝试";
+// Tabbit 2.1.39 侧栏推荐胶囊的原文（2026-12-19 CDP 实测，推荐接口与内置文案）；换行保留，单行预览里按空白折叠。
 const CHAT_SUGGESTIONS = [
-  { label: "总结", icon: "summary", prompt: "请阅读当前网页内容，扮演一位高效的信息分析师进行总结。请输出：1. 核心主旨；2. 关键要点；3. 结论与行动建议。" },
-  { label: "解释", icon: "explain", prompt: "请用通俗易懂、简单直白的语言解释当前选中的内容；如果未选中文本，则解释当前网页。" },
+{ label: "总结", icon: "summary", prompt: "请阅读当前网页内容，扮演一位高效的信息分析师进行总结。\n请输出：\n1. 核心主旨：用一句话概括这篇文章/页面讲了什么。\n2. 关键要点：提取 3-5 个最重要的信息点，使用无序列表展示。\n3. 结论/建议：如果有，简述作者的结论或对读者的建议。\n要求：语言精炼、客观中立，便于我快速获取信息。" },
+{ label: "解释", icon: "explain", prompt: "请用通俗易懂、简单直白的语言解释当前选中的内容（如果未选中文本，则解释当前页面的核心概念）。\n要求：\n1. 拆解术语：避免堆砌专业词汇，将复杂概念转化为大白话。\n2. 举例说明：如果概念抽象，请使用生活中的类比或具体例子辅助说明。\n3. 背景补充：简要说明这个概念通常用在什么场景下。" },
+{ label: "润色", icon: "polish", prompt: "你是一位专业的文字编辑。请对我输入的这段文本进行润色和优化。\n请执行以下操作：\n1. 纠错：修正错别字、标点符号及语法错误。\n2. 优化：调整句子结构，使其朗朗上口，逻辑更通顺，表达更清晰。\n3. 风格：保持原意不变，提升文字的专业感和可读性。请直接输出润色后的最终版本。" },
 ] as const;
+
+type UserChip = { kind: "capsule"; label: string; icon: PanelIconName; text: string } | { kind: "selection"; label: string; text: string };
+
+/** The chips a user row shows for a capsule prompt: read from the task record's markup, in order —
+ * the capsule, then each selection quote sent beside it (Tabbit's user row shows both as chips,
+ * never the prompt text). Rows without a capsule render their text as before. */
+function userMarkupChips(markup: string | undefined): { chips: UserChip[]; text: string } | null {
+  if (!markup || !markup.includes('data-type="capsule"')) return null;
+  const doc = new DOMParser().parseFromString(markup, "text/html");
+  const chips: UserChip[] = [];
+  for (const element of doc.querySelectorAll("pibrowser-reference")) {
+    const type = element.getAttribute("data-type");
+    const label = element.getAttribute("data-title") ?? "";
+    const text = element.textContent ?? "";
+    if (type === "capsule") chips.push({ kind: "capsule", label, icon: (element.getAttribute("data-icon") ?? "summary") as PanelIconName, text });
+    else if (type === "selection") chips.push({ kind: "selection", label, text });
+    element.remove();
+  }
+  return { chips, text: (doc.body.textContent ?? "").trim() };
+}
+
+/** A user row's capsule prompt: the capsule chip, the quoted selections as truncated chips, then any
+ * text typed beside them. */
+function userCapsulesView(chips: UserChip[], text: string) {
+  return (
+    <>
+      <div className="user-capsules">
+        {chips.map((chip, index) => chip.kind === "capsule"
+          ? <span key={index} className="user-capsule-chip" title={chip.text}><PanelIcon name={chip.icon} />{chip.label}</span>
+          : <span key={index} className="user-capsule-chip user-capsule-selection" title={`${chip.label}\n${chip.text}`}>{chip.text}</span>)}
+      </div>
+      {text ? <Markdown text={text} /> : null}
+    </>
+  );
+}
 
 type Block = { kind: "single"; entry: Entry } | { kind: "tools"; key: number; entries: Entry[] };
 
@@ -145,7 +182,9 @@ export const AgentPanel = forwardRef<
   const stopLock = useRef(false);
   const forkLock = useRef(false);
   const mounted = useRef(false);
-  const [mode, setModeState] = useState<AgentMode>("chat");
+  // Shown until the saved mode arrives over IPC; the profile default keeps a fresh install from
+  // flashing the other mode's composer.
+  const [mode, setModeState] = useState<AgentMode>(DEFAULT_AGENT_MODE);
   const [modeReady, setModeReady] = useState(false);
   const [projectPending, setProjectPending] = useState(false);
   const [input, setInput] = useState("");
@@ -663,8 +702,13 @@ export const AgentPanel = forwardRef<
    * local mode only). The user row is recorded when the queued prompt actually starts — the queue
    * itself lives above the composer so it can never overwrite the reply still streaming in. */
   const submit = () => {
+    // A capsule chip is the prompt: its text goes first and the quoted selection beside it travels as a
+    // reference after it (Tabbit sends content plus selected_text), never inline ahead of the prompt.
+    const snapshot = composerRef.current?.snapshot() ?? [];
+    const capsule = snapshot.find((segment) => segment.type === "capsule");
+    const typedText = snapshot.flatMap((segment) => (segment.type === "text" ? [segment.text] : segment.type === "linebreak" ? ["\n"] : [])).join("").trim();
     // Images alone are a valid prompt; the placeholder keeps the task record and the model in sync.
-    const typed = input.trim();
+    const typed = capsule ? `${capsule.capsule.prompt}${typedText ? `\n\n${typedText}` : ""}` : input.trim();
     const text = typed || (attachments.length ? IMAGE_ONLY_TEXT : "");
     if (!text || busy || actionLock.current) return;
     if (conversations.sessionRunningElsewhere(active.sessionFile)) {
@@ -681,7 +725,6 @@ export const AgentPanel = forwardRef<
     // The conversation's sticky mode (F5): a running task's mode carries to follow-up prompts; a
     // fresh conversation starts with the switch's current position.
     const promptMode = active.mode ?? mode;
-    const snapshot = composerRef.current?.snapshot() ?? [];
     const { markup, references, htmlContent } = draftContext(snapshot);
     const images: PromptImage[] = attachments.map((image) => ({ name: image.name, mimeType: image.mimeType, data: image.dataUrl.slice(image.dataUrl.indexOf(",") + 1) }));
     const draftImages = attachments.map((image) => ({ src: image.dataUrl, name: image.name }));
@@ -729,7 +772,7 @@ export const AgentPanel = forwardRef<
     setStatus("");
     setQuery("");
     setSearchOpen(false);
-    const conversationId = conversations.beginPrompt(text, draftImages, markup, promptMode);
+    const conversationId = conversations.beginPrompt(text, draftImages, images.length ? markup : capsule ? segmentsHtml(snapshot) : undefined, promptMode);
     clearDraft();
     atBottomRef.current = true;
     setAtBottom(true);
@@ -1135,8 +1178,10 @@ export const AgentPanel = forwardRef<
 
   const renderEntry = (entry: Entry) => {
     switch (entry.kind) {
-      case "user":
+      case "user": {
         // The user row is a right-aligned column: the bubble, then its meta line (time + actions).
+        // A capsule prompt renders as chips (the capsule, then its quoted selections) instead of its text.
+        const chips = entry.images?.length ? null : userMarkupChips(entry.markup);
         return (
           <div key={entry.key} className="entry-row">
             <div className={`entry user ${entry.error ? "error" : ""}`}>
@@ -1149,7 +1194,7 @@ export const AgentPanel = forwardRef<
                       names={entry.imageNames ?? []}
                       images={entry.images}
                     />
-                  : <Markdown text={entry.text} />}
+                  : chips ? userCapsulesView(chips.chips, chips.text) : <Markdown text={entry.text} />}
               </div>
               <div className="user-meta">
                 {entry.at ? <time className="message-time" dateTime={new Date(entry.at).toISOString()}>{formatClock(entry.at)}</time> : null}
@@ -1160,6 +1205,7 @@ export const AgentPanel = forwardRef<
             </div>
           </div>
         );
+      }
       case "agent": {
         const model = (entry.model ?? active.model)?.modelName ?? (defaultModelName || "未配置模型");
         return (
@@ -1451,14 +1497,20 @@ export const AgentPanel = forwardRef<
                   key={suggestion.label}
                   type="button"
                   className="agent-suggestion"
+                  data-capsule={suggestion.icon}
                   aria-label={suggestion.label}
-                  title={suggestion.prompt}
-                  onClick={() => { setDraftText(suggestion.prompt); composerRef.current?.focus(); }}
+                  aria-describedby={`suggestion-${suggestion.icon}`}
+                  onClick={() => { composerRef.current?.insertCapsule({ id: Date.now(), label: suggestion.label, icon: suggestion.icon, prompt: suggestion.prompt }); composerRef.current?.focus(); }}
                 >
                   <PanelIcon name={suggestion.icon} />
                   <span className="agent-suggestion-label">{suggestion.label}</span>
                   <span className="agent-suggestion-prompt">{suggestion.prompt}</span>
                   <span className="agent-suggestion-badge" aria-hidden="true">荐</span>
+                  {/* Tabbit's hover card: the full prompt above the row after a 500ms dwell. */}
+                  <span className="agent-suggestion-card" id={`suggestion-${suggestion.icon}`} role="tooltip">
+                    <span className="agent-suggestion-card-title">{suggestion.label}</span>
+                    <span className="agent-suggestion-card-prompt">{suggestion.prompt}</span>
+                  </span>
                 </button>
               ))}
             </div>

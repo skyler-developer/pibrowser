@@ -399,6 +399,18 @@
 .quote-chip-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; line-height: 18px; }
 .quote-chip-remove { flex: none; display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--muted); font-size: 13px; line-height: 1; }
 .quote-chip-remove:hover, .quote-chip-remove:focus-visible { background: var(--agent-line); color: var(--fg); }
+/* A suggestion capsule in the composer (Tabbit's skill chip): icon + label pill; the full prompt is the tooltip. */
+.composer-capsule-chip { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; margin: 0 2px; padding: 1px 4px 1px 8px; border-radius: 999px; background: var(--agent-accent-soft); color: var(--agent-accent); font-size: 13px; font-weight: 500; line-height: 18px; white-space: nowrap; vertical-align: middle; user-select: none; -webkit-user-select: none; }
+.composer-capsule-chip > .panel-icon { width: 14px; height: 14px; color: currentColor; }
+.composer-capsule-remove { flex: none; display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--agent-accent); font-size: 13px; line-height: 1; }
+.composer-capsule-remove:hover, .composer-capsule-remove:focus-visible { background: color-mix(in srgb, var(--agent-accent) 18%, transparent); }
+/* The user row of a capsule prompt (Tabbit): the capsule chip, then the quoted selections as chips. */
+.user-capsules { display: flex; flex-wrap: wrap; gap: 6px; }
+.user-capsules + .md { margin-top: 6px; }
+.user-capsule-chip { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 1px 8px; border-radius: 999px; background: color-mix(in srgb, var(--agent-accent) 18%, transparent); color: var(--agent-accent); font-size: 12px; font-weight: 500; line-height: 18px; }
+.user-capsule-chip > .panel-icon { width: 14px; height: 14px; color: currentColor; }
+.user-capsule-selection { background: color-mix(in srgb, var(--fg) 8%, transparent); color: var(--fg); font-weight: 400; }
+.user-capsule-selection { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* Markdown uses the same document rhythm as the reference panel. */
 .md > * + * { margin-top: 9px; }
@@ -737,15 +749,24 @@ where typing goes, and the check mark alone marks the current model. */
 .model-switcher .settings-select-option[aria-selected="true"] .settings-select-option-copy strong { color: var(--fg); }
 .model-switcher .settings-select-check { color: var(--fg); }
 .jump-bottom { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); display: grid; place-items: center; width: 36px; height: 36px; padding: 0; border: 1px solid var(--agent-line); border-radius: 50%; background: var(--agent-popover); color: var(--fg); box-shadow: var(--shadow-pop); z-index: 2; }
-/* Empty chat offers the same two page actions as the reference side panel. Local tasks stay clear. */
+/* Empty chat offers the reference side panel's capsules (Tabbit: summary, explain, polish). Local tasks stay clear. */
 .agent-suggestions { display: grid; gap: 10px; margin-top: auto; padding-top: 20px; padding-bottom: 10px; }
-.agent-suggestion { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; min-height: 30px; padding: 4px 8px; border: 0; border-radius: 999px; background: var(--agent-suggestion-fill); color: var(--fg); text-align: left; transition: background-color 120ms ease-out; }
+.agent-suggestion { position: relative; display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; min-height: 30px; padding: 4px 8px; border: 0; border-radius: 999px; background: var(--agent-suggestion-fill); color: var(--fg); text-align: left; transition: background-color 120ms ease-out; }
+/* Tabbit's hover card (openDelay 500ms): the full prompt fades in above the row without moving it; focus shows it too. */
+.agent-suggestion-card { position: absolute; left: 0; bottom: calc(100% + 4px); z-index: 6; display: grid; gap: 4px; width: 100%; max-height: min(50vh, 360px); overflow-y: auto; padding: 8px 10px; border: 1px solid var(--agent-line); border-radius: 12px; background: var(--agent-popover); box-shadow: var(--shadow-pop); color: var(--fg); opacity: 0; visibility: hidden; transition: opacity 150ms ease-out, visibility 0s linear 150ms; }
+.agent-suggestion:is(:hover, :focus-visible) > .agent-suggestion-card { opacity: 1; visibility: visible; transition: opacity 150ms ease-out 500ms, visibility 0s linear 500ms; }
+.agent-suggestion-card-title { color: var(--agent-title); font-size: 13px; line-height: 20px; font-weight: 500; }
+.agent-suggestion-card-prompt { color: var(--agent-suggestion-text); font-size: 12px; line-height: 20px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .agent-suggestion:hover { background: color-mix(in srgb, var(--agent-suggestion-fill) 97%, var(--agent-hover-solid) 3%); }
 .agent-suggestion:focus-visible { outline: 2px solid var(--agent-accent); outline-offset: 1px; }
+/* Tabbit maps each capsule's skill colour onto its palette: summary cyan, explain orange, polish purple. */
 .agent-suggestion > .panel-icon { width: 16px; height: 16px; color: var(--agent-accent); }
+.agent-suggestion[data-capsule="summary"] > .panel-icon { color: #00c7d1; }
+.agent-suggestion[data-capsule="explain"] > .panel-icon { color: #ff8928; }
+.agent-suggestion[data-capsule="polish"] > .panel-icon { color: #a55fff; }
 .agent-suggestion-label { flex: none; color: var(--agent-title); font-size: 13px; line-height: 19.5px; font-weight: 500; }
 .agent-suggestion-prompt { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--agent-suggestion-text); font-size: 13px; line-height: 19.5px; }
-.agent-suggestion-badge { flex: none; padding: 1px 4px; border-radius: 4px; background: var(--agent-accent-soft); color: var(--agent-accent); font-size: 10px; line-height: 14px; }
+.agent-suggestion-badge { flex: none; padding: 1px 5px; border-radius: 999px; background: var(--agent-accent-soft); color: var(--agent-accent); font-size: 10px; line-height: 14px; }
 .chip { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 38px; padding: 7px 10px; border: 1px solid var(--agent-control-line); border-radius: 12px; background: transparent; color: var(--fg); font-size: 12px; line-height: 18px; }
 .chip .panel-icon { width: 15px; height: 15px; color: var(--agent-accent); }
 .chip:not([aria-disabled="true"]):hover { background: var(--agent-hover); }
@@ -834,10 +855,39 @@ where typing goes, and the check mark alone marks the current model. */
 .history .history-menu-item.danger:focus-visible, .history .history-menu-item.danger:active { background: color-mix(in srgb, var(--danger) 16%, transparent); color: var(--danger); }
 .history-menu-item:disabled { opacity: .4; cursor: default; }
 .history-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; line-height: 20px; }
-/* Inline rename: the row's main button gives way to a field of the same height (32px row less its
-   2px margin) with the title's font size; Enter saves, Esc reverts, blur saves. */
-.history-rename { flex: 1; min-width: 0; height: 28px; margin: 2px 4px; padding: 0 8px; border: 1px solid var(--agent-accent); border-radius: 8px; background: var(--agent-popover); color: var(--fg); font: inherit; font-size: 14px; line-height: 20px; text-overflow: ellipsis; outline: none; }
-.history-overlay .history-rename { font-size: 13px; line-height: 18px; }
+/* Rename dialog, following Tabbit 2.1.39.0's 重命名会话 dialog (live CDP 2026-12-19): a 420px glass
+   panel over a 60% scrim, a 60px header with the title and a round close button, one 36px field with
+   the accent focus border, and a 20px footer of pill buttons with 保存 on the accent. Tabbit rounds
+   it to 48px only where corner-shape is supported. The layer is mounted on the panel root like the
+   expanded table dialog: centred on the panel, never on the viewport, which the native page view
+   partly covers (ui-interaction-guidelines §6). */
+.history-rename-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: light-dark(#0a0a0b66, #00000099);
+  animation: panel-pop var(--motion-fast) ease-out both;
+}
+.history-rename-dialog { display: flex; flex-direction: column; width: min(420px, 100%); border-radius: 28px; background: light-dark(#ffffff, rgb(27 27 27 / 88%)); backdrop-filter: blur(30px) saturate(100%); box-shadow: inset 0 0 0 .5px light-dark(rgb(0 0 0 / 8%), rgb(255 255 255 / 20%)), 0 4px 12px light-dark(rgb(0 0 0 / 10%), rgb(0 0 0 / 30%)), 0 -1px 2px light-dark(rgb(0 0 0 / 4%), rgb(0 0 0 / 30%)); }
+@supports (corner-shape: squircle) { .history-rename-dialog { border-radius: 48px; corner-shape: squircle; } }
+.history-rename-head { display: flex; align-items: center; gap: 12px; height: 60px; padding: 20px 20px 8px; }
+.history-rename-head h3 { flex: 1; min-width: 0; margin: 0; overflow: hidden; color: var(--agent-title); font-size: 16px; line-height: 24px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.history-rename-close { flex: none; display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--muted); }
+.history-rename-close:hover { background: light-dark(rgb(0 0 0 / 5%), rgb(255 255 255 / 8%)); color: var(--fg); }
+.history-rename-close .panel-icon { width: 16px; height: 16px; }
+.history-rename-close:focus-visible, .history-rename-button:focus-visible { outline: 2px solid var(--agent-accent); outline-offset: 1px; }
+.history-rename-field { padding: 0 20px; }
+.history-rename-field input { box-sizing: border-box; width: 100%; height: 36px; padding: 0 12px; border: 1px solid var(--agent-control-line); border-radius: 12px; background: light-dark(rgb(0 0 0 / 3%), rgb(255 255 255 / 3%)); color: var(--fg); font: inherit; line-height: 20px; text-overflow: ellipsis; }
+.history-rename-field input:focus { border-color: var(--agent-accent); outline: none; }
+.history-rename-actions { display: flex; justify-content: flex-end; gap: 10px; padding: 20px; }
+.history-rename-button { min-width: 80px; height: 32px; padding: 0 12px; border: 0; border-radius: 999px; background: light-dark(rgb(0 0 0 / 8%), rgb(255 255 255 / 10%)); color: var(--fg); font: inherit; font-weight: 500; line-height: 20px; }
+.history-rename-button:hover { background: light-dark(rgb(0 0 0 / 12%), rgb(255 255 255 / 14%)); }
+.history-rename-button.primary { background: var(--agent-accent); color: var(--agent-on-accent); }
+.history-rename-button.primary:hover { background: color-mix(in srgb, var(--agent-accent) 88%, var(--fg)); }
+.history-rename-button:disabled { opacity: .45; cursor: default; }
 .history-project { flex: 0 1 auto; max-width: 88px; overflow: hidden; color: var(--muted); font-size: 11px; line-height: 16px; text-overflow: ellipsis; white-space: nowrap; }
 /* Mode glyph, same icons and vocabulary as the pills; both modes share the muted colour so it
    distinguishes by glyph, not by status colour (ui-interaction-guidelines: no colour dots). */

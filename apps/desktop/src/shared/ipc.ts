@@ -541,8 +541,9 @@ export interface AgentApi {
 
 export type TaskOutcome = "done" | "done-warnings" | "needs-handoff" | "needs-review" | "cancelled" | "failed";
 
-/** Longest conversation title the user can set; longer input is refused, never truncated on disk. */
-export const CONVERSATION_TITLE_MAX = 100;
+/** Longest conversation title the user can set (Tabbit's own limit on its 编辑标题 field); longer
+ * input is refused, never truncated on disk. */
+export const CONVERSATION_TITLE_MAX = 500;
 
 export interface TaskMeta {
   id: string;
@@ -563,6 +564,9 @@ export interface TaskMeta {
   /** Title the user gave the conversation; written onto every task of the conversation together and
    * inherited by later turns. Absent while the conversation is titled by its first prompt. */
   title?: string;
+  /** When the user last changed the title. A real rename moves the conversation to the top of the
+   * list, as it does in Tabbit, without touching the turn times the row displays. */
+  renamedAt?: string;
   /** Project directory snapshot; absent on tasks recorded before project selection existed. */
   projectId?: string;
   projectName?: string;
@@ -650,6 +654,11 @@ export interface HistoryApi {
 }
 
 export type ThemePreference = "system" | "light" | "dark";
+
+/** Mode of a profile that never saved one: local (ADR 0034). A stored `defaultMode` is the user's and
+ * is kept; main seeds each window's mode from it, and the panel shows it before the IPC round-trip
+ * settles. */
+export const DEFAULT_AGENT_MODE: AgentMode = "local";
 
 /** Settings as the page sees them; keys are handled separately and never sent back in full. */
 export interface AppSettingsView {

@@ -103,7 +103,9 @@ export class StatusBubble {
     this.url = "";
     this.showing = false;
     this.stopExpanding();
-    this.view?.webContents.send(IPC.STATUS_BUBBLE_HIDE);
+    // A WebContentsView exposes no webContents once its page is destroyed; the window's blur
+    // handler still reaches here while the window is being torn down.
+    this.view?.webContents?.send(IPC.STATUS_BUBBLE_HIDE);
     this.applyBounds();
   }
 
@@ -148,7 +150,7 @@ export class StatusBubble {
   private sendUrl(): void {
     const { width } = this.options.contentBounds();
     this.limits = { standard: Math.floor(width / 3), max: Math.max(0, width - STATUS_BUBBLE_CHROME) };
-    this.view?.webContents.send(IPC.STATUS_BUBBLE_URL, this.url, this.limits);
+    this.view?.webContents?.send(IPC.STATUS_BUBBLE_URL, this.url, this.limits);
   }
 
   /** The view's renderer measured its text: give the view that size, on top of the page views. */
@@ -233,7 +235,7 @@ export class StatusBubble {
   private setStyle(style: StatusBubbleStyle): void {
     if (style === this.style) return;
     this.style = style;
-    this.view?.webContents.send(IPC.STATUS_BUBBLE_STYLE, style);
+    this.view?.webContents?.send(IPC.STATUS_BUBBLE_STYLE, style);
   }
 
   private applyBounds(): void {

@@ -58,11 +58,24 @@ test("renameConversation titles every turn, is inherited by later turns and kept
     const plain = store.begin({ text: "独立任务", mode: "chat" });
     store.finish(plain.id, "done");
 
+    await delay(2);
     assert.equal(store.renameConversation(id, "  周报  "), "周报", "the title is trimmed and returned");
     const listed = store.listConversations();
+    assert.equal(listed[0].id, id, "a real rename moves the conversation to the top, as in Tabbit");
     assert.equal(listed.find((c) => c.id === id)?.title, "周报", "the conversation lists under the new title");
     assert.equal(listed.find((c) => c.id === plain.id)?.title, "独立任务", "other conversations keep their prompt title");
     assert.deepEqual(store.readConversation(id).turns.map((turn) => turn.title), ["周报", "周报"], "every turn carries the title");
+
+    // Saving the title it already has is not a rename: a newer conversation stays above it.
+    const newer = store.begin({ text: "更晚的任务", mode: "chat" });
+    store.finish(newer.id, "done");
+    assert.equal(store.listConversations()[0].id, newer.id, "a newer turn leads the list");
+    store.renameConversation(id, "周报");
+    assert.equal(store.listConversations()[0].id, newer.id, "saving the same title keeps the conversation in place");
+    await delay(2);
+    store.renameConversation(id, "周报复盘");
+    assert.equal(store.listConversations()[0].id, id, "a changed title moves the conversation back to the top");
+    store.renameConversation(id, "周报");
 
     // A turn that starts after the rename joins the conversation and inherits the title.
     await delay(2);
@@ -74,7 +87,8 @@ test("renameConversation titles every turn, is inherited by later turns and kept
     assert.equal(store.listConversations().find((c) => c.id === forkId)?.title, "周报", "a fork keeps the title");
 
     assert.throws(() => store.renameConversation(id, "   "), /会话名称/, "a blank title is refused");
-    assert.throws(() => store.renameConversation(id, "长".repeat(101)), /会话名称/, "an over-long title is refused");
+    assert.equal(store.renameConversation(plain.id, "长".repeat(500)).length, 500, "a title at the limit is accepted");
+    assert.throws(() => store.renameConversation(id, "长".repeat(501)), /会话名称/, "an over-long title is refused");
     assert.equal(store.renameConversation("missing", "任意"), "任意", "an unknown conversation is a no-op");
   } finally {
     rmSync(userData, { recursive: true, force: true });

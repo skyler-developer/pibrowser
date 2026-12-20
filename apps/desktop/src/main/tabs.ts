@@ -1042,10 +1042,17 @@ export class TabManager {
     this.activeTab()?.view.webContents.print({});
   }
 
-  /** Looks a tab up by its webContents id (permission prompts arrive per webContents). */
+  /** Looks a tab up by its webContents id (permission prompts arrive per webContents). A tab whose
+   * page is already destroyed has no webContents to compare: the extension host's tabs.onUpdated
+   * runs for a live page while a closing one is still in the map, so such a tab is skipped. */
   findByWebContentsId(id: number): string | undefined {
     for (const [tabId, tab] of this.tabs) {
-      if (tab.view.webContents.id === id) return tabId;
+      const contents = tab.view.webContents;
+      if (!contents) {
+        console.warn(`[tabs] tab ${tabId} has no webContents (releaseTask=${Boolean(tab.releaseTask)} borrowed=${Boolean(tab.borrowedForTask)} taskClose=${Boolean(tab.taskCloseUnderway)} error=${Boolean(tab.navigationError)})`);
+        continue;
+      }
+      if (contents.id === id) return tabId;
     }
     return undefined;
   }
@@ -1097,9 +1104,13 @@ export class TabManager {
     return blocked ? `${blocked} is on the user's site blocklist` : undefined;
   }
 
-  /** Tabs in rail order, for the renderer. */
+  /** Tabs in rail order, for the renderer. A tab whose page is already destroyed is left out: it is
+   * on its way out of the rail, and its summary would read a webContents that no longer exists. */
   list(): TabSummary[] {
-    return this.order.map((id) => this.summary(this.tabs.get(id)!));
+    return this.order.flatMap((id) => {
+      const tab = this.tabs.get(id);
+      return tab?.view.webContents ? [this.summary(tab)] : [];
+    });
   }
 
   tab(id: string): Tab | undefined {
@@ -1158,7 +1169,7 @@ export class TabManager {
     const activeUrl = active?.view.webContents.getURL() ?? "";
     const shellDrawn = this.hidden || !active || Boolean(active.navigationError) || Boolean(internalPageForUrl(activeUrl)) || (!active.fromPage && isNewTabPage(activeUrl));
     for (const [tabId, tab] of this.tabs) {
-      const url = tab.view.webContents.getURL();
+      const url = tab.view.webContents?.getURL() ?? "";
       const visible = !shellDrawn && tabId === this.activeId && !tab.navigationError && !internalPageForUrl(url) && (tab.fromPage || !isNewTabPage(url));
       // Background task views need an in-window viewport for CDP actionability, but must be
       // below the shell renderer and ordinary pages so they cannot cover them or intercept input.

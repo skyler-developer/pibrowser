@@ -8,7 +8,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { LAYOUT, type AgentMode, type CustomProviderConfig, type ModelProviderSettings, type SearchEngine, type TabLayout, type ThemePreference } from "../shared/ipc";
+import { DEFAULT_AGENT_MODE, LAYOUT, type AgentMode, type CustomProviderConfig, type ModelProviderSettings, type SearchEngine, type TabLayout, type ThemePreference } from "../shared/ipc";
 import { HISTORY_COLUMN_WIDTH, clampHistoryColumnWidth } from "../shared/history-column";
 
 /** Encrypts/decrypts provider keys; the safeStorage-backed adapter lives in ./keychain.ts. */
@@ -60,7 +60,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   modelByProvider: {},
   customProviders: [],
   provider: { id: "deepseek", name: "DeepSeek", model: "deepseek-flash" },
-  defaultMode: "chat",
+  // A profile that never saved a mode starts in local mode (ADR 0034); a saved defaultMode is kept.
+  defaultMode: DEFAULT_AGENT_MODE,
   workspaceDir: join(homedir(), "Downloads", "PI 浏览器"),
   blockedSites: [],
   warnBeforeQuit: false,

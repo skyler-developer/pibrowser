@@ -1,8 +1,9 @@
 import { t } from "./ui-text";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import type { PointerEvent as ReactPointerEvent } from "react";
 import { HISTORY_COLUMN_WIDTH } from "../../shared/history-column";
-import { CONVERSATION_TITLE_MAX, type AgentMode, type ConversationDetail, type ConversationSummary, type TaskOutcome } from "../../shared/ipc";
+import { CONVERSATION_TITLE_MAX, DEFAULT_AGENT_MODE, type AgentMode, type ConversationDetail, type ConversationSummary, type TaskOutcome } from "../../shared/ipc";
 import productLogo from "./assets/product-logo.png";
 import { PanelIcon } from "./PanelIcon";
 import { ProjectList } from "./ProjectList";
@@ -73,7 +74,8 @@ function outcomeLabel(outcome?: TaskOutcome): string {
 }
 
 /** Task history, shaped like Tabbit's: top-level 对话/项目 navigation, a 对话/本机 mode filter,
- * title search and rows of "标题 + 相对时间" plus per-row actions (pin / rename / fork / delete). The sidebar
+ * title search and rows of "标题 + 相对时间" plus per-row actions (pin / rename / fork / delete); rename
+ * opens Tabbit's 重命名会话 dialog. The sidebar
  * overlay separates current-page conversations from all conversations; the new-tab column keeps
  * pinned chats above its 最近 group. `overlay` is modal; `column` stays nonmodal. */
 export function HistoryDrawer({ variant, currentPageUrl, closing, width, onResize, live, onSwitchLive, onClose, onOpenConversation, onDeleted, onRenamed, actions }: {
@@ -102,7 +104,8 @@ export function HistoryDrawer({ variant, currentPageUrl, closing, width, onResiz
   const resultsId = useId();
   const [conversations, setConversations] = useState<ConversationSummary[] | null>(null);
   const [section, setSection] = useState<Section>("chats");
-  const [filter, setFilter] = useState<AgentMode>("chat");
+  // The filter opens on the profile's default mode, so a fresh install sees its own conversations.
+  const [filter, setFilter] = useState<AgentMode>(DEFAULT_AGENT_MODE);
   const [titleQuery, setTitleQuery] = useState("");
   // Tabbit's sidebar keeps search behind a trigger button that swaps in the field in place and
   // closes it on the first Esc; the Tabbit history popover has no search field, so the overlay
@@ -119,10 +122,17 @@ export function HistoryDrawer({ variant, currentPageUrl, closing, width, onResiz
   const [collapsedGroups, setCollapsedGroups] = useState<ReadonlySet<string>>(new Set());
   const [deleting, setDeleting] = useState(false);
   const [forkingId, setForkingId] = useState<string | null>(null);
-  /** The conversation whose title is being edited in place, with the field's current text. */
+  /** The conversation being renamed in the dialog, with the field's current text. */
   const [renaming, setRenaming] = useState<{ id: string; value: string } | null>(null);
   const renameInputRef = useRef<HTMLInputElement>(null);
-  /** The row whose more button regains focus after a rename ended from the keyboard. */
+  const renameDialogRef = useRef<HTMLFormElement>(null);
+  const renameTitleId = useId();
+  /** The panel the rename dialog is mounted in: a modal within the panel box, never the viewport. */
+  const [renameLayer, setRenameLayer] = useState<Element | null>(null);
+  /** Set while an IME composition is active in the field, so the Enter that confirms a candidate
+   * does not submit the form. */
+  const renameComposing = useRef(false);
+  /** The row whose more button regains focus once the rename dialog has closed. */
   const renameFocus = useRef<string | null>(null);
   /** Row action menu: anchored inside the drawer so it never scrolls or clips with the row. */
   const [rowMenu, setRowMenu] = useState<{ id: string; top: number; left: number; focusFirst: boolean } | null>(null);
@@ -228,16 +238,17 @@ export function HistoryDrawer({ variant, currentPageUrl, closing, width, onResiz
     if (confirmDelete) confirmCancelRef.current?.focus({ preventScroll: true });
   }, [confirmDelete]);
 
-  // The rename field takes the whole current title, selected, so typing replaces it.
+  // The dialog opens on its field with the caret after the current title; Tabbit does not select it.
   const renamingId = renaming?.id;
   useLayoutEffect(() => {
     if (!renamingId) return;
-    renameInputRef.current?.focus({ preventScroll: true });
-    renameInputRef.current?.select();
+    const input = renameInputRef.current;
+    input?.focus({ preventScroll: true });
+    input?.setSelectionRange(input.value.length, input.value.length);
   }, [renamingId]);
 
-  // The field is gone once the rename ends; a keyboard-ended one hands focus to the row's more
-  // button, or to the list when the new title no longer matches the search.
+  // Every way the dialog closes hands focus back to the row's more button, or to the list when the
+  // new title no longer matches the search.
   useEffect(() => {
     if (renaming) return;
     const id = renameFocus.current;
@@ -360,18 +371,45 @@ export function HistoryDrawer({ variant, currentPageUrl, closing, width, onResiz
     }
   };
 
-  /** Saves the edited title: the list updates optimistically and reverts on a failed save. A blank
-   * or unchanged field only closes it. */
-  const commitRename = () => {
+  /** Opens the rename dialog on one row with the field holding the current title. The layer mounts
+   * on the sidebar root, the box that holds the panel and, on the new tab, the history column. */
+  const openRename = (conversation: ConversationSummary, trigger: HTMLElement) => {
+    setError("");
+    setRenameLayer(trigger.closest(".sidebar") ?? trigger.closest(".agent-panel"));
+    setRenaming({ id: conversation.id, value: conversation.title.slice(0, CONVERSATION_TITLE_MAX) });
+  };
+
+  /** Closes the rename dialog without saving; focus follows to the row once the dialog is gone. */
+  const closeRename = () => {
+    if (renaming) renameFocus.current = renaming.id;
+    setRenaming(null);
+    setRenameLayer(null);
+  };
+
+  /** Saves the dialog's title: the list updates optimistically and reverts on a failed save. Like
+   * Tabbit, a real rename moves the row to the top of its group; an unchanged title only closes. */
+  const submitRename = () => {
     const edit = renaming;
     if (!edit) return;
+    renameFocus.current = edit.id;
     setRenaming(null);
+    setRenameLayer(null);
     const conversation = conversations?.find((item) => item.id === edit.id);
     const title = edit.value.trim();
     if (!conversation || !title || title === conversation.title) return;
     setError("");
     const titled = (items: ConversationSummary[] | null, next: string) => items?.map((item) => item.id === edit.id ? { ...item, title: next } : item) ?? items;
-    setConversations((items) => titled(items, title));
+    // The row goes to the front of the pinned or the recent rows, whichever it belongs to.
+    const moved = (items: ConversationSummary[] | null) => {
+      if (!items) return items;
+      const row = items.find((item) => item.id === edit.id);
+      if (!row) return items;
+      const rest = items.filter((item) => item !== row);
+      const groupStart = row.starred ? 0 : Math.max(rest.findIndex((item) => !item.starred), 0);
+      rest.splice(groupStart, 0, { ...row, title });
+      return rest;
+    };
+    setConversations(moved);
     onRenamed(conversation, title);
     void window.piBrowser.history.rename(edit.id, title).catch((error: unknown) => {
       if (!mounted.current || dismissed.current) return;
@@ -379,6 +417,27 @@ export function HistoryDrawer({ variant, currentPageUrl, closing, width, onResiz
       onRenamed(conversation, conversation.title);
       setError(messageOf(error) || t("名称保存失败，请重试。", "The name could not be saved. Try again."));
     });
+  };
+
+  /** Keeps keyboard focus inside the rename dialog (Tabbit cycles field → 取消 → 保存 → close)
+   * and lets Esc close it; the drawer's own Esc and Tab handling stays one level up. */
+  const onRenameDialogKeyDown = (event: ReactKeyboardEvent<HTMLFormElement>) => {
+    if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      closeRename();
+      return;
+    }
+    if (event.key !== "Tab") return;
+    const focusable = Array.from(renameDialogRef.current?.querySelectorAll<HTMLElement>("input:not(:disabled), button:not(:disabled)") ?? []).filter((element) => element.getClientRects().length > 0);
+    const first = focusable[0];
+    const last = focusable.at(-1);
+    if (!first || !last) return;
+    event.preventDefault();
+    const index = focusable.indexOf(document.activeElement as HTMLElement);
+    if (event.shiftKey) (index <= 0 ? last : focusable[index - 1])?.focus();
+    else (index < 0 || index === focusable.length - 1 ? first : focusable[index + 1])?.focus();
   };
 
   const closeRowMenu = (restoreFocus = false) => {
@@ -513,7 +572,7 @@ export function HistoryDrawer({ variant, currentPageUrl, closing, width, onResiz
   const liveMatches = live.filter((item) => item.mode === filter && (!needle || item.title.toLowerCase().includes(needle)));
   const filteredOut = hasConversations && filtered.length === 0;
   const resetFilters = () => {
-    setFilter("chat");
+    setFilter(DEFAULT_AGENT_MODE);
     setTitleQuery("");
   };
   const busy = openingId !== null || forkingId !== null || deleting;
@@ -709,7 +768,7 @@ export function HistoryDrawer({ variant, currentPageUrl, closing, width, onResiz
           <section className={`history-group ${label === RELATED_GROUP ? "history-page-related" : ""}`} key={label} aria-label={label}>
             <h2 className="history-group-title">{groupHeader(label, label === RELATED_GROUP ? "page" : label === ALL_GROUP ? "chat" : undefined)}</h2>
             {variant === "overlay" && collapsedGroups.has(label) ? null : items.length === 0 && variant === "overlay" ? (
-              <div className="history-empty history-section-empty">{needle || filter !== "chat" ? t("没有匹配的历史会话。", "No matching chats.") : t("暂无历史", "No chats")}</div>
+              <div className="history-empty history-section-empty">{needle || filter !== DEFAULT_AGENT_MODE ? t("没有匹配的历史会话。", "No matching chats.") : t("暂无历史", "No chats")}</div>
             ) : items.map((conversation) => {
               const outcome = outcomeLabel(conversation.latestOutcome);
               const time = formatTime(conversation.updatedAt, now);
@@ -724,35 +783,6 @@ export function HistoryDrawer({ variant, currentPageUrl, closing, width, onResiz
                   key={conversation.id}
                   className={`history-item ${busyRow ? "opening" : ""} ${confirmDelete?.id === conversation.id ? "confirming" : ""} ${rowMenu?.id === conversation.id ? "menu-open" : ""}`}
                 >
-                  {renaming?.id === conversation.id ? (
-                    <input
-                      ref={renameInputRef}
-                      className="history-rename"
-                      value={renaming.value}
-                      maxLength={CONVERSATION_TITLE_MAX}
-                      aria-label={t("会话名称", "Chat name")}
-                      spellCheck={false}
-                      onChange={(event) => setRenaming({ id: conversation.id, value: event.target.value })}
-                      onBlur={commitRename}
-                      onKeyDown={(event) => {
-                        if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-                        if (event.key === "Escape") {
-                          event.preventDefault();
-                          event.stopPropagation();
-                          renameFocus.current = conversation.id;
-                          setRenaming(null);
-                        } else if (event.key === "Enter") {
-                          event.preventDefault();
-                          if (!renaming.value.trim()) {
-                            setError(t("会话名称不能为空。", "The chat name cannot be empty."));
-                            return;
-                          }
-                          renameFocus.current = conversation.id;
-                          commitRename();
-                        }
-                      }}
-                    />
-                  ) : (
                   <button
                     type="button"
                     className="history-item-main"
@@ -767,8 +797,6 @@ export function HistoryDrawer({ variant, currentPageUrl, closing, width, onResiz
                     {conversation.projectName ? <span className="history-project" title={conversation.projectPath}>{conversation.projectName}</span> : null}
                     <span className="history-time">{busyRow ? pendingText : time}</span>
                   </button>
-                  )}
-                  {renaming?.id === conversation.id ? null : (
                   <button
                     type="button"
                     className="history-more"
@@ -785,7 +813,6 @@ export function HistoryDrawer({ variant, currentPageUrl, closing, width, onResiz
                   >
                     <PanelIcon name="more" />
                   </button>
-                  )}
                 </div>
               );
             })}
@@ -826,11 +853,9 @@ export function HistoryDrawer({ variant, currentPageUrl, closing, width, onResiz
             role="menuitem"
             tabIndex={-1}
             className="history-menu-item"
-            title={t("重命名会话（列表与标签页标题随之更新）", "Rename the chat (the list and the tab title follow)")}
-            onClick={() => {
+            onClick={(event) => {
               closeRowMenu();
-              setError("");
-              setRenaming({ id: menuConversation.id, value: menuConversation.title.slice(0, CONVERSATION_TITLE_MAX) });
+              openRename(menuConversation, event.currentTarget);
             }}
           >
             <PanelIcon name="edit" />
@@ -908,6 +933,58 @@ export function HistoryDrawer({ variant, currentPageUrl, closing, width, onResiz
           </div>
         </div>
       ) : null}
+      {/* Tabbit's 重命名会话 dialog, mounted on the panel like the expanded table dialog: a modal
+       * within the panel box, centred on the panel rather than the viewport, which the native page
+       * view partly covers. */}
+      {renaming && !closing && renameLayer
+        ? createPortal(
+          <div
+            className="history-rename-layer"
+            onPointerDown={(event: ReactPointerEvent<HTMLDivElement>) => {
+              if (event.target === event.currentTarget) closeRename();
+            }}
+          >
+            <form
+              ref={renameDialogRef}
+              className="history-rename-dialog"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby={renameTitleId}
+              onSubmit={(event) => {
+                event.preventDefault();
+                if (!renameComposing.current) submitRename();
+              }}
+              onCompositionStart={() => { renameComposing.current = true; }}
+              onCompositionEnd={() => { renameComposing.current = false; }}
+              onKeyDown={onRenameDialogKeyDown}
+            >
+              <div className="history-rename-head">
+                <h3 id={renameTitleId}>{t("重命名会话", "Rename chat")}</h3>
+                <button type="button" className="history-rename-close" aria-label={t("取消", "Cancel")} onClick={closeRename}>
+                  <PanelIcon name="close" />
+                </button>
+              </div>
+              <div className="history-rename-field">
+                <input
+                  ref={renameInputRef}
+                  aria-label={t("编辑标题", "Edit title")}
+                  type="text"
+                  maxLength={CONVERSATION_TITLE_MAX}
+                  value={renaming.value}
+                  autoComplete="off"
+                  spellCheck={false}
+                  onChange={(event) => setRenaming({ id: renaming.id, value: event.target.value })}
+                />
+              </div>
+              <div className="history-rename-actions">
+                <button type="button" className="history-rename-button" onClick={closeRename}>{t("取消", "Cancel")}</button>
+                <button type="submit" className="history-rename-button primary" disabled={!renaming.value.trim()}>{t("保存", "Save")}</button>
+              </div>
+            </form>
+          </div>,
+          renameLayer,
+        )
+        : null}
     </div>
   );
 

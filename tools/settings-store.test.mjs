@@ -1,7 +1,8 @@
 // SettingsStore tests with a fake keychain: old single-provider settings and secrets migrate to
 // selectedModel/customProviders/per-provider key slots, keys stay isolated and never stored in the
 // clear, DeepSeek keeps its env fallback while other providers get none, and the legacy provider
-// view is derived, never authoritative. Run with: pnpm test
+// view is derived, never authoritative. A fresh store starts in local mode and a saved default mode
+// is kept as saved. Run with: pnpm test
 
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
@@ -45,6 +46,16 @@ test("a corrupt settings file that cannot be moved aside still loads defaults", 
   mkdirSync(join(dir, "settings.json.corrupt"));
   const settings = store.load();
   assert.deepEqual(settings.selectedModel, { providerId: "deepseek", modelId: "deepseek-flash" });
+});
+
+test("a fresh store starts in local mode; a saved default mode is kept as saved", () => {
+  const { store, dir } = newStore();
+  assert.equal(store.load().defaultMode, "local");
+  // An install that saved the earlier default, or chose chat on purpose, stays in chat mode.
+  write(dir, "settings.json", { defaultMode: "chat" });
+  assert.equal(store.load().defaultMode, "chat");
+  write(dir, "settings.json", { defaultMode: "local" });
+  assert.equal(store.load().defaultMode, "local");
 });
 
 test("old single-provider settings migrate: built-in selection keeps its model", async () => {

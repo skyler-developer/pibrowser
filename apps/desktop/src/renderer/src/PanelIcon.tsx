@@ -26,10 +26,12 @@ export const ICON_PATH = {
   link: ["M9 17H7A5 5 0 0 1 7 7h2", "M15 7h2a5 5 0 1 1 0 10h-2", "M8 12h8"],
   /** Lucide `panel-top`. */
   page: [RECT_18, "M3 9h18"],
-  /** Lucide `layout-grid`, the summary recommendation's four-cell glyph. */
-  summary: ["M3 3h7v7H3z", "M14 3h7v7h-7z", "M3 14h7v7H3z", "M14 14h7v7h-7z"],
+  /** Lucide `blocks`, Tabbit's summary capsule glyph. */
+  summary: ["M10 22V7a1 1 0 0 0-1-1H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5a1 1 0 0 0-1-1H2", "M15 2h6a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-6a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1Z"],
   /** Lucide `circle-question-mark`. */
   explain: ["M12 22a10 10 0 1 0-10-10 10 10 0 0 0 10 10Z", "M9.1 9a3 3 0 0 1 5.8 1c0 2-3 2-3 4", "M12 18h.01"],
+  /** Lucide `wand`, Tabbit's polish capsule glyph. */
+  polish: ["M15 4V2", "M15 16v-2", "M8 9h2", "M20 9h2", "m17.8 11.8 1.2 1.2", "M15 9h.01", "m17.8 6.2 1.2-1.2", "m3 21 9-9", "M12.2 6.2 11 5"],
   /** Lucide `message-square`. */
   chat: ["M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z"],
   /** Lucide `monitor`. */
