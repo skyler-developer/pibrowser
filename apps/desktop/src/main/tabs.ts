@@ -43,6 +43,9 @@ interface Tab {
   openerId?: string;
   /** Persistent display role; independent of whether the task still controls this tab. */
   taskRole?: TaskPageRole;
+  /** The task opened this tab (a task page, or a popup of one); the sidebar rests closed while it
+   * is in front. Cleared when the user claims the tab, which makes it the user's own. */
+  openedByTask?: true;
   /** Conversation (session file) whose task opened this tab; the strips group these tabs under
    * one chip named after the conversation. Claimed user tabs never join the group. */
   taskGroupId?: string;
@@ -203,6 +206,7 @@ export class TabManager {
     try {
       tab = this.register(view, HOME_URL, this.order.length, true);
       tab.taskRole = "scratch";
+      tab.openedByTask = true;
     } finally {
       this.openingInBackground = false;
     }
@@ -337,6 +341,18 @@ export class TabManager {
     if (!tab || tab.taskGroupId === groupId) return;
     tab.taskGroupId = groupId;
     this.notify();
+  }
+
+  /** Sets whether a task opened the tab; claiming clears it, so the sidebar treats the tab as the user's. */
+  setOpenedByTask(id: string, opened: boolean): void {
+    const tab = this.tabs.get(id);
+    if (!tab) return;
+    tab.openedByTask = opened ? true : undefined;
+  }
+
+  /** True while a tab a task opened is in front. */
+  activeOpenedByTask(): boolean {
+    return this.activeTab()?.openedByTask === true;
   }
 
   /** Opens (or focuses) a task group's home page: member cards, bookmark-all, new tab (B-034). */

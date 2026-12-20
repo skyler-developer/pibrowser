@@ -548,7 +548,10 @@ export class TaskBrowser {
         if (target) this.dropAdopted(target);
       }, "scratch");
       // A popup a task page opened is task content: it joins the conversation's group too.
-      if (opener === "task" && this.conversation) this.tabs.setTaskGroup(popupTabId, this.conversation);
+      if (opener === "task") {
+        this.tabs.setOpenedByTask(popupTabId, true);
+        if (this.conversation) this.tabs.setTaskGroup(popupTabId, this.conversation);
+      }
       const releasePolicy = await this.applyPolicy(tab.view.webContents, true);
       // The borrow and the page policy land before anything can throw below: a popup that cannot
       // join must give both back, or it stays marked borrowed with task rules for the session.
@@ -622,6 +625,7 @@ export class TaskBrowser {
     // A claimed tab is the user's again in the strips: detach it from any task group it kept from
     // an earlier task, so another conversation never shows it under that conversation's chip.
     this.tabs.setTaskGroup(tabId, undefined);
+    this.tabs.setOpenedByTask(tabId, false);
     this.claimedTabIds.push(tabId);
     this.tabs.activate(tabId);
     return { targetId: target.id, url: target.contents.getURL() };

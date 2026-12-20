@@ -138,6 +138,12 @@ interface Shell {
   railCollapsed: boolean;
   /** Agent sidebar visibility (A6); toggled by Cmd-\ or the View menu. */
   panelVisible: boolean;
+  /** The sidebar was closed only because a task-opened tab came in front; it reopens when the user
+   * moves to a tab of their own, unless they toggled it meanwhile. */
+  panelClosedForTask?: boolean;
+  /** The user opened the panel while a task-opened tab was in front; task tabs stop closing it until the
+   * user closes it on one again. */
+  panelKeptOnTask?: boolean;
   /** In-flight show/hide transition of the sidebar: the width currently applied and its timer. */
   panelAnim?: { from: number; to: number; current: number; start: number; timer: NodeJS.Timeout } | null;
   /** Native fullscreen is published only once the title and traffic-light state have been updated. */
@@ -583,6 +589,28 @@ export class ShellApp {
     publish();
   }
 
+  /** A task-opened tab shows without the sidebar: closing it here is provisional, and moving back to a
+   * tab of the user's own reopens it. A tab that already matches keeps the sidebar as it is. */
+  private syncPanelForActiveTab(shell: Shell): void {
+    const taskTab = shell.tabs.activeOpenedByTask();
+    if (taskTab && !shell.panelKeptOnTask && shell.panelVisible) {
+      shell.panelClosedForTask = true;
+      this.togglePanel(shell);
+    } else if (!taskTab && shell.panelClosedForTask) {
+      shell.panelClosedForTask = false;
+      if (!shell.panelVisible) this.togglePanel(shell);
+    }
+  }
+
+  /** The user's own toggle: the result stands for every tab, so nothing is reopened on a tab switch. Done on a
+   * task-opened tab, it also decides whether task tabs keep closing the panel: opening it there keeps it open
+   * on every task tab until the user closes it on one again. */
+  private userTogglePanel(shell: Shell, animate = true): void {
+    shell.panelClosedForTask = false;
+    if (shell.tabs.activeOpenedByTask()) shell.panelKeptOnTask = !shell.panelVisible;
+    this.togglePanel(shell, animate);
+  }
+
   /** Height of the rows above the page area: the omnibox row, plus the horizontal tab strip. */
   private headerHeight(): number {
     return this.settings.tabLayout === "vertical" ? LAYOUT.stripHeight : LAYOUT.tabStripHeight + LAYOUT.stripHeight;
@@ -869,6 +897,7 @@ export class ShellApp {
       // Chrome drops the bubble at once on a tab switch: the link belonged to the page that was in front.
       if (active?.id !== previousActiveId) shellRecord.statusBubble?.hide();
       previousActiveId = active?.id;
+      this.syncPanelForActiveTab(shellRecord);
       if (shellRecord.siteInfo && (active?.navigationError || shellRecord.siteInfo.context !== `${active?.id}:${active?.url}`)) shellRecord.siteInfo.close();
       const internalContext = active?.internalPage ? `${active.id}:${active.internalPage}` : undefined;
       if (internalContext && internalContext !== focusedInternalContext) {
@@ -1930,7 +1959,7 @@ export class ShellApp {
         shell.win.webContents.send(IPC.SHELL_LAYOUT_CHANGED, this.layoutState(shell));
       }
     }));
-    ipcMain.handle(IPC.SHELL_TOGGLE_PANEL, perWindow((s, animate) => this.togglePanel(s, animate !== false)));
+    ipcMain.handle(IPC.SHELL_TOGGLE_PANEL, perWindow((s, animate) => this.userTogglePanel(s, animate !== false)));
     ipcMain.handle(IPC.SHELL_SET_HISTORY_COLUMN_WIDTH, perWindow((_s, width) => {
       this.settings.historyColumnWidth = clampHistoryColumnWidth(width);
       if (this.historyColumnWidthSaveTimer) clearTimeout(this.historyColumnWidthSaveTimer);
@@ -2255,7 +2284,7 @@ export class ShellApp {
               shell.win.webContents.send(IPC.SHELL_LAYOUT_CHANGED, this.layoutState(shell));
             }
           },
-          onTogglePanel: () => this.forEachShell((s) => this.togglePanel(s)),
+          onTogglePanel: () => this.forEachShell((s) => this.userTogglePanel(s)),
           onFind: () => this.forEachShell((s) => s.win.webContents.send(IPC.SHELL_OPEN_FIND)),
           onFindNext: () => this.forEachShell((s) => s.win.webContents.send(IPC.SHELL_FIND_NEXT)),
           onFindPrevious: () => this.forEachShell((s) => s.win.webContents.send(IPC.SHELL_FIND_PREVIOUS)),
