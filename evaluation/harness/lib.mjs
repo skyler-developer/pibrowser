@@ -71,12 +71,14 @@ const WIRE_FILE = join(import.meta.dirname, "..", "evidence", "wire", "mitm.json
 /**
  * Find the PI 浏览器 session jsonl for one case: newest file containing the case prompt prefix
  * anywhere in the file (the local-mode system prompt can exceed 20 KB, so the first user message
- * may sit past any fixed head window) and whose mtime is at or after sinceMs.
+ * may sit past any fixed head window) and whose mtime is at or after sinceMs. A `{SETUP_HTTP}`
+ * placeholder is replaced with the driver's fixture URL before sending, so it matches any text
+ * between the surrounding literal segments.
  * @returns {{path: string, mtimeMs: number}|null}
  */
 export function findPiBrowserSession(prompt, sinceMs, sessionsDir = SESSIONS_DIR) {
   if (!existsSync(sessionsDir)) return null;
-  const want = prompt.slice(0, 40);
+  const segments = promptMatchSegments(prompt);
   const candidates = [];
   for (const name of readdirSync(sessionsDir)) {
     if (!name.endsWith(".jsonl")) continue;
@@ -91,10 +93,35 @@ export function findPiBrowserSession(prompt, sinceMs, sessionsDir = SESSIONS_DIR
     }
     // The local-mode system prompt alone can exceed 20 KB, so the first user message sits past
     // any fixed head window; match against the whole session file.
-    if (text.includes(want)) candidates.push({ path, mtimeMs });
+    if (segments.length > 0 && containsInOrder(text, segments)) candidates.push({ path, mtimeMs });
   }
   candidates.sort((a, b) => b.mtimeMs - a.mtimeMs);
   return candidates[0] ?? null;
+}
+
+// Literal pieces of the first 40 prompt characters, with placeholders left as gaps.
+function promptMatchSegments(prompt) {
+  const segments = [];
+  let left = 40;
+  for (const part of prompt.split("{SETUP_HTTP}")) {
+    if (left <= 0) break;
+    const piece = part.slice(0, left);
+    if (piece) {
+      segments.push(piece);
+      left -= piece.length;
+    }
+  }
+  return segments;
+}
+
+function containsInOrder(text, segments) {
+  let from = 0;
+  for (const segment of segments) {
+    const at = text.indexOf(segment, from);
+    if (at === -1) return false;
+    from = at + segment.length;
+  }
+  return true;
 }
 
 /**

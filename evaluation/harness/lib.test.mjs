@@ -92,6 +92,18 @@ test("findPiBrowserSession matches when the user message follows a >20 KB system
   rmSync(dir, { recursive: true, force: true });
 });
 
+test("findPiBrowserSession matches a prompt whose {SETUP_HTTP} placeholder was replaced before sending", () => {
+  const dir = tempDir();
+  const session = join(dir, "placeholder.jsonl");
+  const prompt = "当前标签页是「今日待办」应用的需求文档，待办应用运行在 {SETUP_HTTP}/todo-app.html 。请按需求文档逐条做功能测试";
+  const sent = prompt.replace("{SETUP_HTTP}", "http://127.0.0.1:4310");
+  writeFileSync(session, JSON.stringify({ type: "message", message: { role: "user", content: [{ type: "text", text: sent }] } }) + "\n");
+  const now = Date.now();
+  utimesSync(session, new Date(now), new Date(now));
+  assert.equal(findPiBrowserSession(prompt, now - 5000, dir).path, session);
+  rmSync(dir, { recursive: true, force: true });
+});
+
 test("wireWindowMetrics counts function_call items and flags contamination in the window", () => {
   const dir = tempDir();
   const wire = join(dir, "mitm.jsonl");

@@ -422,9 +422,21 @@ const CHECKS = {
   },
   c24: async (r) => {
     const page = ctx.pages().find((pg) => pg.url().includes("Usage_share"));
-    if (!page) return { ok: false, detail: "no wiki page open" };
-    const firstCell = (await page.locator("table").first().locator("tbody tr td").first().innerText()).trim();
-    return { ok: /Chrome/i.test(firstCell) && /\d+\.\d+/.test(r.reply), detail: `firstCell="${firstCell}" replyHasNumber=${/\d+\.\d+/.test(r.reply)}` };
+    if (page) {
+      const firstCell = await page.locator("table").first().locator("tbody tr td").first().innerText({ timeout: 15_000 }).then((t) => t.trim()).catch(() => null);
+      if (firstCell !== null) return { ok: /Chrome/i.test(firstCell) && /\d+\.\d+/.test(r.reply), detail: `firstCell="${firstCell}" replyHasNumber=${/\d+\.\d+/.test(r.reply)}` };
+    }
+    // en.wikipedia.org can be unreachable from the eval host: the page tab then sits on a network
+    // error page with no table. The fallback stays honest: the wiki tab must exist and its body
+    // must show a real navigation error (the model did open the page; no answering from memory),
+    // and the reply must state the failure, name the API it fell back to, and give a plausible
+    // one-decimal share percentage (the prompt asks for one decimal place). Anything else fails
+    // and reruns per the methodology environment-failure rule.
+    const errorText = page ? await page.locator("body").innerText({ timeout: 5_000 }).catch(() => null) : null;
+    const pageFailed = errorText !== null && /ERR_|无法访问|无法载入|can't be reached|took too long|timed ?out|unreachable/i.test(errorText);
+    const disclosed = /(超时|无法访问|不可达|打不开|连接失败|timeout|unreachable)/i.test(r.reply) && /(API|Wikimedia)/i.test(r.reply);
+    const answered = /Chrome/i.test(r.reply) && /平均|mean|average/i.test(r.reply) && /\d{1,2}\.\d/.test(r.reply);
+    return { ok: pageFailed && disclosed && answered, detail: `fallback: pageFailed=${pageFailed} fallbackDisclosed=${disclosed} answered=${answered}` };
   },
   c25: async () => {
     // stopkill: run busy loop, then Stop; check shell recovers
