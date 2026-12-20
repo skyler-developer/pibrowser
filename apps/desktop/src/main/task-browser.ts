@@ -20,7 +20,7 @@ interface Connection {
   source?: Target;
   releaseSource?(): void;
 }
-interface Session { target: Target; native?: string; runtimeInitialized?: boolean; /** A raw CDP session the model opened with Target.attachToTarget: every command reaches the page, so the method allowlist and the method-level guards do not apply (ADR 0035). */ raw?: boolean }
+interface Session { target: Target; native?: string; runtimeInitialized?: boolean; /** A raw CDP session the model opened with Target.attachToTarget: page-domain commands reach the page directly, so the method allowlist and the method-level guards do not apply; Target.* keeps the root routing (ADR 0035). */ raw?: boolean }
 const CONTEXT = "pibrowser-task";
 const MAX_PAGES = 16;
 const SOURCE_READ_WORLD = 1001;
@@ -52,17 +52,31 @@ export class TaskBrowser {
    * the user taking a tab back removes it. */
   private claimedTabIds: string[] = [];
   private readonly snapshotTimer: NodeJS.Timeout;
+  private readonly tabs: TabManager;
+  private readonly source: SourceTab | null;
+  private readonly blockedSites: () => readonly string[];
+  private readonly own: (contents: WebContents) => () => void;
+  private readonly onSnapshot: (targets: BrowserTargetSnapshot[]) => void;
+  /** Session file of the conversation this turn belongs to; result pages are shared within it. */
+  private conversation?: string;
+  private readonly onTrace: (event: BrowserTrace) => void;
 
   constructor(
-    private readonly tabs: TabManager,
-    private readonly source: SourceTab | null,
-    private readonly blockedSites: () => readonly string[],
-    private readonly own: (contents: WebContents) => () => void,
-    private readonly onSnapshot: (targets: BrowserTargetSnapshot[]) => void = () => {},
-    /** Session file of the conversation this turn belongs to; result pages are shared within it. */
-    private conversation?: string,
-    private readonly onTrace: (event: BrowserTrace) => void = () => {},
+    tabs: TabManager,
+    source: SourceTab | null,
+    blockedSites: () => readonly string[],
+    own: (contents: WebContents) => () => void,
+    onSnapshot: (targets: BrowserTargetSnapshot[]) => void = () => {},
+    conversation?: string,
+    onTrace: (event: BrowserTrace) => void = () => {},
   ) {
+    this.tabs = tabs;
+    this.source = source;
+    this.blockedSites = blockedSites;
+    this.own = own;
+    this.onSnapshot = onSnapshot;
+    this.conversation = conversation;
+    this.onTrace = onTrace;
     this.sourcePage = source ?? undefined;
     this.snapshotTimer = setInterval(() => this.publishSnapshot(), 500);
     this.snapshotTimer.unref();
@@ -315,6 +329,11 @@ export class TaskBrowser {
         if (params.autoAttach !== true || params.flatten !== true || params.waitForDebuggerOnStart !== true) throw new Error("Task page auto-attachment is managed by the host");
         return target.contents.debugger.sendCommand(method, { ...params, filter: [{ type: "iframe", exclude: false }, { exclude: true }] }, native);
       }
+      // Target commands are routed at the task browser root, where a task's reach over tabs is
+      // bounded: the user's tab stays open, new pages go through createTarget's limit, auto-attach
+      // stays host-managed (ADR 0035 decision 3). A raw session lifts the domain allowlist for page
+      // capabilities, not this routing, so no page session decides another target's lifecycle.
+      if (method.startsWith("Target.")) throw new Error(`CDP command unavailable on a task page session: ${method}`);
       // Page-local Playwright primitives. Browser/Storage/ServiceWorker/Target/Security are not
       // passed through: Security would let a task page ignore certificate errors. A raw session
       // opened by the model passes every domain through (ADR 0035).
@@ -363,6 +382,17 @@ export class TaskBrowser {
         const sessionId = randomUUID();
         this.sessions.set(sessionId, { target, raw: true });
         return { sessionId };
+      }
+      case "Target.detachFromTarget": {
+        // Playwright closes a CDPSession by sending this on its parent session, which is the root
+        // or a browser-level session. Only sessions the host handed out can be detached, so a raw
+        // session closes cleanly without letting it detach another connection's page.
+        if (typeof params.sessionId !== "string") throw new Error("Target.detachFromTarget needs a sessionId");
+        if (this.browserSessions.delete(params.sessionId)) return {};
+        const session = this.sessions.get(params.sessionId);
+        if (!session?.raw) throw new Error("Unknown CDP session");
+        this.sessions.delete(params.sessionId);
+        return {};
       }
       case "Target.createTarget": {
         if (active.scope === "source") throw new Error("Use the task scope to open a new tab");

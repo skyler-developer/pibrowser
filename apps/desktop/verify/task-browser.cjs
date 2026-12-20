@@ -62,6 +62,9 @@ const script = () => `
   const raw = await context.newCDPSession(page);
   assert.match((await raw.send('Browser.getVersion')).product, /Chrome\\//);
   assert.equal(await raw.send('Target.getTargetInfo').then((info) => info.targetInfo.type), 'page', 'a raw session is bound to its page');
+  await assert.rejects(raw.send('Target.closeTarget', { targetId: 'not-this-page' }), /CDP command unavailable on a task page session/, 'Target.* stays with the root handler even on a raw session');
+  await raw.detach();
+  await browserSession.detach();
   assert.equal(await page.evaluate(() => navigator.serviceWorker.register('/task-sw.js').then(() => false, () => true)), true, 'task documents cannot register Service Workers');
   const initial = page;
   const extra = await context.newPage();

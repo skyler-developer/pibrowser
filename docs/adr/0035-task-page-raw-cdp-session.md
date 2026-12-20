@@ -38,3 +38,4 @@ PIB 本机模式的浏览器定位分三层：Playwright locator（含 role/labe
 | 日期 | 变更内容 |
 |---|---|
 | 2026-12-19 | 首次记录 |
+| 2026-12-20 | 落实决策 3：页面会话（含 raw）上除 `Target.getTargetInfo` / `Target.setAutoAttach` 外的 `Target.*` 一律拒绝，Target 路由只在任务浏览器根级执行；根级新增 `Target.detachFromTarget`，释放 raw 与浏览器级会话条目（模型调用 `cdpSession.detach()` 后不再累积） |
