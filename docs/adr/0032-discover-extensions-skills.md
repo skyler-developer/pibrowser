@@ -15,7 +15,7 @@
 1. **本机模式打开 pi 的扩展与技能发现，范围为 pi 的 user 级位置加共享 pi CLI 配置目录。** user 级位置 = 应用 agentDir 的 `extensions/`、`skills/` 与 agentskills 标准目录 `~/.agents/skills`（pi 将其视为用户级技能，自动发现，不做额外过滤）；共享目录 = pi 的 `getAgentDir()`（通常 `~/.pi/agent`，尊重 `PI_CODING_AGENT_DIR`）下的 `extensions/` 与 `skills/`。共享的 `extensions/` 按 pi 自身发现规则枚举出入口文件（根目录或各子目录的 `package.json#pi.extensions` / `index.ts` / `index.js`，以及松散的 .ts/.js，跟随符号链接）逐个传入 `additionalExtensionPaths`，只传入口文件，扩展包内附带的 prompts/themes/skills 不会随之进入；共享的 `skills/` 通过 `additionalSkillPaths` 传入（pi 不会自动扫这个目录）。用户 2026-12-18 明确选择共享 pi CLI 一侧。
 2. **对话模式完全不加载发现的扩展与技能。** 发现的扩展连 hook 类贡献都不跑（`noExtensions: true`），技能保持 `noSkills: true`，对话的只读契约不被应用外的任何东西扩大。用户同日明确选择。
 3. **本机模式不再传静态 tools 白名单**（省略 `tools` 选项），pi 默认启用内置四件套加全部已注册工具，发现的扩展注册的工具随之生效；对话模式保持显式只读白名单 `[create_chat_browser_tool, read]`。goal 模式的工具基线改为会话创建后回读 `getActiveToolNames()`，发现扩展的工具在 goal 开关切换间保持启用。
-4. **项目级 `.pi/` 在本机模式生效（2026-12-18 修订，用户确认）**：选定的项目目录视为受信任，pi 按自身发现规则加载 `<cwd>/.pi/{extensions,skills}` 与从 cwd 逐级向上到 git 根目录（无 git 则到文件系统根）的 `.agents/skills`，与用户级来源合并加载（pi 的合并规则：按路径收集，工具同名时首次注册优先，项目级先于用户级）。信任的边界：系统提示仍由产品拥有——显式传 `appendSystemPrompt: []`，项目的 `.pi/APPEND_SYSTEM.md` 不追加到系统提示（仓库指令经 AGENTS.md 进入 `<project_context>`，见 ADR 0031）；`.pi/SYSTEM.md` 因显式传入系统提示而被忽略；prompt 模板与主题保持关闭；inMemory settings 使项目的 `.pi/settings.json` 不生效。对话模式保持不信任（`projectTrusted` 随发现开关）。已知接受的风险：项目扩展代码在本机模式自动执行（与 pi/Claude Code 的项目信任同级）；项目扩展可用同名工具遮蔽用户级扩展或 PIB 内联工具（首次注册优先、项目级先加载）——项目代码既已受信任运行，遮蔽不构成额外提权，但作为已知行为记录。
+4. **项目级 `.pi/` 在本机模式生效（2026-12-18 修订，用户确认）**：选定的项目目录视为受信任，pi 按自身发现规则加载 `<cwd>/.pi/{extensions,skills}` 与从 cwd 逐级向上到 git 根目录（无 git 则到文件系统根）的 `.agents/skills`，与用户级来源合并加载（pi 的合并规则：按路径收集，工具同名时首次注册优先，项目级先于用户级）。信任的边界：系统提示仍由产品拥有——显式传 `appendSystemPrompt: []`，项目的 `.pi/APPEND_SYSTEM.md` 不追加到系统提示（仓库指令经 AGENTS.md 进入 `<project_context>`，见 ADR 0031）；`.pi/SYSTEM.md` 因显式传入系统提示而被忽略；prompt 模板与主题保持关闭；inMemory settings 使项目的 `.pi/settings.json` 不生效。对话模式保持不信任；无项目的本机会话也不信任其 cwd（此时 cwd 是公共交付目录，2026-12-21 补充，与「选定的项目目录视为受信任」一致）。已知接受的风险：项目扩展代码在本机模式自动执行（与 pi/Claude Code 的项目信任同级）；项目扩展可用同名工具遮蔽用户级扩展或 PIB 内联工具（首次注册优先、项目级先加载）——项目代码既已受信任运行，遮蔽不构成额外提权，但作为已知行为记录。
 5. **用户的 pi settings（启用/禁用覆盖、packages 清单）不参与。** PIB 使用 inMemory settings，发现的扩展与技能全部按默认启用加载。
 
 ## 备选方案
@@ -39,3 +39,4 @@
 |---|---|
 | 2026-12-18 | 首次记录：本机模式发现 pi 扩展与技能（user 级 + 共享 pi CLI 目录），项目级 `.pi/` 保持关闭 |
 | 2026-12-18 | 修订第 4 项（用户确认）：项目级 `.pi/{extensions,skills}` 与项目级 `.agents/skills` 在本机模式生效，与 ADR 0031 同一信任假设；系统提示由产品拥有（`appendSystemPrompt: []`），记录同名遮蔽为已知行为；PRD §10 第 61 项同步 |
+| 2026-12-21 | 第 4 项补充（实现对齐）：只有选定项目的本机会话信任其 cwd；无项目的本机对话 cwd 为公共交付目录，不加载项目级 `.pi/` 与 `.agents/skills`；PRD §10 第 61 项同步 |
