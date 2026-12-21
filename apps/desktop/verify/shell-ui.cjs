@@ -2335,13 +2335,15 @@ async function verifyTabInteractions(window, js) {
     await until("the foreground tab the address bar opens receives the keyboard", async () => viewOf(await active()).webContents.isFocused());
     await typeAddress("tabs.example/typed-same", {});
     await until("Enter alone navigates the active tab", async () => (await active()).url === "https://tabs.example/typed-same");
-    assert(await viewOf(await active()).webContents.isFocused(), "an Enter navigation hands the keyboard to the page");
+    // The focused view follows the commit a tick later on a loaded runner: wait for it like the
+    // other focus hand-offs above instead of sampling the instant the URL changes.
+    await until("an Enter navigation hands the keyboard to the page", async () => viewOf(await active()).webContents.isFocused());
 
     // Shift-Cmd-V reads the clipboard into the active tab.
     clipboard.writeText("https://tabs.example/pasted");
     await js(() => window.piBrowser.shell.pasteAndGo());
     await until("Paste and Go opens the clipboard's address", async () => viewOf(await active()).webContents.getURL() === "https://tabs.example/pasted");
-    assert(await viewOf(await active()).webContents.isFocused(), "Paste and Go hands the keyboard to the page");
+    await until("Paste and Go hands the keyboard to the page", async () => viewOf(await active()).webContents.isFocused());
 
     // Cmd-Option-ArrowRight selects the neighbouring tab and stays at the end.
     menuItem("查看", "显示下一个标签页");
