@@ -196,7 +196,10 @@ export function ProjectManagerPage() {
   }, [cardMenu, sortMenu]);
 
   const focusMenuTrigger = (id: string) => {
-    requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-project-menu-for="${CSS.escape(id)}"]`)?.focus({ preventScroll: true }));
+    requestAnimationFrame(() => {
+      if (!mounted.current || cardMenuRef.current || sortMenuRef.current || removeDialogRef.current) return;
+      document.querySelector<HTMLElement>(`[data-project-menu-for="${CSS.escape(id)}"]`)?.focus({ preventScroll: true });
+    });
   };
 
   const closeSearch = useCallback((restoreFocus: boolean) => {

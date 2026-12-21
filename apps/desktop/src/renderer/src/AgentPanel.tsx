@@ -570,14 +570,12 @@ export const AgentPanel = forwardRef<
     setRegenMenuKey(null);
   }, [activeId]);
 
-  // Tabbit shows the hosted conversation as the tab's title (matrix N7: a session is a tab). The
-  // first prompt becomes the conversation title, and an empty one restores the plain new-tab
-  // title; a navigation clears the override in the main process.
-  const sessionTitle = active.title;
+  // The active tab can change a render before the conversation switches. Use its own binding.
+  const sessionTitle = tabId === undefined ? undefined : conversations.titleForTab(tabId);
   useEffect(() => {
-    if (variant !== "newTab") return;
-    void window.piBrowser.shell.setTabTitle(sessionTitle || null).catch(() => {});
-  }, [variant, sessionTitle]);
+    if (variant !== "newTab" || tabId === undefined || sessionTitle === undefined) return;
+    void window.piBrowser.shell.setTabTitle(tabId, sessionTitle || null).catch(() => {});
+  }, [variant, tabId, sessionTitle]);
 
   const switchMode = async (next: AgentMode) => {
     if (next === (stickyMode ?? mode) || busy || running || actionLock.current) return;

@@ -120,7 +120,8 @@ apps/desktop/            Electron shell
                        and the new-tab composer (address.ts), the plugin registry list (plugins.ts),
                        the history column layout (history-column.ts), the UI-language helpers
                        (ui-language.ts) and the hosted-conversation tab title (session-title.ts,
-                       80 code points, no ellipsis)
+                       80 code points, no ellipsis; applied by tab id while the new-tab surface is shown,
+                       including during its initial blank navigation)
   verify/                Electron checks; shell-ui.cjs is the broad shell/panel surface check, extensions.cjs the
                          deterministic local MV3 lifecycle check and store-extensions.cjs the opt-in real-store
                          network check kept separate from it; chrome-import.cjs, external-cli.cjs,

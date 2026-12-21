@@ -914,9 +914,8 @@ export interface ShellApi {
   /** Hides or shows the page views for the browser history overlay. */
   setPageHidden(hidden: boolean): Promise<void>;
   /** Shows the hosted conversation's title as the new-tab tab's display title (Tabbit parity:
-   * a session is a tab); null restores the plain new-tab title. Only applies while the active tab
-   * is a real new tab, and a navigation clears it. */
-  setTabTitle(title: string | null): Promise<void>;
+   * a session is a tab). Targets the tab by id; null restores its plain new-tab title. */
+  setTabTitle(tabId: string, title: string | null): Promise<void>;
   newTemporaryWindow(): Promise<void>;
   /** Opens the toolbar menu. Only shell-rendered actions are returned to the trigger. */
   popupBrowserMenu(right: number, bottom: number, focusLast: boolean, canFindInPage: boolean): Promise<BrowserMenuPageAction | "restore-focus" | null>;

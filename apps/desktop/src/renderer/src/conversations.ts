@@ -286,6 +286,11 @@ export class ConversationStore {
   active = (): Snapshot => this.snapshots.get(this.current)!;
   get = (id: string): Snapshot | undefined => this.snapshots.get(id);
 
+  titleForTab(tabId: string): string | undefined {
+    const bound = this.tabs.get(tabId);
+    return bound === undefined ? undefined : this.snapshots.get(bound)?.title;
+  }
+
   private runningCache: Array<{ id: string; title: string; active: boolean; mode: AgentMode }> | null = null;
 
   /** Running conversations, active first, for the history list and the background indicator. The

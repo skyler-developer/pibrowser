@@ -2105,8 +2105,8 @@ export class ShellApp {
       return state ? (s.tooltip?.show(state) ?? false) : false;
     }));
     ipcMain.on(IPC.SHELL_TOOLTIP_HIDE, perWindow((s) => { s.tooltip?.hide(); }));
-    ipcMain.handle(IPC.SHELL_SET_TAB_TITLE, perWindow((s, title) => {
-      s.tabs.setSessionTitle(typeof title === "string" && title.trim() ? title : null);
+    ipcMain.handle(IPC.SHELL_SET_TAB_TITLE, perWindow((s, tabId, title) => {
+      if (typeof tabId === "string" && (typeof title === "string" || title === null)) s.tabs.setSessionTitle(tabId, title);
     }));
 
     ipcMain.handle(IPC.SHELL_POPUP_TAB_MENU, perWindow((s, id, items) => this.popupTabMenu(s, String(id), items)));

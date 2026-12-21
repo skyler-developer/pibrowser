@@ -98,12 +98,13 @@ async function main() {
     await writeFile(settingsFile, JSON.stringify({ workspaceDir, chromeImportPromptDismissed: true }));
     const { window, js } = await launchShell(profile);
     const only = process.env.PI_BROWSER_VERIFY_ONLY;
-    if (only && !["model", "downloads", "shell", "newtab", "visual", "omnibox", "browser-menu"].includes(only)) throw new Error(`Unknown PI_BROWSER_VERIFY_ONLY: ${only}`);
+    if (only && !["model", "downloads", "shell", "newtab", "visual", "omnibox", "browser-menu", "projects"].includes(only)) throw new Error(`Unknown PI_BROWSER_VERIFY_ONLY: ${only}`);
     if (only === "model") await verifyModelSwitcher(window, js, settingsFile);
     else if (only === "omnibox") await verifyOmniboxSuggestions(window, js);
     else if (only === "downloads") await verifyDownloadsTab(window, js, profile);
     else if (only === "browser-menu") await verifyBrowserMenu(window, js);
     else if (only === "newtab") await verifyNewTabWindow(window, js);
+    else if (only === "projects") await verifyProjectSelection(window, js, profile);
     else if (only === "visual") await verifySurfaceColors(window, js);
     else if (only === "shell") {
       await verifyModelSwitcher(window, js, settingsFile);
@@ -1643,20 +1644,51 @@ async function verifyProjectSelection(window, js, profile) {
     await click(`[data-project-menu-for="${zetaId}"]`);
     await until("a pinned project's menu offers 取消置顶", () => js(() =>
       [...document.querySelectorAll('.project-card-menu [role="menuitem"]')].some((item) => item.textContent.trim() === "取消置顶")));
-    await js(() => [...document.querySelectorAll('.project-card-menu [role="menuitem"]')].find((item) => item.textContent.trim() === "取消置顶")?.click());
+    const heldRestore = await js(() => {
+      const frame = window.requestAnimationFrame;
+      const callbacks = [];
+      // A delayed frame from unpinning must not steal focus from the next menu or dialog.
+      window.requestAnimationFrame = (callback) => { callbacks.push(callback); return 0; };
+      try {
+        [...document.querySelectorAll('.project-card-menu [role="menuitem"]')].find((item) => item.textContent.trim() === "取消置顶").click();
+      } finally {
+        window.requestAnimationFrame = frame;
+      }
+      window.__piBrowserFlushProjectFocus = () => {
+        delete window.__piBrowserFlushProjectFocus;
+        for (const callback of callbacks) callback(performance.now());
+      };
+      return callbacks.length;
+    });
+    assert(heldRestore > 0, "unpinning schedules focus restoration after the card moves");
     await until("unpinning removes the pinned section", () => js(() => !document.querySelector(".project-section-title") && document.querySelectorAll("[data-project-card]").length === 2));
 
     // 移除项目: confirmation modal (safe option focused), Esc keeps the card, confirm hides it.
     await click(`[data-project-menu-for="${zetaId}"]`);
     await until("the card menu reopens for removal", () => js(() => Boolean(document.querySelector('.project-card-menu [role="menuitem"]'))));
-    await js(() => [...document.querySelectorAll('.project-card-menu [role="menuitem"]')].find((item) => item.textContent.trim() === "移除项目")?.click());
+    assert(await js(() => {
+      const item = document.querySelector('.project-card-menu [role="menuitem"].danger');
+      if (!item) return false;
+      item.click();
+      return true;
+    }), "the re-opened card menu can request removal");
     await until("removing a project asks for confirmation first", () => js(() => {
       const modal = document.querySelector(".project-modal");
       return Boolean(modal && modal.querySelector("h2")?.textContent === "移除 zeta-project？" &&
         modal.textContent.includes("电脑上的文件和已有任务都会保留") &&
         document.activeElement === modal.querySelector(".project-modal-cancel") &&
         modal.querySelector(".project-modal-confirm")?.textContent.trim() === "移除项目");
-    }));
+    })).catch(async (error) => {
+      const state = await js(() => ({
+        dialog: document.querySelector(".project-modal h2")?.textContent,
+        menuOpen: Boolean(document.querySelector(".project-card-menu")),
+      }));
+      throw new Error(error.message + "; project UI state: " + JSON.stringify(state), { cause: error });
+    });
+    assert(await js(() => {
+      window.__piBrowserFlushProjectFocus();
+      return document.activeElement === document.querySelector(".project-modal-cancel");
+    }), "unpinning's delayed focus restore leaves the removal dialog focused");
     await key("Escape");
     await until("Esc cancels the removal and returns focus to the card's 项目操作 trigger", () => js((id) =>
       !document.querySelector(".project-modal") && document.querySelectorAll("[data-project-card]").length === 2 &&
@@ -1964,23 +1996,47 @@ async function verifyNewTabComposerActions(window, js) {
       return active?.url === "https://example.org/compose?q=1" && !document.querySelector(".agent-panel.new-tab, .composer-actions");
     }));
     assert.deepEqual(prompts, [query, "用回车发送"], "Enter on a URL draft never submits a prompt");
-    await js(() => window.piBrowser.tabs.create());
+    const titleTab = await js(() => window.piBrowser.tabs.create());
     await until("another new tab is ready", () => js(() => Boolean(document.querySelector('.agent-panel.new-tab.empty .mode-pills button[aria-label="对话"]:not(:disabled)'))));
+    await until("the blank document is ready for the navigation fixture", () => js(async (id) =>
+      (await window.piBrowser.tabs.list()).some((tab) => tab.id === id && tab.active && !tab.loading), titleTab.id));
+    const titleContents = allWebContents.fromId(titleTab.webContentsId);
+    assert(titleContents, "the conversation tab has a native view");
     // Tabbit parity (matrix N7 / B-059): a session's tab title is the first 80 characters of its
-    // first prompt, with no trailing ellipsis.
+    // first prompt, with no trailing ellipsis. Hold the blank navigation open while sending.
     const longPrompt = "请阅读当前网页内容并用中文详细总结核心观点与关键论据，然后列出三条可执行的行动建议，最后说明你阅读了页面的哪些段落、是否存在信息缺漏，以及在写作风格上有哪些可以改进的地方。";
     const expectedTitle = [...longPrompt].slice(0, 80).join("");
+    titleContents.emit("did-start-navigation", { url: "about:blank", isMainFrame: true, isSameDocument: false });
     await setDraft(longPrompt);
     await key("Enter");
     await until("the long first prompt settles", async () => prompts.length === 3 && await js(() => !document.querySelector(".agent-thread")?.dataset.taskId));
-    await until("the tab title takes the first 80 characters without an ellipsis", () => js(async (expected) => {
-      const active = (await window.piBrowser.tabs.list()).find((tab) => tab.active);
-      const label = document.querySelector(".strip-tab.active .title");
-      return active?.title === expected && label?.textContent === expected && !active.title.endsWith("…");
-    }, expectedTitle));
+    const readTitle = () => js(async (id) => {
+      const tab = (await window.piBrowser.tabs.list()).find((candidate) => candidate.id === id);
+      const label = [...document.querySelectorAll(".strip-tab")].find((row) => row.dataset.tabId === id)?.querySelector(".title");
+      return { title: tab?.title, label: label?.textContent };
+    }, titleTab.id);
+    const waitForTitle = async (description) => {
+      let actual;
+      try {
+        await until(description, async () => {
+          actual = await readTitle();
+          return actual.title === expectedTitle && actual.label === expectedTitle;
+        });
+      } catch (error) {
+        throw new Error(error.message + "; observed title and label: " + JSON.stringify(actual), { cause: error });
+      }
+    };
+    await waitForTitle("the pending blank tab takes the first 80 characters without an ellipsis");
+    titleContents.emit("did-navigate");
+    await waitForTitle("the session title survives the blank navigation commit");
     // Leave a fresh blank new tab behind, matching the state the sections after this one expect.
-    await js(() => window.piBrowser.tabs.create());
+    const blankTab = await js(() => window.piBrowser.tabs.create());
     await until("a blank new tab follows the title check", () => js(() => Boolean(document.querySelector('.agent-panel.new-tab.empty .mode-pills button[aria-label="对话"]:not(:disabled)'))));
+    const renamed = "Renamed background conversation";
+    await js((id, title) => window.piBrowser.shell.setTabTitle(id, title), titleTab.id, renamed);
+    const nextTabs = await js(() => window.piBrowser.tabs.list());
+    assert.equal(nextTabs.find((tab) => tab.id === titleTab.id)?.title, renamed, "a late update stays on its original tab");
+    assert.equal(nextTabs.find((tab) => tab.id === blankTab.id)?.title, "新标签页", "a late update leaves the active draft's title alone");
   } finally {
     protocol.unhandle("https");
     window.webContents.ipc.removeHandler("agent:prompt");

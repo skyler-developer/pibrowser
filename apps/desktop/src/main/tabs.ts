@@ -501,8 +501,8 @@ export class TabManager {
       tab.navigationVersion++;
       if (isSameDocument) return;
       tab.pendingUrl = url;
-      // The new document shows its own title (a session tab navigating away is no longer a session).
-      delete tab.titleOverride;
+      // The shell can name a session before the initial blank document starts loading.
+      if (tab.navigationVersion !== 1 || url !== HOME_URL) delete tab.titleOverride;
       this.notify();
       this.options.onMainFrameNavigated?.(id);
     });
@@ -1183,19 +1183,14 @@ export class TabManager {
     return internalPageForUrl(url) === undefined && (tab.fromPage || !isNewTabPage(url));
   }
 
-  /** Names the active tab after the conversation its new-tab surface hosts (Tabbit parity: a session
-   * is a tab). Only a real new tab takes it — a web page or a page-opened popup always shows its own
-   * title — and any main-frame navigation clears it (did-start-navigation). */
-  setSessionTitle(title: string | null): void {
-    const tab = this.activeTab();
-    if (!tab || tab.fromPage) return;
-    if (!isNewTabPage(tab.view.webContents.getURL())) return;
-    // A navigation that has started but not committed would pass the getURL() check above, yet the
-    // tab is already leaving the new-tab page; its override would outlive the commit (did-start-
-    // navigation already ran) and misname the page that lands.
-    if (tab.pendingUrl) return;
-    // Tabbit names the tab after the first 80 characters without adding an ellipsis.
-    tab.titleOverride = sessionTitleOverride(title);
+  /** Names the tab that hosts the conversation, including while its blank document is loading.
+   * The displayed URL follows pending navigation, so a tab leaving for a web page cannot take it. */
+  setSessionTitle(id: string, title: string | null): void {
+    const tab = this.tabs.get(id);
+    if (!tab || tab.fromPage || !isNewTabPage(this.displayUrl(tab))) return;
+    const override = sessionTitleOverride(title);
+    if (tab.titleOverride === override) return;
+    tab.titleOverride = override;
     this.notify();
   }
 
@@ -1303,11 +1298,8 @@ export class TabManager {
     // fail-soft: an undecodable id simply leaves the group name to fall back below.
     const taskGroupId = page === "task-group" ? safeDecodeURIComponent(url.split("/").pop() ?? "") ?? undefined : undefined;
     const internalTitle = page === "task-group" && taskGroupId ? this.options.taskGroupName?.(taskGroupId) ?? INTERNAL_PAGES["task-group"].title : internal?.title;
-    // The in-shell new-tab page has no document title (about:blank); report the shell's New Tab
-    // label so the summary title never leaks the raw blank URL, and a session's override stays the
-    // only title a fresh tab can carry. A page-opened popup on about:blank shows its own title, and
-    // a pending navigation is already leaving the page (setSessionTitle guards the same race).
-    const newTabTitle = !tab.navigationError && !tab.fromPage && !tab.pendingUrl && !internal && isNewTabPage(webContents.getURL()) ? "新标签页" : undefined;
+    // The in-shell new-tab surface uses the same URL as the renderer, even before commit.
+    const newTabTitle = !tab.fromPage && isNewTabPage(url) ? tab.titleOverride ?? "新标签页" : undefined;
     return {
       id: tab.id,
       webContentsId: webContents.id,
@@ -1315,7 +1307,7 @@ export class TabManager {
       // home, whose id segment is load-bearing.
       url: internal && !tab.pendingUrl && page !== "task-group" ? internal.url : url,
       ...(page ? { internalPage: page } : {}),
-      title: tab.titleOverride ?? (internalTitle ?? (newTabTitle ?? (tab.navigationError ? hostOf(tab.navigationError.url) || "无法访问此网站" : webContents.getTitle()))),
+      title: newTabTitle ?? internalTitle ?? (tab.navigationError ? hostOf(tab.navigationError.url) || "无法访问此网站" : webContents.getTitle()),
       active: tab.id === this.activeId,
       canGoBack: history.canGoBack(),
       canGoForward: history.canGoForward(),
