@@ -62,6 +62,12 @@ test("the shipped skill documents fetchPage and download-event guidance", () => 
   assert.match(skill, /artifactPath\("name"\)/);
 });
 
+test("the shipped skill warns that input[type=text] needs an explicit type attribute", () => {
+  const skill = readFileSync(join(import.meta.dirname, "../packages/cli/skill/SKILL.md"), "utf8");
+  assert.match(skill, /`input\[type=text\]` matches only an element that\s+has a literal `type="text"` attribute/);
+  assert.match(skill, /getByRole\("textbox"\)/);
+});
+
 test("uninstall removes ours and is safe when absent; a foreign same-name directory is refused", (t) => {
   const source = skillSource(t);
   const root = installRoot(t);

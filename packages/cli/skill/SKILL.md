@@ -1,7 +1,7 @@
 ---
 name: pibrowser
 description: Drive PI 浏览器 (a real Chromium browser with the user's logins) from any agent that can run shell commands. Use it when the user asks to browse, read, fill, scrape or automate web pages with their existing sessions — the CLI takes whole Playwright JavaScript programs on stdin and returns JSON receipts.
-version: 0.1.4
+version: 0.1.5
 ---
 
 # PI 浏览器 CLI
@@ -89,10 +89,13 @@ return fetched.text;
 
 These are real Playwright objects — write ordinary Playwright code.
 
-Two Playwright traps to avoid: an unquoted attribute value in a CSS selector fails with
+Three Playwright traps to avoid: an unquoted attribute value in a CSS selector fails with
 `while parsing css selector` (quote it as `button[aria-label="Sign up"]`, or use
-`page.getByRole(...)` / `page.getByText(...)`), and a `frameLocator(...)` is not a `Page`: a
-locator or frame locator has no `waitForTimeout` (wait on a condition inside the frame, or call
+`page.getByRole(...)` / `page.getByText(...)`), `input[type=text]` matches only an element that
+has a literal `type="text"` attribute — an `<input>` with no `type` attribute still behaves as
+text but never matches, so the fill waits until it times out (read the DOM first, or use `input`,
+`getByRole("textbox")`, or a placeholder/id selector), and a `frameLocator(...)` is not a `Page`:
+a locator or frame locator has no `waitForTimeout` (wait on a condition inside the frame, or call
 `page.waitForTimeout(...)`).
 Error receipts append a `Hint:` line for these and for locator timeouts; inspect the page instead
 of retrying a mutation.
