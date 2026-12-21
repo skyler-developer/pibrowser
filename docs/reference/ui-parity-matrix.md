@@ -72,7 +72,7 @@
 | E1 | 页面右键菜单 | 按 `context-menu` params 分变体对齐 C§3.1，逐项 Title Case。空白处：Back / Forward / Reload，Save As…（另存为对话框）/ Print…，View Page Source / Inspect；选中文本：Copy / Search <默认引擎> for "…"（搜索结果在新标签页打开），后接空白处各项（点击链接时 Chromium 把链接文字报成选区，不当作选中）；链接：Open Link in New Tab / Open Link in New Window，Save Link As…（仅 http(s)）/ Copy Link Address / Copy Link Text；图片：Open Image in New Tab / Save Image As…（另存为对话框）/ Copy Image / Copy Image Address / Search Image with Google Lens；链接同时是图片时链接组在前；文本框：Undo / Redo、Cut / Copy / Paste / Select All，不带页面项。`page-menu.ts` 只拼菜单项，动作为壳注入 | C§3.1、E§3.2 | P0 | `node --test tools/page-menu.test.mjs` 覆盖五类上下文与分组；`verify:page-menu` 在真实窗口逐变体对照并执行 Save As…、Save Image As…、Copy Image、Copy Link Text、Open Link in New Tab、View Page Source、Inspect；仍需对照 Chrome 实机确认项序 |
 | E2 | 页内查找 ⌘F | `findInPage` + 自建 UI：匹配计数 x/y、⌘G/⌘⇧G、Esc 关闭、逐条高亮；注意 `findNext` 首次 true/后续 false 语义 | C§3.2、E§3.1 | P0 | 计数正确、循环查找、关闭后清除高亮 |
 | E3 | 缩放 | ⌘+ / ⌘- / ⌘0；**每站点记忆**（`setZoomMode('isolated')` 防同域传播）；omnibox 指示见 D9 | C§3.3、E§3 | P1 | 同站重开记忆保留；他站不受影响 |
-| E4 | 权限提示 | 自建 UI 挂 `setPermissionRequestHandler`：位置/通知/摄像头/麦克风；按钮组按 C§6.1 分档（位置等三按钮 Allow this time / Allow on every visit / Never allow；通知两按钮），位置请求带 Precise/Approximate 选择 | C§6.1、E§7 | P0 | 各权限类型实弹请求；选择结果持久生效 |
+| E4 | 权限提示 | 对齐 Chrome 的 chip + 气泡（2026-12-22 按 Chromium 源码 `chip_controller.cc` / `permission_prompt_bubble_one_origin_view.cc` / `permissions_strings.grdp` 重做）：omnibox 左端出现 chip（图标 + 短问句「允许使用位置信息？」，替代站点信息图标），请求到达即在其下方弹出气泡（独立原生视图）：加粗域名 + 「想要：」、逐项列出所请求权限（Chrome 文案与图标）、纵向等权重 tonal 按钮（位置/摄像头/麦克风三按钮：每次访问时都允许 / 仅限这一次 / 一律不允许；通知等两按钮：允许 / 屏蔽）、右上角 ×，无默认按钮；× 或 Esc 只收起气泡，请求留在 chip 后，12s 后 chip 折叠为图标、再 6s 过期（页面被拒绝但不记录）；决定后 chip 显示 4s 确认（已允许 / 这次已允许 / 不允许），点击打开站点信息；「每次访问时都允许」「一律不允许」按站点记忆（会话内）并直接作用于后续请求；地址栏聚焦收起气泡（正在输入时到来的请求只显示 chip，输入框仅保留焦点不算输入），切换到其他标签页时隐藏、切回时气泡重新展开，点击页面不收起气泡（Chrome 同）；页面主导航或标签关闭丢弃请求，任一标签页的后一个请求顶掉前一个（前一个被拒绝且不记录；Chrome 按标签页各留一个提示，同页多个请求合并成一个多行气泡）；URL 解析不出 origin 的请求（data:、about:blank、blob: null 等）直接拒绝（Chrome 对沙箱帧也拒绝，PIB 尚未覆盖），本地文件按文件名提示、全部本地文件共用一份决定；Chrome 静默授予的权限（全屏、剪贴板写入、媒体密钥、文件系统/持久存储、唤醒锁、扬声器选择）同样不问 | C§6.1、E§7 | P0 | `verify/permission-prompt.cjs`：chip 文案与气泡结构、Esc 收起后 chip 重开、地址栏聚焦收起、地址栏仅保留焦点与真正输入两种情况、切换标签页隐藏与切回重开、导航丢弃、仅限这一次/一律不允许的确认、屏蔽后的无提示拒绝、通知两按钮与授予；`tools/browser-receipts.test.mjs` 覆盖任务回执对决定与无作答原因的区分 |
 | E5 | 权限使用中指示 | 站点使用摄像头/麦克风时 omnibox 左端出图标，点击出 Stop/Manage 弹出 | C§2.7.2 | P2 | 请求期间指示出现，Stop 立即停用 |
 | E6 | 错误页 | `did-fail-load` 由壳渲染错误页；隐藏原生页面但保留失败 URL 与 Chromium 原生历史，不跳合成 `data:` 页面；类型与标题对齐 C§6.3 | C§6.3、E§8 | P0 | 断网/不存在域名/DNS 失败各出一页；重试、前进/后退与历史记录正确 |
 | E7 | beforeunload | `'will-prevent-unload'`（preventDefault = 允许离开，注意反向语义）自建确认弹窗，文案对齐 C§6.2；例外：任务域内模型发起的关闭（任务页、收养弹窗、result 页复用、settleToOriginal）与已认领标签页（borrowedForTask；用户导航、重载或关闭它即收回）不弹确认直接放行（ADR 0036） | C§6.2、E§9 | P1 | 离开有 onbeforeunload 的页面出确认；任务页与已认领标签页离开/关闭不出现 `showMessageBoxSync` 同步对话框 |
@@ -182,11 +182,13 @@
 
 - C6：拖拽松手出窗未做（右键菜单「移到新窗口」已落）；⌘点选多标签整组拖动未做
 - E5：权限使用中指示未做（Electron 无对应 API）
+- E4：位置请求的 Precise/Approximate 精确度选择未做（Electron 的权限回调无法表达近似位置，Chromium 侧需 `kApproximateGeolocationPermission`）；摄像头/麦克风预览未做
 - H3：Recently Closed 动态子菜单未做，仅保留 ⇧⌘T 单项
 - N5：上下文 chip 未做（P2）
 
 **已知偏差**
 
+- E4（2026-12-22）：与 Chrome 的差异——① 决定只在会话内记忆（Chrome 持久化到内容设置，PIB 尚无站点权限设置面）；② 没有 Chrome 的安静 UI（对滥用站点的静默屏蔽）与使用预测；③ 用户关闭气泡后焦点回到壳层（之前的元素或地址栏），Chrome 回到页面；④ 在地址栏输入不丢弃请求（Chrome 会忽略请求），只收起气泡；⑤ 未知权限名（如 `openExternal`、`storage-access`）用通用文案「使用此页面请求的权限」，Chrome 对部分权限有专用文案或两方提示；⑥ 多个待决请求不按标签页各留一个：任一标签页的后一个请求顶掉前一个并把前一个拒绝（Chrome 按标签页各留一个提示，同页多个请求合并成一个多行气泡）；⑦ 沙箱 iframe 的请求按其 URL 的站点提示与记忆，未像 Chrome 那样对不透明来源直接拒绝
 - A9：Tabbit 未选项目的 NTP 头部条内联「最近项目 chips」（点即选），PI 浏览器头部条只有「选择项目」入口，最近项目收在项目 dialog 里（2026-12-18 dialog 对齐 Tabbit 2.1.39.0 后保留的差异）；Tabbit 的 × 悬停才显现且 Tab 不可达，PI 浏览器的 chip × 可聚焦并在 `:focus-visible` 时显现（可访问性优先的偏离）；项目 dialog 未引入 Tabbit 的审批策略 combobox（PI 浏览器没有权限分级概念）
 - A1：面板宽度全局记忆，非按标签隔离（与 A1 目标行为的「状态按标签页保存」不一致）
 - A8（B-057，2026-12-18 发现、2026-12-19 实测勘误）：模式药丸为 对话 / 本机 / 目标模式 三颗，目标模式仅本机模式渲染、对话模式不渲染（空闲态 `aria-pressed=false` `aria-disabled=false`），是 PIB 特有 goal mode 能力；Tabbit 2.1.39.0 为 对话 / 云端任务 / 本地任务 三键。是否保留第三药丸及是否与 Tabbit 三模式结构对齐待用户决策

@@ -1,4 +1,4 @@
-import type { TabsApi, AgentApi, AuthApi, BookmarksApi, BrowserHistoryApi, ChromeExtensionsApi, ChromeImportApi, DownloadsApi, HistoryApi, OmniboxApi, OmniboxPopupApi, PermissionsApi, ProjectsApi, SettingsApi, ShellApi, ShellTooltipApi, StatusBubbleApi, TranslateBubbleApi } from "../../shared/ipc";
+import type { TabsApi, AgentApi, AuthApi, BookmarksApi, BrowserHistoryApi, ChromeExtensionsApi, ChromeImportApi, DownloadsApi, HistoryApi, OmniboxApi, OmniboxPopupApi, PermissionPopupApi, PermissionsApi, ProjectsApi, SettingsApi, ShellApi, ShellTooltipApi, StatusBubbleApi, TranslateBubbleApi } from "../../shared/ipc";
 
 import type { PluginsApi } from "../../shared/plugins";
 import type { BrowserMenuPopupApi } from "../../shared/ipc";
@@ -12,6 +12,7 @@ declare global {
     piBrowserStatusBubble?: StatusBubbleApi;
     piBrowserShellTooltip?: ShellTooltipApi;
     piBrowserTranslateBubble?: TranslateBubbleApi;
+    piBrowserPermissionPopup?: PermissionPopupApi;
     /** The language the UI is shown in, the browser's own (shared/ui-language.ts). */
     piBrowserUiLanguage: UiLanguage;
     piBrowser: {

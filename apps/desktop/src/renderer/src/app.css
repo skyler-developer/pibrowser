@@ -882,7 +882,7 @@ body.browser-menu-view #root { background: transparent; }
   .downloads-row { padding-inline: 12px 8px; gap: 8px; }
 }
 
-/* ---- permission prompt (E4) ---- */
+/* ---- HTTP auth form: a strip over the omnibox row (the permission prompt uses the chip and bubble below) ---- */
 .permission-pop {
   position: absolute;
   top: calc(var(--page-top, 44px) + 12px);
@@ -1028,6 +1028,13 @@ body.shell-tooltip-view #root {
 body.translate-bubble-view,
 html:has(body.translate-bubble-view),
 body.translate-bubble-view #root {
+  background: transparent;
+}
+
+/* Same for the permission bubble's card. */
+body.permission-popup-view,
+html:has(body.permission-popup-view),
+body.permission-popup-view #root {
   background: transparent;
 }
 
@@ -1260,6 +1267,139 @@ body.panel-dragging { cursor: col-resize; user-select: none; }
 .permission-actions .nav { color: var(--fg); }
 .permission-actions .nav:last-child { background: var(--surface-inset); }
 .permission-actions .nav[aria-disabled="true"] { color: var(--muted); }
+
+/* ---- permission prompt (E4): Chrome's chip at the left of the omnibox, with its bubble in a native view under it ---- */
+.omnibox .permission-chip {
+  position: absolute;
+  left: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  max-width: min(60%, 320px);
+  padding: 0 10px 0 8px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--accent) 14%, var(--panel));
+  color: var(--accent-ink);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: default;
+}
+
+.omnibox .permission-chip:hover { background: color-mix(in srgb, var(--accent) 20%, var(--panel)); }
+
+.omnibox .permission-chip:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: -2px; }
+
+.permission-chip-text {
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: max-width 160ms ease, opacity 120ms ease;
+}
+
+/* Twelve seconds without its bubble, the chip shrinks to its icon and dims, as Chrome's does. */
+.omnibox .permission-chip.collapsed {
+  width: 28px;
+  padding: 0;
+  justify-content: center;
+  background: var(--surface-inset);
+  color: var(--muted);
+}
+
+.omnibox .permission-chip.collapsed .permission-chip-text { max-width: 0; opacity: 0; }
+
+/* A blocked decision is confirmed with the dimmed look of the collapsed chip; an allowed one keeps the accent. */
+.omnibox .permission-chip.confirmation.blocked {
+  background: var(--surface-inset);
+  color: var(--muted);
+}
+
+.permission-chip + .input { padding-left: 36px; }
+
+/* The bubble's card fills its view; Chrome's bubble lists the request lines under the site's name and stacks
+ * the choices as equal tonal pills, none of them the default. */
+.permission-bubble {
+  position: relative;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 16px 16px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+  color: var(--fg);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.permission-bubble:focus { outline: none; }
+
+.permission-title {
+  margin: 0 28px 0 0;
+  font-size: 14px;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+
+.permission-title strong { font-weight: 600; }
+
+.permission-lines {
+  list-style: none;
+  margin: 0;
+  padding: 2px 0 0 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.permission-lines li {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  line-height: 20px;
+}
+
+.permission-lines svg { flex: none; margin-top: 0; }
+
+.permission-buttons {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.permission-buttons .tonal {
+  width: 100%;
+  min-height: 36px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 18px;
+  background: var(--surface-inset);
+  color: var(--fg);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: default;
+}
+
+.permission-buttons .tonal:hover:not(:disabled) { background: color-mix(in srgb, var(--fg) 10%, var(--panel)); }
+
+.permission-buttons .tonal:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: -2px; }
+
+.permission-buttons .tonal:disabled { opacity: 0.6; }
+
+.permission-close {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+}
+
+.permission-error { margin: 0; color: var(--danger); font-size: 12px; }
 .status-text:empty { display: none; }
 
 /* ---- settings: Chrome-style navigation, searchable rows and scoped feedback ---- */

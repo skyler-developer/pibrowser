@@ -2,7 +2,7 @@
 
 import { contextBridge, ipcRenderer } from "electron";
 import { injectBrowserAction } from "electron-chrome-extensions/browser-action";
-import { IPC, type AgentApi, type AgentEvent, type AgentMode, type AgentState, type BookmarksApi, type BrowserHistoryApi, type ChromeExtensionsApi, type ChromeImportApi, type DownloadsApi, type HistoryApi, type OmniboxApi, type OmniboxPopupApi, type AuthApi, type PermissionsApi, type ProjectsApi, type SettingsApi, type ShellApi, type ShellTooltipApi, type StatusBubbleApi, type TabsApi, type TranslateBubbleApi } from "../shared/ipc";
+import { IPC, type AgentApi, type AgentEvent, type AgentMode, type AgentState, type BookmarksApi, type BrowserHistoryApi, type ChromeExtensionsApi, type ChromeImportApi, type DownloadsApi, type HistoryApi, type OmniboxApi, type OmniboxPopupApi, type AuthApi, type PermissionPopupApi, type PermissionsApi, type ProjectsApi, type SettingsApi, type ShellApi, type ShellTooltipApi, type StatusBubbleApi, type TabsApi, type TranslateBubbleApi } from "../shared/ipc";
 
 import type { PluginsApi } from "../shared/plugins";
 import type { BrowserMenuPopupApi } from "../shared/ipc";
@@ -120,7 +120,13 @@ const downloads: DownloadsApi = {
 
 const permissions: PermissionsApi = {
   respond: (id, decision) => ipcRenderer.invoke(IPC.PERMISSION_RESPOND, id, decision),
+  dismiss: (id, reason) => ipcRenderer.invoke(IPC.PERMISSION_DISMISS, { id, reason }),
   onRequest: (listener) => on(IPC.PERMISSION_REQUEST, listener),
+  onCancel: (listener) => on(IPC.PERMISSION_CANCEL, listener),
+  openBubble: (id, x, y) => ipcRenderer.invoke(IPC.PERMISSION_BUBBLE_OPEN, { id, x, y }).then(() => undefined),
+  closeBubble: () => ipcRenderer.send(IPC.PERMISSION_BUBBLE_CLOSE),
+  moveBubble: (x, y) => ipcRenderer.send(IPC.PERMISSION_BUBBLE_MOVE, x, y),
+  onBubbleClosed: (listener) => on(IPC.PERMISSION_BUBBLE_CLOSED, listener),
 };
 
 const auth: AuthApi = {
@@ -230,6 +236,16 @@ contextBridge.exposeInMainWorld("piBrowserUiLanguage", ipcRenderer.sendSync(IPC.
 if (process.argv.includes("--pibrowser-site-info")) {
   // The floating view cannot access the shell's browser, settings, or Agent APIs.
   contextBridge.exposeInMainWorld("piBrowserSiteInfo", { close: (focusAddress = false) => ipcRenderer.send(IPC.SITE_INFO_CLOSE, focusAddress) });
+} else if (process.argv.includes("--pibrowser-permission")) {
+  // The permission bubble only draws the request it is given and reports its size, closing and decisions.
+  const permissionPopup: PermissionPopupApi = {
+    onState: (listener) => on(IPC.PERMISSION_POPUP_STATE, listener),
+    ready: () => ipcRenderer.send(IPC.PERMISSION_POPUP_READY),
+    resize: (width, height) => ipcRenderer.send(IPC.PERMISSION_POPUP_RESIZE, { width, height }),
+    close: () => ipcRenderer.send(IPC.PERMISSION_POPUP_CLOSE),
+    respond: (id, decision) => ipcRenderer.invoke(IPC.PERMISSION_RESPOND, id, decision),
+  };
+  contextBridge.exposeInMainWorld("piBrowserPermissionPopup", permissionPopup);
 } else if (process.argv.includes("--pibrowser-browser-menu")) {
   if (process.argv.includes("--pibrowser-extension-actions")) injectBrowserAction();
   const menu: BrowserMenuPopupApi = {

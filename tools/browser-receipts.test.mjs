@@ -178,6 +178,21 @@ test("host prompt events become WAITING_FOR_USER / USER_ACTION / NAVIGATION_BLOC
   ]);
 });
 
+test("a permission outcome reads as the user's answer only when the user decided", () => {
+  const noopPage = { url: () => "http://fixture.local/form", isClosed: () => false, on: () => {},
+    goto: () => {}, reload: () => {}, goBack: () => {}, goForward: () => {}, waitForNavigation: () => {}, waitForURL: () => {} };
+  const context = { pages: () => [noopPage], on: () => {} };
+  const collector = new BrowserReceiptCollector(context, "scratch");
+  const mark = collector.begin(noopPage);
+  const decided = collector.reportHostEvent({ kind: "permission", state: "resolved", origin: "http://fixture.local", detail: "allow-once" });
+  const dropped = collector.reportHostEvent({ kind: "permission", state: "resolved", origin: "http://fixture.local", detail: "page closed" });
+  const superseded = collector.reportHostEvent({ kind: "permission", state: "resolved", origin: "http://fixture.local", detail: "superseded" });
+  assert.equal(decided.details, "The user answered the shell's permission prompt: allowed this time.");
+  assert.equal(dropped.details, "The shell closed its permission prompt without a user answer: the tab was closed.");
+  assert.equal(superseded.details, "The shell closed its permission prompt without a user answer: it was replaced by a newer request.");
+  collector.finish(mark, noopPage);
+});
+
 test("the task-page print hook surfaces PRINT_BLOCKED instead of freezing the renderer", () => {
   let consoleListener;
   const page = { url: () => "http://fixture.local/report", isClosed: () => false,

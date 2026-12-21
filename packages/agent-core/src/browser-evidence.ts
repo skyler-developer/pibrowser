@@ -211,14 +211,21 @@ export class BrowserReceiptCollector {
       const target = input.detail ? safeBrowserUrl(input.detail) || safeBrowserText(input.detail) : undefined;
       return this.issue({ code: "NAVIGATION_BLOCKED", operation: "navigation", pageUrl: input.origin, message: `The shell blocked an external-protocol navigation${target ? ` to ${target}` : ""}: it would open outside the browser and the task cannot follow it.` });
     }
-    const label = input.kind === "http-auth" ? "HTTP authentication" : `a permission (${input.detail ?? "unknown"})`;
+    // A permission event names the permission while it waits and the outcome once it ends; the shell's
+    // outcome values for "no answer" must not read as the user's choice.
+    const permissionDecisions: Record<string, string> = { "allow-once": "allowed this time", "allow-always": "allowed", deny: "blocked" };
+    const permissionReasons: Record<string, string> = { ignored: "it expired without an answer", superseded: "it was replaced by a newer request", navigated: "the page navigated away", "page closed": "the tab was closed" };
+    const answered = input.kind === "permission" ? input.detail !== undefined && input.detail in permissionDecisions : input.detail === "submitted" || input.detail === "cancelled";
+    const label = input.kind === "http-auth" ? "HTTP authentication prompt" : input.state === "pending" ? `permission prompt (${input.detail ?? "unknown"})` : "permission prompt";
     if (input.state === "pending") {
-      return this.issue({ code: "WAITING_FOR_USER", operation: "user prompt", pageUrl: input.origin, message: `The shell is asking the user for ${label}. The action is waiting on the user's answer; report this to the user instead of retrying.` });
+      return this.issue({ code: "WAITING_FOR_USER", operation: "user prompt", pageUrl: input.origin, message: `The shell is asking the user to answer its ${label}. The action is waiting on the user's answer; report this to the user instead of retrying.` });
     }
-    if (input.kind === "permission" || input.detail === "submitted" || input.detail === "cancelled") {
-      return this.issue({ code: "USER_ACTION", operation: "user prompt", pageUrl: input.origin, message: `The user answered the shell's ${label} prompt: ${input.detail ?? "responded"}.` });
+    if (answered) {
+      const answer = input.kind === "permission" ? permissionDecisions[input.detail ?? ""] : input.detail;
+      return this.issue({ code: "USER_ACTION", operation: "user prompt", pageUrl: input.origin, message: `The user answered the shell's ${label}: ${answer ?? "responded"}.` });
     }
-    return this.issue({ code: "USER_ACTION", operation: "user prompt", pageUrl: input.origin, message: `The shell closed its ${label} prompt without a user answer: ${input.detail ?? "dismissed"}.` });
+    const reason = input.kind === "permission" ? permissionReasons[input.detail ?? ""] : undefined;
+    return this.issue({ code: "USER_ACTION", operation: "user prompt", pageUrl: input.origin, message: `The shell closed its ${label} without a user answer: ${reason ?? input.detail ?? "dismissed"}.` });
   }
 
   setRole(role: "scratch" | "result", page: Page): void {

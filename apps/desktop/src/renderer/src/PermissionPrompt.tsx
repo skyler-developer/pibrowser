@@ -1,122 +1,120 @@
-import { t } from "./ui-text";
-import { useEffect, useId, useRef, useState } from "react";
-import { LAYOUT, type PermissionDecision, type PermissionRequest } from "../../shared/ipc";
+// The permission prompt's controller (E4). The prompt itself is Chrome's: a chip in the omnibox
+// (AddressBar) and a bubble in its own native view under it (PermissionPromptView), because the page views
+// cover anything the shell draws below the address bar. This component renders nothing; it follows the
+// shared state, places the bubble under the chip, keeps Chrome's timers (the chip loses its text after
+// 12 s without the bubble and the request expires 6 s later; a decision is confirmed for 4 s), and brings
+// focus back to the shell when the user closes the bubble.
 
-// This non-modal alert stays entirely in shell chrome: z-index cannot cover native page views.
-// Explicit Escape is the same session-scoped denial as the existing “不允许” action.
-export function PermissionPrompt({ railWidth, top }: { railWidth: number; top: number }) {
-  const [request, setRequest] = useState<PermissionRequest | null>(null);
-  const [pending, setPending] = useState<number | null>(null);
-  const [error, setError] = useState("");
-  const titleId = useId();
-  const descriptionId = useId();
-  const deny = useRef<HTMLButtonElement>(null);
-  const prompt = useRef<HTMLDivElement>(null);
+import { useEffect, useRef } from "react";
+import { permissionPromptStore, permissionPromptVisible, usePermissionPrompt } from "./permission-prompt-store";
+
+/** Chrome's timings for a request waiting without its bubble and for the confirmation after a decision. */
+export const PERMISSION_TIMING = { collapseMs: 12_000, dismissMs: 6_000, confirmationMs: 4_000 } as const;
+/** Gap between the omnibox row and the bubble. */
+const BUBBLE_GAP = 6;
+
+function clearTimers(timers: { collapse?: number; dismiss?: number; confirmation?: number }): void {
+  for (const key of ["collapse", "dismiss", "confirmation"] as const) {
+    if (timers[key] !== undefined) window.clearTimeout(timers[key]);
+    timers[key] = undefined;
+  }
+}
+
+export function PermissionPrompt() {
+  const state = usePermissionPrompt();
+  const { request, bubbleOpen, collapsed, confirmation, hoverCount } = state;
+  const visible = permissionPromptVisible(state);
+  /** The request whose bubble the main process is showing, or null. */
+  const shown = useRef<number | null>(null);
   const previousFocus = useRef<HTMLElement | null>(null);
   const restoreFocus = useRef(false);
-  const responding = useRef<number | null>(null);
-  const currentRequest = useRef<PermissionRequest | null>(null);
-
-  useEffect(() => window.piBrowser.permissions.onRequest((next) => {
-    // Capture before mounting/focusing, so StrictMode replay cannot overwrite the trigger.
-    if (!currentRequest.current) {
-      previousFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    }
-    currentRequest.current = next;
-    responding.current = null;
-    restoreFocus.current = false;
-    setPending(null);
-    setError("");
-    setRequest(next);
-  }), []);
+  const timers = useRef<{ collapse?: number; dismiss?: number; confirmation?: number }>({});
 
   useEffect(() => {
+    const api = window.piBrowser.permissions;
+    const offRequest = api.onRequest((next) => {
+      // Captured before the bubble takes focus, so focus can return to what the user was doing.
+      if (!permissionPromptStore.getSnapshot().request) {
+        previousFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      }
+      permissionPromptStore.receive(next);
+    });
+    const offCancel = api.onCancel((id) => permissionPromptStore.cancelled(id));
+    const offClosed = api.onBubbleClosed(({ id, decision }) => {
+      // A decided request ends with the page focused (the main process does that); a bubble the user closed
+      // ends with the shell focused, and the element the user had before returns.
+      restoreFocus.current = !decision && shown.current === id;
+      shown.current = null;
+      permissionPromptStore.bubbleClosed(id, decision);
+    });
+    return () => {
+      offRequest();
+      offCancel();
+      offClosed();
+    };
+  }, []);
+
+  // The bubble follows the chip: it is placed under the chip when the request's tab is active, moved when the
+  // layout changes, and removed otherwise (another tab is active, the address bar took focus, or the chip was
+  // clicked). Measurements must follow every layout change, so this runs after each render while a request waits.
+  useEffect(() => {
+    const api = window.piBrowser.permissions;
+    const id = request?.id;
+    if (id === undefined || !visible || !bubbleOpen) {
+      // Another tab is active, the address bar took focus, the chip was clicked, or the request is over.
+      if (shown.current !== null) {
+        shown.current = null;
+        api.closeBubble();
+      }
+      return;
+    }
+    const chip = document.querySelector<HTMLElement>(".permission-chip");
+    if (!chip) return;
+    const bounds = chip.getBoundingClientRect();
+    if (shown.current === id) api.moveBubble(bounds.left, bounds.bottom + BUBBLE_GAP);
+    else {
+      shown.current = id;
+      void api.openBubble(id, bounds.left, bounds.bottom + BUBBLE_GAP).catch(() => {
+        if (shown.current === id) shown.current = null;
+      });
+    }
+  });
+
+  useEffect(() => {
+    const pending = timers.current;
+    clearTimers(pending);
+    const id = request?.id;
+    if (id === undefined) return;
+    if (confirmation) {
+      pending.confirmation = window.setTimeout(() => permissionPromptStore.cancelled(id), PERMISSION_TIMING.confirmationMs);
+    } else if (visible && !bubbleOpen) {
+      // Chrome keeps a dismissed bubble's request answerable from the chip, first with its text, then as an icon.
+      if (collapsed) pending.dismiss = window.setTimeout(() => void window.piBrowser.permissions.dismiss(id, "ignored"), PERMISSION_TIMING.dismissMs);
+      else {
+        pending.collapse = window.setTimeout(() => {
+          permissionPromptStore.collapse();
+          pending.dismiss = window.setTimeout(() => void window.piBrowser.permissions.dismiss(id, "ignored"), PERMISSION_TIMING.dismissMs);
+        }, PERMISSION_TIMING.collapseMs);
+      }
+    }
+    return () => clearTimers(pending);
+  }, [request, visible, bubbleOpen, collapsed, confirmation, hoverCount]);
+
+  useEffect(() => {
+    if (!restoreFocus.current) return;
+    restoreFocus.current = false;
     const frame = requestAnimationFrame(() => {
-      if (request) deny.current?.focus({ preventScroll: true });
-      else if (restoreFocus.current) {
-        restoreFocus.current = false;
-        const target = previousFocus.current;
-        // Never steal focus if the user already moved to a different shell control.
-        if (document.activeElement !== document.body && document.activeElement !== document.documentElement) return;
-        if (target?.isConnected && target !== document.body && target !== document.documentElement && !target.closest("[inert]") && !target.matches(":disabled")) target.focus({ preventScroll: true });
-        else {
-          const surface = document.querySelector<HTMLElement>(".settings:not([hidden]) .settings-head button, .page-overlay-search, .page-overlay-head button, .history-head button");
-          (surface ?? document.querySelector<HTMLElement>(".browser-menu-trigger"))?.focus({ preventScroll: true });
-        }
+      const target = previousFocus.current;
+      // Never steal focus if the user already moved to a different shell control.
+      if (document.activeElement !== document.body && document.activeElement !== document.documentElement) return;
+      if (target?.isConnected && target !== document.body && target !== document.documentElement && !target.closest("[inert]") && !target.matches(":disabled")) target.focus({ preventScroll: true });
+      else {
+        const surface = document.querySelector<HTMLElement>(".settings:not([hidden]) .settings-head button, .page-overlay-search, .page-overlay-head button, .history-head button");
+        (surface ?? document.querySelector<HTMLElement>(".browser-menu-trigger"))?.focus({ preventScroll: true });
       }
     });
     return () => cancelAnimationFrame(frame);
-  }, [request]);
+  }, [request, bubbleOpen]);
 
-  const answer = async (decision: PermissionDecision) => {
-    const active = currentRequest.current;
-    if (!active || responding.current === active.id) return;
-    responding.current = active.id;
-    setPending(active.id);
-    setError("");
-    try {
-      await window.piBrowser.permissions.respond(active.id, decision);
-      if (currentRequest.current?.id !== active.id) return;
-      restoreFocus.current = Boolean(prompt.current?.contains(document.activeElement));
-      currentRequest.current = null;
-      setRequest(null);
-    } catch {
-      if (currentRequest.current?.id === active.id) setError(t("权限决定未发送，请重试", "The permission decision was not sent. Try again"));
-    } finally {
-      if (responding.current === active.id) {
-        responding.current = null;
-        setPending(null);
-      }
-    }
-  };
-
-  useEffect(() => {
-    if (!request) return;
-    const onEscape = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
-      event.preventDefault();
-      event.stopPropagation();
-      void answer("deny");
-    };
-    // The permission is topmost, including when focus moved to another shell surface.
-    window.addEventListener("keydown", onEscape, true);
-    return () => window.removeEventListener("keydown", onEscape, true);
-  }, [request]);
-
-  if (!request) return null;
-  const busy = pending === request.id;
-  const twoButtons = request.kind === "notifications";
-
-  return (
-    <div
-      ref={prompt}
-      className="permission-pop"
-      style={{
-        left: Math.max(railWidth + 8, 80), right: 8, top: top + 4,
-        width: "auto", height: LAYOUT.stripHeight - 8, maxHeight: LAYOUT.stripHeight - 8,
-        boxSizing: "border-box", padding: "0 8px", flexDirection: "row", alignItems: "center",
-        overflow: "auto", gap: 8,
-      }}
-      role="alertdialog"
-      aria-modal={false}
-      aria-labelledby={titleId}
-      aria-describedby={descriptionId}
-      aria-busy={busy}
-    >
-      <svg className="toolbar-icon" width="16" height="16" style={{ flexShrink: 0 }} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" aria-hidden="true" focusable="false">
-        <path d="m12 3 8 3v6c0 4-4 7-8 9-4-2-8-5-8-9V6Z" /><path d="M12 8v5m0 3h.01" />
-      </svg>
-      <div style={{ flex: "1 1 auto", minWidth: 0, fontSize: 13, lineHeight: "16px" }}>
-        <strong id={titleId} title={request.origin} style={{ display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{request.origin}</strong>
-        <p id={descriptionId} title={t(`想要使用${request.label}`, `wants to use ${request.label}`)} style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontSize: 13, lineHeight: "16px" }}>
-          {error ? <span role="alert">{error}</span> : busy ? t("正在发送权限决定…", "Sending the decision…") : t(`想要使用${request.label}`, `wants to use ${request.label}`)}
-        </p>
-      </div>
-      <div className="permission-actions" style={{ flexDirection: "row", flexShrink: 0 }}>
-        <button type="button" className="nav" style={{ width: "auto", whiteSpace: "nowrap", minHeight: 32 }} aria-disabled={busy} onClick={() => void answer("allow-once")}>{twoButtons ? t("允许", "Allow") : t("仅本次允许", "Allow once")}</button>
-        {!twoButtons ? <button type="button" className="nav" style={{ width: "auto", whiteSpace: "nowrap", minHeight: 32 }} aria-disabled={busy} onClick={() => void answer("allow-always")}>{t("每次访问都允许", "Allow every time")}</button> : null}
-        <button ref={deny} type="button" className="nav" style={{ width: "auto", whiteSpace: "nowrap", minHeight: 32 }} title={t("不允许（Esc）", "Don't allow (Esc)")} aria-disabled={busy} onClick={() => void answer("deny")}>{t("不允许", "Don't allow")}</button>
-      </div>
-    </div>
-  );
+  return null;
 }

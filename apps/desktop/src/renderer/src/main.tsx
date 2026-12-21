@@ -5,6 +5,7 @@ import "./agent-panel.css";
 import { App } from "./App";
 import { BrowserMenu } from "./BrowserMenu";
 import { SiteInfoPanel, OmniboxSuggestions } from "./AddressBar";
+import { PermissionPromptView } from "./PermissionPromptView";
 import { ShellTooltipView } from "./ShellTooltipView";
 import { StatusBubble } from "./StatusBubble";
 import { TranslateBubble } from "./TranslateBubble";
@@ -18,6 +19,7 @@ const omniboxPopup = window.piBrowserOmniboxPopup;
 const statusBubble = window.piBrowserStatusBubble;
 const shellTooltip = window.piBrowserShellTooltip;
 const translateBubble = window.piBrowserTranslateBubble;
+const permissionPopup = window.piBrowserPermissionPopup;
 const params = new URLSearchParams(window.location.search);
 if (browserMenu) document.body.classList.add("browser-menu-view");
 // The status bubble is painted over the page, so its view must stay transparent wherever the bubble is not.
@@ -26,6 +28,8 @@ if (statusBubble) document.body.classList.add("status-bubble-view");
 if (translateBubble) document.body.classList.add("translate-bubble-view");
 // Same for the shell tooltip, whose view shows only the tooltip and its shadow.
 if (shellTooltip) document.body.classList.add("shell-tooltip-view");
+// And for the permission bubble, whose view shows only the bubble's card.
+if (permissionPopup) document.body.classList.add("permission-popup-view");
 createRoot(root).render(
   <StrictMode>
     {siteInfo ? <SiteInfoPanel host={params.get("host") ?? ""} secure={params.get("secure") === "true"} onClose={siteInfo.close} />
@@ -34,6 +38,7 @@ createRoot(root).render(
       : statusBubble ? <StatusBubble />
       : shellTooltip ? <ShellTooltipView />
       : translateBubble ? <TranslateBubble />
+      : permissionPopup ? <PermissionPromptView />
       : <App productPlugins={productPlugins} />}
   </StrictMode>,
 );

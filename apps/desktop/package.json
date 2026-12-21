@@ -24,6 +24,7 @@
     "verify:plugins": "electron verify/plugins.cjs",
     "verify:page-menu": "electron verify/page-menu.cjs",
     "verify:translate": "electron verify/translate.cjs",
+    "verify:permission": "electron verify/permission-prompt.cjs",
     "verify:task-panel": "electron verify/task-panel.cjs",
     "verify:external-url": "electron verify/external-url.cjs",
     "verify:extensions": "node verify/extensions.cjs",

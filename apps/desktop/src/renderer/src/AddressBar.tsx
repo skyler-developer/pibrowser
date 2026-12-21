@@ -2,6 +2,8 @@ import { t } from "./ui-text";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { isUrlInput } from "../../shared/address";
 import { internalPageForUrl, type NavigateDisposition, type OmniboxPopupState, type OmniboxSuggestion, type TabSummary } from "../../shared/ipc";
+import { permissionPromptStore, permissionPromptVisible, usePermissionPrompt } from "./permission-prompt-store";
+import { PermissionIcon, chipText, confirmationText, primaryKind } from "./permission-text";
 
 // Address bar (matrix D2–D9): URL/search input with a suggestions dropdown (history + engine
 // suggestions), inline completion of the top suggestion, site-info popup, zoom indicator, and
@@ -66,6 +68,14 @@ export function AddressBar({ active, tabs, showFullUrls, bookmarked, onToggleBoo
   const zoomPanel = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const omnibox = useRef<HTMLDivElement>(null);
+  // Chrome's permission chip lives at the left of the omnibox while a page's request waits or is confirmed.
+  const permission = usePermissionPrompt();
+  const permissionVisible = permissionPromptVisible(permission);
+  useEffect(() => permissionPromptStore.setActiveTab(active?.id ?? null), [active?.id]);
+  // A permission request that arrives while the user is typing here shows only its chip, as Chrome's does. The
+  // focused address bar alone holds the page's full address, which is not typing yet.
+  const fullAddress = active?.url === "about:blank" ? "" : active?.url ?? "";
+  useEffect(() => permissionPromptStore.setAddressEditing(draft !== null && draft !== fullAddress), [draft, fullAddress]);
   const ids = useId();
   const requestSeq = useRef(0);
   const mounted = useRef(false);
@@ -465,7 +475,7 @@ export function AddressBar({ active, tabs, showFullUrls, bookmarked, onToggleBoo
         <Icon name="reload" />
       </button>
       <div className="omnibox" ref={omnibox}>
-        {host ? (
+        {host && !permissionVisible ? (
           <button
             className={`nav site-trigger ${siteOpen ? "on" : ""}`}
             title={secure ? t("连接安全", "Connection is secure") : t("连接不安全", "Connection is not secure")}
@@ -481,6 +491,28 @@ export function AddressBar({ active, tabs, showFullUrls, bookmarked, onToggleBoo
             aria-expanded={siteOpen}
           >
             {secure ? <TuneIcon /> : <Icon name="warning" />}
+          </button>
+        ) : null}
+        {permissionVisible && permission.request ? (
+          <button
+            type="button"
+            className={`permission-chip ${permission.confirmation ? `confirmation ${permission.confirmation === "deny" ? "blocked" : ""}` : permission.collapsed ? "collapsed" : ""}`}
+            title={permission.confirmation ? t("打开站点信息", "Open site info") : chipText(permission.request.kinds, permission.request.permission)}
+            aria-haspopup="dialog"
+            aria-expanded={permission.bubbleOpen}
+            onMouseEnter={() => permissionPromptStore.hover()}
+            onClick={(event) => {
+              // A confirmed decision opens the site info, Chrome's path to a site's permissions; a waiting request toggles its bubble.
+              if (!permission.confirmation) {
+                permissionPromptStore.toggleBubble();
+                return;
+              }
+              const bounds = event.currentTarget.getBoundingClientRect();
+              if (active) void window.piBrowser.shell.toggleSiteInfo(active.id, url, bounds.left, bounds.bottom + 4).catch(() => undefined);
+            }}
+          >
+            <PermissionIcon kind={primaryKind(permission.request.kinds)} />
+            <span className="permission-chip-text">{permission.confirmation ? confirmationText(permission.confirmation) : chipText(permission.request.kinds, permission.request.permission)}</span>
           </button>
         ) : null}
         <input
@@ -511,6 +543,9 @@ export function AddressBar({ active, tabs, showFullUrls, bookmarked, onToggleBoo
           }}
           onKeyDown={onKeyDown}
           onFocus={() => {
+            // The address bar taking the keyboard closes the bubble so the prompt makes room for typing. (Chrome
+            // goes further and drops the request once the user types; the shell keeps it behind the chip.)
+            permissionPromptStore.dismissBubble();
             // Focus returning from the suggestions view keeps the draft; a fresh focus shows the full URL.
             const resuming = edit?.context === context;
             selectPending.current = !resuming;

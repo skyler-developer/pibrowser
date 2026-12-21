@@ -678,7 +678,7 @@ export function App({ productPlugins }: { productPlugins: readonly ProductUiPlug
       {projectsActive && !pageHidden ? <ProjectManagerPage /> : null}
       <TooltipLayer />
       <ProjectTrustDialog scope={newTabSurface || internalActive ? "full" : "panel"} />
-      <PermissionPrompt railWidth={railWidth} top={stripTop} />
+      <PermissionPrompt />
       <AuthPrompt railWidth={railWidth} top={stripTop} />
       {importPrompt.pending && isNewTab ? (
         <ImportPrompt

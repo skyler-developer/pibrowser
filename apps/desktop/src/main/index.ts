@@ -63,6 +63,7 @@ import { clampHistoryColumnWidth } from "../shared/history-column";
 import { HOME_URL, TabManager, type PageContextMenu } from "./tabs";
 import { StatusBubble } from "./status-bubble";
 import { ShellTooltip } from "./shell-tooltip";
+import { PermissionPromptView } from "./permission-prompt-view";
 import { TranslateBubble } from "./translate-bubble";
 import { pageMatchesTarget, targetLanguageFor, TranslateManager } from "./translate";
 import { TaskStore } from "./task-store";
@@ -166,6 +167,8 @@ interface Shell {
   /** Session partition of the window's tabs; a window opened from it keeps the same login state. */
   partition: string;
   siteInfo?: { context: string; close(focus?: SiteInfoPopupState["focus"]): void };
+  /** The permission bubble under the omnibox chip (E4), created on first use and reused per window. */
+  permissionPrompt?: PermissionPromptView;
   browserMenu?: { close(result?: BrowserMenuResult): void };
   /** The omnibox suggestions view (D4), kept per window and shown while the shell has rows for it.
    * `request` numbers the latest show or hide so a load finishing late cannot show rows the shell closed;
@@ -209,7 +212,7 @@ export class ShellApp {
   private quitConfirmed = false;
   /** Sessions that already have download/permission handlers attached. */
   private readonly attachedSessions = new WeakSet<Electron.Session>();
-  /** "allow-always"/"deny" decisions per origin+permission (session lifetime; Chrome persists theirs). */
+  /** "allow-always"/"deny" decisions per origin+permission kind (session lifetime; Chrome persists theirs). */
   private readonly permissionDecisions = new Map<string, PermissionDecision>();
   /** Native project picker is shared by all windows; only one may wait for a folder at a time. */
   private projectPickerActive = false;
@@ -217,7 +220,7 @@ export class ShellApp {
   /** Debounces panel-width persistence: a drag sends a width every frame. */
   private panelWidthSaveTimer: NodeJS.Timeout | null = null;
   private historyColumnWidthSaveTimer: NodeJS.Timeout | null = null;
-  private readonly pendingPermissions = new Map<number, { webContentsId: number; origin: string; permission: PermissionKind; callback: (granted: boolean) => void }>();
+  private readonly pendingPermissions = new Map<number, { webContentsId: number; tabId: string; win: BrowserWindow; origin: string; host: string; kinds: PermissionKind[]; permission: string; callback: (granted: boolean) => void }>();
   private readonly pendingAuth = new Map<number, { webContentsId: number; win: BrowserWindow; answer: (credentials: string[] | null) => void }>();
   private nextAuthId = 1;
   /** Hosts whose certificate error the user chose to ignore; forgotten when the app quits. */
@@ -446,15 +449,19 @@ export class ShellApp {
       responseHeaders[key] = [...(responseHeaders[key] ?? []), "worker-src 'none'"];
       callback({ responseHeaders });
     });
-    target.setPermissionRequestHandler((webContents, permission, callback) => {
-      this.requestPermission(webContents.id, permission, callback);
+    target.setPermissionRequestHandler((webContents, permission, callback, details) => {
+      this.requestPermission(webContents.id, permission, details, callback);
     });
-    target.setPermissionCheckHandler((webContents, permission) => {
+    target.setPermissionCheckHandler((webContents, permission, requestingOrigin, details) => {
       if (!webContents) return false;
-      const kind = permissionKindOf(permission);
-      if (!kind) return false;
-      const key = `${originOf(webContents.getURL())}|${kind}`;
-      return this.permissionDecisions.get(key) === "allow-always";
+      // A permission the shell grants without asking also reads as granted here, so pages see one answer.
+      if (SILENT_PERMISSIONS.has(permission)) return true;
+      // A media check names the camera, the microphone or neither; an unnamed one passes only when both are allowed.
+      const kinds: PermissionKind[] = permission === "media"
+        ? details.mediaType === "video" ? ["camera"] : details.mediaType === "audio" ? ["microphone"] : ["camera", "microphone"]
+        : permissionKindsOf(permission, []);
+      const origin = details.securityOrigin || requestingOrigin || originOf(webContents.getURL());
+      return decisionKeys(kinds, permission).every((key) => this.permissionDecisions.get(`${origin}|${key}`) === "allow-always");
     });
   }
 
@@ -545,32 +552,74 @@ export class ShellApp {
     }
   }
 
-  /** E4: turns a Chromium permission request into a renderer dialog in the owning window. */
-  private requestPermission(webContentsId: number, permission: string, callback: (granted: boolean) => void): void {
+  /** E4: turns a Chromium permission request into Chrome's prompt in the owning window: a chip in the omnibox
+   * with the request bubble under it. Decisions made for every visit, and blocks, are applied without asking. */
+  private requestPermission(webContentsId: number, permission: string, details: Electron.PermissionRequest, callback: (granted: boolean) => void): void {
     const shellRecord = [...this.shells.values()].find((s) => s.tabs.findByWebContentsId(webContentsId));
-    const kind = permissionKindOf(permission);
-    if (!shellRecord || !kind) {
+    const kinds = permissionKindsOf(permission, requestedMediaTypes(details));
+    if (!shellRecord) {
       callback(false);
       return;
     }
-    const entry = shellRecord.tabs.findByWebContentsId(webContentsId);
-    const tab = entry ? shellRecord.tabs.tab(entry) : undefined;
-    const origin = originOf(tab?.view.webContents.getURL() ?? "");
-    const key = `${origin}|${kind}`;
-    const stored = this.permissionDecisions.get(key);
-    if (stored === "allow-always") {
+    if (SILENT_PERMISSIONS.has(permission)) {
       callback(true);
       return;
     }
-    if (stored === "deny") {
+    const tabId = shellRecord.tabs.findByWebContentsId(webContentsId) ?? "";
+    const requestingUrl = details.requestingUrl || shellRecord.tabs.tab(tabId)?.view.webContents.getURL() || "";
+    let origin = originOf(requestingUrl);
+    // A URL whose origin does not parse (data:, about:blank, blob: with a null origin) is not a site a decision
+    // can belong to, and Chrome refuses it; a local file shares one key with every other local file.
+    if (origin === "null") {
+      if (!requestingUrl.startsWith("file:")) {
+        callback(false);
+        return;
+      }
+      origin = "file://";
+    }
+    const stored = decisionKeys(kinds, permission).map((key) => this.permissionDecisions.get(`${origin}|${key}`));
+    if (stored.every((decision) => decision === "allow-always")) {
+      callback(true);
+      return;
+    }
+    if (stored.some((decision) => decision === "deny")) {
       callback(false);
       return;
     }
+    const host = origin === "file://" ? fileNameOf(requestingUrl) : hostOf(origin);
     const id = this.nextPermissionId++;
-    this.pendingPermissions.set(id, { webContentsId, origin, permission: kind, callback });
+    this.pendingPermissions.set(id, { webContentsId, tabId, win: shellRecord.win, origin, host, kinds, permission, callback });
     shellRecord.browserMenu?.close();
-    shellRecord.win.webContents.send(IPC.PERMISSION_REQUEST, { id, origin, kind, label: PERMISSION_LABELS[kind] });
-    this.notifyTaskHostEvent(webContentsId, { kind: "permission", state: "pending", origin, detail: kind });
+    shellRecord.win.webContents.send(IPC.PERMISSION_REQUEST, { id, host, kinds, permission, tabId });
+    this.notifyTaskHostEvent(webContentsId, { kind: "permission", state: "pending", origin, detail: kinds.join("+") });
+  }
+
+  /** The request is over without a user decision (the prompt expired or was superseded, the page that asked
+   * navigated away or its tab closed): the page is refused, nothing is recorded, and the shell drops the prompt. */
+  private dropPermission(id: number, reason: "ignored" | "superseded" | "navigated" | "page closed"): void {
+    const pending = this.pendingPermissions.get(id);
+    if (!pending) return;
+    this.pendingPermissions.delete(id);
+    pending.callback(false);
+    this.notifyTaskHostEvent(pending.webContentsId, { kind: "permission", state: "resolved", origin: pending.origin, detail: reason });
+    this.closePermissionBubble(pending.win, false, id);
+    if (pending.win.isDestroyed()) return;
+    pending.win.webContents.send(IPC.PERMISSION_CANCEL, id);
+  }
+
+  /** A tab's page is gone: every request it still has pending is dropped. */
+  private cancelPermissions(tabId: string, reason: "navigated" | "page closed"): void {
+    for (const [id, pending] of this.pendingPermissions) {
+      if (pending.tabId === tabId) this.dropPermission(id, reason);
+    }
+  }
+
+  /** Closes the window's permission bubble if it shows one, or only when it shows request `onlyForId`; returns
+   * the window's shell record. */
+  private closePermissionBubble(win: BrowserWindow, notify: boolean, onlyForId?: number): Shell | undefined {
+    const shellRecord = [...this.shells.values()].find((s) => s.win === win);
+    shellRecord?.permissionPrompt?.close(notify, onlyForId);
+    return shellRecord;
   }
 
   /** With Warn Before Quitting on, Cmd-Q asks for confirmation first (C11; dialog instead of
@@ -839,9 +888,13 @@ export class ShellApp {
       onMainFrameNavigated: (tabId) => {
         if (tabId === tabs.activeTabId()) shellRecord.browserMenu?.close();
         shellRecord.translate?.navigated(tabId);
+        this.cancelPermissions(tabId, "navigated");
       },
       onDocumentReady: (tabId) => shellRecord.translate?.noteDocumentReady(tabId),
-      onTabClosed: (tabId) => shellRecord.translate?.closed(tabId),
+      onTabClosed: (tabId) => {
+        shellRecord.translate?.closed(tabId);
+        this.cancelPermissions(tabId, "page closed");
+      },
       onNavigationError: () => {
         if (!shellRecord.win.isDestroyed()) shellRecord.win.webContents.focus();
       },
@@ -2140,12 +2193,44 @@ export class ShellApp {
     ipcMain.handle(IPC.DOWNLOADS_ACTION, perWindow((_s, id, action) => this.downloadAction(Number(id), String(action))));
     ipcMain.handle(IPC.PERMISSION_RESPOND, (_e, id: number, decision: PermissionDecision) => {
       const pending = this.pendingPermissions.get(Number(id));
-      if (!pending) return;
+      if (!pending || (decision !== "allow-once" && decision !== "allow-always" && decision !== "deny")) return;
       this.pendingPermissions.delete(Number(id));
-      if (decision !== "allow-once") this.permissionDecisions.set(`${pending.origin}|${pending.permission}`, decision);
+      if (decision !== "allow-once") for (const key of decisionKeys(pending.kinds, pending.permission)) this.permissionDecisions.set(`${pending.origin}|${key}`, decision);
       pending.callback(decision !== "deny");
       this.notifyTaskHostEvent(pending.webContentsId, { kind: "permission", state: "resolved", origin: pending.origin, detail: decision });
+      // The bubble goes with its answer; the shell's chip then confirms the decision, as Chrome's does, and
+      // the page gets the keyboard back.
+      const shellRecord = this.closePermissionBubble(pending.win, false);
+      const page = shellRecord?.tabs.tab(pending.tabId)?.view.webContents;
+      if (page && !page.isDestroyed() && shellRecord?.tabs.activeTabId() === pending.tabId) page.focus();
+      if (!pending.win.isDestroyed()) pending.win.webContents.send(IPC.PERMISSION_BUBBLE_CLOSED, { id: Number(id), decision });
     });
+    ipcMain.handle(IPC.PERMISSION_DISMISS, (_e, input: unknown) => {
+      // The shell names the request and why it ended without an answer; a superseded request is not an expired one.
+      const { id, reason } = (input ?? {}) as { id?: unknown; reason?: unknown };
+      if (typeof id === "number" && Number.isInteger(id) && (reason === "ignored" || reason === "superseded")) this.dropPermission(id, reason);
+    });
+    ipcMain.handle(IPC.PERMISSION_BUBBLE_OPEN, perWindow(async (s, input: unknown) => {
+      const open = parsePermissionBubbleOpen(input);
+      const pending = open ? this.pendingPermissions.get(open.id) : undefined;
+      if (!open || !pending || s.win.isDestroyed()) return false;
+      // The bubble draws what the main process holds about the request, not what the shell sends.
+      s.permissionPrompt ??= new PermissionPromptView({
+        contentView: s.win.contentView,
+        onClose: (id) => {
+          if (s.win.isDestroyed()) return;
+          // A bubble the user closed hands the keyboard back to the shell, whose chip stays reachable.
+          s.win.webContents.send(IPC.PERMISSION_BUBBLE_CLOSED, { id });
+          s.win.webContents.focus();
+        },
+      });
+      await s.permissionPrompt.show({ id: open.id, host: pending.host, kinds: pending.kinds, permission: pending.permission }, open.x, open.y);
+      return true;
+    }));
+    ipcMain.on(IPC.PERMISSION_BUBBLE_CLOSE, perWindow((s) => s.permissionPrompt?.close(false)));
+    ipcMain.on(IPC.PERMISSION_BUBBLE_MOVE, perWindow((s, x: unknown, y: unknown) => {
+      if (typeof x === "number" && typeof y === "number" && Number.isFinite(x) && Number.isFinite(y)) s.permissionPrompt?.move(x, y);
+    }));
     ipcMain.handle(IPC.AUTH_RESPOND, (event, id: unknown, credentials: unknown) => {
       // Only the window showing the form may answer it, with a username and a password or nothing.
       const valid = credentials === null || (Array.isArray(credentials) && credentials.length === 2 && credentials.every((entry) => typeof entry === "string"));
@@ -2585,19 +2670,51 @@ function hostOf(url: string): string {
   }
 }
 
-const PERMISSION_LABELS: Record<PermissionKind, string> = {
-  media: "摄像头和麦克风",
-  geolocation: "位置信息",
-  notifications: "通知",
-  other: "此页面请求的权限",
-};
+/** Permissions Chrome grants without a prompt (full screen, clipboard writes, media keys, file-system and
+ * persistent storage, wake locks, speaker selection); the shell grants them the same way. */
+const SILENT_PERMISSIONS = new Set([
+  "fullscreen", "automatic-fullscreen", "clipboard-sanitized-write", "mediaKeySystem", "fileSystem", "persistent-storage",
+  "screen-wake-lock", "system-wake-lock", "speaker-selection", "top-level-storage-access",
+]);
 
-/** Maps Chromium's permission names onto the four dialog kinds (E4). */
-function permissionKindOf(permission: string): PermissionKind | null {
-  if (permission === "media" || permission === "camera" || permission === "microphone") return "media";
-  if (permission === "geolocation") return "geolocation";
-  if (permission === "notifications") return "notifications";
-  return "other";
+/** The media types a permission request names; only media requests carry them. */
+function requestedMediaTypes(details: Electron.PermissionRequest): readonly string[] {
+  const mediaTypes = (details as Electron.MediaAccessPermissionRequest).mediaTypes;
+  return Array.isArray(mediaTypes) ? mediaTypes : [];
+}
+
+/** The last path segment of a file URL, decoded where it is valid percent-encoding (a name such as `100%.html`
+ * is not, and stays as it is). */
+function fileNameOf(url: string): string {
+  const name = new URL(url).pathname.split("/").pop() || "file";
+  try {
+    return decodeURIComponent(name);
+  } catch {
+    return name;
+  }
+}
+
+/** The keys a decision is stored under: one per kind, except that the generic kind keeps Chromium's own
+ * permission name so allowing one little-known permission never allows another. */
+function decisionKeys(kinds: readonly PermissionKind[], permission: string): string[] {
+  return kinds.map((kind) => (kind === "other" ? permission : kind));
+}
+
+/** Maps a Chromium permission request onto the kinds the prompt names (E4). A media request names the camera,
+ * the microphone or both, as Chrome's prompt lists them; anything else is one kind. */
+function permissionKindsOf(permission: string, mediaTypes: readonly string[]): PermissionKind[] {
+  if (permission === "media") {
+    const kinds: PermissionKind[] = [];
+    if (mediaTypes.includes("video") || mediaTypes.includes("unsized")) kinds.push("camera");
+    if (mediaTypes.includes("audio")) kinds.push("microphone");
+    // Without a type list the request is described as both, so the prompt never understates what the page gets.
+    return kinds.length ? kinds : ["camera", "microphone"];
+  }
+  if (permission === "geolocation" || permission === "geolocation-approximate") return ["geolocation"];
+  if (permission === "notifications") return ["notifications"];
+  if (permission === "clipboard-read") return ["clipboard-read"];
+  if (permission === "midi" || permission === "midiSysex") return ["midi"];
+  return ["other"];
 }
 
 function originOf(url: string): string {
@@ -2606,6 +2723,15 @@ function originOf(url: string): string {
   } catch {
     return url;
   }
+}
+
+/** The shell's request to draw the permission bubble for request `id` below its chip at content coordinates
+ * (`x`, `y`), or null when the message is not that. */
+function parsePermissionBubbleOpen(value: unknown): { id: number; x: number; y: number } | null {
+  if (!value || typeof value !== "object") return null;
+  const { id, x, y } = value as { id?: unknown; x?: unknown; y?: unknown };
+  if (typeof id !== "number" || !Number.isInteger(id) || typeof x !== "number" || typeof y !== "number" || !Number.isFinite(x) || !Number.isFinite(y)) return null;
+  return { id, x, y };
 }
 
 function parseProductMenu(value: unknown): ProductMenuRequest {
