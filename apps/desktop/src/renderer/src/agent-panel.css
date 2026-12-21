@@ -800,9 +800,8 @@ where typing goes, and the check mark alone marks the current model. */
   transform-origin: top right;
   animation: history-pop-enter var(--motion-pop) var(--ease-enter) both;
 }
-/* The delete confirm is absolutely positioned inside the card; a short list must not clip it.
- * Capped at the popover's own max-height so a very short sidebar never pushes it past the panel. */
-.history-overlay:has(.history-confirm-layer) { min-height: min(240px, calc(100% - var(--agent-head-h) - 16px)); }
+/* The row menu lives inside the drawer card; no confirm-specific height hack is needed anymore
+ * (the delete confirmation moved to a panel-root modal, like the rename dialog). */
 /* Higher specificity than .history.closing below so the popover exits with its own scale animation;
  * 160ms matches HISTORY_EXIT_MS in App.tsx (the unmount delay). */
 .history.history-overlay.closing { animation: history-pop-exit 160ms var(--ease-exit) both; }
@@ -858,10 +857,12 @@ where typing goes, and the check mark alone marks the current model. */
 .history .history-menu-item.danger:focus-visible, .history .history-menu-item.danger:active { background: color-mix(in srgb, var(--danger) 16%, transparent); color: var(--danger); }
 .history-menu-item:disabled { opacity: .4; cursor: default; }
 .history-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; line-height: 20px; }
-/* Rename dialog, following Tabbit 2.1.39.0's 重命名会话 dialog (live CDP 2026-12-19): a 420px glass
-   panel over a 60% scrim, a 60px header with the title and a round close button, one 36px field with
-   the accent focus border, and a 20px footer of pill buttons with 保存 on the accent. Tabbit rounds
-   it to 48px only where corner-shape is supported. The layer is mounted on the panel root like the
+/* Rename dialog, following Tabbit 2.1.39.0's 重命名会话 dialog (live CDP 2026-12-19/12-21): a
+   420px glass panel over the panel-wide scrim (40% ink in light, 60% in dark), a 48px header with
+   a hairline bottom border carrying the
+   16px/500 title and a round close button, one 36px field at 14px/20 with the accent focus border,
+   and a 20px footer of pill buttons with 保存 on the accent. Tabbit rounds it to 48px only where
+   corner-shape is supported. The layer is mounted on the panel root like the
    expanded table dialog: centred on the panel, never on the viewport, which the native page view
    partly covers (ui-interaction-guidelines §6). */
 .history-rename-layer {
@@ -874,16 +875,16 @@ where typing goes, and the check mark alone marks the current model. */
   background: light-dark(#0a0a0b66, #00000099);
   animation: panel-pop var(--motion-fast) ease-out both;
 }
-.history-rename-dialog { display: flex; flex-direction: column; width: min(420px, 100%); border-radius: 28px; background: light-dark(#ffffff, rgb(27 27 27 / 88%)); backdrop-filter: blur(30px) saturate(100%); box-shadow: inset 0 0 0 .5px light-dark(rgb(0 0 0 / 8%), rgb(255 255 255 / 20%)), 0 4px 12px light-dark(rgb(0 0 0 / 10%), rgb(0 0 0 / 30%)), 0 -1px 2px light-dark(rgb(0 0 0 / 4%), rgb(0 0 0 / 30%)); }
+.history-rename-dialog { display: flex; flex-direction: column; width: min(420px, 100%); border-radius: 28px; background: light-dark(#ffffff, rgb(27 27 27 / 85%)); backdrop-filter: blur(30px) saturate(100%); box-shadow: inset 0 0 0 .5px light-dark(rgb(0 0 0 / 8%), rgb(255 255 255 / 20%)), 0 4px 12px light-dark(rgb(0 0 0 / 10%), rgb(0 0 0 / 30%)), 0 -1px 2px light-dark(rgb(0 0 0 / 4%), rgb(0 0 0 / 30%)); }
 @supports (corner-shape: squircle) { .history-rename-dialog { border-radius: 48px; corner-shape: squircle; } }
-.history-rename-head { display: flex; align-items: center; gap: 12px; height: 60px; padding: 20px 20px 8px; }
-.history-rename-head h3 { flex: 1; min-width: 0; margin: 0; overflow: hidden; color: var(--agent-title); font-size: 16px; line-height: 24px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.history-rename-head { display: flex; align-items: center; gap: 12px; height: 48px; padding: 0 20px; box-shadow: inset 0 -1px light-dark(rgb(0 0 0 / 8%), rgb(255 255 255 / 12%)); }
+.history-rename-head h3 { flex: 1; min-width: 0; margin: 0; overflow: hidden; color: var(--agent-title); font-size: 16px; line-height: 24px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
 .history-rename-close { flex: none; display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--muted); }
 .history-rename-close:hover { background: light-dark(rgb(0 0 0 / 5%), rgb(255 255 255 / 8%)); color: var(--fg); }
 .history-rename-close .panel-icon { width: 16px; height: 16px; }
 .history-rename-close:focus-visible, .history-rename-button:focus-visible { outline: 2px solid var(--agent-accent); outline-offset: 1px; }
 .history-rename-field { padding: 0 20px; }
-.history-rename-field input { box-sizing: border-box; width: 100%; height: 36px; padding: 0 12px; border: 1px solid var(--agent-control-line); border-radius: 12px; background: light-dark(rgb(0 0 0 / 3%), rgb(255 255 255 / 3%)); color: var(--fg); font: inherit; line-height: 20px; text-overflow: ellipsis; }
+.history-rename-field input { box-sizing: border-box; width: 100%; height: 36px; padding: 0 12px; border: 1px solid var(--agent-control-line); border-radius: 12px; background: light-dark(rgb(0 0 0 / 3%), rgb(255 255 255 / 3%)); color: var(--fg); font-size: 14px; line-height: 20px; text-overflow: ellipsis; }
 .history-rename-field input:focus { border-color: var(--agent-accent); outline: none; }
 .history-rename-actions { display: flex; justify-content: flex-end; gap: 10px; padding: 20px; }
 .history-rename-button { min-width: 80px; height: 32px; padding: 0 12px; border: 0; border-radius: 999px; background: light-dark(rgb(0 0 0 / 8%), rgb(255 255 255 / 10%)); color: var(--fg); font: inherit; font-weight: 500; line-height: 20px; }
@@ -933,12 +934,19 @@ where typing goes, and the check mark alone marks the current model. */
 .history-overlay .history-filters { padding: 10px 8px 8px; }
 .history-overlay .history-body { padding: 2px 8px 8px; }
 
-/* Delete confirm: modal within the drawer; Esc is answered by the confirm first (UI 规范 §4). */
-.history-confirm-layer { position: absolute; inset: 0; z-index: 5; display: grid; place-items: center; padding: 16px; background: light-dark(#0a0a0b40, #00000080); border-radius: inherit; animation: panel-pop var(--motion-fast) ease-out both; }
-.history-confirm { width: min(320px, 100%); padding: 14px; border: 1px solid var(--agent-line); border-radius: 12px; background: var(--agent-popover); box-shadow: 0 12px 32px light-dark(#18181b33, #00000080); }
-.history-confirm h3 { margin: 0 0 6px; font-size: 14px; line-height: 20px; font-weight: 600; color: var(--fg); }
-.history-confirm p { margin: 0 0 12px; color: var(--muted); font-size: 12px; line-height: 18px; overflow-wrap: anywhere; }
-.history-confirm-actions { display: flex; justify-content: flex-end; gap: 8px; }
+/* Delete confirmation (B-066): Tabbit 2.1.39.0's 全窗居中 modal, re-mounted on the panel root like
+   the rename dialog — a modal within the panel box, never the viewport. The card reuses the
+   project-modal family (320px, 48px radius, glass, equal pill buttons with the danger confirm). */
+.history-confirm-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: light-dark(#0a0a0b66, #00000099);
+  animation: panel-pop var(--motion-fast) ease-out both;
+}
 
 .agent-panel button, .history button { transition: background-color var(--motion-fast) ease-out, color var(--motion-fast) ease-out, border-color var(--motion-fast) ease-out; }
 .agent-panel button:not(:disabled):not([aria-disabled="true"]):active, .history button:not([aria-disabled="true"]):active { background: var(--agent-hover); color: var(--fg); }

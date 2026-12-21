@@ -2961,6 +2961,8 @@ async function verifyShellUi(window, js) {
   // The column opens on the 本机 filter (the profile default), so the row-menu fixture is a local chat.
   const historyFixture = [{ id: "shell-menu-row", title: "侧栏菜单测试", updatedAt: new Date().toISOString(), turnCount: 1, mode: "local", latestOutcome: "done", starred: false, sessionFile: "/tmp/shell-menu-row.jsonl" }];
   window.webContents.ipc.handle("history:list", () => historyFixture);
+  window.webContents.ipc.handle("history:rename", () => ({}));
+  window.webContents.ipc.handle("history:delete", () => ({ sessionFile: "/tmp/shell-menu-row.jsonl" }));
   try {
     await click('.history-head button[aria-label="刷新列表"]');
     await until("a stored conversation renders the row more trigger", () => js(() => Boolean(document.querySelector(".history-column .history-item .history-more"))));
@@ -2990,8 +2992,115 @@ async function verifyShellUi(window, js) {
     }), "the row menu matches Tabbit's glass panel, item geometry, destructive red and keyboard focus");
     await js(() => document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
     await until("Escape closes the row menu and returns focus to its trigger", () => js(() => !document.querySelector(".history-row-menu") && document.activeElement?.classList.contains("history-more")));
+
+    // Rename dialog (B-067): Tabbit's 420px glass modal on the panel root — a 48px header with a
+    // hairline bottom border, a 16px/500 title, a 14px/20 field, Esc hands focus back to the row.
+    await click(".history-column .history-more");
+    await until("the row more menu reopens for rename", () => js(() => Boolean(document.querySelector(".history-row-menu"))));
+    await js(() => [...document.querySelectorAll(".history-row-menu .history-menu-item")].find((item) => item.textContent.trim() === "重命名")?.click());
+    const renameGeometry = await (async () => {
+      await until("rename opens on the panel root with the field focused", () => js(() => {
+        const dialog = document.querySelector(".history-rename-dialog");
+        const input = dialog?.querySelector(".history-rename-field input");
+        return Boolean(dialog?.getAttribute("role") === "dialog" && input && document.activeElement === input &&
+          input.value === "侧栏菜单测试" && input.selectionStart === input.value.length);
+      }));
+      return js(() => {
+        const dialog = document.querySelector(".history-rename-dialog");
+        const head = dialog.querySelector(".history-rename-head");
+        const title = dialog.querySelector(".history-rename-head h3");
+        const input = dialog.querySelector(".history-rename-field input");
+        const layer = dialog.parentElement;
+        const sidebar = document.querySelector(".sidebar").getBoundingClientRect();
+        const r = layer.getBoundingClientRect();
+        return {
+          size: [Math.round(dialog.getBoundingClientRect().width)], radius: getComputedStyle(dialog).borderRadius,
+          head: [Math.round(head.getBoundingClientRect().height)], headBorder: getComputedStyle(head).boxShadow,
+          title: [getComputedStyle(title).fontSize, getComputedStyle(title).fontWeight],
+          input: [getComputedStyle(input).fontSize, getComputedStyle(input).lineHeight],
+          insideSidebar: r.left >= sidebar.left - 0.5 && r.right <= sidebar.right + 0.5 && r.top >= sidebar.top - 0.5 && r.bottom <= sidebar.bottom + 0.5,
+        };
+      });
+    })();
+    assert.equal(renameGeometry.size[0], 420, `the rename dialog keeps Tabbit's 420px width: ${JSON.stringify(renameGeometry)}`);
+    assert.equal(renameGeometry.radius, "48px", `the rename dialog keeps Tabbit's 48px radius: ${JSON.stringify(renameGeometry)}`);
+    assert.equal(renameGeometry.head[0], 48, `the rename header keeps Tabbit's 48px height: ${JSON.stringify(renameGeometry)}`);
+    assert.match(renameGeometry.headBorder, /inset/, `the rename header carries a hairline bottom border: ${JSON.stringify(renameGeometry)}`);
+    assert.deepEqual(renameGeometry.title, ["16px", "500"], `the rename title keeps Tabbit's 16px/500: ${JSON.stringify(renameGeometry)}`);
+    assert.deepEqual(renameGeometry.input, ["14px", "20px"], `the rename field keeps Tabbit's 14px/20: ${JSON.stringify(renameGeometry)}`);
+    assert.equal(renameGeometry.insideSidebar, true, `the rename layer stays inside the sidebar: ${JSON.stringify(renameGeometry)}`);
+    await js(() => document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
+    await until("Escape closes the rename dialog and returns focus to the row more", () => js(() =>
+      !document.querySelector(".history-rename-dialog") && document.activeElement?.classList.contains("history-more")));
+    await click(".history-column .history-more");
+    await until("the row more menu reopens for the rename save", () => js(() => Boolean(document.querySelector(".history-row-menu"))));
+    await js(() => [...document.querySelectorAll(".history-row-menu .history-menu-item")].find((item) => item.textContent.trim() === "重命名")?.click());
+    await until("rename reopens on the field", () => js(() => document.activeElement === document.querySelector(".history-rename-field input")));
+    await js(() => { const input = document.querySelector(".history-rename-field input"); input.focus(); input.select(); document.execCommand("insertText", false, "重命名后的会话"); });
+    await click(".history-rename-button.primary");
+    await until("saving the rename updates the row title", () => js(() =>
+      !document.querySelector(".history-rename-dialog") && document.querySelector(".history-column .history-item")?.textContent.includes("重命名后的会话")));
+
+    // Delete confirmation (B-066): Tabbit's 320px glass modal on the panel root — equal pill
+    // buttons with the danger confirm, backdrop click and Esc both hand focus back to the row.
+    await click(".history-column .history-more");
+    await until("the row more menu reopens for delete", () => js(() => Boolean(document.querySelector(".history-row-menu"))));
+    await js(() => [...document.querySelectorAll(".history-row-menu .history-menu-item")].find((item) => item.textContent.trim() === "删除")?.click());
+    const confirmGeometry = await (async () => {
+      await until("deleting asks for confirmation on the panel-root modal", () => js(() => {
+        const modal = document.querySelector(".history-confirm");
+        return Boolean(modal?.getAttribute("role") === "dialog" && modal.textContent.includes("删除会话") &&
+          document.activeElement === modal.querySelector(".project-modal-cancel"));
+      }));
+      return js(() => {
+        const modal = document.querySelector(".history-confirm");
+        const layer = modal.parentElement;
+        const cancel = modal.querySelector(".project-modal-cancel");
+        const confirm = modal.querySelector(".project-modal-confirm");
+        const sidebar = document.querySelector(".sidebar").getBoundingClientRect();
+        const r = layer.getBoundingClientRect();
+        const rect = (n) => { const b = n.getBoundingClientRect(); return [Math.round(b.width), Math.round(b.height)]; };
+        const dark = matchMedia("(prefers-color-scheme: dark)").matches;
+        return {
+          size: rect(modal), radius: getComputedStyle(modal).borderRadius, blur: getComputedStyle(modal).backdropFilter,
+          cancel: rect(cancel), confirm: rect(confirm), confirmBg: getComputedStyle(confirm).backgroundColor,
+          confirmBgDark: dark ? "rgb(252, 165, 165)" : "rgb(185, 28, 28)",
+          insideSidebar: r.left >= sidebar.left - 0.5 && r.right <= sidebar.right + 0.5 && r.top >= sidebar.top - 0.5 && r.bottom <= sidebar.bottom + 0.5,
+        };
+      });
+    })();
+    assert.equal(confirmGeometry.size[0], 320, `the delete confirm keeps Tabbit's 320px width: ${JSON.stringify(confirmGeometry)}`);
+    assert.equal(confirmGeometry.radius, "48px", `the delete confirm keeps Tabbit's 48px radius: ${JSON.stringify(confirmGeometry)}`);
+    assert.match(confirmGeometry.blur, /blur\(30px\)/, `the delete confirm keeps Tabbit's 30px glass blur: ${JSON.stringify(confirmGeometry)}`);
+    assert.deepEqual(confirmGeometry.cancel, [135, 32], `the delete confirm cancel keeps Tabbit's pill size: ${JSON.stringify(confirmGeometry)}`);
+    assert.deepEqual(confirmGeometry.confirm, [135, 32], `the delete confirm keeps Tabbit's pill size: ${JSON.stringify(confirmGeometry)}`);
+    assert.equal(confirmGeometry.confirmBg, confirmGeometry.confirmBgDark,
+      `the delete confirm paints the destructive action with the danger token: ${JSON.stringify(confirmGeometry)}`);
+    assert.equal(confirmGeometry.insideSidebar, true, `the delete confirm layer stays inside the sidebar: ${JSON.stringify(confirmGeometry)}`);
+    await js(() => document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
+    await until("Escape closes the confirm and returns focus to the row more", () => js(() =>
+      !document.querySelector(".history-confirm") && document.activeElement?.classList.contains("history-more")));
+    await click(".history-column .history-more");
+    await until("the row more menu reopens for the backdrop test", () => js(() => Boolean(document.querySelector(".history-row-menu"))));
+    await js(() => [...document.querySelectorAll(".history-row-menu .history-menu-item")].find((item) => item.textContent.trim() === "删除")?.click());
+    await until("the confirm reopens for the backdrop test", () => js(() => Boolean(document.querySelector(".history-confirm"))));
+    // Synthetic PointerEvent cannot reproduce the compatibility mousedown that a real pointer fires
+    // after pointerdown; the real-pointer preventDefault coverage lives in replay-check's confirm test.
+    await js(() => { const layer = document.querySelector(".history-confirm-layer"); layer.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true })); });
+    await until("the backdrop click closes the confirm and refocuses the row", () => js(() =>
+      !document.querySelector(".history-confirm") && document.activeElement?.classList.contains("history-more")));
+    await click(".history-column .history-more");
+    await until("the row more menu reopens for the final delete", () => js(() => Boolean(document.querySelector(".history-row-menu"))));
+    await js(() => [...document.querySelectorAll(".history-row-menu .history-menu-item")].find((item) => item.textContent.trim() === "删除")?.click());
+    await until("the confirm reopens for the final delete", () => js(() => Boolean(document.querySelector(".history-confirm"))));
+    await click(".history-confirm .project-modal-confirm");
+    await until("confirming the delete removes the row and lands focus on the list", () => js(() =>
+      !document.querySelector(".history-confirm") && !document.querySelector(".history-column .history-item") &&
+      document.activeElement?.classList.contains("history-body")));
   } finally {
     window.webContents.ipc.removeHandler("history:list");
+    window.webContents.ipc.removeHandler("history:rename");
+    window.webContents.ipc.removeHandler("history:delete");
   }
   await js(() => document.querySelector('.agent-head button[aria-label="收起历史会话"]').click());
   await until("history column closes and returns focus to the toggle", () => js(() => !document.querySelector(".history-column") &&

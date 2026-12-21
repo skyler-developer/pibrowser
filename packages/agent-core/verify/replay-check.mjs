@@ -517,7 +517,8 @@ async function verify() {
     assert.equal(await persistedStarred(), false, "unpinning clears the persisted flag");
 
     const deleteStandalone = history.getByRole("button", { name: "更多操作 Standalone failure", exact: true }).first();
-    const confirmDelete = history.locator(".history-confirm");
+    // The confirm dialog mounts through a portal on the panel root, not inside the history overlay.
+    const confirmDelete = ui.locator(".history-confirm");
     const openDeleteConfirm = async () => {
       await deleteStandalone.click();
       await rowMenu.waitFor();
@@ -533,6 +534,15 @@ async function verify() {
     await openDeleteConfirm();
     await confirmDelete.getByRole("button", { name: "取消", exact: true }).click();
     assert.equal(await allRows.count(), 3, "cancelling deletion keeps the conversation");
+    await openDeleteConfirm();
+    // A real pointer click on the backdrop must both close the dialog and hand focus back to the
+    // row more trigger; a synthetic event cannot catch the native focus that follows the unmount.
+    // pointerdown unmounts the layer, so the trailing pointerup/click dispatch to a detached node —
+    // this relies on Playwright tolerating detached targets.
+    await ui.locator(".history-confirm-layer").click({ position: { x: 30, y: 30 } });
+    await confirmDelete.waitFor({ state: "detached" });
+    assert.equal(await deleteStandalone.evaluate((button) => button === document.activeElement), true,
+      "backdrop click closes the confirm and returns focus to the row more trigger");
     await openDeleteConfirm();
     await confirmDelete.getByRole("button", { name: "删除", exact: true }).click();
     await confirmDelete.waitFor({ state: "detached" });
@@ -586,6 +596,14 @@ async function verify() {
     assert.equal((await list())[0].id, conversation.id);
 
     const regenerateRequests = requests.length;
+    // The regen menu closes on Tab the way it does on Esc, returning focus to its trigger.
+    await ui.locator(".entry.agent:not(.error) .model-trigger").last().click();
+    await ui.locator(".regen-menu").press("Tab");
+    await ui.waitForFunction(() => !document.querySelector(".regen-menu"));
+    assert.ok(
+      await ui.evaluate(() => document.activeElement?.classList.contains("model-trigger")),
+      "Tab close returns focus to the regen trigger",
+    );
     await ui.locator(".entry.agent:not(.error) .model-trigger").last().click();
     await ui.getByRole("menuitem", { name: "用当前模型重新回答", exact: true }).click();
     await ui.waitForFunction((prior) => {

@@ -118,6 +118,9 @@ export function HistoryDrawer({ variant, currentPageUrl, closing, width, onResiz
   const [now, setNow] = useState(() => Date.now());
   /** The conversation whose deletion is awaiting confirmation; its row keeps the actions visible. */
   const [confirmDelete, setConfirmDelete] = useState<ConversationSummary | null>(null);
+  /** The panel the delete confirmation is mounted on, the same box the rename dialog uses: a modal
+   * within the panel, never the viewport, which the native page view partly covers. */
+  const [confirmLayer, setConfirmLayer] = useState<Element | null>(null);
   // Overlay only: Tabbit's popover sections fold from their headers; column headers stay static.
   const [collapsedGroups, setCollapsedGroups] = useState<ReadonlySet<string>>(new Set());
   const [deleting, setDeleting] = useState(false);
@@ -486,6 +489,7 @@ export function HistoryDrawer({ variant, currentPageUrl, closing, width, onResiz
 
   const cancelDelete = () => {
     setConfirmDelete(null);
+    setConfirmLayer(null);
     // The trigger row stays mounted, so focus can go straight back to where the confirm came from.
     deleteTriggerRef.current?.focus({ preventScroll: true });
   };
@@ -507,6 +511,7 @@ export function HistoryDrawer({ variant, currentPageUrl, closing, width, onResiz
         setConversations((items) => items?.filter((item) => item.id !== target.id) ?? items);
       }
       setConfirmDelete(null);
+      setConfirmLayer(null);
       // The confirming row is gone with the conversation; land focus on the list, not the page body.
       bodyRef.current?.focus({ preventScroll: true });
     } catch (error) {
@@ -881,8 +886,9 @@ export function HistoryDrawer({ variant, currentPageUrl, closing, width, onResiz
             tabIndex={-1}
             className="history-menu-item danger"
             title={t("删除会话（含任务记录与会话文件，不可恢复）", "Delete the chat with its task records and chat file; this cannot be undone")}
-            onClick={() => {
+            onClick={(event) => {
               deleteTriggerRef.current = dialogRef.current?.querySelector<HTMLButtonElement>(`[data-more-for="${CSS.escape(menuConversation.id)}"]`) ?? null;
+              setConfirmLayer(event.currentTarget.closest(".sidebar") ?? event.currentTarget.closest(".agent-panel"));
               closeRowMenu();
               setConfirmDelete(menuConversation);
             }}
@@ -892,11 +898,20 @@ export function HistoryDrawer({ variant, currentPageUrl, closing, width, onResiz
           </button>
         </div>
       ) : null}
-      {confirmDelete ? (
-        <div className="history-confirm-layer">
+      {confirmDelete && confirmLayer ? createPortal(
+        <div
+            className="history-confirm-layer"
+            onPointerDown={(event: ReactPointerEvent<HTMLDivElement>) => {
+              if (event.target !== event.currentTarget) return;
+              // Canceling the pointerdown suppresses the compatibility mousedown; without it the
+              // native focus after the dialog unmounts lands on the body and overwrites the restore.
+              event.preventDefault();
+              cancelDelete();
+            }}
+        >
           <div
             ref={confirmRef}
-            className="history-confirm"
+            className="project-modal history-confirm"
             role="dialog"
             aria-modal="true"
             aria-labelledby={confirmTitleId}
@@ -924,14 +939,17 @@ export function HistoryDrawer({ variant, currentPageUrl, closing, width, onResiz
               }
             }}
           >
-            <h3 id={confirmTitleId}>{t("删除会话", "Delete chat")}</h3>
-            <p>{t(`「${confirmDelete.title}」的 ${confirmDelete.turnCount} 轮任务记录与会话文件将从本机删除，此操作不可恢复。`, `The ${confirmDelete.turnCount} turns of task records and the chat file of “${confirmDelete.title}” will be deleted from this Mac. This cannot be undone.`)}</p>
-            <div className="history-confirm-actions">
-              <button ref={confirmCancelRef} type="button" className="chip" onClick={cancelDelete} disabled={deleting}>{t("取消", "Cancel")}</button>
-              <button type="button" className="chip danger" onClick={() => void performDelete()} disabled={deleting} aria-busy={deleting}>{deleting ? t("删除中…", "Deleting…") : t("删除", "Remove")}</button>
+            <div className="project-modal-body">
+              <h2 id={confirmTitleId}>{t("删除会话", "Delete chat")}</h2>
+              <p>{t(`「${confirmDelete.title}」的 ${confirmDelete.turnCount} 轮任务记录与会话文件将从本机删除，此操作不可恢复。`, `The ${confirmDelete.turnCount} turns of task records and the chat file of “${confirmDelete.title}” will be deleted from this Mac. This cannot be undone.`)}</p>
+            </div>
+            <div className="project-modal-actions">
+              <button ref={confirmCancelRef} type="button" className="project-modal-cancel" onClick={cancelDelete} disabled={deleting}>{t("取消", "Cancel")}</button>
+              <button type="button" className="project-modal-confirm danger" onClick={() => void performDelete()} disabled={deleting} aria-busy={deleting}>{deleting ? t("删除中…", "Deleting…") : t("删除", "Delete")}</button>
             </div>
           </div>
-        </div>
+        </div>,
+        confirmLayer,
       ) : null}
       {/* Tabbit's 重命名会话 dialog, mounted on the panel like the expanded table dialog: a modal
        * within the panel box, centred on the panel rather than the viewport, which the native page
@@ -941,7 +959,11 @@ export function HistoryDrawer({ variant, currentPageUrl, closing, width, onResiz
           <div
             className="history-rename-layer"
             onPointerDown={(event: ReactPointerEvent<HTMLDivElement>) => {
-              if (event.target === event.currentTarget) closeRename();
+              if (event.target !== event.currentTarget) return;
+              // Same as the delete confirm: cancel the compatibility mousedown so the effect's
+              // focus restore below survives the dialog unmounting.
+              event.preventDefault();
+              closeRename();
             }}
           >
             <form

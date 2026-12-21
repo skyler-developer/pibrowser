@@ -220,6 +220,9 @@ export const AgentPanel = forwardRef<
   const [groupOverrides, setGroupOverrides] = useState<ReadonlyMap<number, boolean>>(new Map());
   const [atBottom, setAtBottom] = useState(true);
   const [regenMenuKey, setRegenMenuKey] = useState<number | null>(null);
+  /** The open regeneration menu and its trigger: Esc and outside-pointer close hand focus back. */
+  const regenMenuRef = useRef<HTMLDivElement>(null);
+  const regenTriggerRef = useRef<HTMLButtonElement | null>(null);
   const [copiedKey, setCopiedKey] = useState<number | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const atBottomRef = useRef(true);
@@ -569,6 +572,48 @@ export const AgentPanel = forwardRef<
     // closes it, like every other view-local state in resetViewState.
     setRegenMenuKey(null);
   }, [activeId]);
+
+  // The regeneration menu closes on any pointer outside itself and its trigger, the way Tabbit's
+  // listbox does; focus stays where the user pointed, so it is only handed back on keyboard close.
+  useEffect(() => {
+    if (regenMenuKey === null) return;
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as Node | null;
+      if (target && (regenMenuRef.current?.contains(target) || regenTriggerRef.current?.contains(target))) return;
+      setRegenMenuKey(null);
+    };
+    document.addEventListener("pointerdown", onPointerDown, true);
+    return () => document.removeEventListener("pointerdown", onPointerDown, true);
+  }, [regenMenuKey]);
+
+  /** Closes the regeneration menu and, for keyboard close, hands focus back to its trigger. */
+  const closeRegenMenu = (restoreFocus: boolean) => {
+    setRegenMenuKey(null);
+    if (restoreFocus) regenTriggerRef.current?.focus({ preventScroll: true });
+  };
+
+  /** Menu keys for the regeneration menu: Esc/Tab close and return focus to the trigger (the row
+   * menu does the same), arrows move between items the way the history row menu does. */
+  const onRegenMenuKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if (event.key === "Escape" || event.key === "Tab") {
+      event.preventDefault();
+      event.stopPropagation();
+      closeRegenMenu(true);
+      return;
+    }
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp" && event.key !== "Home" && event.key !== "End") return;
+    const items = Array.from(regenMenuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled):not([aria-disabled="true"])') ?? [])
+      .filter((element) => element.getClientRects().length > 0);
+    if (!items.length) return;
+    event.preventDefault();
+    const current = items.indexOf(document.activeElement as HTMLButtonElement);
+    const index = event.key === "Home" ? 0
+      : event.key === "End" ? items.length - 1
+      : event.key === "ArrowDown" ? (current < 0 ? 0 : (current + 1) % items.length)
+      : (current < 0 ? items.length - 1 : (current - 1 + items.length) % items.length);
+    items[index]?.focus({ preventScroll: true });
+  };
 
   // The active tab can change a render before the conversation switches. Use its own binding.
   const sessionTitle = tabId === undefined ? undefined : conversations.titleForTab(tabId);
@@ -1199,7 +1244,16 @@ export const AgentPanel = forwardRef<
                   aria-disabled={!canRegenerateTurn}
                   title={canRegenerateTurn ? `由 ${model} AI 生成 · 重新回答或换模型` : `由 ${model} AI 生成 · 会话保存后才能重新回答`}
                   aria-label={canRegenerateTurn ? `重新回答（当前模型：${model}）` : `当前模型：${model}（会话保存后才能重新回答）`}
-                  onClick={() => { if (canRegenerateTurn) setRegenMenuKey(regenMenuKey === entry.key ? null : entry.key); }}
+                  onClick={(event) => {
+                    if (!canRegenerateTurn) return;
+                    regenTriggerRef.current = event.currentTarget;
+                    if (regenMenuKey === entry.key) setRegenMenuKey(null);
+                    else {
+                      setRegenMenuKey(entry.key);
+                      // A keyboard open lands in the menu, the way Tabbit's listbox opens on an option.
+                      if (event.detail === 0) requestAnimationFrame(() => regenMenuRef.current?.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus({ preventScroll: true }));
+                    }
+                  }}
                 >
                   <PanelIcon name="refresh" />
                   <PanelIcon name="down" />
@@ -1213,9 +1267,9 @@ export const AgentPanel = forwardRef<
               </div>
             ) : null}
             {turn && canRegenerateTurn && regenMenuKey === entry.key ? (
-              <div className="regen-menu" role="menu" aria-label="重新回答或选择模型">
+              <div ref={regenMenuRef} className="regen-menu" role="menu" aria-label="重新回答或选择模型" tabIndex={-1} onKeyDown={onRegenMenuKeyDown}>
                 <span className="regen-model">当前模型：{model}</span>
-                <button type="button" role="menuitem" className="regen-option" onClick={() => { setRegenMenuKey(null); void regenerateFromReply(turn); }}>
+                <button type="button" role="menuitem" tabIndex={-1} className="regen-option" onClick={() => { setRegenMenuKey(null); void regenerateFromReply(turn); }}>
                   用当前模型重新回答
                 </button>
                 {regenOptions.map((option) => (
@@ -1223,13 +1277,14 @@ export const AgentPanel = forwardRef<
                     key={`${option.providerId}\n${option.modelId}`}
                     type="button"
                     role="menuitem"
+                    tabIndex={-1}
                     className="regen-option"
                     onClick={() => { setRegenMenuKey(null); void regenerateFromReply(turn, { providerId: option.providerId, modelId: option.modelId }); }}
                   >
                     {option.label}
                   </button>
                 ))}
-                <button type="button" role="menuitem" className="regen-option cancel" onClick={() => setRegenMenuKey(null)}>
+                <button type="button" role="menuitem" tabIndex={-1} className="regen-option cancel" onClick={() => closeRegenMenu(false)}>
                   取消
                 </button>
               </div>
