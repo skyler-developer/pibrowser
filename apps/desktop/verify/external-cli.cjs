@@ -6,7 +6,7 @@ const { execFile, spawnSync } = require("node:child_process");
 const { promisify } = require("node:util");
 const { createServer } = require("node:http");
 const { connect } = require("node:net");
-const { mkdtempSync, readFileSync, writeFileSync, existsSync } = require("node:fs");
+const { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync, rmSync } = require("node:fs");
 const { tmpdir } = require("node:os");
 const { join } = require("node:path");
 const { setTimeout: delay } = require("node:timers/promises");
@@ -15,9 +15,15 @@ const { removeProfile } = require("./cleanup-profile.cjs");
 const execFileAsync = promisify(execFile);
 
 const profile = mkdtempSync(join(tmpdir(), "pibrowser-external-cli-"));
+const controlDir = join(profile, "LocalAgent");
+const endpointFile = join(controlDir, "endpoint.json");
+const controlStateFile = join(controlDir, "control-plane.json");
+const settingsFile = join(profile, "settings.json");
 // Keep the launcher install inside the temporary profile instead of ~/.local/bin.
 process.env.PI_BROWSER_CLI_BIN_DIR = join(profile, "bin");
-writeFileSync(join(profile, "settings.json"), JSON.stringify({ workspaceDir: profile, externalAgentCli: true }));
+writeFileSync(settingsFile, JSON.stringify({ workspaceDir: profile, externalAgentCli: true }));
+// A directory in place of endpoint.json makes the first publish fail after the listener starts.
+mkdirSync(endpointFile, { recursive: true });
 app.setPath("userData", profile);
 app.on("before-quit", (event) => event.preventDefault());
 require("../out/main/index.js");
@@ -77,11 +83,42 @@ async function main() {
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   const base = `http://127.0.0.1:${server.address().port}`;
   await app.whenReady();
-  const index = require("../out/main/index.js");
-  // The app opens a window on start; wait for the endpoint file the control plane publishes.
-  const endpointFile = join(profile, "LocalAgent", "endpoint.json");
-  await waitFor("endpoint.json published", () => existsSync(endpointFile));
+  const window = await waitFor("browser starts despite the failed endpoint write", () => BrowserWindow.getAllWindows()[0]);
+  await waitFor("settings bridge exists", () => window.webContents.executeJavaScript("Boolean(window.piBrowser?.settings)").catch(() => false));
+  const saveSettings = (patch) => window.webContents.executeJavaScript(`window.piBrowser.settings.save(${JSON.stringify(patch)})`);
+  const getSettings = () => window.webContents.executeJavaScript("window.piBrowser.settings.get()");
+  const cliSwitch = () => JSON.parse(readFileSync(controlStateFile, "utf8")).enabled;
+
+  assert.equal(cliSwitch(), true, "a failed endpoint write leaves the switch on");
+  rmSync(endpointFile, { recursive: true, force: true });
+  await saveSettings({ externalAgentCli: true });
+  const initial = JSON.parse(readFileSync(endpointFile, "utf8"));
+  assert.equal(cliSwitch(), true);
+
+  // An unusable folder leaves both the live view and the saved settings untouched.
+  const saved = readFileSync(settingsFile, "utf8");
+  await assert.rejects(() => saveSettings({ workspaceDir: settingsFile, externalAgentCli: false }));
+  assert.equal(readFileSync(settingsFile, "utf8"), saved);
+  assert.equal((await getSettings()).workspaceDir, profile);
+  assert.equal((await getSettings()).externalAgentCli, true);
+  assert.equal(JSON.parse(readFileSync(endpointFile, "utf8")).generation, initial.generation);
+
+  // Settings changes can arrive while a new listener awaits its listening event.
+  await saveSettings({ externalAgentCli: false });
+  await window.webContents.executeJavaScript(`Promise.all([
+    window.piBrowser.settings.save({ externalAgentCli: true }),
+    window.piBrowser.settings.save({ externalAgentCli: false }),
+  ])`);
+  assert.equal(cliSwitch(), false);
+  assert.equal(existsSync(endpointFile), false, "a late start never publishes after the switch is off");
+  await window.webContents.executeJavaScript(`Promise.all([
+    window.piBrowser.settings.save({ externalAgentCli: true }),
+    window.piBrowser.settings.save({ externalAgentCli: false }),
+    window.piBrowser.settings.save({ externalAgentCli: true }),
+  ])`);
+  assert.equal(cliSwitch(), true);
   const endpoint = JSON.parse(readFileSync(endpointFile, "utf8"));
+  assert.notEqual(endpoint.generation, initial.generation);
   assert.equal(endpoint.transport, "unix_socket");
   assert.ok(endpoint.token.length > 20);
   assert.equal(endpoint.browserPid, process.pid);
@@ -241,9 +278,10 @@ async function main() {
   assert.match(pageEntry?.reason ?? "", /another task/);
 
   // 3. nodejs (mutate, request-id idempotent): the same id replays the same receipt.
-  const mutate = await cliCommand(endpoint, { type: "request", command: "nodejs", id: 3, task: "Verify", effect: "mutate", requestId: "mut-1", code: "return 'mutated';" });
+  const mutation = { type: "request", command: "nodejs", task: "Verify", effect: "mutate", requestId: "mut-1", code: "return 'mutated';" };
+  const mutate = await cliCommand(endpoint, { ...mutation, id: 3 });
   assert.equal(mutate.status, "ok");
-  const replay = await cliCommand(endpoint, { type: "request", command: "nodejs", id: 4, task: "Verify", effect: "mutate", requestId: "mut-1", code: "return 'mutated';" });
+  const replay = await cliCommand(endpoint, { ...mutation, id: 4 });
   assert.deepEqual(replay.value, mutate.value);
 
   // 4. resume: the task is open.
@@ -263,6 +301,13 @@ async function main() {
     /No CLI task with this name is open/,
     "commands after finish name a task that is gone"
   );
+
+  const journal = join(profile, "cli-tasks", mutation.task, "browser-receipts.jsonl");
+  const lines = readFileSync(journal, "utf8").trimEnd().split("\n");
+  const reopened = await cliCommand(endpoint, { ...mutation, id: 32 });
+  assert.deepEqual(reopened, mutate, "reopening a named task reads its terminal receipt from disk");
+  assert.deepEqual(readFileSync(journal, "utf8").trimEnd().split("\n"), lines, "a journal replay appends no new run");
+  assert.equal((await cliCommand(endpoint, { type: "request", command: "finish", id: 33, task: mutation.task })).value, "task-finished");
 
   // Unknown tasks refuse with the business error, not a crash.
   await assert.rejects(() => cliCommand(endpoint, { type: "request", command: "resume", id: 9, task: "Nope" }), /No CLI task/);

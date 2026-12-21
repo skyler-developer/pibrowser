@@ -14,6 +14,7 @@ register("./ts-resolve.mjs", import.meta.url);
 
 const { isSensitive, redactUrl, redactValue, redactText } = await import("../apps/desktop/src/main/redact.ts");
 const { settleOrphanedJournal } = await import("../packages/agent-core/src/browser-repl.ts");
+const { emptyBrowserEvidence } = await import("../packages/agent-core/src/browser-evidence.ts");
 
 test("redactUrl masks secret query values and strips authority userinfo", () => {
   assert.equal(redactUrl("https://user:pass@example.com/x?token=abc&ok=1"), "https://example.com/x?token=***&ok=1");
@@ -54,21 +55,24 @@ test("settleOrphanedJournal gives nonterminal entries an uncertain result and le
   const dir = mkdtempSync(join(tmpdir(), "pibrowser-journal-"));
   try {
     const file = join(dir, "browser-receipts.jsonl");
-    const terminal = { id: "done", fingerprint: "f1", at: "2026-12-11T00:00:00.000Z", result: { status: "ok", issues: [], outcome: {}, recovery: {} } };
-    const running = { id: "stuck", fingerprint: "f2", at: "2026-12-11T00:00:01.000Z", phase: "running" };
+    const terminal = { id: "done", fingerprint: "a".repeat(64), at: "2026-12-11T00:00:00.000Z", phase: "running", result: { ...emptyBrowserEvidence(), status: "ok" } };
+    const running = { id: "stuck", fingerprint: "b".repeat(64), at: "2026-12-11T00:00:01.000Z", phase: "running" };
+    const invalid = { ...running, id: "invalid", phase: undefined };
     const malformed = "{not json";
-    writeFileSync(file, `${JSON.stringify(terminal)}\n${JSON.stringify(running)}\n${malformed}\n`);
+    const contents = [terminal, running, invalid].map((entry) => JSON.stringify(entry)).concat(malformed).join("\n");
+    writeFileSync(file, contents);
     settleOrphanedJournal(dir);
     const lines = readFileSync(file, "utf8").trimEnd().split("\n");
-    assert.equal(lines.length, 4, "only the nonterminal entry gains a line");
+    assert.equal(lines.length, 5, "only the valid nonterminal entry gains a line");
     assert.equal(lines[0], JSON.stringify(terminal), "a settled entry is untouched");
-    const settled = JSON.parse(lines[3]);
+    assert.equal(lines[3], malformed, "a torn final line stays separate from the appended recovery");
+    const settled = JSON.parse(lines[4]);
     assert.equal(settled.id, "stuck");
     assert.equal(settled.result.status, "uncertain");
     assert.equal(settled.result.recovery.cancellation.source, "transport_closed");
     // Running it again is a no-op: every entry now carries a result.
     settleOrphanedJournal(dir);
-    assert.equal(readFileSync(file, "utf8").trimEnd().split("\n").length, 4);
+    assert.equal(readFileSync(file, "utf8").trimEnd().split("\n").length, 5);
     // A directory without a journal is skipped silently.
     settleOrphanedJournal(join(dir, "missing"));
   } finally {

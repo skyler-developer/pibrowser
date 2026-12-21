@@ -1442,7 +1442,7 @@ async function verifyProjectSelection(window, js, profile) {
 
     // ---- Opening a chat from the history column keeps the project picker locked ----
     // projectLocked (AgentPanel) also covers chats replayed from the history column: a saved chat
-    // carries its sessionFile, a legacy one without a session file only its replayed turns
+    // carries its sessionFile, a task without a pi session only its replayed turns
     // (fromHistory). Either way the replayed chat shows its project chip locked, never an
     // editable picker, so a resumed conversation cannot silently change projects mid-way.
     const historyProject = { id: saved.projects[0].id, name: saved.projects[0].name, path: saved.projects[0].path };
@@ -1454,13 +1454,13 @@ async function verifyProjectSelection(window, js, profile) {
     const historyRows = [
       { id: "history-project-saved", title: "已保存项目会话", updatedAt: new Date().toISOString(), turnCount: 1, mode: "local", latestOutcome: "done", starred: false,
         sessionFile: "/tmp/history-project-saved.jsonl", projectId: historyProject.id, projectName: historyProject.name, projectPath: historyProject.path },
-      { id: "history-project-legacy", title: "未保存项目会话", updatedAt: new Date().toISOString(), turnCount: 1, mode: "local", latestOutcome: "done", starred: false,
+      { id: "history-project-standalone", title: "未保存项目会话", updatedAt: new Date().toISOString(), turnCount: 1, mode: "local", latestOutcome: "done", starred: false,
         projectId: historyProject.id, projectName: historyProject.name, projectPath: historyProject.path },
     ];
-    const historyDetails = {
-      "history-project-saved": { sessionFile: "/tmp/history-project-saved.jsonl", turns: [{ ...historyTurn("history-project-saved-turn", "已保存项目会话"), sessionFile: "/tmp/history-project-saved.jsonl" }] },
-      "history-project-legacy": { turns: [historyTurn("history-project-legacy-turn", "未保存项目会话")] },
-    };
+    const historyDetails = Object.fromEntries(historyRows.map(({ id, title, mode, sessionFile }) => [id, {
+      id, title, mode, sessionFile, project: historyProject,
+      turns: [historyTurn(id + "-turn", title)],
+    }]));
     window.webContents.ipc.handle("history:list", () => historyRows);
     window.webContents.ipc.handle("history:get", (_event, id) => historyDetails[id] ?? null);
     try {

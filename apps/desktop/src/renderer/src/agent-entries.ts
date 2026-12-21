@@ -1,5 +1,5 @@
 import { t } from "./ui-text";
-import type { AgentEvent, AgentMode, ConversationDetail, TaskOutcome } from "../../shared/ipc";
+import type { AgentEvent, AgentMode, ConversationDetail, TaskMeta, TaskOutcome } from "../../shared/ipc";
 import type { BrowserSource } from "@pibrowser/agent-core";
 
 /** The goal-mode agent event, as a type alias so the renderer speaks the contract's shape. */
@@ -12,6 +12,8 @@ export interface Entry {
   key: number;
   kind: "user" | "agent" | "thinking" | "tool" | "mode" | "file" | "result" | "blocked" | "browser";
   text: string;
+  /** Only the user row that started a task owns its replay context and fork boundaries. */
+  prompt?: Pick<TaskMeta, "sessionStartId" | "sessionEndId" | "references" | "htmlContent" | "sourceDetached"> & { taskId?: string; mode?: AgentMode };
   /** User rows: data URLs of the images pasted with the prompt, in attachment order. */
   images?: string[];
   /** User rows: the prompt's text form with each image as `@name` where it sat; present only on rows with images. */
@@ -50,6 +52,25 @@ export interface Entry {
   /** Agent rows: pages this turn explicitly referenced, inlined into the model context; rendered
    *  as the reply's citation row (B-018/B-036, citation-driven). */
   sources?: BrowserSource[];
+}
+
+/** The closing reply of each task is paired with the prompt that started it. Steered messages
+ * stay inside that task, alongside its intermediate model replies and tool calls. */
+export function taskReplies(entries: readonly Entry[]): Map<number, Entry> {
+  const replies = new Map<number, Entry>();
+  let prompt: Entry | undefined;
+  let lastReply: Entry | undefined;
+  for (const entry of entries) {
+    if (entry.prompt) {
+      if (lastReply && prompt) replies.set(lastReply.key, prompt);
+      prompt = entry;
+      lastReply = undefined;
+    } else if (entry.kind === "agent" && !entry.error) {
+      lastReply = entry;
+    }
+  }
+  if (lastReply && prompt) replies.set(lastReply.key, prompt);
+  return replies;
 }
 
 export const MODE_LABEL: Record<AgentMode, string> = { chat: "对话", local: "本机" };
@@ -375,10 +396,6 @@ export function entriesFor(event: AgentEvent, key: { current: number }, task: Ta
     case "queued-dropped":
     case "browser-trace":
       return [];
-    default:
-      // task.jsonl lines are read as JSON without validation; a kind the current protocol no longer
-      // has (ADR 0037) renders no row instead of failing the whole replay.
-      return [];
   }
 }
 
@@ -418,7 +435,9 @@ export function replayEntries(conversation: ConversationDetail) {
       modelId: turn.modelId,
       modelName: turn.modelName ?? turn.modelId,
     } : null;
-    entries.push({ key: ++key.current, kind: "user", text: turn.text, at: Date.parse(turn.startedAt), ...(turn.images?.length
+    const { id: taskId, sessionStartId, sessionEndId, references, htmlContent, sourceDetached } = turn;
+    entries.push({ key: ++key.current, kind: "user", text: turn.text, at: Date.parse(turn.startedAt),
+      prompt: { taskId, sessionStartId, sessionEndId, references, htmlContent, sourceDetached, mode: turn.mode }, ...(turn.images?.length
       ? { images: turn.images, ...(turn.imageNames ? { imageNames: turn.imageNames } : {}), ...(turn.markup ? { markup: turn.markup } : {}) }
       // The persisted form marks a capsule turn by its capsule element: a quote-only turn keeps
       // plain text in both live and replayed rows.

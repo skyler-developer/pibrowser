@@ -11,7 +11,13 @@ import { test } from "node:test";
 
 register("./ts-resolve.mjs", import.meta.url);
 const { BrowserRepl } = await import("../packages/agent-core/src/browser-repl.ts");
-const { BrowserReceiptCollector, safeBrowserText, safeBrowserUrl } = await import("../packages/agent-core/src/browser-evidence.ts");
+const { BrowserReceiptCollector, emptyBrowserEvidence, safeBrowserText, safeBrowserUrl } = await import("../packages/agent-core/src/browser-evidence.ts");
+
+const taskTransport = {
+  send: () => assert.fail("this test does not start a browser connection"),
+  close: () => {},
+  inventory: async () => ({ status: "ok", tabs: [] }),
+};
 
 function fingerprint(code, effect = "read", scope = "task") {
   return createHash("sha256").update((scope === "source" ? "source\0" : "") + effect + "\0" + code).digest("hex");
@@ -30,33 +36,58 @@ test("safeBrowserText redacts URLs inside browser errors", () => {
   assert.ok(!text.includes("secret") && !text.includes("password"));
 });
 
-test("an unfinished legacy journal is normalized to uncertain transport_closed without replay", async () => {
+test("unfinished current journal entries recover as uncertain without replay and keep their phases", async () => {
   const taskDir = mkdtempSync(join(tmpdir(), "pibrowser-receipt-journal-"));
   const code = "globalThis.executions = (globalThis.executions ?? 0) + 1; return executions;";
   const file = join(taskDir, "browser-receipts.jsonl");
   try {
-    writeFileSync(file, JSON.stringify({ id: "legacy", fingerprint: fingerprint(code), at: new Date().toISOString() }) + "\n");
-    const repl = new BrowserRepl({ taskDir });
-    const receipt = await repl.run({ effect: "read", request_id: "legacy", code, wait_ms: 0 });
-    assert.equal(receipt.status, "uncertain");
-    assert.deepEqual(receipt.recovery.cancellation, { source: "transport_closed", phase: "running" });
-    assert.equal(receipt.recovery.pageStillResponsive, null);
-    assert.deepEqual(receipt.recovery.retainedTabIds, []);
-    assert.throws(() => repl.run({ effect: "read", request_id: "legacy", code: "return 2", wait_ms: 0 }), /different script/);
+    const phases = ["queued", "running"];
+    writeFileSync(file, phases.map((phase) => JSON.stringify({ id: phase, fingerprint: fingerprint(code), at: new Date().toISOString(), phase })).join("\n"));
+    const repl = new BrowserRepl({ taskDir, taskTransport });
+    for (const phase of phases) {
+      const receipt = await repl.run({ effect: "read", request_id: phase, code, wait_ms: 0 });
+      assert.equal(receipt.status, "uncertain");
+      assert.deepEqual(receipt.recovery.cancellation, { source: "transport_closed", phase });
+      assert.equal(receipt.recovery.pageStillResponsive, null);
+      assert.deepEqual(receipt.recovery.retainedTabIds, []);
+      assert.throws(() => repl.run({ effect: "read", request_id: phase, code: "return 2", wait_ms: 0 }), /different script/);
+    }
     const entries = readFileSync(file, "utf8").trim().split("\n").map(JSON.parse);
-    assert.equal(entries.length, 2, "recovery appends a final receipt rather than rewriting history");
-    assert.equal(entries[1].result.status, "uncertain");
+    assert.equal(entries.length, 4, "recovery appends final receipts rather than rewriting history");
+    assert.deepEqual(entries.slice(2).map(({ result }) => result.status), ["uncertain", "uncertain"]);
     await repl.finish();
+    const reopened = new BrowserRepl({ taskDir, taskTransport });
+    assert.equal((await reopened.query({ request_id: "running" })).status, "uncertain");
+    assert.equal(readFileSync(file, "utf8").trim().split("\n").length, 4, "reopening a settled journal does not append");
+    await reopened.finish();
   } finally {
     unlinkSync(file);
     rmdirSync(taskDir);
   }
 });
 
+test("journal reads fail closed on invalid entries without appending new receipts", () => {
+  const taskDir = mkdtempSync(join(tmpdir(), "pibrowser-receipt-invalid-"));
+  const file = join(taskDir, "browser-receipts.jsonl");
+  const start = { id: "stuck", fingerprint: fingerprint("return 1"), at: new Date().toISOString(), phase: "running" };
+  try {
+    for (const line of ["null", "{ truncated", JSON.stringify({ ...start, phase: undefined }),
+      JSON.stringify({ ...start, result: { ...emptyBrowserEvidence(), status: "running" } }),
+      JSON.stringify({ ...start, result: { ...emptyBrowserEvidence(), issues: [null], status: "ok" } })]) {
+      const input = JSON.stringify(start) + "\n" + line;
+      writeFileSync(file, input);
+      assert.throws(() => new BrowserRepl({ taskDir, taskTransport }), /Invalid browser receipt journal/);
+      assert.equal(readFileSync(file, "utf8"), input);
+    }
+  } finally {
+    rmSync(taskDir, { recursive: true, force: true });
+  }
+});
+
 test("a journal write rejection settles the wait without an unhandled rejection", async () => {
   const taskDir = mkdtempSync(join(tmpdir(), "pibrowser-receipt-io-"));
   const file = join(taskDir, "browser-receipts.jsonl");
-  const repl = new BrowserRepl({ taskDir });
+  const repl = new BrowserRepl({ taskDir, taskTransport });
   const unhandled = [];
   const listener = (error) => unhandled.push(error);
   process.on("unhandledRejection", listener);
@@ -166,13 +197,14 @@ test("the task-page print hook surfaces PRINT_BLOCKED instead of freezing the re
 test("the receipt journal keeps the receipt fields but never the screenshot bytes", async () => {
   const taskDir = mkdtempSync(join(tmpdir(), "pibrowser-receipt-image-"));
   const file = join(taskDir, "browser-receipts.jsonl");
-  const repl = new BrowserRepl({ taskDir });
+  const repl = new BrowserRepl({ taskDir, taskTransport });
   try {
     repl.append({
       id: "shot",
       fingerprint: fingerprint("return 1"),
       at: new Date().toISOString(),
-      result: { status: "ok", value: "screenshot", image: { data: "A".repeat(4096), mimeType: "image/png" }, issues: [], outcome: {}, recovery: {} },
+      phase: "running",
+      result: { ...emptyBrowserEvidence(), status: "ok", value: "screenshot", image: { data: "A".repeat(4096), mimeType: "image/png" } },
     });
     const text = readFileSync(file, "utf8");
     const entry = JSON.parse(text.trim());
@@ -180,9 +212,11 @@ test("the receipt journal keeps the receipt fields but never the screenshot byte
     assert.equal(entry.result.value, "screenshot");
     assert.equal("image" in entry.result, false, "the base64 screenshot is not persisted");
     assert.ok(text.length < 2048, "the journal line stays small");
-    const replayed = await repl.query({ request_id: "shot", wait_ms: 0 });
+    const reopened = new BrowserRepl({ taskDir, taskTransport });
+    const replayed = await reopened.query({ request_id: "shot", wait_ms: 0 });
     assert.equal(replayed.status, "ok");
     assert.equal("image" in replayed, false, "a replay from the journal omits the image too");
+    await reopened.finish();
   } finally {
     await repl.finish();
     unlinkSync(file);

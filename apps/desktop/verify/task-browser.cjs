@@ -101,6 +101,10 @@ const server = createServer(async (req, res) => {
     const request = (name, args) => stream(res, { tool_calls: [{ index: 0, id: `call-${requests.length}`, type: "function", function: { name, arguments: JSON.stringify(args) } }] }, "tool_calls");
     if (intent === "chat-mode") return stream(res, { content: "chat-ok" }, "stop");
     if (intent === "read-mode") return turn === 0 ? request("browser_js", { action: "read_source" }) : stream(res, { content: "read-ok" }, "stop");
+    if (intent === "detached-source") {
+      assert.ok(!text.includes("Original tab for this turn (metadata)"), "the detached original does not reach the model prompt");
+      return turn === 0 ? request("browser_js", { action: "read_source" }) : stream(res, { content: "detached-ok" }, "stop");
+    }
     if (intent === "blocked-source") return turn === 0 ? request("browser_js", { scope: "source", effect: "read", code: "return await page.title();" }) : stream(res, { content: "blocked-ok" }, "stop");
     if (intent.startsWith("source-repeat-read-")) return turn === 0 ? request("browser_js", { scope: "source", effect: "read", request_id: intent, wait_ms: 4000, deadline_ms: 3000, code: "return await page.locator('textarea[name=q], input[name=q], #draft').evaluateAll(els => els.map(e => e.tagName));" }) : stream(res, { content: "source-repeat-ok" }, "stop");
     if (intent.startsWith("source-oopif-read-")) return turn === 0 ? request("browser_js", { scope: "source", effect: "read", request_id: intent, wait_ms: 4000, deadline_ms: 3000, code: `
@@ -415,6 +419,13 @@ async function main() {
   const read = await run("read-mode", "local");
   assert.equal(await outcome(read), "done");
   assert.match(JSON.stringify(requests.find(({ intent, result }) => intent === "read-mode" && result)?.result), /Original-only content/);
+  const detached = await js(() => window.piBrowser.agent.prompt("detached-source", { mode: "local", sourceDetached: true }));
+  assert.equal(await outcome(detached), "done");
+  const detachedReply = requests.find(({ intent, result }) => intent === "detached-source" && result)?.result;
+  assert.match(JSON.stringify(detachedReply), /original.*(?:unavailable|not available)/i);
+  assert.doesNotMatch(JSON.stringify(detachedReply), /Original-only content/);
+  assert.equal(readTask(detached).sourceDetached, true);
+  assert.equal(readTask(detached).sourceUrl, undefined);
   const claimChecks = async () => {
     const claimTarget = await js((url) => window.piBrowser.tabs.create(url), `${base}/claim-target`);
   await js((id) => window.piBrowser.tabs.activate(id), original.id);

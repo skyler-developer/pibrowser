@@ -33,10 +33,12 @@ async function main() {
     const manifest = JSON.parse(await readFile(join(demo, "plugin.json"), "utf8"));
     await mkdir(workspaceDir);
     await writeFile(join(profile, "settings.json"), JSON.stringify({ workspaceDir, chromeImportPromptDismissed: true }));
-    await writeFile(catalog, JSON.stringify([{
-      manifest: { ...manifest, id: "example.old", capabilities: ["tabs.layout"] },
-      source: "() => { throw new Error('obsolete plugin must not be loaded'); }", enabled: true,
-    }]));
+    const source = await readFile(join(demo, "main.js"), "utf8");
+    const restoredId = "example.current";
+    const invalidRecords = [null, {
+      manifest: { ...manifest, capabilities: ["tabs.layout"] }, source, enabled: true,
+    }];
+    await writeFile(catalog, JSON.stringify([...invalidRecords, { manifest: { ...manifest, id: restoredId }, source, enabled: true }]));
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [selected] });
     Menu.prototype.popup = function (options) { popup = this; popupOptions = options; };
     // The UI language is pinned, so menu and dialog labels can be looked up by name on any machine.
@@ -88,10 +90,11 @@ async function main() {
       await until("plugin settings tab closes", async () => !await exists(".settings"));
     };
     await until("default tabs ready", () => exists(".strip-tab.active").catch(() => false));
-    assert.equal((await view()).installed[0]?.status, "failed");
-    assert.equal((await view()).toolbar.length, 0);
-    assert.equal(JSON.parse(await readFile(catalog, "utf8"))[0].enabled, false);
-    assert((await js(() => window.piBrowser.plugins.uninstall("example.old"))).ok, "obsolete plugin remains removable");
+    const restored = await view();
+    assert.deepEqual(restored.installed.map(({ id, status }) => [id, status]), [[restoredId, "enabled"]], "only a current, valid plugin is restored");
+    assert.deepEqual(restored.toolbar.map(({ pluginId }) => pluginId), [restoredId]);
+    assert((await js((id) => window.piBrowser.plugins.uninstall(id), restoredId)).ok);
+    assert.deepEqual(JSON.parse(await readFile(catalog, "utf8")), [], "the next catalog write includes only valid entries");
     const ids = await js(async () => {
       const [first] = await window.piBrowser.tabs.list();
       const second = await window.piBrowser.tabs.create();
@@ -277,7 +280,7 @@ async function main() {
     });
     assert.deepEqual((await readTabs()).map(({ id }) => id).sort(), [...ids].sort());
     assert((await uninstall()).ok);
-    console.log("PASS: installed plugin compatibility, commands, menus, window scope and guest isolation");
+    console.log("PASS: current plugin catalog validation, commands, menus, window scope and guest isolation");
   } finally {
     Menu.prototype.popup = originalPopup;
     dialog.showOpenDialog = originalDialog;

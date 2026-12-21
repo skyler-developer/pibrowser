@@ -108,14 +108,14 @@ test("forkCopy brings the image files along, deleting the conversation removes t
   const { userData, store, first, sessionFile } = await seededStore();
   try {
     const forkedFile = join(userData, "sessions", "chat", "fork.jsonl");
-    const forkId = store.forkCopy(sessionFile, forkedFile, 1);
+    const forkId = store.forkCopy(sessionFile, forkedFile, { taskId: first.id });
     assert.ok(forkId);
     const forkDir = join(userData, "tasks", forkId);
     assert.ok(existsSync(join(forkDir, "attachment-1.png")), "the forked turn has its image");
     assert.ok(existsSync(join(forkDir, "attachment-2.jpg")));
     assert.deepEqual(store.readConversation(forkId).turns[0].images, [`data:image/png;base64,${PNG.toString("base64")}`, `data:image/jpeg;base64,${PNG.toString("base64")}`], "the fork replays with its images");
     const taskDir = join(userData, "tasks", first.id);
-    store.deleteConversation(first.id, new Set());
+    store.deleteConversation(first.id);
     assert.equal(existsSync(taskDir), false, "task record and image files go together");
     assert.deepEqual(store.readConversation(forkId).turns[0].images.length, 2, "the fork keeps its own copies");
   } finally {

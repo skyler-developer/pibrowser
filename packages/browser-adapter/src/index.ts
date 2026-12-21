@@ -160,20 +160,6 @@ export class BrowserAdapter {
     for (const [targetId, page] of index) this.pagesByTargetId.set(targetId, page);
   }
 
-  /** The REPL thread owns its own CDP connection; these handles never cross a thread boundary. */
-  async replHandles(): Promise<{ browser: Browser; context: ReturnType<Page["context"]>; page: Page; pages: () => Page[] }> {
-    const tab = this.activeTab();
-    const page = tab ? await this.pageFor(tab.id) : null;
-    if (!page || page.isClosed() || /^chrome-extension:/i.test(page.url())) throw new Error("No active browser tab is available for this task.");
-    const context = page.context();
-    const pages = () => {
-      const targetIds = new Set(this.tabs().map((tab) => tab.targetId));
-      const registeredPages = new Set([...targetIds].map((id) => this.pagesByTargetId.get(id)));
-      return context.pages().filter((candidate) => registeredPages.has(candidate) && !/^chrome-extension:/i.test(candidate.url()));
-    };
-    return { browser: this.browser, context, page, pages };
-  }
-
   /** This connection was already scoped to the task in the Electron host. `page` is undefined until
    * the task has a page: task scope starts with none. */
   scopedReplHandles(): { browser: Browser; context: ReturnType<Page["context"]>; page: Page | undefined; pages: () => Page[] } {

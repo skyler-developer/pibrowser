@@ -239,6 +239,8 @@ export interface AgentPrompt {
   images?: AgentImage[];
   /** Pages the composer referenced; resolved to inline content by the worker before the prompt runs. */
   references?: AgentReference[];
+  /** For saved references, only read a tab that still shows the recorded URL. */
+  matchReferenceUrls?: boolean;
   /** The draft's structured form (reference chips keep their data-* attributes), for replay. */
   htmlContent?: string;
   /** The mode this prompt runs under; fixed when the prompt is sent. */
@@ -278,6 +280,7 @@ export interface AgentSteer {
   markup?: string;
   /** Pages the composer referenced; resolved to inline content before the message joins the run. */
   references?: AgentReference[];
+  matchReferenceUrls?: boolean;
   /** User's original page at send time, for the same page-context block a prompt carries. */
   sourcePage?: Extract<AgentReference, { type: "webpage" }>;
 }
@@ -314,8 +317,8 @@ export interface AgentFork {
   mode: AgentMode;
   /** Canonical project directory of the source conversation, if it ran in one. */
   projectPath?: string;
-  /** 1-based user turn to fork up to (that turn's reply included); omit to fork the whole file. */
-  turnIndex?: number;
+  /** Last pi session entry to keep. Omit for a whole-file fork. */
+  entryId?: string;
 }
 
 /** Aborts the prompt with this id; other conversations keep running. */
@@ -438,11 +441,11 @@ export type AgentEvent =
    * reaches the worker, so the panel can show the real model even before the first reply. */
   | { kind: "model"; providerId: string; providerName: string; modelId: string; modelName: string }
   /** The conversation file this task runs in, so the task record can point back to it. */
-  | { kind: "session"; sessionFile: string; mode: AgentMode }
-  | { kind: "done"; id: number; text: string; sessionFile: string; completion?: TaskCompletion; goal?: GoalOutcome }
+  | { kind: "session"; sessionFile: string; mode: AgentMode; sessionStartId?: string | null }
+  | { kind: "done"; id: number; text: string; sessionFile: string; sessionEndId?: string; completion?: TaskCompletion; goal?: GoalOutcome }
   /** The user stopped this task before it finished. */
-  | { kind: "cancelled"; id: number; sessionFile: string }
-  | { kind: "error"; id: number | null; message: string }
+  | { kind: "cancelled"; id: number; sessionFile: string; sessionEndId?: string }
+  | { kind: "error"; id: number | null; message: string; sessionEndId?: string }
   /** Shell-synthetic, never sent by the worker: a prompt queued behind a running task just fired,
    * and this event attaches its new task id to the conversation owning the session file. `queueId`
    * names the queued follow-up that started, so the panel moves it from its queue into the log. */
@@ -473,9 +476,7 @@ export type AgentToHost =
   | { type: "task.browser.close"; id: number; connection: number }
   | { type: "task.browser.finish"; id: number }
   | { type: "cli.task.result"; id: number; callId: number; requestId?: string; receipt: object }
-  /** `sourceTurns` counts the user turns on the source's active branch, `forkedTurns` on the fork's;
-   * the shell compares them with its own task records to refuse a misaligned fork. */
-  | { type: "fork.result"; requestId: number; sessionFile: string; sourceTurns: number; forkedTurns: number }
+  | { type: "fork.result"; requestId: number; sessionFile: string }
   | { type: "fork.failure"; requestId: number; message: string }
   | { type: "modelCatalog.result"; requestId: number; providers: ModelCatalogProvider[] }
   | { type: "modelCatalog.failure"; requestId: number; message: string }

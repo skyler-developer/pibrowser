@@ -5,7 +5,7 @@ import { resolveInput } from "../../shared/address";
 import { copyText, Markdown } from "./Markdown";
 import { Composer, segmentsHtml, segmentsMarkup, type ComposerHandle, type ComposerImage, type ComposerKeyContext, type ComposerValue } from "./Composer";
 import { conversations, type QueuedPrompt } from "./conversations";
-import { browserPhaseLabel, formatClock, formatDuration, formatTokens, MODE_LABEL, OUTCOME_LABEL, recentOutput, runLabel, runsOf, STAGE_LABEL, stageStatusLabel, stepKind, toolCommand, toolStatusLabel, type Entry, type StepKind } from "./agent-entries";
+import { browserPhaseLabel, formatClock, formatDuration, formatTokens, MODE_LABEL, OUTCOME_LABEL, recentOutput, runLabel, runsOf, STAGE_LABEL, stageStatusLabel, stepKind, taskReplies, toolCommand, toolStatusLabel, type Entry, type StepKind } from "./agent-entries";
 import { imageOnlyText } from "./image-only-text";
 import { modelAcceptsImages, resolveModelName, useModelCatalog } from "./ModelCatalogClient";
 import { ModelSwitcher, type ModelSelectionView } from "./ModelSwitcher";
@@ -728,6 +728,8 @@ export const AgentPanel = forwardRef<
     // fresh conversation starts with the switch's current position.
     const promptMode = active.mode ?? mode;
     const { markup, references, htmlContent } = draftContext(snapshot);
+    const promptContext = { references, htmlContent, ...(pageDetached ? { sourceDetached: true as const } : {}) };
+    const capsuleMarkup = capsule ? htmlContent : undefined;
     const images: PromptImage[] = attachments.map((image) => ({ name: image.name, mimeType: image.mimeType, data: image.dataUrl.slice(image.dataUrl.indexOf(",") + 1) }));
     const draftImages = attachments.map((image) => ({ src: image.dataUrl, name: image.name }));
     // 取消引用 (B-020, Tabbit side-panel alignment): the detached chip revokes the implicit page
@@ -749,7 +751,7 @@ export const AgentPanel = forwardRef<
       }
       actionLock.current = true;
       const queueId = crypto.randomUUID();
-      const conversationId = conversations.enqueuePrompt(queueId, text, draftImages, markup, promptMode);
+      const conversationId = conversations.enqueuePrompt(queueId, text, draftImages, markup, promptMode, capsuleMarkup, promptContext);
       clearDraft();
       atBottomRef.current = true;
       setAtBottom(true);
@@ -775,7 +777,7 @@ export const AgentPanel = forwardRef<
     setStatus("");
     setQuery("");
     setSearchOpen(false);
-    const conversationId = conversations.beginPrompt(text, draftImages, images.length ? markup : undefined, promptMode, capsule ? segmentsHtml(snapshot) : undefined);
+    const conversationId = conversations.beginPrompt(text, draftImages, images.length ? markup : undefined, promptMode, capsuleMarkup, promptContext);
     clearDraft();
     atBottomRef.current = true;
     setAtBottom(true);
@@ -1021,173 +1023,77 @@ export const AgentPanel = forwardRef<
     }
   };
 
-  /** True while the conversation on screen can be forked from a message: file-backed, and no task
-   * in flight whose turns are not all flushed to disk yet. */
-  const forkable = Boolean(active.sessionFile) && !active.running;
-
-  /** Keys of each turn's last reply message. A fork keeps whole turns, so the only fork points are
-   * right after a turn's final reply; earlier messages of a multi-message turn cannot anchor one.
-   * Error replies never anchor: their footer (the button's home) is not rendered.
-   * `latest` is the last reply of the newest turn, or null while that turn has no reply yet: the
-   * model line waits there until the turn is no longer running. */
-  const turnReplies = useMemo(() => {
-    const keys = new Set<number>();
-    let lastReply: Entry | null = null;
-    for (const entry of entries) {
-      if (entry.kind === "agent" && !entry.error) lastReply = entry;
-      else if (entry.kind === "user") {
-        if (lastReply) keys.add(lastReply.key);
-        lastReply = null;
-      }
-    }
-    if (lastReply) keys.add(lastReply.key);
-    return { keys, latest: lastReply?.key ?? null };
-  }, [entries]);
-  const forkableReplyKeys = turnReplies.keys;
-
-  /** True for a reply that closes its turn and whose turn is no longer running: the one place in the
-   * turn that carries the copy, fork and regenerate actions and the model line. A task interleaves
-   * text with tool calls as separate messages, and a footer under each of them read as repeated
-   * captions. */
-  const turnClosed = (entry: Entry) => forkableReplyKeys.has(entry.key) && !(active.running && entry.key === turnReplies.latest);
+  const replyPrompts = useMemo(() => taskReplies(entries), [entries]);
+  const runningPrompt = active.running ? entries.findLast((entry) => entry.prompt) : undefined;
+  const canFork = (prompt?: Entry["prompt"]) => Boolean(active.sessionFile && !active.running && prompt?.taskId && prompt.sessionEndId);
+  const canRegenerate = (prompt?: Entry["prompt"]) => canFork(prompt) && prompt?.sessionStartId !== undefined;
 
   /** Forks the conversation after the turn this reply closes; the fork opens as a new conversation. */
-  const forkFromReply = (reply: Entry) => {
-    if (!forkable || forkLock.current) return;
-    const sessionFile = active.sessionFile!;
-    const index = entries.findIndex((candidate) => candidate.key === reply.key);
-    if (index < 0) return;
-    // The reply closes the turn whose user message precedes it.
-    const turnIndex = entries.slice(0, index + 1).filter((candidate) => candidate.kind === "user").length;
-    if (turnIndex < 1) return;
+  const forkFromReply = async (turn: Entry) => {
+    const sessionFile = active.sessionFile;
+    const taskId = turn.prompt?.taskId;
+    if (!sessionFile || !taskId || !canFork(turn.prompt) || forkLock.current) return;
     forkLock.current = true;
     setActionError("");
-    void window.piBrowser.history.fork(sessionFile, turnIndex).then(
-      (forked) => {
-        forkLock.current = false;
-        if (!mounted.current) return;
-        if (!forked) {
-          setActionError("分叉失败：找不到该会话的记录，请刷新历史列表后重试。");
-          return;
-        }
-        conversations.loadFromHistory(forked);
-        switchDraft(conversations.activeId(), "已从此处分叉为新会话");
-        setFocusSeq((seq) => seq + 1);
-      },
-      () => {
-        forkLock.current = false;
-        if (mounted.current) setActionError("分叉会话失败，请重试。");
-      },
-    );
-  };
-
-  /** The user entry of the turn a reply closes: what a regeneration sends again, images included (F6). */
-  const turnUserEntry = (reply: Entry): Entry | null => {
-    const index = entries.findIndex((candidate) => candidate.key === reply.key);
-    if (index < 0) return null;
-    for (let i = index - 1; i >= 0; i--) {
-      const entry = entries[i]!;
-      if (entry.kind === "user") return entry;
+    try {
+      const forked = await window.piBrowser.history.fork(sessionFile, { taskId });
+      if (!mounted.current || conversations.activeId() !== activeId) return;
+      if (!forked) throw new Error("找不到会话记录。");
+      switchDraft(conversations.loadFromHistory(forked), "已从此处分叉为新会话");
+      setFocusSeq((seq) => seq + 1);
+    } catch {
+      if (mounted.current && conversations.activeId() === activeId) setActionError("分叉会话失败，请刷新历史后重试。");
+    } finally {
+      forkLock.current = false;
     }
-    return null;
   };
 
-  /** Regenerates a reply: fork the conversation up to the turn BEFORE the reply's turn, then send
-   * that turn's user message again — with the chosen model when one is picked, else the configured
-   * one. The fork makes regeneration non-destructive: the source conversation keeps its own tail.
-   * A single-turn conversation has no earlier turn to fork, so it reruns in a new draft instead. */
-  const regenerateFromReply = (reply: Entry, model?: { providerId: string; modelId: string }) => {
-    if (!forkable || forkLock.current || actionLock.current) return;
-    const sessionFile = active.sessionFile!;
-    const turn = turnUserEntry(reply);
-    if (!turn) {
+  /** Reruns the original prompt in a fork of the context preceding its task. */
+  const regenerateFromReply = async (turn: Entry, model?: { providerId: string; modelId: string }) => {
+    const sessionFile = active.sessionFile;
+    const prompt = turn.prompt;
+    if (!sessionFile || !prompt?.taskId || !canRegenerate(prompt) || forkLock.current || actionLock.current) return;
+    const draftImages = (turn.images ?? []).map((src, index) => ({ name: turn.imageNames?.[index] ?? `image-${index + 1}`, src }));
+    const images = draftImages.flatMap(({ name, src }): PromptImage[] => {
+      const match = /^data:([^;]+);base64,(.+)$/u.exec(src);
+      return match?.[1] && match[2] ? [{ name, mimeType: match[1], data: match[2] }] : [];
+    });
+    if (!turn.text.trim() && !images.length && !prompt.references?.length) {
       setActionError("无法重新回答：这一轮没有可重发的内容。");
       return;
     }
-    // Images of the turn ride along: a mixed turn regenerates whole, not text-only.
-    const images: PromptImage[] | undefined = turn.images?.length
-      ? turn.images.map((src, index) => ({
-          name: turn.imageNames?.[index] ?? `image-${index + 1}`,
-          mimeType: /data:([^;]+);base64,/.exec(src)?.[1] ?? "image/png",
-          data: src.slice(src.indexOf(",") + 1),
-        }))
-      : undefined;
-    // An image-only turn regenerates with its chips' serialized `@name` text, the same text a
-    // fresh image-only prompt sends.
-    const text = turn.text || imageOnlyText(images?.map((image) => image.name) ?? []);
-    if (!text) {
-      setActionError("无法重新回答：这一轮没有可重发的内容。");
-      return;
-    }
-    const index = entries.findIndex((candidate) => candidate.key === reply.key);
-    if (index < 0) return;
-    const turnIndex = entries.slice(0, index + 1).filter((candidate) => candidate.kind === "user").length;
-    if (turnIndex < 1) return;
     forkLock.current = true;
     setActionError("");
-    if (turnIndex === 1) {
-      // The first turn has no earlier turn to fork from. Regenerate it in a new conversation instead,
-      // keeping the source conversation and its reply untouched.
-      const promptMode = active.mode ?? mode;
-      const conversationId = conversations.startDraft(active.project);
+    let conversationId: string | undefined;
+    try {
+      const forked = prompt.sessionStartId === null ? null : await window.piBrowser.history.fork(sessionFile, { taskId: prompt.taskId, before: true });
+      if (!mounted.current || conversations.activeId() !== activeId) return;
+      if (prompt.sessionStartId !== null && !forked?.sessionFile) throw new Error("找不到会话记录。");
+      conversationId = forked ? conversations.loadFromHistory(forked) : conversations.startDraft(active.project);
       switchDraft(conversationId, "正在重新回答…");
-      const draftImages = (turn.images ?? []).map((src, index) => ({
-        name: turn.imageNames?.[index] ?? `image-${index + 1}`,
-        src,
-      }));
-      conversations.beginPrompt(text, draftImages, images?.length && turn.markup ? turn.markup : undefined, promptMode);
-      void window.piBrowser.agent.prompt(text, {
-        projectId: active.project?.id ?? null,
+      const promptMode = prompt.mode ?? mode;
+      const { references, htmlContent, sourceDetached } = prompt;
+      const markup = images.length ? turn.markup : undefined;
+      conversations.beginPrompt(turn.text, draftImages, markup, promptMode, turn.capsuleMarkup, { references, htmlContent, sourceDetached });
+      const taskId = await window.piBrowser.agent.prompt(turn.text, {
+        ...(forked ? { conversation: forked.sessionFile, continued: true } : {}),
+        projectId: (forked ? forked.project : active.project)?.id ?? null,
         mode: promptMode,
-        ...(model ? { model } : {}),
-        ...(images?.length ? { images } : {}),
-        ...(images?.length && turn.markup ? { markup: turn.markup } : {}),
-      })
-        .then((taskId) => {
-          forkLock.current = false;
-          if (taskId !== "queued") conversations.attach(conversationId, taskId);
-        })
-        .catch(() => {
-          forkLock.current = false;
-          conversations.failPrompt(conversationId);
-          if (mounted.current) setActionError("重新回答发送失败，请重试。");
-        });
-      return;
+        model,
+        images,
+        markup,
+        references,
+        matchReferenceUrls: true,
+        htmlContent,
+        sourceDetached,
+      });
+      if (taskId !== "queued") conversations.attach(conversationId, taskId);
+    } catch {
+      if (conversationId) conversations.failPrompt(conversationId);
+      if (mounted.current && conversations.activeId() === (conversationId ?? activeId)) setActionError("重新回答失败，请重试。");
+    } finally {
+      forkLock.current = false;
     }
-    void window.piBrowser.history.fork(sessionFile, turnIndex - 1).then(
-      (forked) => {
-        forkLock.current = false;
-        if (!mounted.current) return;
-        if (!forked) {
-          setActionError("重新回答失败：找不到该会话的记录，请刷新历史列表后重试。");
-          return;
-        }
-        // Load the fork, then send the turn's message in it with the model override (if any).
-        const conversationId = conversations.loadFromHistory(forked);
-        switchDraft(conversationId, "正在重新回答…");
-        const snapshot = conversations.get(conversationId)!;
-        void window.piBrowser.agent.prompt(text, {
-          conversation: forked.sessionFile || undefined,
-          continued: true,
-          projectId: snapshot.project?.id ?? null,
-          // The fork keeps the conversation's sticky mode (F5).
-          mode: snapshot.mode ?? mode,
-          ...(model ? { model } : {}),
-          ...(images?.length ? { images } : {}),
-          // A markup keeps the replay rendering the chips where the user pasted them (B-1, CR 2026-12-20).
-          ...(images?.length && turn.markup ? { markup: turn.markup } : {}),
-        })
-          .then((taskId) => { if (taskId !== "queued") conversations.attach(conversationId, taskId); })
-          .catch(() => {
-            if (!mounted.current) return;
-            setActionError("重新回答发送失败，请重试。分叉的会话已保留。");
-          });
-      },
-      () => {
-        forkLock.current = false;
-        if (mounted.current) setActionError("重新回答失败，分叉会话未创建，请重试。");
-      },
-    );
   };
 
   // The model list a regeneration may pick: the same options the quick switcher offers (built-ins
@@ -1247,6 +1153,9 @@ export const AgentPanel = forwardRef<
       }
       case "agent": {
         const model = (entry.model ?? active.model)?.modelName ?? (defaultModelName || "未配置模型");
+        const turn = replyPrompts.get(entry.key);
+        const canForkTurn = canFork(turn?.prompt);
+        const canRegenerateTurn = canRegenerate(turn?.prompt);
         return (
           <div key={entry.key} className={`entry agent ${entry.error ? "error" : ""} ${entry.streaming ? "streaming" : ""}`} aria-busy={entry.streaming || undefined}>
             <Markdown text={entry.text} />
@@ -1274,7 +1183,7 @@ export const AgentPanel = forwardRef<
                 </div>
               );
             })()}
-            {entry.kind === "agent" && !entry.error && turnClosed(entry) ? (
+            {turn && turn !== runningPrompt ? (
               <div className="message-footer">
                 <button className="message-action" title={copiedKey === entry.key ? "已复制" : "复制回答"} aria-label={copiedKey === entry.key ? "已复制" : "复制回答"} onClick={() => void copyAnswer(entry)}>
                   <PanelIcon name={copiedKey === entry.key ? "check" : "copy"} />
@@ -1285,28 +1194,28 @@ export const AgentPanel = forwardRef<
                     says it cannot regenerate. */}
                 <button
                   className={`message-action model-trigger ${regenMenuKey === entry.key ? "on" : ""}`}
-                  aria-haspopup={forkable ? "menu" : undefined}
-                  aria-expanded={forkable ? regenMenuKey === entry.key : undefined}
-                  aria-disabled={!forkable}
-                  title={forkable ? `由 ${model} AI 生成 · 重新回答或换模型` : `由 ${model} AI 生成 · 会话保存后才能重新回答`}
-                  aria-label={forkable ? `重新回答（当前模型：${model}）` : `当前模型：${model}（会话保存后才能重新回答）`}
-                  onClick={() => { if (forkable) setRegenMenuKey(regenMenuKey === entry.key ? null : entry.key); }}
+                  aria-haspopup={canRegenerateTurn ? "menu" : undefined}
+                  aria-expanded={canRegenerateTurn ? regenMenuKey === entry.key : undefined}
+                  aria-disabled={!canRegenerateTurn}
+                  title={canRegenerateTurn ? `由 ${model} AI 生成 · 重新回答或换模型` : `由 ${model} AI 生成 · 会话保存后才能重新回答`}
+                  aria-label={canRegenerateTurn ? `重新回答（当前模型：${model}）` : `当前模型：${model}（会话保存后才能重新回答）`}
+                  onClick={() => { if (canRegenerateTurn) setRegenMenuKey(regenMenuKey === entry.key ? null : entry.key); }}
                 >
                   <PanelIcon name="refresh" />
                   <PanelIcon name="down" />
                 </button>
-                {forkable ? (
-                  <button className="message-action" title="从此回复后分叉新会话（保留这轮及之前的对话，之后独立继续）" aria-label={`从回复「${entry.text.slice(0, 30)}」后分叉新会话`} onClick={() => forkFromReply(entry)}>
+                {canForkTurn ? (
+                  <button className="message-action" title="从此回复后分叉新会话（保留这轮及之前的对话，之后独立继续）" aria-label={`从回复「${entry.text.slice(0, 30)}」后分叉新会话`} onClick={() => void forkFromReply(turn)}>
                     <PanelIcon name="fork" />
                   </button>
                 ) : null}
                 {entry.at ? <time className="message-time" dateTime={new Date(entry.at).toISOString()}>{formatClock(entry.at)}</time> : null}
               </div>
             ) : null}
-            {entry.kind === "agent" && !entry.error && regenMenuKey === entry.key ? (
+            {turn && canRegenerateTurn && regenMenuKey === entry.key ? (
               <div className="regen-menu" role="menu" aria-label="重新回答或选择模型">
                 <span className="regen-model">当前模型：{model}</span>
-                <button type="button" role="menuitem" className="regen-option" onClick={() => { setRegenMenuKey(null); void regenerateFromReply(entry); }}>
+                <button type="button" role="menuitem" className="regen-option" onClick={() => { setRegenMenuKey(null); void regenerateFromReply(turn); }}>
                   用当前模型重新回答
                 </button>
                 {regenOptions.map((option) => (
@@ -1315,7 +1224,7 @@ export const AgentPanel = forwardRef<
                     type="button"
                     role="menuitem"
                     className="regen-option"
-                    onClick={() => { setRegenMenuKey(null); void regenerateFromReply(entry, { providerId: option.providerId, modelId: option.modelId }); }}
+                    onClick={() => { setRegenMenuKey(null); void regenerateFromReply(turn, { providerId: option.providerId, modelId: option.modelId }); }}
                   >
                     {option.label}
                   </button>

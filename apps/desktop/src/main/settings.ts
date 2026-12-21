@@ -6,8 +6,9 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { DEFAULT_AGENT_MODE, LAYOUT, type AgentMode, type CustomProviderConfig, type ModelProviderSettings, type SearchEngine, type TabLayout, type ThemePreference } from "../shared/ipc";
+import { DEFAULT_AGENT_MODE, LAYOUT, type AgentMode, type CustomModelConfig, type CustomProviderConfig, type ModelProviderSettings, type SearchEngine, type TabLayout, type ThemePreference } from "../shared/ipc";
 import { HISTORY_COLUMN_WIDTH, clampHistoryColumnWidth } from "../shared/history-column";
+import { CUSTOM_PROVIDER_ID } from "./discovery-request";
 
 /** Encrypts/decrypts provider keys; the safeStorage-backed adapter lives in ./keychain.ts. */
 export interface KeyEncryption {
@@ -77,29 +78,157 @@ export function isThemePreference(value: unknown): value is ThemePreference {
   return value === "system" || value === "light" || value === "dark";
 }
 
-/** A parsed settings.json at the disk boundary: the current shape plus whatever unknown keys an
- * older or hand-edited file carries, stripped before the value becomes AppSettings. */
-type ParsedSettings = Partial<AppSettings> & { provider?: unknown };
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
 
 /** The last-import record of a parsed file, when it names a profile; anything else means "never imported". */
 function lastChromeImport(value: unknown): AppSettings["lastChromeImport"] {
-  if (!value || typeof value !== "object") return null;
-  const record = value as { profileId?: unknown; profileName?: unknown; at?: unknown };
-  if (typeof record.profileId !== "string" || typeof record.profileName !== "string" || typeof record.at !== "string") return null;
-  return { profileId: record.profileId, profileName: record.profileName, at: record.at };
+  if (!isRecord(value)) return null;
+  const { profileId, profileName, at } = value;
+  if (typeof profileId !== "string" || typeof profileName !== "string" || typeof at !== "string") return null;
+  return { profileId, profileName, at };
 }
 
-/** The selected model from a parsed file; an invalid or missing selection falls back to the default. */
-function readSelectedModel(parsed: ParsedSettings): AppSettings["selectedModel"] {
-  const selected = parsed.selectedModel;
-  if (
-    selected &&
-    typeof selected.providerId === "string" && selected.providerId.length > 0 && selected.providerId.length <= 64 &&
-    typeof selected.modelId === "string" && selected.modelId.length > 0 && selected.modelId.length <= 256
-  ) {
-    return { providerId: selected.providerId, modelId: selected.modelId };
+function parseSelectedModel(value: unknown): AppSettings["selectedModel"] {
+  if (!isRecord(value)) throw new Error("无效的默认模型");
+  const { providerId, modelId } = value;
+  if (typeof providerId !== "string" || !providerId || providerId.length > 64 || typeof modelId !== "string" || !modelId || modelId.length > 256) {
+    throw new Error("无效的默认模型");
   }
-  return DEFAULT_SETTINGS.selectedModel;
+  return { providerId, modelId };
+}
+
+function isAvailableSelection(selection: AppSettings["selectedModel"], providers: CustomProviderConfig[]): boolean {
+  if (!selection.providerId.startsWith("custom")) return true;
+  const provider = providers.find((entry) => entry.id === selection.providerId);
+  return provider?.models.some((model) => model.id === selection.modelId) ?? false;
+}
+
+function isWorkspaceDir(value: unknown): value is string {
+  return typeof value === "string" && value.trim().length > 0 && value.length <= 1024;
+}
+
+function readField<T>(value: unknown, parse: (input: unknown) => T, fallback: T): T {
+  if (value === undefined) return fallback;
+  try {
+    return parse(value);
+  } catch {
+    return fallback;
+  }
+}
+
+const MAX_MODEL_MEMORY = 200;
+
+function parseModelMemory(value: unknown): AppSettings["modelByProvider"] {
+  if (!isRecord(value)) throw new Error("无效的供应商模型记忆");
+  const entries = Object.entries(value);
+  if (entries.some(([providerId, modelId]) => !providerId || providerId.length > 64 || typeof modelId !== "string" || !modelId || modelId.length > 256)) {
+    throw new Error("无效的供应商模型记忆");
+  }
+  return Object.fromEntries(entries) as AppSettings["modelByProvider"];
+}
+
+function rememberSelection(models: AppSettings["modelByProvider"], { providerId, modelId }: AppSettings["selectedModel"]): AppSettings["modelByProvider"] {
+  const retained = Object.entries(models).filter(([id]) => id !== providerId).slice(1 - MAX_MODEL_MEMORY);
+  return { ...Object.fromEntries(retained), [providerId]: modelId };
+}
+
+function parseCustomProviders(value: unknown): CustomProviderConfig[] {
+  if (!Array.isArray(value) || value.length > 16) throw new Error("自定义供应商数量超出上限");
+  const providers = value.map(parseCustomProvider);
+  if (new Set(providers.map((provider) => provider.id)).size !== providers.length) throw new Error("存在重复的自定义供应商 ID");
+  return providers;
+}
+
+function parseCustomProvider(value: unknown, index: number): CustomProviderConfig {
+  const label = `自定义供应商 #${index + 1}`;
+  if (!isRecord(value)) throw new Error(`${label} 格式无效`);
+  const { id, name, baseUrl, api, authStyle } = value;
+  if (typeof id !== "string" || !CUSTOM_PROVIDER_ID.test(id)) throw new Error(`${label} 的 ID 无效`);
+  if (typeof name !== "string" || !name.trim() || name.length > 64) throw new Error(`${label} 的名称无效`);
+  if (typeof baseUrl !== "string" || !baseUrl || baseUrl.length > 2000) throw new Error(`${label} 的 Base URL 无效`);
+  const url = URL.parse(baseUrl);
+  if (!url) throw new Error(`${label} 的 Base URL 不是合法地址，请检查拼写后重新填写`);
+  if ((url.protocol !== "http:" && url.protocol !== "https:") || url.username || url.password) {
+    throw new Error(`${label} 的 Base URL 必须是 http(s) 地址且不能包含用户名密码`);
+  }
+  if (api !== "anthropic-messages" && api !== "openai-completions") throw new Error(`${label} 的 API 格式无效`);
+  if (authStyle !== undefined && authStyle !== "bearer" && authStyle !== "x-api-key") throw new Error(`${label} 的鉴权方式无效`);
+  if (!Array.isArray(value.models) || value.models.length === 0 || value.models.length > 256) throw new Error(`${label} 的模型列表无效`);
+  const models = value.models.map((model, modelIndex) => parseCustomModel(model, label, modelIndex));
+  if (new Set(models.map((model) => model.id)).size !== models.length) throw new Error(`${label} 存在重复模型 ID`);
+  return { id, name, baseUrl, api, ...(authStyle ? { authStyle } : {}), models };
+}
+
+function parseCustomModel(value: unknown, providerLabel: string, modelIndex: number): CustomModelConfig {
+  const label = `${providerLabel} 的模型 #${modelIndex + 1}`;
+  if (!isRecord(value)) throw new Error(`${label} 格式无效`);
+  const { id, name, input } = value;
+  if (typeof id !== "string" || !id || id.length > 256) throw new Error(`${label} 的 ID 无效`);
+  const model: CustomModelConfig = { id };
+  if (name !== undefined) {
+    if (typeof name !== "string" || name.length > 64) throw new Error(`${label} 的名称无效`);
+    if (name) model.name = name;
+  }
+  for (const key of ["contextWindow", "maxTokens"] as const) {
+    const number = value[key];
+    if (number === undefined) continue;
+    if (typeof number !== "number" || !Number.isInteger(number) || number < 1 || number > 100_000_000) {
+      throw new Error(`${label} 的模型参数必须是正整数`);
+    }
+    model[key] = number;
+  }
+  if (input !== undefined) {
+    if (!Array.isArray(input) || input.length === 0 || input.some((modality) => modality !== "text" && modality !== "image")) {
+      throw new Error(`${label} 的输入模态无效`);
+    }
+    model.input = input;
+  }
+  return model;
+}
+
+type SettingsUpdate = Partial<Pick<AppSettings, "defaultMode" | "workspaceDir" | "warnBeforeQuit" | "searchEngine" | "alwaysShowFullUrls" | "tabLayout" | "externalAgentCli" | "blockedSites" | "selectedModel" | "modelByProvider" | "customProviders">>;
+
+/** Decodes the fields the renderer is allowed to change; the rest are owned by the shell. */
+function parseSettingsUpdate(value: unknown): SettingsUpdate {
+  if (!isRecord(value)) throw new Error("无效的设置更新");
+  const update: SettingsUpdate = {};
+  if (value.defaultMode !== undefined) {
+    if (!isAgentMode(value.defaultMode)) throw new Error("无效的默认模式");
+    update.defaultMode = value.defaultMode;
+  }
+  if (value.workspaceDir !== undefined) {
+    if (!isWorkspaceDir(value.workspaceDir)) throw new Error("无效的交付目录");
+    update.workspaceDir = value.workspaceDir;
+  }
+  for (const key of ["warnBeforeQuit", "alwaysShowFullUrls", "externalAgentCli"] as const) {
+    if (value[key] === undefined) continue;
+    if (typeof value[key] !== "boolean") throw new Error("无效的开关设置");
+    update[key] = value[key];
+  }
+  if (value.searchEngine !== undefined) {
+    if (!isSearchEngine(value.searchEngine)) throw new Error("无效的搜索引擎");
+    update.searchEngine = value.searchEngine;
+  }
+  if (value.tabLayout !== undefined) {
+    if (!isTabLayout(value.tabLayout)) throw new Error("无效的标签布局");
+    update.tabLayout = value.tabLayout;
+  }
+  if (value.blockedSites !== undefined) {
+    if (!Array.isArray(value.blockedSites) || value.blockedSites.length > 1000 || value.blockedSites.some((site) => typeof site !== "string" || site.length > 253)) {
+      throw new Error("无效的站点屏蔽列表");
+    }
+    update.blockedSites = value.blockedSites;
+  }
+  if (value.selectedModel !== undefined) update.selectedModel = parseSelectedModel(value.selectedModel);
+  if (value.modelByProvider !== undefined) {
+    const memory = parseModelMemory(value.modelByProvider);
+    if (Object.keys(memory).length > MAX_MODEL_MEMORY) throw new Error("无效的供应商模型记忆");
+    update.modelByProvider = memory;
+  }
+  if (value.customProviders !== undefined) update.customProviders = parseCustomProviders(value.customProviders);
+  return update;
 }
 
 /** The provider/model/key configuration the agent process needs: one provider, one model, no key map. */
@@ -121,7 +250,7 @@ export function resolveAgentProvider(settings: Pick<AppSettings, "selectedModel"
 
 interface SecretsFile {
   /** provider id -> base64-encrypted key. */
-  keys?: Record<string, string>;
+  keys: Record<string, string>;
 }
 
 /** Writes JSON through a temp file + rename, so a crash mid-write cannot leave a truncated file
@@ -147,6 +276,10 @@ function isTabLayout(value: unknown): value is TabLayout {
   return value === "horizontal" || value === "vertical";
 }
 
+function isSearchEngine(value: unknown): value is SearchEngine {
+  return value === "google" || value === "duckduckgo" || value === "bing";
+}
+
 /** A boolean preference read from disk; anything but a real boolean falls back to the default. */
 function readBoolean(value: unknown, fallback: boolean): boolean {
   return typeof value === "boolean" ? value : fallback;
@@ -166,56 +299,61 @@ export class SettingsStore {
     return join(this.userData, "secrets.json");
   }
 
-  load(): AppSettings {
+  private readSettingsFile(): Record<string, unknown> {
     const file = join(this.userData, "settings.json");
-    let parsed: ParsedSettings = {};
-    if (existsSync(file)) {
-      try {
-        parsed = JSON.parse(readFileSync(file, "utf8")) as ParsedSettings;
-        // `null` parses fine and would crash the model selection read below instead of the parser.
-        if (parsed === null || typeof parsed !== "object") parsed = {};
-      } catch {
-        // A truncated or hand-corrupted settings.json must not keep the browser from launching:
-        // move it aside and fall back to defaults; the next save writes a clean file. A failed move
-        // (read-only or locked directory) must not itself surface as the startup crash.
-        try { renameSync(file, `${file}.corrupt`); } catch { /* the unreadable file stays; it is skipped on the next launch too */ }
-      }
+    let raw: string;
+    try {
+      raw = readFileSync(file, "utf8");
+    } catch {
+      return {};
     }
-    // A file written before the provider field was removed may still carry it; drop it here so
-    // saves stop writing it back.
-    const fileFields: Partial<AppSettings> = { ...parsed };
-    delete (fileFields as ParsedSettings).provider;
-    const selectedModel = readSelectedModel(fileFields);
-    const modelByProvider: Record<string, string> = {};
-    if (parsed.modelByProvider && typeof parsed.modelByProvider === "object") {
-      for (const [providerId, modelId] of Object.entries(parsed.modelByProvider as Record<string, unknown>)) {
-        if (typeof providerId !== "string" || typeof modelId !== "string" || Object.keys(modelByProvider).length >= 200) continue;
-        modelByProvider[providerId] = modelId;
-      }
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      if (isRecord(parsed)) return parsed;
+    } catch {
+      // An incomplete or invalid settings file should leave the browser able to start.
     }
-    modelByProvider[selectedModel.providerId] = selectedModel.modelId;
-    const settings: AppSettings = {
-      ...DEFAULT_SETTINGS,
-      ...fileFields,
+    try { renameSync(file, `${file}.corrupt`); } catch { /* An invalid file that cannot be moved stays in place. */ }
+    return {};
+  }
+
+  load(): AppSettings {
+    const fileFields = this.readSettingsFile();
+    const customProviders = readField(fileFields.customProviders, parseCustomProviders, []);
+    const selection = readField(fileFields.selectedModel, parseSelectedModel, DEFAULT_SETTINGS.selectedModel);
+    const selectedModel = isAvailableSelection(selection, customProviders) ? selection : DEFAULT_SETTINGS.selectedModel;
+    return {
       selectedModel,
-      modelByProvider,
-      customProviders: Array.isArray(fileFields.customProviders) ? fileFields.customProviders : [],
+      modelByProvider: rememberSelection(readField(fileFields.modelByProvider, parseModelMemory, {}), selectedModel),
+      customProviders,
       blockedSites: readBlockedSites(fileFields.blockedSites),
       defaultMode: isAgentMode(fileFields.defaultMode) ? fileFields.defaultMode : DEFAULT_SETTINGS.defaultMode,
-      workspaceDir: typeof fileFields.workspaceDir === "string" && fileFields.workspaceDir.trim() && fileFields.workspaceDir.length <= 1024 ? fileFields.workspaceDir : DEFAULT_SETTINGS.workspaceDir,
+      workspaceDir: isWorkspaceDir(fileFields.workspaceDir) ? fileFields.workspaceDir : DEFAULT_SETTINGS.workspaceDir,
       warnBeforeQuit: readBoolean(fileFields.warnBeforeQuit, DEFAULT_SETTINGS.warnBeforeQuit),
       alwaysShowFullUrls: readBoolean(fileFields.alwaysShowFullUrls, DEFAULT_SETTINGS.alwaysShowFullUrls),
       showBookmarksBar: readBoolean(fileFields.showBookmarksBar, DEFAULT_SETTINGS.showBookmarksBar),
       tabLayout: isTabLayout(fileFields.tabLayout) ? fileFields.tabLayout : DEFAULT_SETTINGS.tabLayout,
-      searchEngine: fileFields.searchEngine === "duckduckgo" || fileFields.searchEngine === "bing" ? fileFields.searchEngine : DEFAULT_SETTINGS.searchEngine,
+      searchEngine: isSearchEngine(fileFields.searchEngine) ? fileFields.searchEngine : DEFAULT_SETTINGS.searchEngine,
       panelWidth: typeof fileFields.panelWidth === "number" && Number.isFinite(fileFields.panelWidth) ? fileFields.panelWidth : DEFAULT_SETTINGS.panelWidth,
       theme: isThemePreference(fileFields.theme) ? fileFields.theme : DEFAULT_SETTINGS.theme,
-      historyColumnWidth: clampHistoryColumnWidth(fileFields.historyColumnWidth),
+      historyColumnWidth: typeof fileFields.historyColumnWidth === "number" ? clampHistoryColumnWidth(fileFields.historyColumnWidth) : DEFAULT_SETTINGS.historyColumnWidth,
       chromeImportPromptDismissed: fileFields.chromeImportPromptDismissed === true,
       lastChromeImport: lastChromeImport(fileFields.lastChromeImport),
       externalAgentCli: fileFields.externalAgentCli === true,
     };
-    return settings;
+  }
+
+  /** Prepares a supplied deliverables directory before publishing the new settings to disk or the shell. */
+  update(current: AppSettings, value: unknown): AppSettings {
+    const update = parseSettingsUpdate(value);
+    const next = { ...current, ...update };
+    if (!isAvailableSelection(next.selectedModel, next.customProviders)) throw new Error("所选的自定义供应商或模型不存在");
+    if (update.selectedModel || update.modelByProvider) {
+      next.modelByProvider = rememberSelection({ ...current.modelByProvider, ...update.modelByProvider }, next.selectedModel);
+    }
+    if (update.workspaceDir !== undefined) mkdirSync(update.workspaceDir, { recursive: true });
+    this.save(next);
+    return next;
   }
 
   save(settings: AppSettings): void {
@@ -225,13 +363,13 @@ export class SettingsStore {
 
   private readSecrets(): SecretsFile {
     const file = this.secretsFile;
-    if (!existsSync(file)) return {};
     try {
-      return JSON.parse(readFileSync(file, "utf8")) as SecretsFile;
+      const parsed: unknown = JSON.parse(readFileSync(file, "utf8"));
+      if (!isRecord(parsed) || !isRecord(parsed.keys)) return { keys: {} };
+      return { keys: Object.fromEntries(Object.entries(parsed.keys).filter((entry): entry is [string, string] => typeof entry[1] === "string")) };
     } catch {
-      // Corrupt secrets: the stored keys are unreadable either way; treat the file as empty so
-      // key reads and writes keep working instead of throwing on every loadApiKey.
-      return {};
+      // Missing or corrupt secrets do not prevent saving new keys.
+      return { keys: {} };
     }
   }
 
@@ -242,15 +380,15 @@ export class SettingsStore {
 
   /** Provider ids with a stored key, without decrypting anything. */
   listStoredKeys(): string[] {
-    return Object.keys(this.readSecrets().keys ?? {});
+    return Object.keys(this.readSecrets().keys);
   }
 
   /** A provider's key: encrypted on disk when the OS keychain is available; DeepSeek falls back to
    * the development environment key so `pnpm dev` works before the settings page is visited. */
   async loadApiKey(providerId: string): Promise<string | null> {
     if (typeof providerId !== "string" || !providerId) return null;
-    const stored = this.readSecrets().keys?.[providerId];
-    if (stored && (await this.encryption.isAvailable())) {
+    const stored = this.readSecrets().keys[providerId];
+    if (typeof stored === "string" && stored && (await this.encryption.isAvailable())) {
       const decrypted = await this.encryption.decrypt(Buffer.from(stored, "base64"));
       return decrypted || null;
     }

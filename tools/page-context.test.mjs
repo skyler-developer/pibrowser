@@ -68,6 +68,19 @@ test("a selection cites the URL the page actually resolved to when the chip's UR
     "selection and page entries agree on the resolved address, so the citation row lists one source");
 });
 
+test("regenerating matches saved references by URL before reading a reused tab ID", async () => {
+  const page = pageAnswering({ markdown: "unrelated content", url: "https://other.example/" });
+  const refs = [
+    { type: "webpage", tabId: "a", title: "Original", url: "https://original.example/" },
+    { type: "selection", tabId: "a", title: "Original", url: "https://original.example/", text: "original selection" },
+  ];
+  const resolved = await resolveReferences(adapterWithPages(new Map([["a", page]])), refs, { matchUrl: true });
+  assert.equal(page.calls.length, 0, "the unrelated page was never inspected");
+  assert.deepEqual(resolved.map(({ kind }) => kind), ["unavailable", "selection"]);
+  assert.match(renderReferences(resolved), /original selection/);
+  assert.doesNotMatch(renderReferences(resolved), /unrelated content/);
+});
+
 test("a tab referenced both as a selection and on its own is read once", async () => {
   const page = pageAnswering({ markdown: "page text" });
   const resolved = await resolveReferences(adapterWithPages(new Map([["a", page]])), [

@@ -19,6 +19,8 @@ export interface QueuedPrompt {
   imageNames?: string[];
   /** The draft's text form with each image as `@name` where it sat; absent when unknown. */
   markup?: string;
+  prompt?: Entry["prompt"];
+  capsuleMarkup?: string;
   at: number;
   /** True while the 立即追问 request is in flight; the row's buttons disable until it settles. */
   steering?: boolean;
@@ -46,8 +48,7 @@ export interface Snapshot {
   running: boolean;
   outcome: Outcome | null;
   title: string;
-  /** Model the current/last task in this conversation actually runs with; null until the task's
-   * `model` event arrives (or forever, for tasks recorded before model metadata existed). */
+  /** Model the current or last task actually ran with, once the task has announced it. */
   model: TaskModelInfo | null;
   /** Project fixed to this conversation; null preserves the mode-specific fallback cwd. */
   project: ProjectRef | null;
@@ -170,6 +171,7 @@ function reduce(current: Snapshot, event: AgentEvent): Snapshot {
       break;
     case "session":
       snapshot.sessionFile = event.sessionFile;
+      updatePrompt(snapshot, { sessionStartId: event.sessionStartId, mode: event.mode });
       snapshot.fromHistory = false;
       snapshot.continued = false;
       break;
@@ -201,6 +203,7 @@ function reduce(current: Snapshot, event: AgentEvent): Snapshot {
     case "cancelled":
     case "error": {
       snapshot.outcome = event.kind === "done" ? (event.completion ?? "done") : event.kind === "cancelled" ? "cancelled" : "failed";
+      if (event.sessionEndId) updatePrompt(snapshot, { sessionEndId: event.sessionEndId });
       snapshot.running = false;
       snapshot.taskId = null;
       snapshot.pendingStarts.clear();
@@ -250,6 +253,13 @@ function reduce(current: Snapshot, event: AgentEvent): Snapshot {
   }
   snapshot.lastKey = key.current;
   return snapshot;
+}
+
+function updatePrompt(snapshot: Snapshot, boundary: Pick<NonNullable<Entry["prompt"]>, "sessionStartId" | "sessionEndId" | "mode">): void {
+  if (!snapshot.taskId) return;
+  snapshot.entries = snapshot.entries.map((entry) => entry.prompt?.taskId === snapshot.taskId
+    ? { ...entry, prompt: { ...entry.prompt, ...boundary } }
+    : entry);
 }
 
 export class ConversationStore {
@@ -420,11 +430,6 @@ export class ConversationStore {
   /** Replays a saved conversation and makes it current; the next prompt continues its file. */
   loadFromHistory = (conversation: ConversationDetail): string => {
     const replayed = replayEntries(conversation);
-    const projectTurn = conversation.turns.findLast((turn) => turn.projectId && turn.projectName && turn.projectPath);
-    const project = projectTurn?.projectId && projectTurn.projectName && projectTurn.projectPath
-      ? { id: projectTurn.projectId, name: projectTurn.projectName, path: projectTurn.projectPath }
-      : null;
-    const lastMode = conversation.turns.findLast((turn) => turn.mode)?.mode ?? null;
     const id = `h${this.snapshots.size + 1}-${Date.now().toString(36)}`;
     const snapshot = fresh();
     Object.assign(snapshot, {
@@ -434,10 +439,10 @@ export class ConversationStore {
       sessionFile: conversation.sessionFile || null,
       fromHistory: !conversation.sessionFile,
       continued: Boolean(conversation.sessionFile),
-      title: conversation.turns.find((turn) => turn.title)?.title ?? conversation.turns[0]?.text ?? "",
+      title: conversation.title,
       model: replayed.model,
-      mode: lastMode,
-      project,
+      mode: conversation.mode,
+      project: conversation.project ?? null,
       projectReady: true,
       projectExplicit: true,
     });
@@ -479,12 +484,13 @@ export class ConversationStore {
    * `images` are the data URLs of the pasted images; `markup` says where each stood in the text;
    * `capsuleMarkup` (without images) carries a suggestion capsule's chips for the user row.
    * `mode` is the prompt's mode; recorded here it becomes the conversation's sticky mode. */
-  beginPrompt = (text: string, images: { src: string; name: string }[] = [], markup?: string, mode?: AgentMode, capsuleMarkup?: string): string => {
+  beginPrompt = (text: string, images: { src: string; name: string }[] = [], markup?: string, mode?: AgentMode, capsuleMarkup?: string, prompt: NonNullable<Entry["prompt"]> = {}): string => {
     const snapshot = revise(this.active());
     snapshot.entries = [...snapshot.entries, {
       key: ++snapshot.lastKey,
       kind: "user",
       text,
+      prompt: { ...prompt, mode },
       at: Date.now(),
       ...(images.length || markup ? { ...(images.length ? { images: images.map((image) => image.src), imageNames: images.map((image) => image.name) } : {}), ...(markup ? { markup } : {}) } : {}),
       ...(capsuleMarkup ? { capsuleMarkup } : {}),
@@ -510,12 +516,14 @@ export class ConversationStore {
   /** Adds a follow-up to the active conversation's queue while its task runs (Tabbit's 待发送消息).
    * The item stays outside the log until its task starts or the user adds it to the current turn.
    * Returns the conversation's id so the caller can address it after an await. */
-  enqueuePrompt = (queueId: string, text: string, images: { src: string; name: string }[] = [], markup?: string, mode?: AgentMode): string => {
+  enqueuePrompt = (queueId: string, text: string, images: { src: string; name: string }[] = [], markup?: string, mode?: AgentMode, capsuleMarkup?: string, prompt?: Entry["prompt"]): string => {
     const snapshot = revise(this.active());
     snapshot.queue = [...snapshot.queue, {
       id: queueId,
       text,
       at: Date.now(),
+      capsuleMarkup,
+      prompt: { ...prompt, mode },
       ...(images.length ? { images: images.map((image) => image.src), imageNames: images.map((image) => image.name), ...(markup ? { markup } : {}) } : {}),
     }];
     if (mode) snapshot.mode = mode;
@@ -555,6 +563,8 @@ export class ConversationStore {
           key: ++snapshot.lastKey,
           kind: "user",
           text: item.text,
+          prompt: { ...item.prompt, taskId },
+          capsuleMarkup: item.capsuleMarkup,
           at: Date.now(),
           ...(item.images?.length ? { images: item.images, ...(item.imageNames?.length ? { imageNames: item.imageNames } : {}), ...(item.markup ? { markup: item.markup } : {}) } : {}),
         }];
@@ -583,7 +593,13 @@ export class ConversationStore {
   attach = (conversationId: string, taskId: string): void => {
     this.routes.set(taskId, conversationId);
     const snapshot = this.snapshots.get(conversationId);
-    if (snapshot) this.snapshots.set(conversationId, { ...snapshot, taskId, running: true, outcome: null });
+    if (snapshot) {
+      const last = snapshot.entries.at(-1);
+      const entries = last?.prompt && !last.prompt.taskId
+        ? [...snapshot.entries.slice(0, -1), { ...last, prompt: { ...last.prompt, taskId } }]
+        : snapshot.entries;
+      this.snapshots.set(conversationId, { ...snapshot, entries, taskId, running: true, outcome: null });
+    }
     const buffered = this.unrouted.get(taskId) ?? [];
     this.unrouted.delete(taskId);
     for (const [id, event] of buffered) this.apply(id, event);
@@ -618,7 +634,7 @@ export class ConversationStore {
     // arrives with no task id and is routed by session file like "queued", not to the tab that
     // happens to be on screen. Cancellation keeps its task id and takes the normal route below.
     if (event.kind === "queued-dropped" && taskId === null) {
-      const owner = [...this.snapshots].find(([, snapshot]) => snapshot.sessionFile === event.sessionFile)?.[0];
+      const owner = [...this.snapshots].find(([, snapshot]) => snapshot.sessionFile === event.sessionFile && snapshot.queue.length > 0)?.[0];
       if (owner) {
         this.snapshots.set(owner, reduce(this.snapshots.get(owner)!, event));
         this.emit();
@@ -634,7 +650,7 @@ export class ConversationStore {
     // A queued follow-up just fired: start it in the conversation that owns its session file, so
     // its user row and the new task's events land where it was queued (F5).
     if (event.kind === "queued") {
-      const owner = [...this.snapshots].find(([, snapshot]) => snapshot.sessionFile === event.sessionFile)?.[0];
+      const owner = [...this.snapshots].find(([, snapshot]) => snapshot.sessionFile === event.sessionFile && snapshot.queue.some((item) => item.id === event.queueId))?.[0];
       if (owner) this.startQueuedPrompt(owner, event.queueId, taskId);
       return;
     }

@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { AgentMode, AgentSettings, CustomProviderConfig } from "@pibrowser/agent-core";
+import type { AgentMode, AgentSettings } from "@pibrowser/agent-core";
 import type { ProductMenuItem, ProductMenuRequest } from "@pibrowser/plugin-sdk";
 import {
   IPC,
@@ -23,7 +23,7 @@ import {
   type BrowserMenuState,
   type ChromeImportOptions,
   type ConversationDetail,
-  type CustomModelConfig,
+  type HistoryForkBoundary,
   type LayoutState,
   type ModelProviderSettings,
   type OmniboxPopupRow,
@@ -40,7 +40,7 @@ import {
 import { AgentProcess } from "./agent";
 import { ConversationClaims } from "./conversation-claims";
 import { CliBridge } from "./cli-bridge";
-import { removeControlState, writeControlState } from "./cli-endpoint";
+import { removeControlState, removeEndpoint, writeControlState } from "./cli-endpoint";
 import { cliLauncherStatus, installCliLauncher } from "./cli-install";
 import { CliService } from "./cli-service";
 import { blockedTaskHost } from "./blocked-host";
@@ -53,11 +53,12 @@ import { chromeUserDataDir, sweepHistoryCopies } from "./chrome-import";
 import { ChromeImportService } from "./chrome-import-service";
 import type { ChromeCookieSeed } from "./chrome-import";
 import { readChromeCookieKey } from "./chrome-keychain";
-import { CUSTOM_PROVIDER_ID, resolveDiscoverRequest } from "./discovery-request";
+import { resolveDiscoverRequest } from "./discovery-request";
 import { DownloadManager } from "./downloads";
 import { HistoryStore } from "./history-store";
 import { safeStorageKeyEncryption } from "./keychain";
 import { SettingsStore, isThemePreference, loadDevEnv, resolveAgentProvider, type AppSettings } from "./settings";
+import { SerializedQueue } from "./serialized-queue";
 import { clampHistoryColumnWidth } from "../shared/history-column";
 import { HOME_URL, TabManager, type PageContextMenu } from "./tabs";
 import { StatusBubble } from "./status-bubble";
@@ -189,6 +190,7 @@ interface Shell {
 
 export class ShellApp {
   private readonly shells = new Map<number, Shell>();
+  private readonly closingAgents = new Set<AgentProcess>();
   private readonly settingsStore: SettingsStore;
   private readonly tasks: TaskStore;
   private readonly history: HistoryStore;
@@ -201,6 +203,7 @@ export class ShellApp {
   private chromeExtensions: ChromeExtensionHost | null = null;
   private chromeExtensionsReady: Promise<void> | null = null;
   private settings!: AppSettings;
+  private readonly settingsUpdates = new SerializedQueue();
   private pageHidden = false;
   /** Prevents the quit dialog from re-triggering once the user already confirmed. */
   private quitConfirmed = false;
@@ -227,7 +230,7 @@ export class ShellApp {
     private readonly userData: string,
   ) {
     this.settingsStore = new SettingsStore(userData, safeStorageKeyEncryption);
-    this.tasks = new TaskStore(userData);
+    this.tasks = new TaskStore(userData, () => this.runningTaskIds());
     this.history = new HistoryStore(userData);
     this.bookmarks = new BookmarkStore(userData);
     this.chromeImport = new ChromeImportService({
@@ -256,13 +259,14 @@ export class ShellApp {
   /** Settings as the agent process needs them: one provider, one model, and that provider's key —
    * never the whole key map. */
   async agentSettings(): Promise<AgentSettings> {
-    const provider = resolveAgentProvider(this.settings);
+    const settings = this.settings;
+    const provider = resolveAgentProvider(settings);
     const apiKey = (await this.settingsStore.loadApiKey(provider.id)) ?? "";
     return {
       provider,
       apiKey,
-      workspaceDir: this.settings.workspaceDir,
-      blockedSites: this.settings.blockedSites,
+      workspaceDir: settings.workspaceDir,
+      blockedSites: settings.blockedSites,
     };
   }
 
@@ -333,37 +337,59 @@ export class ShellApp {
     await this.chromeExtensionsReady;
     // External Agent CLI control plane (ADR 0028), off by default: the settings switch is the
     // explicit act; failing to start never blocks the browser, the CLI just reports it down.
-    await this.syncExternalAgentCli();
     app.once("will-quit", () => {
-      this.cli?.stop();
+      this.cliShuttingDown = true;
+      this.stopExternalAgentCli();
       removeControlState(this.userData);
     });
+    await this.settingsUpdates.run(() => this.syncExternalAgentCli());
     this.rebuildMenu();
     await this.openWindow({ partition: MAIN_PARTITION });
   }
 
-  /** External Agent CLI control plane (ADR 0028); started once per app lifetime. */
   private cli?: CliService;
+  private cliShuttingDown = false;
 
-  /** Starts or stops the control plane and refreshes the ~/.local/bin launcher to match the
-   * settings switch. The skill package is a separate explicit act (pibrowser-cli skill install). */
+  private stopExternalAgentCli(): void {
+    const service = this.cli;
+    this.cli = undefined;
+    try {
+      if (service) service.stop();
+      else removeEndpoint(this.userData);
+    } catch (error) {
+      console.error("[cli] control plane cleanup failed:", error);
+    }
+  }
+
+  /** Reconciles the CLI with the saved switch within the settings queue, so a start and stop
+   * cannot race to publish the shared endpoint. */
   private async syncExternalAgentCli(): Promise<void> {
-    const settings = await this.settingsStore.load();
-    if (settings.externalAgentCli) {
-      this.ensureCliLauncher();
-      writeControlState(this.userData, true, process.pid);
-      if (this.cli) return;
-      this.cli = new CliService({
-        userData: this.userData,
-        browserPid: process.pid,
-        delegate: new CliBridge({ shells: () => [...this.shells.values()].filter((shell) => !shell.temporary && !shell.win.isDestroyed()).map((shell) => ({ agent: shell.agent })) }),
-      });
-      await this.cli.start().catch((error: unknown) => console.error("[cli] control plane failed to start:", error));
+    if (this.cliShuttingDown) return;
+    const enabled = this.settings.externalAgentCli;
+    try {
+      writeControlState(this.userData, enabled, process.pid);
+    } catch (error) {
+      console.error("[cli] could not publish the control-plane switch:", error);
+    }
+    if (!enabled) {
+      this.stopExternalAgentCli();
       return;
     }
-    this.cli?.stop();
-    this.cli = undefined;
-    writeControlState(this.userData, false, process.pid);
+    this.ensureCliLauncher();
+    if (this.cli) return;
+    removeEndpoint(this.userData);
+    const service = new CliService({
+      userData: this.userData,
+      browserPid: process.pid,
+      delegate: new CliBridge({ shells: () => [...this.shells.values()].filter((shell) => !shell.temporary && !shell.win.isDestroyed()).map((shell) => ({ agent: shell.agent })) }),
+    });
+    this.cli = service;
+    try {
+      await service.start();
+    } catch (error) {
+      this.cli = undefined;
+      if (!this.cliShuttingDown) console.error("[cli] control plane failed to start:", error);
+    }
   }
 
   /** Best-effort refresh of ~/.local/bin/pibrowser-cli; a failure never blocks the browser. */
@@ -387,6 +413,7 @@ export class ShellApp {
   /** Which window holds each conversation session file in its agent process (one conversation,
    * one window); all windows' agent processes claim and release through this shared registry. */
   private readonly conversationClaims = new ConversationClaims();
+  private readonly forkingSessionFiles = new Set<string>();
 
   /** Wires download tracking and the custom permission prompts onto one session. */
   private attachSession(target: Electron.Session): void {
@@ -777,7 +804,7 @@ export class ShellApp {
       partition: options.partition,
       // Tabbit names the group 任务：<conversation title>; without a title the strips fall back.
       taskGroupName: (conversation) => {
-        const title = this.tasks.listConversations().find((item) => item.sessionFile === conversation)?.title;
+        const title = this.tasks.titleForSession(conversation);
         return title ? `任务：${title}` : undefined;
       },
       bounds: () => this.contentBounds(shellRecord),
@@ -900,6 +927,8 @@ export class ShellApp {
       claims: this.conversationClaims,
       claimKey: windowId,
       blockedSites: () => this.settings.blockedSites,
+      isForkingSession: (file) => this.forkingSessionFiles.has(file),
+      removeUnusedFork: (file) => this.removeUnusedFork(file),
       ownTaskPage: (contents, onBlocked) => {
         const id = contents.id;
         const seen = new Set<string>();
@@ -936,7 +965,8 @@ export class ShellApp {
       shellRecord.translateBubble?.destroy();
       shellRecord.tooltip?.destroy();
       this.destroyOmniboxPopup(shellRecord);
-      agent.kill();
+      this.closingAgents.add(agent);
+      void agent.dispose().then(() => this.closingAgents.delete(agent));
       this.shells.delete(windowId);
       this.plugins.forgetWindow(windowId);
       this.rebuildMenu();
@@ -1715,20 +1745,12 @@ export class ShellApp {
     return { path, installed, verifyCommand: `"${path}" --help` };
   }
 
-  /** Validates a settings-page save and merges it into a candidate AppSettings without committing
-   * it, so a failed write leaves the previous settings fully in effect (the panel's model switcher
-   * relies on that). Every IPC field is checked before it reaches settings.json. */
-  private computeSettingsUpdate(value: unknown): AppSettings {
-    const update = parseSettingsUpdate(value);
-    const next: AppSettings = { ...this.settings, ...update.scalars, theme: this.settings.theme };
-    if (update.selectedModel) {
-      next.selectedModel = update.selectedModel;
-      next.modelByProvider = { ...this.settings.modelByProvider, ...update.modelByProvider, [update.selectedModel.providerId]: update.selectedModel.modelId };
+  /** Pushes committed preferences to workers. A refresh failure does not roll back the disk write. */
+  private async refreshAgentSettings(): Promise<void> {
+    const refreshed = await Promise.allSettled([...this.shells.values()].map((shell) => shell.agent.updateSettings()));
+    for (const result of refreshed) {
+      if (result.status === "rejected") console.error("[agent] could not refresh settings");
     }
-    if (update.customProviders) next.customProviders = update.customProviders;
-    if (update.modelByProvider) next.modelByProvider = { ...next.modelByProvider, ...update.modelByProvider };
-    if (update.blockedSites) next.blockedSites = update.blockedSites;
-    return next;
   }
 
   /** Omnibox dropdown rows (D4): history matches, answered instantly without network. */
@@ -1860,52 +1882,65 @@ export class ShellApp {
   private runningTaskIds(): Set<string> {
     const running = new Set<string>();
     for (const shell of this.shells.values()) for (const id of shell.agent.runningTaskIds()) running.add(id);
+    for (const agent of this.closingAgents) for (const id of agent.runningTaskIds()) running.add(id);
     return running;
   }
 
-  /** Deletes one conversation: the task records always, the session file only when it is one of
-   * ours. Every window's agent process releases the conversation first, so no in-memory session
-   * recreates the deleted file; a turn without an outcome that nothing is executing is a crash
-   * leftover and may be deleted. */
+  private assertConversationIdle(file: string): void {
+    if (this.forkingSessionFiles.has(file)) throw new Error("该会话正在分叉，请稍候再试。");
+    if ([...this.shells.values()].some(({ agent }) => agent.isRunningConversation(file)) ||
+        [...this.closingAgents].some((agent) => agent.isRunningConversation(file))) {
+      throw new Error("该会话正在执行任务，请等它结束或先停止后再试。");
+    }
+  }
+
+  /** Releases the idle session across windows after the store accepts deletion. */
   private deleteConversation(id: string): { sessionFile: string | null } | null {
     const sessionFile = this.tasks.conversationSessionFile(id);
-    if (sessionFile && !this.isManagedSessionFile(sessionFile)) throw new Error("refusing to delete a session file outside the agent session directory");
-    if (sessionFile) for (const shell of this.shells.values()) shell.agent.releaseConversation(sessionFile);
-    const removed = this.tasks.deleteConversation(id, this.runningTaskIds());
+    if (sessionFile) {
+      if (!this.isManagedSessionFile(sessionFile)) throw new Error("refusing to delete a session file outside the agent session directory");
+      this.assertConversationIdle(sessionFile);
+    }
+    const removed = this.tasks.deleteConversation(id);
     if (!removed) return null;
-    if (removed.sessionFile) rmSync(resolve(removed.sessionFile), { force: true });
+    if (removed.sessionFile) {
+      for (const { agent } of this.shells.values()) agent.releaseConversation(removed.sessionFile);
+      rmSync(resolve(removed.sessionFile), { force: true });
+    }
     return removed;
   }
 
-  /** Forks a conversation by session file (whole, or up to one user turn) through the window's agent
-   * process, then copies the prefix turns as task records so the fork replays like any history
-   * conversation and continues on the forked file. A turn-indexed fork also cross-checks that the
-   * task records and the session file agree on the conversation's turns — when they have drifted
-   * apart (records pruned, or a turn that never reached the file) the requested turn no longer means
-   * what the caller shows, so the fork is refused and its file discarded. */
-  private async forkConversation(agent: AgentProcess, sessionFile: string, turnIndex: number | undefined): Promise<ConversationDetail | null> {
+  private removeUnusedFork(file: string): void {
+    if (!this.isManagedSessionFile(file) || this.tasks.titleForSession(file) !== undefined) return;
+    try { rmSync(file, { force: true }); } catch (error) { console.warn("[agent] failed to remove an unused fork:", error); }
+  }
+
+  /** The task boundary selects both the pi prefix and the task records copied to history. */
+  private async forkConversation(agent: AgentProcess, sessionFile: string, boundary?: HistoryForkBoundary): Promise<ConversationDetail | null> {
     const source = resolve(sessionFile);
     if (!this.isManagedSessionFile(source)) throw new Error("refusing to fork a session file outside the agent session directory");
+    this.assertConversationIdle(source);
     const conversation = this.tasks.conversationBySession(source);
     if (!conversation) return null;
-    const forked = await agent.forkConversation({
-      sourceFile: source,
-      mode: conversation.mode,
-      ...(conversation.projectPath ? { projectPath: conversation.projectPath } : {}),
-      ...(turnIndex !== undefined ? { turnIndex } : {}),
-    });
-    const forkedFile = resolve(forked.sessionFile);
+    const task = boundary ? this.tasks.taskForSession(source, boundary.taskId) : null;
+    const entryId = boundary?.before ? task?.sessionStartId : task?.sessionEndId;
+    if (boundary && !entryId) throw new Error("该轮次的分叉位置已不可用，请刷新历史后重试。");
+
+    this.forkingSessionFiles.add(source);
+    let forkedFile: string | undefined;
     try {
-      if (turnIndex !== undefined && (forked.sourceTurns !== conversation.turnCount || forked.forkedTurns !== turnIndex)) {
-        throw new Error("该会话的任务记录与会话文件不一致（部分轮已被清理），无法从指定轮分叉。整条分叉仍可用。");
-      }
+      forkedFile = resolve(await agent.forkConversation({ sourceFile: source, mode: conversation.mode, projectPath: conversation.projectPath, entryId: entryId ?? undefined }));
+      if (forkedFile === source || !this.isManagedSessionFile(forkedFile)) throw new Error("无效的分叉会话路径。");
+      const forkedId = this.tasks.forkCopy(source, forkedFile, boundary);
+      const detail = forkedId ? this.tasks.readConversation(forkedId) : null;
+      if (!detail) throw new Error("无法保存分叉会话。");
+      return detail;
     } catch (error) {
-      // Never leave a discarded fork's file behind on disk.
-      rmSync(forkedFile, { force: true });
+      if (forkedFile) this.removeUnusedFork(forkedFile);
       throw error;
+    } finally {
+      this.forkingSessionFiles.delete(source);
     }
-    const forkedId = this.tasks.forkCopy(source, forkedFile, turnIndex);
-    return forkedId ? this.tasks.readConversation(forkedId) : null;
   }
 
   private registerIpc(): void {
@@ -2194,10 +2229,13 @@ export class ShellApp {
     ipcMain.handle(IPC.AGENT_RESET, perWindow((s) => s.agent.reset()));
     ipcMain.handle(IPC.AGENT_PROMPT, async (event, text, options) => {
       const { agent } = this.shellFor(event.sender.id);
-      const source = agent.captureSourceTab();
-      const raw = (options ?? {}) as { conversation?: unknown; continued?: unknown; projectId?: unknown; images?: unknown; markup?: unknown; references?: unknown; htmlContent?: unknown; model?: unknown; mode?: unknown; goal?: unknown; queueId?: unknown };
+      if (options !== undefined && (!options || typeof options !== "object" || Array.isArray(options))) throw new Error("无效的任务选项");
+      const raw = (options ?? {}) as Record<string, unknown>;
+      if (raw.sourceDetached !== undefined && typeof raw.sourceDetached !== "boolean") throw new Error("无效的页面引用状态");
+      const sourceDetached = raw.sourceDetached === true;
+      const source = sourceDetached ? null : agent.captureSourceTab();
       if (raw.projectId !== undefined && raw.projectId !== null && typeof raw.projectId !== "string") throw new Error("无效的项目 ID");
-      const conversation = typeof raw.conversation === "string" && raw.conversation ? raw.conversation : undefined;
+      const conversation = typeof raw.conversation === "string" && raw.conversation ? resolve(raw.conversation) : undefined;
       const project = typeof raw.projectId === "string" ? await this.resolvePromptProject(raw.projectId, conversation) : null;
       const images = parsePromptImages(raw.images);
       const markup = parsePromptMarkup(raw.markup);
@@ -2218,13 +2256,17 @@ export class ShellApp {
         const apiKey = (await this.settingsStore.loadApiKey(provider.id)) ?? "";
         modelOverride = { provider, apiKey };
       }
-      if (!String(text).trim() && !images.length && !references.length) throw new Error("请输入任务或粘贴一张图片");
+      if (typeof text !== "string") throw new Error("任务内容须为文本");
+      const typed = text;
+      if (!typed.trim() && !images.length && !references.length) throw new Error("请输入任务或粘贴一张图片");
+      const promptText = !typed.trim() && images.length ? images.map(({ name }) => `@${name}`).join("") : typed;
       const promptOptions = {
         ...(conversation ? { conversation } : {}),
         ...(raw.continued === true ? { continued: true } : {}),
         project,
         ...(images.length ? { images, ...(markup ? { markup } : {}) } : {}),
         ...(references.length ? { references } : {}),
+        ...(raw.matchReferenceUrls === true ? { matchReferenceUrls: true } : {}),
         ...(htmlContent ? { htmlContent } : {}),
         ...(modelOverride ? { modelOverride } : {}),
         // The conversation's sticky mode (F5), validated above.
@@ -2234,7 +2276,7 @@ export class ShellApp {
         // Renderer id of a queued follow-up; opaque and only echoed back on its events.
         ...(typeof raw.queueId === "string" && raw.queueId ? { queueId: raw.queueId } : {}),
       };
-      return agent.prompt(String(text), { ...promptOptions, source });
+      return agent.prompt(promptText, { ...promptOptions, source, sourceDetached });
     });
     ipcMain.handle(IPC.AGENT_DEQUEUE, perWindow((s, conversation, queueId) => s.agent.dequeue(String(conversation), String(queueId))));
     ipcMain.handle(IPC.AGENT_STEER, perWindow((s, conversation, queueId) => s.agent.steerQueued(String(conversation), String(queueId))));
@@ -2261,33 +2303,33 @@ export class ShellApp {
       return this.tasks.renameConversation(String(id), title);
     });
     ipcMain.handle(IPC.HISTORY_DELETE, perWindow((s, id) => this.deleteConversation(String(id))));
-    ipcMain.handle(IPC.HISTORY_FORK, perWindow((s, sessionFile, turnIndex) =>
-      this.forkConversation(s.agent, String(sessionFile), typeof turnIndex === "number" ? turnIndex : undefined)));
+    ipcMain.handle(IPC.HISTORY_FORK, perWindow((s, sessionFile, boundary) => {
+      if (typeof sessionFile !== "string") throw new Error("无效的会话文件。");
+      if (boundary === undefined) return this.forkConversation(s.agent, sessionFile);
+      const { taskId, before } = (boundary ?? {}) as Record<string, unknown>;
+      if (typeof taskId !== "string" || !taskId || (before !== undefined && typeof before !== "boolean")) throw new Error("无效的分叉位置。");
+      return this.forkConversation(s.agent, sessionFile, { taskId, before });
+    }));
 
     ipcMain.handle(IPC.SETTINGS_OPEN, perWindow((s) => s.tabs.openInternalPage("settings")));
     ipcMain.handle(IPC.SETTINGS_GET, () => this.settingsView());
-    ipcMain.handle(IPC.SETTINGS_SAVE, async (_e, next: unknown) => {
-      // Persist first, commit after: a failed write leaves the previous settings fully in effect.
-      const merged = this.computeSettingsUpdate(next);
-      const modeChanged = merged.defaultMode !== this.settings.defaultMode;
-      this.settingsStore.save(merged);
-      this.settings = merged;
-      mkdirSync(this.settings.workspaceDir, { recursive: true });
+    ipcMain.handle(IPC.SETTINGS_SAVE, (_e, next: unknown) => this.settingsUpdates.run(async () => {
+      const previousMode = this.settings.defaultMode;
+      this.settings = this.settingsStore.update(this.settings, next);
       this.rebuildMenu();
       // A changed default mode applies to every window's new conversations now (the settings page's
       // defaults are for new tasks); a save that leaves it alone keeps each window's composer choice.
-      if (modeChanged) for (const shell of this.shells.values()) shell.agent.setMode(merged.defaultMode);
+      if (this.settings.defaultMode !== previousMode) for (const shell of this.shells.values()) shell.agent.setMode(this.settings.defaultMode);
       // The settings page can change the tab layout, which moves every window's page area.
       for (const shell of this.shells.values()) {
         shell.tabs.layout();
         shell.win.webContents.send(IPC.SHELL_LAYOUT_CHANGED, this.layoutState(shell));
       }
-      this.publishSettingsChange();
       // The external CLI switch (ADR 0028) starts/stops the control plane immediately.
       await this.syncExternalAgentCli();
       this.publishSettingsChange();
-      await Promise.all([...this.shells.values()].map((shell) => shell.agent.updateSettings()));
-    });
+      await this.refreshAgentSettings();
+    }));
     ipcMain.handle(IPC.SETTINGS_SET_THEME, (_e, theme: unknown) => {
       if (!isThemePreference(theme)) throw new Error("Invalid theme preference");
       if (theme === this.settings.theme) return;
@@ -2297,20 +2339,20 @@ export class ShellApp {
       nativeTheme.themeSource = theme;
       for (const { win } of this.shells.values()) win.webContents.send(IPC.SETTINGS_THEME_CHANGED, theme);
     });
-    ipcMain.handle(IPC.SETTINGS_SET_KEY, async (_e, providerId: unknown, key: unknown) => {
+    ipcMain.handle(IPC.SETTINGS_SET_KEY, (_e, providerId: unknown, key: unknown) => this.settingsUpdates.run(async () => {
       if (typeof providerId !== "string" || !providerId || providerId.length > 64) throw new Error("无效的供应商 ID");
       if (typeof key !== "string" || !key) throw new Error("无效的 API Key");
       const result = await this.settingsStore.saveApiKey(providerId, key.trim());
       this.publishSettingsChange();
-      await Promise.all([...this.shells.values()].map((shell) => shell.agent.updateSettings()));
+      await this.refreshAgentSettings();
       return result;
-    });
-    ipcMain.handle(IPC.SETTINGS_CLEAR_KEY, async (_e, providerId: unknown) => {
+    }));
+    ipcMain.handle(IPC.SETTINGS_CLEAR_KEY, (_e, providerId: unknown) => this.settingsUpdates.run(async () => {
       if (typeof providerId !== "string" || !providerId || providerId.length > 64) throw new Error("无效的供应商 ID");
       await this.settingsStore.clearApiKey(providerId);
       this.publishSettingsChange();
-      await Promise.all([...this.shells.values()].map((shell) => shell.agent.updateSettings()));
-    });
+      await this.refreshAgentSettings();
+    }));
     ipcMain.handle(IPC.SETTINGS_MODEL_CATALOG, perWindow(async (s) => ({ providers: await s.agent.modelCatalog() })));
     ipcMain.handle(IPC.SETTINGS_DISCOVER_MODELS, perWindow(async (s, request: unknown) =>
       s.agent.discoverModels(await resolveDiscoverRequest(request, {
@@ -2579,14 +2621,6 @@ function parseProductMenu(value: unknown): ProductMenuRequest {
   };
 }
 
-interface SettingsUpdate {
-  scalars: Partial<Pick<AppSettings, "defaultMode" | "workspaceDir" | "warnBeforeQuit" | "searchEngine" | "alwaysShowFullUrls" | "tabLayout" | "externalAgentCli">>;
-  blockedSites?: string[];
-  selectedModel?: { providerId: string; modelId: string };
-  modelByProvider?: Record<string, string>;
-  customProviders?: CustomProviderConfig[];
-}
-
 /**
  * Writes one Chrome cookie into the main session. A host_key with a leading dot is sent to
  * subdomains too and needs Electron's `domain`; without the dot the cookie stays host-only, which
@@ -2611,120 +2645,6 @@ async function setImportedCookie(cookie: ChromeCookieSeed): Promise<void> {
 /** A finite pair of window coordinates from an IPC call, or null. */
 function finitePoint(x: unknown, y: unknown): [number, number] | null {
   return typeof x === "number" && typeof y === "number" && Number.isFinite(x) && Number.isFinite(y) ? [x, y] : null;
-}
-
-function parseSettingsUpdate(value: unknown): SettingsUpdate {
-  if (!value || typeof value !== "object") throw new Error("无效的设置更新");
-  const raw = value as Record<string, unknown>;
-  const scalars: SettingsUpdate["scalars"] = {};
-  if (raw.defaultMode !== undefined) {
-    if (raw.defaultMode !== "chat" && raw.defaultMode !== "local") throw new Error("无效的默认模式");
-    scalars.defaultMode = raw.defaultMode;
-  }
-  if (raw.workspaceDir !== undefined) {
-    if (typeof raw.workspaceDir !== "string" || !raw.workspaceDir.trim() || raw.workspaceDir.length > 1024) throw new Error("无效的交付目录");
-    scalars.workspaceDir = raw.workspaceDir;
-  }
-  for (const key of ["warnBeforeQuit", "alwaysShowFullUrls", "externalAgentCli"] as const) {
-    if (raw[key] !== undefined) {
-      if (typeof raw[key] !== "boolean") throw new Error("无效的开关设置");
-      scalars[key] = raw[key];
-    }
-  }
-  if (raw.searchEngine !== undefined) {
-    if (raw.searchEngine !== "google" && raw.searchEngine !== "duckduckgo" && raw.searchEngine !== "bing") throw new Error("无效的搜索引擎");
-    scalars.searchEngine = raw.searchEngine;
-  }
-  if (raw.tabLayout !== undefined) {
-    if (raw.tabLayout !== "horizontal" && raw.tabLayout !== "vertical") throw new Error("无效的标签布局");
-    scalars.tabLayout = raw.tabLayout;
-  }
-  const update: SettingsUpdate = { scalars };
-  if (raw.blockedSites !== undefined) {
-    if (!Array.isArray(raw.blockedSites) || raw.blockedSites.length > 1000 || raw.blockedSites.some((site) => typeof site !== "string" || site.length > 253)) {
-      throw new Error("无效的站点屏蔽列表");
-    }
-    update.blockedSites = raw.blockedSites as string[];
-  }
-  if (raw.selectedModel !== undefined) {
-    update.selectedModel = parseSelectedModel(raw.selectedModel);
-  }
-  if (raw.modelByProvider !== undefined) {
-    const entries = Object.entries(raw.modelByProvider as Record<string, unknown>);
-    if (entries.length > 200 || entries.some(([providerId, modelId]) => typeof providerId !== "string" || providerId.length > 64 || typeof modelId !== "string" || modelId.length > 256)) {
-      throw new Error("无效的供应商模型记忆");
-    }
-    update.modelByProvider = Object.fromEntries(entries) as Record<string, string>;
-  }
-  if (raw.customProviders !== undefined) {
-    if (!Array.isArray(raw.customProviders) || raw.customProviders.length > 16) throw new Error("自定义供应商数量超出上限");
-    update.customProviders = raw.customProviders.map((provider, index) => parseCustomProvider(provider, index));
-  }
-  return update;
-}
-
-function parseSelectedModel(value: unknown): { providerId: string; modelId: string } {
-  if (!value || typeof value !== "object") throw new Error("无效的默认模型");
-  const { providerId, modelId } = value as { providerId?: unknown; modelId?: unknown };
-  if (typeof providerId !== "string" || !providerId || providerId.length > 64 || typeof modelId !== "string" || !modelId || modelId.length > 256) {
-    throw new Error("无效的默认模型");
-  }
-  return { providerId, modelId };
-}
-
-function parseCustomProvider(value: unknown, index: number): CustomProviderConfig {
-  if (!value || typeof value !== "object") throw new Error(`自定义供应商 #${index + 1} 格式无效`);
-  const raw = value as Record<string, unknown>;
-  if (typeof raw.id !== "string" || !CUSTOM_PROVIDER_ID.test(raw.id)) throw new Error(`自定义供应商 #${index + 1} 的 ID 无效`);
-  if (typeof raw.name !== "string" || !raw.name.trim() || raw.name.length > 64) throw new Error(`自定义供应商 #${index + 1} 的名称无效`);
-  if (typeof raw.baseUrl !== "string" || !raw.baseUrl || raw.baseUrl.length > 2000) throw new Error(`自定义供应商 #${index + 1} 的 Base URL 无效`);
-  let url: URL;
-  try {
-    url = new URL(raw.baseUrl);
-  } catch {
-    throw new Error(`自定义供应商 #${index + 1} 的 Base URL 不是合法地址，请检查拼写后重新填写`);
-  }
-  if ((url.protocol !== "http:" && url.protocol !== "https:") || url.username || url.password) {
-    throw new Error(`自定义供应商 #${index + 1} 的 Base URL 必须是 http(s) 地址且不能包含用户名密码`);
-  }
-  const api = raw.api === "anthropic-messages" ? "anthropic-messages" : raw.api === "openai-completions" ? "openai-completions" : null;
-  if (!api) throw new Error(`自定义供应商 #${index + 1} 的 API 格式无效`);
-  const authStyle = raw.authStyle === undefined ? undefined : raw.authStyle === "bearer" ? "bearer" : raw.authStyle === "x-api-key" ? "x-api-key" : null;
-  if (authStyle === null) throw new Error(`自定义供应商 #${index + 1} 的鉴权方式无效`);
-  if (!Array.isArray(raw.models) || raw.models.length === 0 || raw.models.length > 256) throw new Error(`自定义供应商 #${index + 1} 的模型列表无效`);
-  const models = raw.models.map((model, modelIndex) => parseCustomModel(model, index, modelIndex));
-  const seen = new Set<string>();
-  for (const model of models) {
-    if (seen.has(model.id)) throw new Error(`自定义供应商 #${index + 1} 存在重复模型 ID`);
-    seen.add(model.id);
-  }
-  return { id: raw.id, name: raw.name, baseUrl: raw.baseUrl, api, ...(authStyle ? { authStyle } : {}), models };
-}
-
-function parseCustomModel(value: unknown, providerIndex: number, modelIndex: number): CustomModelConfig {
-  if (!value || typeof value !== "object") throw new Error(`自定义供应商 #${providerIndex + 1} 的模型 #${modelIndex + 1} 格式无效`);
-  const raw = value as Record<string, unknown>;
-  if (typeof raw.id !== "string" || !raw.id || raw.id.length > 256) throw new Error(`自定义供应商 #${providerIndex + 1} 的模型 ID 无效`);
-  const model: CustomModelConfig = { id: raw.id };
-  if (raw.name !== undefined) {
-    if (typeof raw.name !== "string" || raw.name.length > 64) throw new Error(`自定义供应商 #${providerIndex + 1} 的模型名称无效`);
-    if (raw.name) model.name = raw.name;
-  }
-  for (const key of ["contextWindow", "maxTokens"] as const) {
-    if (raw[key] !== undefined) {
-      if (typeof raw[key] !== "number" || !Number.isInteger(raw[key]) || raw[key] < 1 || raw[key] > 100_000_000) {
-        throw new Error(`自定义供应商 #${providerIndex + 1} 的模型参数必须是正整数`);
-      }
-      model[key] = raw[key];
-    }
-  }
-  if (raw.input !== undefined) {
-    if (!Array.isArray(raw.input) || raw.input.length === 0 || raw.input.some((modality) => modality !== "text" && modality !== "image")) {
-      throw new Error(`自定义供应商 #${providerIndex + 1} 的输入模态无效`);
-    }
-    model.input = raw.input as ("text" | "image")[];
-  }
-  return model;
 }
 
 function parseProductMenuItems(input: unknown): ProductMenuItem[] {

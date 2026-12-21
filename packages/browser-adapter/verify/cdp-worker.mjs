@@ -8,11 +8,7 @@
 //   worker -> main  { type: "done", results: [{ name, ok, detail }] }
 
 import assert from "node:assert/strict";
-import { appendFileSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { pathToFileURL } from "node:url";
 import { chromium } from "playwright";
 
 const results = [];
@@ -93,13 +89,11 @@ async function run(msg, rpc, port) {
   const shotA = await a.screenshot();
   record("screenshot", shotA.length > 0, `${shotA.length} bytes`);
 
-  if (msg.verifyRepl && !msg.agentTab) await verifyRepl(debuggingPort, a, tabs, files);
   if (msg.verifyRoutes) await verifyRoutes(context, a, b, msg.routeFixture, rpc);
   if (msg.agentTab) {
     const agentPage = await pageByTargetId(context, msg.agentTab.targetId);
     assert.ok(agentPage && agentPage !== a, "The shell must provide a separate Agent CDP target.");
     await verifyIsolatedRoutes(agentPage, a, msg.routeFixture, rpc);
-    if (msg.verifyRepl) await verifyReplIsolation(debuggingPort, msg.agentTab, msg.routeFixture, rpc);
   }
 
   // A tab opened later by the main process must show up here.
@@ -114,110 +108,6 @@ async function run(msg, rpc, port) {
 
   await browser.close().catch(() => {});
   port.postMessage({ type: "done", results });
-}
-
-async function verifyRepl(debuggingPort, page, tabs, files) {
-  const { BrowserRepl } = await import("../../agent-core/dist/browser-repl.js");
-  const taskDir = mkdtempSync(join(tmpdir(), "pibrowser-repl-"));
-  const opts = { debuggingPort, taskDir, tabs: () => ({ tabs, activeTabId: "tab-1" }), idleMs: 200, deadlineMs: 8000 };
-  const task = new BrowserRepl(opts);
-  const { createBrowserJsTool } = await import("../../agent-core/dist/browser-js-tool.js");
-  let tool;
-  createBrowserJsTool(() => task)({ registerTool: (registered) => { tool = registered; } });
-  assert.equal(tool.name, "browser_js");
-  const read = (code) => task.run({ effect: "read", code });
-  try {
-    const missingId = { effect: "mutate", code: "return 42" };
-    assert.throws(() => task.run(missingId), /explicit request_id/);
-    assert.equal((await read("return await page.title();")).value, "TAB-A");
-    await page.evaluate(() => sessionStorage.setItem("repl-submits", "0"));
-    const request = { effect: "mutate", request_id: "fixture-submit", code: `
-      await page.goto(${JSON.stringify(pathToFileURL(files.a).href)}, { waitUntil: "domcontentloaded", timeout: 3500 });
-      assert.ok(pages().includes(page));
-      globalThis.submissions = 0;
-      await page.locator("#name").fill("REPL", { timeout: 3500 });
-      await page.evaluate(() => document.querySelector("#form").addEventListener("submit", () => {
-        sessionStorage.setItem("repl-submits", String(Number(sessionStorage.getItem("repl-submits")) + 1));
-      }));
-      await page.getByRole("button", { name: "Submit" }).click({ timeout: 3500 });
-      await expect(page.locator("#result")).toHaveText("Hello, REPL", { timeout: 3500 });
-      submissions++;
-      usePage(pages().find(p => p.url().endsWith("tab-b.html")));
-      return { count: submissions, tab: await page.title() };
-    ` };
-    const [first, duplicate] = await Promise.all([task.run(request), task.run(request)]);
-    assert.equal(first.status, "ok");
-    assert.equal(first.request_id, "fixture-submit");
-    assert.deepEqual(first.value, { count: 1, tab: "TAB-B" });
-    assert.deepEqual(first.issues, []);
-    assert.deepEqual(first, duplicate);
-    assert.equal((await read("return submissions;")).value, 1);
-    const asyncRequest = { effect: "read", request_id: "async-wait", wait_ms: 10, deadline_ms: 5000, code: "await new Promise(resolve => setTimeout(resolve, 300)); return 'async-ok';" };
-    const running = await task.run(asyncRequest);
-    assert.equal(running.status, "running");
-    const queryAbort = new AbortController();
-    const waiting = task.query({ request_id: "async-wait", wait_ms: 5000 }, queryAbort.signal);
-    setTimeout(() => queryAbort.abort(), 20);
-    assert.equal((await waiting).status, "running", "aborting query stops only the wait");
-    const queried = await task.query({ request_id: "async-wait", wait_ms: 2000 });
-    assert.equal(queried.status, "ok");
-    assert.equal(queried.value, "async-ok");
-    assert.equal((await read("return submissions;")).value, 1, "query never replays code");
-    assert.equal((await read("return %")).status, "error");
-    assert.equal((await read('throw new Error("expected")')).message, "expected");
-    const screenshot = await tool.execute("screenshot", { effect: "read", code: 'usePage(pages().find(p => p.url().endsWith("tab-a.html"))); return await page.screenshot({ timeout: 2000 });' });
-    assert.equal(screenshot.details.status, "ok", screenshot.content[0].text);
-    assert.equal(screenshot.content[1].mimeType, "image/png");
-    assert.equal((await read('return artifactPath("../outside");')).status, "error");
-    assert.throws(() => task.run({ ...request, code: "return 0" }), /different script/);
-    record("browser_js REPL: Playwright actions, switching, screenshots, state and concurrent replay", true, "");
-
-    await delay(400);
-    assert.equal((await read("return typeof submissions;")).value, "undefined");
-    const slow = { effect: "read", request_id: "deadline", code: "while (true) {}" };
-    const timeoutTask = new BrowserRepl({ ...opts, taskDir: mkdtempSync(join(taskDir, "timeout-")), deadlineMs: 2500 });
-    try {
-      const timedOut = await timeoutTask.run(slow);
-      assert.equal(timedOut.status, "uncertain");
-      assert.match(timedOut.message, /deadline/);
-      assert.deepEqual(timedOut.recovery.cancellation, { source: "deadline", phase: "running" });
-      assert.deepEqual(await timeoutTask.run(slow), timedOut);
-    } finally {
-      await timeoutTask.finish();
-    }
-    assert.equal(await page.locator("#result").innerText(), "Hello, REPL");
-    assert.equal((await read("return await page.title();")).value, "TAB-A");
-    const stopController = new AbortController();
-    const stopTask = new BrowserRepl({ ...opts, taskDir: mkdtempSync(join(taskDir, "stop-")), signal: stopController.signal });
-    const busy = stopTask.run({ ...slow, request_id: "stop" });
-    setTimeout(() => stopController.abort(), 100);
-    assert.match((await busy).message, /script stopped/);
-    await stopTask.finish();
-    await tool.execute("finish", { action: "finish" });
-    assert.throws(() => read("return 42"), /finished/);
-    record("browser_js idle, deadline, Stop and finish release threads, not user pages", true, "");
-
-    const reopened = new BrowserRepl(opts);
-    assert.deepEqual(await reopened.run(request), first);
-    const journal = join(taskDir, "browser-receipts.jsonl");
-    const start = readFileSync(journal, "utf8").trim().split("\n").map((line) => JSON.parse(line)).find((entry) => entry.id === request.request_id && !entry.result);
-    // Simulate losing the final write after the page action really happened.
-    const interrupted = mkdtempSync(join(taskDir, "interrupted-"));
-    // Legacy entries had no phase: recovery must not guess whether execution began.
-    delete start.phase;
-    appendFileSync(join(interrupted, "browser-receipts.jsonl"), JSON.stringify(start) + "\n");
-    const noFinal = new BrowserRepl({ ...opts, taskDir: interrupted });
-    const recovered = await noFinal.run(request);
-    assert.equal(recovered.status, "uncertain");
-    assert.deepEqual(recovered.recovery.cancellation, { source: "transport_closed", phase: "running" });
-    assert.equal(await page.evaluate(() => sessionStorage.getItem("repl-submits")), "1");
-    await reopened.finish();
-    await noFinal.finish();
-    record("browser_js lost reply and incomplete journal never repeat a submitted action", true, "");
-  } finally {
-    await task.finish();
-    rmSync(taskDir, { recursive: true, force: true });
-  }
 }
 
 async function verifyRoutes(context, page, secondPage, { allowed, blocked }, rpc) {
@@ -290,28 +180,6 @@ async function verifyIsolatedRoutes(agent, ordinary, { allowed, blocked }, rpc) 
   const afterNormal = await rpc("routes.evidence");
   assert.deepEqual(afterNormal.blocked, cancellations);
   record("Ordinary view is unaffected by the Agent policy in the same session", true, "shell navigation, fetch, and redirects still succeed");
-}
-
-async function verifyReplIsolation(debuggingPort, agentTab, { allowed, blocked }, rpc) {
-  const { BrowserRepl } = await import("../../agent-core/dist/browser-repl.js");
-  const taskDir = mkdtempSync(join(tmpdir(), "pibrowser-repl-route-"));
-  const repl = new BrowserRepl({ debuggingPort, taskDir, tabs: () => ({ tabs: [agentTab], activeTabId: agentTab.id }), deadlineMs: 8000 });
-  try {
-    const receipt = await repl.run({ effect: "read", code: `
-      const account = await page.goto(${JSON.stringify(`${allowed}/fixture-account`)});
-      const denied = await page.evaluate(url => fetch(url).then(() => false, () => true), ${JSON.stringify(`${blocked}/repl-fetch`)});
-      return { status: account.status(), denied };
-    ` });
-    assert.equal(receipt.status, "ok", receipt.message);
-    assert.deepEqual(receipt.value, { status: 200, denied: true });
-    const evidence = await rpc("routes.evidence");
-    assert.ok(evidence.blocked.some(({ path }) => path === "/repl-fetch"));
-    assert.ok(!evidence.hits.some(({ path }) => path === "/repl-fetch"));
-    record("Production REPL thread driving the dedicated target inherits the host's HTTP gate", true, "authenticated account readable, blocked fetch never reached fixture");
-  } finally {
-    await repl.finish();
-    rmSync(taskDir, { recursive: true, force: true });
-  }
 }
 
 process.parentPort.on("message", async (event) => {

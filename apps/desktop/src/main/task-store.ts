@@ -1,35 +1,217 @@
-// Task history on disk: one directory per task under userData/tasks/<id>/, holding task.json (meta) and
-// task.jsonl (every agent event of that task, one JSON object per line). The history is pruned to a
-// fixed number of tasks, oldest first.
+// Each turn owns its task.json, event log, attachments and receipts under tasks/<id>.
+// conversations/<id>.json stores the identity and settings shared by the turns.
 
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync, appendFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
-import { CONVERSATION_TITLE_MAX, type AgentEvent, type AgentMode, type ConversationDetail, type ConversationSummary, type ProjectRef, type PromptImage, type TaskMeta, type TaskOutcome } from "../shared/ipc";
+import { z } from "zod";
+import { CONVERSATION_TITLE_MAX, type AgentEvent, type AgentMode, type ConversationDetail, type ConversationSummary, type HistoryForkBoundary, type ProjectRef, type PromptImage, type TaskMeta, type TaskOutcome } from "../shared/ipc";
 import { attachmentFor } from "./prompt-images";
+import { parsePromptReferences } from "./prompt-references";
 
-/** New tasks are kept, oldest removed beyond this count. */
 const MAX_TASKS = 500;
+const safeId = z.string().max(200).regex(/^[A-Za-z0-9-]+$/u);
+const timestamp = z.iso.datetime();
+const modeSchema = z.enum(["chat", "local"]);
+const completion = z.enum(["done", "done-warnings", "needs-handoff", "needs-review"]);
+const outcomeSchema = z.enum([...completion.options, "cancelled", "failed"]);
+const sessionEntryId = z.string().min(1);
+const projectSchema = z.strictObject({ id: z.string().min(1), name: z.string().min(1), path: z.string().min(1) });
+const attachmentSchema = z.strictObject({
+  file: z.string().regex(/^attachment-\d+\.(png|jpg|gif|webp)$/u),
+  name: z.string(),
+  mimeType: z.string().regex(/^image\/(png|jpeg|gif|webp)$/u),
+});
 
-/** Conversation grouping key: tasks of one session file form one conversation, others stand alone. */
-function conversationKey(task: TaskMeta): string {
-  return task.sessionFile ? `session:${task.sessionFile}` : `task:${task.id}`;
+const taskSchema = z.strictObject({
+  id: safeId,
+  conversationId: safeId,
+  sequence: z.int().nonnegative(),
+  startedAt: timestamp,
+  copiedAt: timestamp.optional(),
+  text: z.string(),
+  mode: modeSchema,
+  providerId: z.string().optional(),
+  providerName: z.string().optional(),
+  modelId: z.string().optional(),
+  modelName: z.string().optional(),
+  outcome: outcomeSchema.optional(),
+  endedAt: timestamp.optional(),
+  sessionFile: z.string().min(1).optional(),
+  sessionStartId: sessionEntryId.nullable().optional(),
+  sessionEndId: sessionEntryId.optional(),
+  projectId: z.string().optional(),
+  projectName: z.string().optional(),
+  projectPath: z.string().optional(),
+  sourceUrl: z.string().optional(),
+  sourceDetached: z.literal(true).optional(),
+  attachments: z.array(z.unknown()).transform((items) => items.flatMap((item) => {
+    const attachment = attachmentSchema.safeParse(item);
+    return attachment.success ? [attachment.data] : [];
+  })).optional(),
+  markup: z.string().optional(),
+  htmlContent: z.string().optional(),
+  references: z.array(z.unknown()).transform((value, ctx) => {
+    try { return parsePromptReferences(value); } catch {
+      ctx.addIssue({ code: "custom", message: "Invalid task references" });
+      return z.NEVER;
+    }
+  }).optional(),
+}).refine((task) => (task.outcome === undefined) === (task.endedAt === undefined))
+  .refine((task) => !(task.sourceDetached && task.sourceUrl !== undefined));
+type StoredTask = z.output<typeof taskSchema>;
+
+const conversationSchema = z.strictObject({
+  id: safeId,
+  createdAt: timestamp,
+  nextSequence: z.int().positive(),
+  title: z.string(),
+  starred: z.boolean(),
+  renamedAt: timestamp.optional(),
+  sessionFile: z.string().min(1).optional(),
+  mode: modeSchema,
+  project: projectSchema.optional(),
+});
+type StoredConversation = z.output<typeof conversationSchema>;
+
+const goal = {
+  turns: z.int().nonnegative(),
+  maxTurns: z.int().positive(),
+  reason: z.string().optional(),
+};
+const settledGoal = z.enum(["complete", "blocked", "budget", "handoff", "unmarked"]);
+const pageRole = z.enum(["scratch", "result", "login-handoff", "user-original"]);
+const issueSchema = z.strictObject({
+  code: z.enum([
+    "NAVIGATION_FAILED", "NAVIGATION_HTTP_ERROR", "NAVIGATION_TIMEOUT", "REQUEST_FAILED", "REQUEST_HTTP_ERROR",
+    "SITE_RATE_LIMITED", "AUTHENTICATION_REQUIRED", "SITE_ACCESS_BLOCKED", "PAGE_SCRIPT_ERROR", "BLOCKING_DIALOG",
+    "RENDERER_CRASH", "BROWSER_ERROR_PAGE", "TARGET_NOT_READY", "WAITING_FOR_USER", "USER_ACTION", "NAVIGATION_BLOCKED", "PRINT_BLOCKED",
+  ]),
+  severity: z.enum(["error", "warning", "info"]),
+  operation: z.string().optional(),
+  origin: z.string().optional(),
+  recoverable: z.boolean(),
+  details: z.string().optional(),
+  timestamp,
+  pageUrl: z.string().optional(),
+  url: z.string().optional(),
+  method: z.string().optional(),
+  status: z.number().optional(),
+  resourceType: z.string().optional(),
+  retryAfterMs: z.number().optional(),
+  message: z.string().optional(),
+});
+const phaseSchema = z.enum(["queued", "running"]);
+const stringList = z.array(z.string());
+const receiptFields = {
+  requestId: z.string(),
+  status: z.enum([...phaseSchema.options, "ok", "error", "uncertain"]),
+  issues: z.array(issueSchema),
+  outcome: z.strictObject({
+    url: z.string(),
+    urlChanged: z.boolean(),
+    openedPages: stringList,
+    closedPages: stringList,
+    pageRoles: z.array(z.strictObject({ pageUrl: z.string(), role: pageRole })),
+  }),
+  recovery: z.strictObject({
+    cancellation: z.strictObject({
+      source: z.enum(["stop", "deadline", "worker_exit", "transport_closed", "finish"]),
+      phase: phaseSchema,
+    }).optional(),
+    pageStillResponsive: z.boolean().nullable(),
+    retainedTabIds: stringList,
+  }),
+};
+
+function loggedEvent<const Kind extends string, Shape extends z.ZodRawShape>(kind: Kind, fields: Shape) {
+  return z.strictObject({ kind: z.literal(kind), at: timestamp, ...fields });
 }
 
-/** task.json is read back as data, so an attachment entry only counts when it names a file this
- * store could have written; anything else is ignored instead of being joined into a path. */
-const ATTACHMENT_FILE = /^attachment-\d+\.(png|jpg|gif|webp|bin)$/;
+// Disk rows use the current protocol. Transient text/thinking deltas never enter the log.
+const eventSchema = z.discriminatedUnion("kind", [
+  loggedEvent("tool", {
+    phase: z.enum(["start", "end"]), callId: z.string(), tool: z.string(),
+    input: z.string().optional(), output: z.string().optional(), isError: z.boolean().optional(),
+    durationMs: z.number().optional(), exitCode: z.number().optional(),
+  }),
+  loggedEvent("browser-receipt", receiptFields),
+  loggedEvent("browser-trace", { trace: z.strictObject({
+    stage: z.enum(["source.open", "source.policy", "source.attach", "adapter.connect", "cdp.send", "cdp.receive", "host.command", "script", "deadline"]),
+    phase: z.enum(["start", "ok", "error"]),
+    requestId: z.string().optional(), commandId: z.number().optional(),
+    method: z.string().optional(), durationMs: z.number().optional(),
+  }) }),
+  loggedEvent("sources", { sources: z.array(z.strictObject({ url: z.string(), title: z.string() })) }),
+  loggedEvent("message", { text: z.string() }),
+  loggedEvent("thinking", { text: z.string() }),
+  loggedEvent("blocked", { callId: z.string(), host: z.string() }),
+  loggedEvent("file", { path: z.string() }),
+  loggedEvent("goal", { ...goal, status: z.enum(["active", ...settledGoal.options]) }),
+  loggedEvent("usage", { input: z.number(), output: z.number(), cacheRead: z.number(), cacheWrite: z.number() }),
+  loggedEvent("model", { providerId: z.string(), providerName: z.string(), modelId: z.string(), modelName: z.string() }),
+  loggedEvent("session", { sessionFile: z.string(), mode: modeSchema, sessionStartId: sessionEntryId.nullable().optional() }),
+  loggedEvent("done", {
+    id: z.number(), text: z.string(), sessionFile: z.string(), completion: completion.optional(),
+    goal: z.strictObject({ ...goal, status: settledGoal }).optional(), sessionEndId: sessionEntryId.optional(),
+  }),
+  loggedEvent("cancelled", { id: z.number(), sessionFile: z.string(), sessionEndId: sessionEntryId.optional() }),
+  loggedEvent("error", { id: z.number().nullable(), message: z.string(), sessionFile: z.string().optional(), sessionEndId: sessionEntryId.optional() }),
+  loggedEvent("queued", { sessionFile: z.string(), queueId: z.string() }),
+  loggedEvent("steered", { queueId: z.string(), text: z.string(), images: stringList.optional(), imageNames: stringList.optional(), markup: z.string().optional() }),
+  loggedEvent("queued-dropped", { sessionFile: z.string(), count: z.int().nonnegative() }),
+]) satisfies z.ZodType<AgentEvent>;
 
-/** task.json ids are path segments (userData/tasks/<id>): begin() and forkCopy() only ever generate
- * letters, digits and dashes, so a disk record whose id has any other shape (for example "../..")
- * is quarantined like a parse failure instead of reaching a filesystem path. */
-const SAFE_TASK_ID = /^[A-Za-z0-9-]+$/;
+type LoggedEvent = z.output<typeof eventSchema>;
+
+function readRecord<T extends { id: string }>(file: string, id: string, schema: z.ZodType<T>): T | null {
+  let raw: string;
+  try { raw = readFileSync(file, "utf8"); } catch { return null; }
+  try {
+    const decoded = schema.parse(JSON.parse(raw));
+    if (decoded.id === id) return decoded;
+  } catch { /* quarantine a file whose contents could be read but are invalid */ }
+  try { renameSync(file, `${file}.corrupt`); } catch { /* unreadable names stay in place */ }
+  return null;
+}
+
+function writeRecord(file: string, value: StoredTask | StoredConversation): void {
+  const temporary = `${file}.${process.pid}.tmp`;
+  try {
+    writeFileSync(temporary, JSON.stringify(value));
+    renameSync(temporary, file);
+  } catch (error) {
+    try { rmSync(temporary, { force: true }); } catch { /* retain original error */ }
+    throw error;
+  }
+}
+
+function newTaskId(startedAt: string): string {
+  return `${startedAt.replace(/[:.]/g, "-")}-${randomUUID()}`;
+}
+
+function taskProject(task: TaskMeta): ProjectRef | undefined {
+  return task.projectId && task.projectName && task.projectPath
+    ? { id: task.projectId, name: task.projectName, path: task.projectPath }
+    : undefined;
+}
+
+function sortTime(task: StoredTask): string {
+  return task.copiedAt ?? task.startedAt;
+}
+
+interface TaskInput extends Pick<TaskMeta, "text" | "mode" | "providerId" | "providerName" | "modelId" | "modelName" | "projectId" | "projectName" | "projectPath" | "sourceUrl" | "sourceDetached" | "markup" | "htmlContent" | "references"> {
+  images?: PromptImage[];
+}
 
 export class TaskStore {
   private readonly userData: string;
+  private readonly runningTaskIds: () => ReadonlySet<string>;
+  private sessionIds?: Map<string, string>;
 
-  constructor(userData: string) {
+  constructor(userData: string, runningTaskIds: () => ReadonlySet<string> = () => new Set()) {
     this.userData = userData;
+    this.runningTaskIds = runningTaskIds;
   }
 
   private dir(id: string): string {
@@ -53,36 +235,49 @@ export class TaskStore {
     return join(this.userData, "cli-tasks", unique);
   }
 
-  begin(input: { text: string; mode: AgentMode; providerId?: string; providerName?: string; modelId?: string; modelName?: string; projectId?: string; projectName?: string; projectPath?: string; sourceUrl?: string; images?: PromptImage[]; markup?: string; htmlContent?: string }): TaskMeta {
-    const startedAt = new Date();
-    const id = `${startedAt.toISOString().replace(/[:.]/g, "-")}-${randomUUID()}`;
-    mkdirSync(this.dir(id), { recursive: true });
-    // Pasted images are stored as files beside task.json, never inside it: every history listing
-    // parses all task.json files, and image bytes would make that expensive.
-    const attachments = input.images?.map((image, index) => {
-      const attachment = attachmentFor(index, image);
-      writeFileSync(join(this.dir(id), attachment.file), Buffer.from(image.data, "base64"));
-      return attachment;
-    });
-    const meta: TaskMeta = {
-      id,
-      startedAt: startedAt.toISOString(),
-      text: input.text,
-      mode: input.mode,
-      providerId: input.providerId,
-      providerName: input.providerName,
-      modelId: input.modelId,
-      modelName: input.modelName,
-      projectId: input.projectId,
-      projectName: input.projectName,
-      projectPath: input.projectPath,
-      ...(input.sourceUrl ? { sourceUrl: input.sourceUrl } : {}),
-      ...(attachments?.length ? { attachments } : {}),
-      ...(attachments?.length && input.markup ? { markup: input.markup } : {}),
-      ...(input.htmlContent ? { htmlContent: input.htmlContent } : {}),
-    };
-    this.writeMeta(meta);
-    return meta;
+  begin(input: TaskInput): TaskMeta {
+    const startedAt = new Date().toISOString();
+    const id = newTaskId(startedAt);
+    const dir = this.dir(id);
+    mkdirSync(dir, { recursive: true });
+    try {
+      // Store image bytes beside task.json, so listing metadata does not read the payloads.
+      const attachments = input.images?.map((image, index) => {
+        const attachment = attachmentFor(index, image);
+        writeFileSync(join(dir, attachment.file), Buffer.from(image.data, "base64"));
+        return attachment;
+      });
+      const meta: StoredTask = {
+        id,
+        conversationId: id,
+        sequence: 0,
+        startedAt,
+        text: input.text,
+        mode: input.mode,
+        providerId: input.providerId,
+        providerName: input.providerName,
+        modelId: input.modelId,
+        modelName: input.modelName,
+        projectId: input.projectId,
+        projectName: input.projectName,
+        projectPath: input.projectPath,
+        sourceUrl: input.sourceDetached ? undefined : input.sourceUrl,
+        sourceDetached: input.sourceDetached,
+        attachments: attachments?.length ? attachments : undefined,
+        markup: attachments?.length ? input.markup : undefined,
+        htmlContent: input.htmlContent,
+        references: input.references,
+      };
+      this.writeMeta(meta);
+      this.writeConversation({
+        id, createdAt: startedAt, nextSequence: 1, title: input.text, starred: false,
+        mode: input.mode, project: taskProject(meta),
+      });
+      return meta;
+    } catch (error) {
+      rmSync(dir, { recursive: true, force: true });
+      throw error;
+    }
   }
 
   append(id: string, event: AgentEvent): void {
@@ -91,290 +286,308 @@ export class TaskStore {
     appendFileSync(join(dir, "task.jsonl"), `${JSON.stringify({ at: new Date().toISOString(), ...event })}\n`);
   }
 
-  /** Records which conversation file the task ran in, so it can be continued later. A new turn of
-   * a starred or renamed conversation inherits the star and the title, so pruning old turns never
-   * silently loses them. */
-  attachSession(id: string, sessionFile: string): void {
-    const file = join(this.dir(id), "task.json");
-    if (!existsSync(file)) return;
-    const meta = this.readMeta(file);
-    if (!meta) return;
-    const earlier = this.list().find((task) => task.sessionFile === sessionFile);
-    const starred = earlier?.starred;
-    const title = meta.title ?? earlier?.title;
-    this.writeMeta({ ...meta, sessionFile, ...(starred ? { starred } : {}), ...(title ? { title } : {}) } satisfies TaskMeta);
-  }
-
-  finish(id: string, outcome: TaskOutcome, extra: { sessionFile?: string } = {}): void {
-    const file = join(this.dir(id), "task.json");
-    if (!existsSync(file)) return;
-    const meta = this.readMeta(file);
-    if (!meta) {
-      this.prune();
-      return;
-    }
-    this.writeMeta({ ...meta, ...extra, outcome, endedAt: new Date().toISOString() } satisfies TaskMeta);
-    this.prune();
-  }
-
-  /** Reads one task.json as data. A truncated, hand-corrupted or foreign-shaped file must not
-   * break the history listing, finish() or prune(), so it is moved aside like settings.json and
-   * skipped; an id outside the generated shapes never reaches dir(). A file that exists but cannot
-   * be read at all (an I/O error) says nothing about its contents: it is skipped for this read and
-   * left in place, never renamed away. */
-  private readMeta(file: string): TaskMeta | null {
-    let raw: string;
-    try {
-      raw = readFileSync(file, "utf8");
-    } catch {
-      return null;
-    }
-    try {
-      const meta = JSON.parse(raw) as TaskMeta;
-      if (typeof meta.id !== "string" || !SAFE_TASK_ID.test(meta.id)) throw new Error("task id is not a generated shape");
-      return meta;
-    } catch {
-      try { renameSync(file, `${file}.corrupt`); } catch { /* unreadable file stays; it is skipped next time too */ }
-      return null;
+  /** The first task keeps its provisional conversation. Subsequent tasks attach to that stable id
+   * and reserve an explicit sequence. A partially written attachment may leave a sequence gap. */
+  attachSession(id: string, sessionFile: string, sessionStartId?: string | null): void {
+    const task = this.readMeta(id);
+    if (!task) return;
+    if (task.sessionFile && task.sessionFile !== sessionFile) throw new Error("任务已关联其他会话。");
+    if (task.sessionFile === sessionFile && (sessionStartId === undefined || task.sessionStartId === sessionStartId)) return;
+    const current = this.readConversationRecord(task.conversationId);
+    if (!current) return;
+    const existing = this.findSession(sessionFile);
+    const conversation = existing ?? current;
+    const merges = conversation.id !== current.id;
+    this.writeConversation({
+      ...conversation, sessionFile, mode: task.mode,
+      nextSequence: conversation.nextSequence + (merges ? 1 : 0),
+    });
+    this.sessions().set(sessionFile, conversation.id);
+    this.writeMeta({
+      ...task,
+      conversationId: conversation.id,
+      sequence: merges ? conversation.nextSequence : task.sequence,
+      sessionFile,
+      ...(sessionStartId === undefined ? {} : { sessionStartId }),
+    });
+    if (merges) {
+      try { rmSync(this.conversationFile(current.id), { force: true }); }
+      catch (error) { console.warn("[history] failed to remove provisional conversation metadata:", error); }
     }
   }
 
-  /** Most recently active conversations first, where a real rename counts as activity (Tabbit moves
-   * a renamed chat to the top) without changing the turn time the row shows. Tasks without a
-   * session remain independent. */
+  finish(id: string, outcome: TaskOutcome, extra: { sessionFile?: string; sessionStartId?: string | null; sessionEndId?: string } = {}): void {
+    if (extra.sessionFile) this.attachSession(id, extra.sessionFile, extra.sessionStartId);
+    const meta = this.readMeta(id);
+    if (meta && !meta.outcome) {
+      this.writeMeta({ ...meta, outcome, endedAt: new Date().toISOString(), sessionEndId: extra.sessionEndId });
+    }
+    this.prune({ settledId: id });
+  }
+
+  /** Most recently active conversations first; renaming moves a row without changing its turn time. */
   listConversations(): ConversationSummary[] {
-    const conversations = new Map<string, ConversationSummary>();
-    // The newest turn or rename per conversation, the key the returned list is ordered by.
-    const orderAt = new Map<ConversationSummary, string>();
-    const touch = (conversation: ConversationSummary, task: TaskMeta) => {
-      const at = task.renamedAt && task.renamedAt > task.startedAt ? task.renamedAt : task.startedAt;
-      if (at > (orderAt.get(conversation) ?? "")) orderAt.set(conversation, at);
-    };
-    // Turn modes per conversation in iteration order (newest first); reversed below into the
-    // chronological trajectory the tooltip shows.
-    const modesByKey = new Map<string, AgentMode[]>();
-    for (const task of this.list()) {
-      const key = conversationKey(task);
-      const modes = modesByKey.get(key);
-      if (modes) modes.push(task.mode);
-      else modesByKey.set(key, [task.mode]);
-      const existing = conversations.get(key);
-      if (existing) {
-        // The oldest retained turn supplies the title and ID; the newest supplies status and ordering.
-        existing.id = task.id;
-        existing.title = task.title ?? task.text;
-        existing.turnCount += 1;
-        existing.starred ||= Boolean(task.starred);
-        if (task.sourceUrl) existing.sourceUrls = [...new Set([...(existing.sourceUrls ?? []), task.sourceUrl])];
-        touch(existing, task);
-      } else {
-        const conversation: ConversationSummary = {
-          id: task.id,
-          title: task.title ?? task.text,
-          updatedAt: task.startedAt,
-          turnCount: 1,
-          mode: task.mode,
-          latestOutcome: task.outcome,
-          starred: Boolean(task.starred),
-          sessionFile: task.sessionFile,
-          providerName: task.providerName,
-          modelName: task.modelName,
-          projectId: task.projectId,
-          projectName: task.projectName,
-          projectPath: task.projectPath,
-          ...(task.sourceUrl ? { sourceUrls: [task.sourceUrl] } : {}),
-        };
-        conversations.set(key, conversation);
-        touch(conversation, task);
-      }
+    const summaries: { summary: ConversationSummary; orderAt: string }[] = [];
+    for (const [id, tasks] of this.groupTasks()) {
+      const conversation = this.readConversationRecord(id);
+      if (!conversation) continue;
+      const [latest] = tasks;
+      if (!latest) continue;
+      const modes = tasks.map((task) => task.mode).reverse().filter((mode, index, all) => mode !== all[index - 1]);
+      const sources = [...new Set(tasks.flatMap((task) => task.sourceUrl ? [task.sourceUrl] : []))];
+      const { title, starred, sessionFile, project } = conversation;
+      const updatedAt = sortTime(latest);
+      summaries.push({
+        summary: {
+          id, title, starred, sessionFile, updatedAt, turnCount: tasks.length, mode: latest.mode,
+          latestOutcome: latest.outcome, providerName: latest.providerName, modelName: latest.modelName,
+          ...(project ? { projectId: project.id, projectName: project.name, projectPath: project.path } : {}),
+          ...(modes.length > 1 ? { modes } : {}),
+          ...(sources.length ? { sourceUrls: sources } : {}),
+        },
+        orderAt: conversation.renamedAt && conversation.renamedAt > updatedAt ? conversation.renamedAt : updatedAt,
+      });
     }
-    for (const [key, conversation] of conversations) {
-      // Only conversations that switched modes mid-way carry the trajectory; otherwise `mode` is
-      // the whole story and the tooltip stays one label. Runs of one mode collapse to their last
-      // turn, so chat → local → chat reads back as its three runs with the current mode last.
-      const chronological = (modesByKey.get(key) ?? []).slice().reverse();
-      const trajectory = chronological.filter((mode, index) => mode !== chronological[index - 1]);
-      if (trajectory.length > 1) conversation.modes = trajectory;
-    }
-    // A stable sort: conversations a rename did not touch keep the turn order they were built in.
-    return [...conversations.values()].sort((a, b) => (orderAt.get(b) ?? "").localeCompare(orderAt.get(a) ?? ""));
+    return summaries.sort((a, b) => b.orderAt.localeCompare(a.orderAt)).map(({ summary }) => summary);
   }
 
   /** Returns the main-recorded project for a resumed session after its recent entry was evicted. */
   projectForSession(sessionFile: string, projectId: string): ProjectRef | null {
-    const task = this.list().find((candidate) => candidate.sessionFile === sessionFile && candidate.projectId === projectId && candidate.projectName && candidate.projectPath);
-    return task?.projectId && task.projectName && task.projectPath
-      ? { id: task.projectId, name: task.projectName, path: task.projectPath }
-      : null;
+    const project = this.findSession(sessionFile)?.project;
+    return project?.id === projectId ? project : null;
+  }
+
+  titleForSession(sessionFile: string): string | undefined {
+    return this.findSession(sessionFile)?.title;
+  }
+
+  canResumeSession(sessionFile: string): boolean {
+    return this.findSession(sessionFile) !== null && existsSync(sessionFile);
   }
 
   readConversation(id: string): ConversationDetail | null {
-    const tasks = this.list();
-    const selected = tasks.find((task) => task.id === id);
-    if (!selected) return null;
-    const sessionFile = selected.sessionFile || undefined;
-    const turns = sessionFile ? tasks.filter((task) => task.sessionFile === sessionFile).reverse() : [selected];
-    return { sessionFile, turns: turns.map((task) => ({ ...task, events: this.readEvents(task.id), ...this.readImages(task) })) };
+    const conversation = this.readConversationRecord(id);
+    if (!conversation) return null;
+    const { title, sessionFile, mode, project } = conversation;
+    const tasks = this.tasksOfConversation(id);
+    return {
+      id, title, sessionFile, mode: tasks[0]?.mode ?? mode, project,
+      turns: tasks.reverse().map((task) => ({ ...task, events: this.readEvents(task.id), ...this.readImages(task) })),
+    };
   }
 
-  /** The prompt images of a task as data URLs (with their names) for the history replay. A missing
-   * file (a record restored without its attachment) is skipped whole, name included, instead of
-   * failing the history or shifting the names of the images after it. */
-  private readImages(task: TaskMeta): { images?: string[]; imageNames?: string[] } {
+  private readImages(task: StoredTask): { images?: string[]; imageNames?: string[] } {
     const images: string[] = [];
     const imageNames: string[] = [];
     for (const attachment of task.attachments ?? []) {
-      if (!ATTACHMENT_FILE.test(attachment.file)) continue;
-      const file = join(this.dir(task.id), attachment.file);
-      if (!existsSync(file)) continue;
-      images.push(`data:${attachment.mimeType};base64,${readFileSync(file).toString("base64")}`);
-      // The name travels with its image, so a skipped attachment never shifts the names.
-      imageNames.push(attachment.name);
+      try {
+        const data = readFileSync(join(this.dir(task.id), attachment.file)).toString("base64");
+        images.push(`data:${attachment.mimeType};base64,${data}`);
+        imageNames.push(attachment.name);
+      } catch { /* keep the remaining names and images in sync if a file is missing */ }
     }
     return images.length ? { images, imageNames } : {};
   }
 
-  /** Conversation grouping key: tasks of one session file form one conversation, others stand alone. */
-  private tasksOfConversation(id: string): TaskMeta[] | null {
-    const tasks = this.list();
-    const selected = tasks.find((task) => task.id === id);
-    if (!selected) return null;
-    return tasks.filter((task) => conversationKey(task) === conversationKey(selected));
-  }
-
-  /** Session file of the conversation containing this task, so a delete can validate the path
-   * before any record is removed. */
   conversationSessionFile(id: string): string | null {
-    return this.tasksOfConversation(id)?.find((task) => task.sessionFile)?.sessionFile ?? null;
+    return this.readConversationRecord(id)?.sessionFile ?? null;
   }
 
-  /** Stars or unstars every task of one conversation, so the flag survives per-turn pruning. */
   setStarred(id: string, starred: boolean): void {
-    const tasks = this.tasksOfConversation(id);
-    if (!tasks) return;
-    for (const task of tasks) {
-      if (Boolean(task.starred) === starred) continue;
-      this.writeMeta({ ...task, starred });
-    }
+    const conversation = this.readConversationRecord(id);
+    if (conversation && conversation.starred !== starred) this.writeConversation({ ...conversation, starred });
   }
 
-  /** Sets the user's title on every task of one conversation, so a new turn inherits it and the
-   * title survives per-turn pruning. A changed title also marks the conversation as recently active,
-   * which moves it to the top of `listConversations`. Refuses a blank title or one longer than the
-   * limit. */
   renameConversation(id: string, title: string): string {
     const name = title.trim();
     if (!name || name.length > CONVERSATION_TITLE_MAX) throw new Error(`会话名称须为 1–${CONVERSATION_TITLE_MAX} 个字符。`);
-    const tasks = this.tasksOfConversation(id);
-    if (!tasks) return name;
-    // Saving the title it already has is not a rename: the conversation keeps its place.
-    const renamedAt = tasks.some((task) => task.title !== name) ? new Date().toISOString() : undefined;
-    for (const task of tasks) {
-      if (task.title === name) continue;
-      this.writeMeta({ ...task, title: name, ...(renamedAt ? { renamedAt } : {}) });
+    const conversation = this.readConversationRecord(id);
+    if (conversation && conversation.title !== name) {
+      this.writeConversation({ ...conversation, title: name, renamedAt: new Date().toISOString() });
     }
     return name;
   }
 
-  /** Removes one conversation's task records. Refuses only while one of its turns is genuinely in
-   * flight (`running` holds the ids the shell knows are executing): a task without an outcome that
-   * is not in flight is a crash leftover, and deleting is the way out of it. Reports the session
-   * file for the shell to delete. */
-  deleteConversation(id: string, running: ReadonlySet<string>): { sessionFile: string | null } | null {
+  /** A recorded turn can be unfinished after a crash. Only a live task prevents deletion. */
+  deleteConversation(id: string): { sessionFile: string | null } | null {
+    const conversation = this.readConversationRecord(id);
+    if (!conversation) return null;
     const tasks = this.tasksOfConversation(id);
-    if (!tasks) return null;
-    const unfinished = tasks.find((task) => !task.outcome && running.has(task.id));
-    if (unfinished) throw new Error("该会话还有任务在执行，请等它结束或先停止再删除。");
+    const running = this.runningTaskIds();
+    if (tasks.some((task) => running.has(task.id))) throw new Error("该会话还有任务在执行，请等它结束或先停止再删除。");
     for (const task of tasks) rmSync(this.dir(task.id), { recursive: true, force: true });
-    return { sessionFile: tasks.find((task) => task.sessionFile)?.sessionFile ?? null };
+    rmSync(this.conversationFile(id), { force: true });
+    if (conversation.sessionFile) this.sessions().delete(conversation.sessionFile);
+    return { sessionFile: conversation.sessionFile ?? null };
   }
 
-  /** Copies a conversation's task records onto a forked session file, oldest first up to
-   * `turnLimit` turns (all of them when omitted), so the fork replays through the regular history
-   * pipeline and continues on the new file. Returns the fork's oldest task id. */
-  forkCopy(sessionFile: string, forkedFile: string, turnLimit?: number): string | null {
-    const tasks = this.list().filter((task) => task.sessionFile === sessionFile).reverse();
-    if (tasks.length === 0) return null;
-    const copies = turnLimit === undefined ? tasks : tasks.slice(0, turnLimit);
-    if (copies.length === 0) return null;
-    const now = new Date().toISOString();
-    let firstId: string | null = null;
-    for (const [index, task] of copies.entries()) {
-      const id = `${now.replace(/[:.]/g, "-")}-fork${index}-${randomUUID()}`;
-      const meta: TaskMeta = {
-        ...task,
-        id,
-        // All turns share the fork time so the conversation lists as just-forked; the id's index
-        // keeps the turns in their original order (list() breaks startedAt ties by id, descending).
-        startedAt: now,
-        sessionFile: forkedFile,
-        starred: undefined,
-      };
-      mkdirSync(this.dir(id), { recursive: true });
-      this.writeMeta(meta);
-      const log = join(this.dir(task.id), "task.jsonl");
-      if (existsSync(log)) copyFileSync(log, join(this.dir(id), "task.jsonl"));
-      // The copied records keep their attachment metadata, so the fork needs the image files too.
-      for (const attachment of task.attachments ?? []) {
-        if (!ATTACHMENT_FILE.test(attachment.file)) continue;
-        const file = join(this.dir(task.id), attachment.file);
-        if (existsSync(file)) copyFileSync(file, join(this.dir(id), attachment.file));
-      }
-      firstId ??= id;
+  /** Copies visible task history for a pi session fork. The boundary refers to a retained task id,
+   * so newer turns or the number of messages inside a task cannot change its meaning. A branch
+   * may have only pi context when the corresponding older task records were pruned. */
+  forkCopy(sessionFile: string, forkedFile: string, boundary?: HistoryForkBoundary): string | null {
+    const source = this.findSession(sessionFile);
+    if (!source) return null;
+    if (this.findSession(forkedFile)) throw new Error("分叉会话已存在。");
+    const tasks = this.tasksOfConversation(source.id).reverse();
+    const running = this.runningTaskIds();
+    if (tasks.some((task) => running.has(task.id))) throw new Error("该会话正在执行任务，请等它结束或先停止再分叉。");
+    let count = tasks.length;
+    if (boundary) {
+      const index = tasks.findIndex((task) => task.id === boundary.taskId);
+      if (index < 0) throw new Error("分叉位置的任务记录已不可用。");
+      count = boundary.before ? index : index + 1;
     }
-    return firstId;
+    const copiedAt = new Date().toISOString();
+    const id = newTaskId(copiedAt);
+    const created: string[] = [];
+    const copiedIds = new Set<string>();
+    try {
+      for (const [sequence, task] of tasks.slice(0, count).entries()) {
+        const taskId = sequence === 0 ? id : newTaskId(copiedAt);
+        const dir = this.dir(taskId);
+        mkdirSync(dir, { recursive: true });
+        created.push(dir);
+        const sourceDir = this.dir(task.id);
+        // The copied transcript keeps its pi entry ids. Its routing events need the new path.
+        const events = this.readEvents(task.id, { strictIo: true }).map((event) =>
+          "sessionFile" in event && event.sessionFile === sessionFile ? { ...event, sessionFile: forkedFile } : event);
+        if (events.length) writeFileSync(join(dir, "task.jsonl"), events.map((event) => JSON.stringify(event)).join("\n") + "\n");
+        for (const { file } of task.attachments ?? []) {
+          try { copyFileSync(join(sourceDir, file), join(dir, file)); } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+          }
+        }
+        this.writeMeta({ ...task, id: taskId, conversationId: id, sequence, copiedAt, sessionFile: forkedFile });
+        copiedIds.add(taskId);
+      }
+      const mode = tasks[count - 1]?.mode ?? (boundary ? tasks[count]?.mode : undefined) ?? source.mode;
+      this.writeConversation({
+        id, createdAt: copiedAt, nextSequence: Math.max(count, 1), title: source.title, starred: false,
+        sessionFile: forkedFile, mode, project: source.project,
+      });
+    } catch (error) {
+      for (const dir of created) {
+        try { rmSync(dir, { recursive: true, force: true }); } catch { /* preserve the copy failure */ }
+      }
+      throw error;
+    }
+    this.sessions().set(forkedFile, id);
+    // Commit the fork before pruning. A retention failure cannot undo a published fork or restore
+    // records already removed by that pruning pass; the next settlement will try again.
+    try { this.prune({ keep: copiedIds }); } catch (error) { console.warn("[history] failed to prune after fork:", error); }
+    return id;
   }
 
-  /** Conversation identity, mode and retained-turn count of a session file, for forking it. The
-   * turn count feeds the alignment check that refuses a fork when records and file have drifted. */
-  conversationBySession(sessionFile: string): { id: string; mode: AgentMode; projectPath?: string; turnCount: number } | null {
-    const tasks = this.list().filter((task) => task.sessionFile === sessionFile);
-    const latest = tasks[0];
-    if (!latest) return null;
-    return { id: tasks.at(-1)!.id, mode: latest.mode, turnCount: tasks.length, ...(latest.projectPath ? { projectPath: latest.projectPath } : {}) };
+  conversationBySession(sessionFile: string): { id: string; mode: AgentMode; projectPath?: string } | null {
+    const conversation = this.findSession(sessionFile);
+    if (!conversation) return null;
+    return {
+      id: conversation.id, mode: conversation.mode, projectPath: conversation.project?.path,
+    };
   }
 
-  private list(): TaskMeta[] {
+  taskForSession(sessionFile: string, taskId: string): TaskMeta | null {
+    const task = this.readMeta(taskId);
+    const conversation = task ? this.readConversationRecord(task.conversationId) : null;
+    return conversation?.sessionFile === sessionFile && task?.sessionFile === sessionFile ? task : null;
+  }
+
+  /** Only the file lookup is cached. Parse records at the disk boundary when they are used. */
+  private sessions(): Map<string, string> {
+    if (this.sessionIds) return this.sessionIds;
+    const sessions = new Map<string, string>();
+    const root = join(this.userData, "conversations");
+    if (existsSync(root)) {
+      for (const name of readdirSync(root)) {
+        if (!name.endsWith(".json")) continue;
+        const conversation = this.readConversationRecord(name.slice(0, -5));
+        if (conversation?.sessionFile) sessions.set(conversation.sessionFile, conversation.id);
+      }
+    }
+    this.sessionIds = sessions;
+    return sessions;
+  }
+
+  private findSession(sessionFile: string): StoredConversation | null {
+    const id = this.sessions().get(sessionFile);
+    const record = id ? this.readConversationRecord(id) : null;
+    return record?.sessionFile === sessionFile ? record : null;
+  }
+
+  private tasksOfConversation(id: string): StoredTask[] {
+    return this.list().filter((task) => task.conversationId === id).sort((a, b) => b.sequence - a.sequence);
+  }
+
+  private groupTasks(): Map<string, StoredTask[]> {
+    const groups = new Map<string, StoredTask[]>();
+    for (const task of this.list()) {
+      const existing = groups.get(task.conversationId);
+      if (existing) existing.push(task);
+      else groups.set(task.conversationId, [task]);
+    }
+    for (const tasks of groups.values()) tasks.sort((a, b) => b.sequence - a.sequence);
+    return groups;
+  }
+
+  private list(): StoredTask[] {
     const root = join(this.userData, "tasks");
     if (!existsSync(root)) return [];
-    const tasks: TaskMeta[] = [];
-    for (const name of readdirSync(root)) {
-      const file = join(root, name, "task.json");
-      if (!existsSync(file)) continue;
-      const meta = this.readMeta(file);
-      if (meta) tasks.push(meta);
+    return readdirSync(root, { withFileTypes: true }).flatMap((directory) => {
+      const task = directory.isDirectory() ? this.readMeta(directory.name) : null;
+      return task ? [task] : [];
+    });
+  }
+
+  private conversationFile(id: string): string {
+    return join(this.userData, "conversations", `${id}.json`);
+  }
+
+  private readConversationRecord(id: string): StoredConversation | null {
+    return safeId.safeParse(id).success ? readRecord(this.conversationFile(id), id, conversationSchema) : null;
+  }
+
+  private writeConversation(conversation: StoredConversation): void {
+    mkdirSync(join(this.userData, "conversations"), { recursive: true });
+    writeRecord(this.conversationFile(conversation.id), conversation);
+  }
+
+  private readMeta(id: string): StoredTask | null {
+    return safeId.safeParse(id).success ? readRecord(join(this.dir(id), "task.json"), id, taskSchema) : null;
+  }
+
+  private writeMeta(meta: StoredTask): void {
+    writeRecord(join(this.dir(meta.id), "task.json"), meta);
+  }
+
+  private readEvents(id: string, { strictIo = false }: { strictIo?: boolean } = {}): LoggedEvent[] {
+    let log: string;
+    try {
+      log = readFileSync(join(this.dir(id), "task.jsonl"), "utf8");
+    } catch (error) {
+      if (strictIo && (error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      return [];
     }
-    return tasks.sort((a, b) => b.startedAt.localeCompare(a.startedAt) || b.id.localeCompare(a.id));
+    return log.split("\n").flatMap((line) => {
+      if (!line) return [];
+      // Appends can be truncated on a crash. Skip malformed, foreign and retired event rows here.
+      try {
+        const decoded = eventSchema.safeParse(JSON.parse(line));
+        return decoded.success ? [decoded.data] : [];
+      } catch { return []; }
+    });
   }
 
-  /** Writes one task.json through a temp file + rename: a crash mid-write leaves the previous
-   * record instead of a truncated file that readMeta() would quarantine and hide from history. */
-  private writeMeta(meta: TaskMeta): void {
-    const file = join(this.dir(meta.id), "task.json");
-    const temporary = `${file}.${process.pid}.tmp`;
-    writeFileSync(temporary, JSON.stringify(meta));
-    renameSync(temporary, file);
-  }
-
-  private readEvents(id: string): AgentEvent[] {
-    const log = join(this.dir(id), "task.jsonl");
-    if (!existsSync(log)) return [];
-    return readFileSync(log, "utf8")
-      .split("\n")
-      .filter(Boolean)
-      .flatMap((line) => {
-        // appendFileSync is not atomic, so a crash can leave a truncated line; one bad line must
-        // not take the whole conversation's history down with it.
-        try {
-          return [JSON.parse(line) as AgentEvent];
-        } catch {
-          return [];
-        }
-      });
-  }
-
-  prune(): void {
-    const tasks = this.list();
-    for (const meta of tasks.slice(MAX_TASKS)) rmSync(this.dir(meta.id), { recursive: true, force: true });
+  prune({ keep, settledId }: { keep?: ReadonlySet<string>; settledId?: string } = {}): void {
+    const running = this.runningTaskIds();
+    const tasks = this.list().sort((a, b) => sortTime(a).localeCompare(sortTime(b)) || a.sequence - b.sequence || a.id.localeCompare(b.id));
+    let excess = tasks.length - MAX_TASKS;
+    if (excess <= 0) return;
+    for (const task of tasks) {
+      if (keep?.has(task.id) || (task.id !== settledId && running.has(task.id))) continue;
+      rmSync(this.dir(task.id), { recursive: true, force: true });
+      // Detached single-task failures have no pi session to resume once their task is removed.
+      if (!task.sessionFile) rmSync(this.conversationFile(task.conversationId), { force: true });
+      if (--excess === 0) break;
+    }
   }
 }

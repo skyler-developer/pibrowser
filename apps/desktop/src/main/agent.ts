@@ -51,6 +51,8 @@ export interface AgentProcessOptions {
   tasks: TaskStore;
   ownTaskPage(contents: WebContents, onBlocked: (host: string) => void): () => void;
   blockedSites(): readonly string[];
+  isForkingSession(file: string): boolean;
+  removeUnusedFork(file: string): void;
   /** Shared one-conversation-one-window registry (one entry per session file a window's agent
    * process holds in memory); `claimKey` identifies this window in it. */
   claims: ConversationClaims;
@@ -67,6 +69,7 @@ interface PromptOptions {
   images?: PromptImage[];
   markup?: string;
   references?: PromptReference[];
+  matchReferenceUrls?: boolean;
   htmlContent?: string;
   modelOverride?: { provider: ModelProviderSettings; apiKey: string };
   mode?: AgentMode;
@@ -91,6 +94,7 @@ interface QueuedPrompt {
 export class AgentProcess {
   private child: UtilityProcess | null = null;
   private port: MessagePortMain | null = null;
+  private disposed = false;
   private state: AgentState = "stopped";
   private mode: AgentMode;
   private nextPromptId = 1;
@@ -99,6 +103,7 @@ export class AgentProcess {
   private readonly promptsByTask = new Map<string, number>();
   /** In-flight prompt id -> the conversation file it runs in (known from the prompt options). */
   private readonly conversationsByPrompt = new Map<number, string | undefined>();
+  private readonly uncommittedSessions = new Map<string, Extract<AgentEvent, { kind: "session" }>>();
   /** Prompts that claimed their conversation at accept time but whose worker has not confirmed
    * the file with a session event yet; if the prompt dies before that, the claim is lifted here. */
   private readonly pendingClaims = new Map<number, string>();
@@ -155,16 +160,20 @@ export class AgentProcess {
 
   /** Starts the process if it is not running. Safe to call repeatedly. */
   start(): Promise<void> {
+    if (this.disposed) return Promise.reject(new Error("agent window is closed"));
     if (this.child) return Promise.resolve();
     if (this.starting) return this.starting;
     this.starting = (async () => {
       const settings = await this.options.settings();
+      if (this.disposed) throw new Error("agent window is closed");
       const { port1, port2 } = new MessageChannelMain();
       const child = utilityProcess.fork(WORKER_PATH, [], { stdio: "pipe", serviceName: "pibrowser-agent" });
       child.stdout?.on("data", (d: Buffer) => process.stdout.write(`[agent] ${d}`));
       child.stderr?.on("data", (d: Buffer) => process.stderr.write(`[agent] ${d}`));
       child.on("exit", () => this.handleExit());
-      port1.on("message", (event: Electron.MessageEvent) => this.handleMessage(event.data));
+      port1.on("message", (event: Electron.MessageEvent) => {
+        if (this.port === port1) this.handleMessage(event.data);
+      });
       port1.start();
       child.postMessage({ type: "init", debuggingPort: this.options.debuggingPort, settings, agentDir: this.options.agentDir, networkDir: this.options.networkDir, consoleDir: this.options.consoleDir, orphanReceiptDirs: [...this.orphanReceiptDirs] }, [port2]);
       this.orphanReceiptDirs.clear();
@@ -198,7 +207,7 @@ export class AgentProcess {
    * window at a time, and each window's agent process is separate, so only the shared claim
    * registry can see across them. */
   async prompt(text: string, options: PromptOptions = {}): Promise<string> {
-    const { project = null, images, markup, references, htmlContent, modelOverride, mode: promptMode, source = this.captureSourceTab(), sourceDetached = false, goal, queueId, ...resume } = options;
+    const { project = null, images, markup, references, matchReferenceUrls, htmlContent, modelOverride, mode: promptMode, source = this.captureSourceTab(), sourceDetached = false, goal, queueId, ...resume } = options;
     // 取消引用 (B-020, Tabbit side-panel alignment): a detached prompt revokes the implicit page
     // grant — no sourcePage metadata in the model-visible prompt and no borrowed source tab for
     // the task browser. The queued replay carries the flag so a later fire stays detached.
@@ -209,13 +218,16 @@ export class AgentProcess {
     // and the postMessage below run back to back with no await between them, so two prompts for
     // the same conversation can no longer both pass the busy test while the other is awaiting.
     const settings = await this.options.settings();
+    if (this.disposed || !this.port) throw new Error("agent process unavailable");
     // A running task on the same session file keeps its turn: the follow-up queues behind it.
-    if (resume.conversation && this.busyFor(resume.conversation)) {
+    if (resume.conversation && this.isRunningConversation(resume.conversation)) {
       const queue = this.queued.get(resume.conversation) ?? [];
-      queue.push({ id: queueId ?? randomUUID(), text, options: { continued: resume.continued, project, images, markup, references, htmlContent, modelOverride, mode: promptMode, source: effectiveSource, sourceDetached, goal } });
+      queue.push({ id: queueId ?? randomUUID(), text, options: { continued: resume.continued, project, images, markup, references, matchReferenceUrls, htmlContent, modelOverride, mode: promptMode, source: effectiveSource, sourceDetached, goal } });
       this.queued.set(resume.conversation, queue);
       return "queued";
     }
+    if (resume.conversation && this.options.isForkingSession(resume.conversation)) throw new Error("会话正在分叉，请稍候再发送。");
+    if (resume.conversation && !this.options.tasks.canResumeSession(resume.conversation)) throw new Error("会话文件已不存在，请重新打开历史或开始新对话。");
     // One conversation, one window: claim the file for this window before any task is created.
     // The claim lasts while this window's agent process keeps the conversation in memory, so a
     // second window never writes (or builds a stale in-memory session against) the same file.
@@ -224,7 +236,7 @@ export class AgentProcess {
       throw new Error("该会话已在另一个窗口中打开。请在那个窗口继续使用它；要在这里使用，请在那边关闭该窗口或删除该会话后再试。");
     }
     try {
-      return await this.beginPrompt(text, { port: this.port, claimState, project, images, markup, references, htmlContent, modelOverride, promptMode, source: effectiveSource, resume, settings, goal });
+      return this.beginPrompt(text, { port: this.port, claimState, project, images, markup, references, htmlContent, modelOverride, promptMode, source: effectiveSource, sourceDetached, resume: { ...resume, matchReferenceUrls }, settings, goal });
     } catch (error) {
       // Nothing was sent to the worker. Only a claim this prompt created is unwound; one the
       // window already held (its worker still holds the conversation) must outlive this prompt.
@@ -247,11 +259,12 @@ export class AgentProcess {
     modelOverride?: { provider: ModelProviderSettings; apiKey: string };
     promptMode: AgentMode | undefined;
     source: SourceTab | null;
+    sourceDetached: boolean;
     goal?: boolean;
     resume: Omit<PromptOptions, "project" | "images" | "markup" | "references" | "htmlContent" | "modelOverride" | "mode" | "source" | "sourceDetached" | "goal">;
     settings: AgentSettings;
   }): string {
-    const { port, claimState, project, images, markup, references, htmlContent, modelOverride, promptMode, source, resume, settings, goal } = parts;
+    const { port, claimState, project, images, markup, references, htmlContent, modelOverride, promptMode, source, sourceDetached, resume, settings, goal } = parts;
     this.pushTabs();
     // The model the task actually runs with is resolved once, from the settings in effect now;
     // saving settings mid-run never rewrites this record. An override wins over the settings.
@@ -268,6 +281,7 @@ export class AgentProcess {
       ...model,
       ...(project ? { projectId: project.id, projectName: project.name, projectPath: project.path } : {}),
       ...(source ? { sourceUrl: source.url } : {}),
+      ...(sourceDetached ? { sourceDetached: true as const } : {}),
       ...(images?.length ? { images, ...(markup ? { markup } : {}) } : {}),
       ...(references?.length ? { references } : {}),
       ...(htmlContent ? { htmlContent } : {}),
@@ -276,7 +290,7 @@ export class AgentProcess {
     // worker, so the panel and the task log can say which model is actually answering.
     const modelEvent: AgentEvent = { kind: "model", ...model };
     this.options.onEvent(task.id, modelEvent);
-    this.options.tasks.append(task.id, modelEvent);
+    this.recordTaskEvent(task.id, modelEvent);
     const promptId = this.nextPromptId++;
     this.tasksByPrompt.set(promptId, task.id);
     this.promptsByTask.set(task.id, promptId);
@@ -292,7 +306,7 @@ export class AgentProcess {
         if (!this.taskBrowsers.has(promptId)) return;
         const event: AgentEvent = { kind: "blocked", host, callId: "" };
         this.options.onEvent(task.id, event);
-        this.options.tasks.append(task.id, event);
+        this.recordTaskEvent(task.id, event);
       }), (targets) => {
         if (this.taskBrowsers.has(promptId)) port.postMessage({ type: "task.browser.targets", id: promptId, targets });
       }, resume.conversation, (trace) => this.recordTrace(task.id, trace)));
@@ -312,7 +326,7 @@ export class AgentProcess {
   }
 
   /** True when a task is running against this session file. */
-  private busyFor(conversation: string): boolean {
+  isRunningConversation(conversation: string): boolean {
     return this.runningPromptFor(conversation) !== null;
   }
 
@@ -381,6 +395,7 @@ export class AgentProcess {
           text: item.text,
           ...(item.options.images?.length ? { images: item.options.images, ...(item.options.markup ? { markup: item.options.markup } : {}) } : {}),
           ...(item.options.references?.length ? { references: item.options.references } : {}),
+          ...(item.options.matchReferenceUrls ? { matchReferenceUrls: true } : {}),
           ...(sourcePage ? { sourcePage } : {}),
         });
       });
@@ -393,7 +408,7 @@ export class AgentProcess {
     } catch (error) {
       // The item stays queued: when the task already ended, it is the next one to fire. The flag is
       // cleared first so that drain can pick it up.
-      drainAfter = !this.busyFor(conversation);
+      drainAfter = !this.isRunningConversation(conversation);
       throw error;
     } finally {
       this.steering.delete(queueId);
@@ -425,15 +440,13 @@ export class AgentProcess {
     this.queued.delete(sessionFile);
   }
 
-  /** True when a fork of a saved conversation is refused because a turn of it is executing now. */
+  /** The tasks in this window that still own their records and receipts. */
   runningTaskIds(): Set<string> {
     return new Set(this.tasksByPrompt.values());
   }
 
-  /** Creates a fork of a saved conversation's session file in the worker and resolves to the new
-   * file path with the user-turn counts the shell cross-checks. The source is never modified; see
-   * protocol.ts AgentFork for the turn semantics. */
-  async forkConversation(request: Omit<AgentFork, "type" | "requestId">): Promise<{ sessionFile: string; sourceTurns: number; forkedTurns: number }> {
+  /** Copies the saved session in the worker and returns the new file path. */
+  async forkConversation(request: Omit<AgentFork, "type" | "requestId">): Promise<string> {
     await this.start();
     const port = this.port;
     if (!port) throw new Error("agent process unavailable");
@@ -448,7 +461,7 @@ export class AgentProcess {
         kind: "fork",
         settle: (message) => {
           clearTimeout(timer);
-          if (message.type === "fork.result") resolve({ sessionFile: message.sessionFile, sourceTurns: message.sourceTurns, forkedTurns: message.forkedTurns });
+          if (message.type === "fork.result") resolve(message.sessionFile);
           else if (message.type === "fork.failure") reject(new Error(message.message));
         },
       });
@@ -535,6 +548,17 @@ export class AgentProcess {
   /** Hard stop: the agent process is the only thing that dies; the browser keeps running. */
   kill(): void {
     this.child?.kill();
+  }
+
+  /** Keeps the closing window's tasks visible to retention until the worker has actually exited. */
+  dispose(): Promise<void> {
+    this.disposed = true;
+    const child = this.child;
+    if (!child) return Promise.resolve();
+    return new Promise((resolve) => {
+      child.once("exit", () => resolve());
+      child.kill();
+    });
   }
 
   /** Fans a shell prompt event (ADR 0036) out to every task browser; the one owning the page
@@ -767,6 +791,9 @@ export class AgentProcess {
       if (pending) {
         this.pendingRequests.delete(msg.requestId);
         pending.settle(msg);
+      } else if (msg.type === "fork.result") {
+        // A timed-out fork no longer has a caller to commit its task records.
+        this.options.removeUnusedFork(msg.sessionFile);
       }
     } else if (msg.type === "event") {
       const promptId = msg.id;
@@ -783,9 +810,14 @@ export class AgentProcess {
       if (event.kind === "steered") this.forgetQueued(event.queueId);
       // Streamed text and thinking are transient: the final `message`/`thinking` events are what
       // the history replays.
-      if (taskId && event.kind !== "text_delta" && event.kind !== "thinking_delta") this.options.tasks.append(taskId, event);
+      if (taskId && event.kind !== "text_delta" && event.kind !== "thinking_delta") this.recordTaskEvent(taskId, event);
       if (event.kind === "session" && taskId) {
-        this.options.tasks.attachSession(taskId, event.sessionFile);
+        try {
+          this.options.tasks.attachSession(taskId, event.sessionFile, event.sessionStartId);
+        } catch (error) {
+          this.uncommittedSessions.set(taskId, event);
+          console.warn("[history] could not attach task to its session:", error);
+        }
         // A conversation file is only known once the worker's session event arrives; record it
         // per prompt so a follow-up on the same conversation queues behind the right task (F5).
         if (promptId !== null) {
@@ -802,7 +834,10 @@ export class AgentProcess {
         this.taskBrowsers.get(promptId ?? -1)?.bindConversation(event.sessionFile);
       }
       if (event.kind === "done" || event.kind === "cancelled" || event.kind === "error") {
-        if (promptId !== null) this.finishPrompt(promptId, event.kind === "done" ? event.completion ?? "done" : event.kind === "cancelled" ? "cancelled" : "failed", "sessionFile" in event && event.sessionFile ? { sessionFile: event.sessionFile } : {});
+        if (promptId !== null) this.finishPrompt(promptId, event.kind === "done" ? event.completion ?? "done" : event.kind === "cancelled" ? "cancelled" : "failed", {
+          ...("sessionFile" in event && event.sessionFile ? { sessionFile: event.sessionFile } : {}),
+          ...(event.sessionEndId ? { sessionEndId: event.sessionEndId } : {}),
+        });
       }
     }
   }
@@ -830,7 +865,25 @@ export class AgentProcess {
   }
 
   private recordTrace(taskId: string, trace: BrowserTrace): void {
-    this.options.tasks.append(taskId, { kind: "browser-trace", trace });
+    this.recordTaskEvent(taskId, { kind: "browser-trace", trace });
+  }
+
+  private recordTaskEvent(taskId: string, event: AgentEvent): void {
+    try { this.options.tasks.append(taskId, event); }
+    catch (error) { console.warn("[history] could not append task event:", error); }
+  }
+
+  private recordTaskOutcome(taskId: string, outcome: TaskOutcome, extra?: { sessionFile?: string; sessionEndId?: string }): void {
+    const session = this.uncommittedSessions.get(taskId);
+    this.uncommittedSessions.delete(taskId);
+    try {
+      this.options.tasks.finish(taskId, outcome, session ? { ...extra, sessionFile: session.sessionFile, sessionStartId: session.sessionStartId } : extra);
+    } catch (error) {
+      console.warn("[history] could not save task outcome:", error);
+      if (!session) return;
+      // A durable pi context may be unwritable in history. Retain the separate task outcome if possible.
+      try { this.options.tasks.finish(taskId, outcome); } catch { /* the failure is already logged */ }
+    }
   }
 
   private recordReceipt(id: number, event: Extract<AgentEvent, { kind: "browser-receipt" }>): void {
@@ -854,16 +907,16 @@ export class AgentProcess {
    * follow-ups for the prompt's conversation fire here: their task was running, it just ended. A
    * cancelled task takes its queued follow-ups with it — they were sent "after it finishes", and
    * it finished by being stopped, so the panels take their bubbles back (F5). */
-  private finishPrompt(promptId: number, outcome: TaskOutcome, sessionFile: { sessionFile?: string } = {}): void {
+  private finishPrompt(promptId: number, outcome: TaskOutcome, extra: { sessionFile?: string; sessionEndId?: string } = {}): void {
     this.releaseTaskBrowser(promptId);
     const timer = this.cancelTimers.get(promptId);
     if (timer) clearTimeout(timer);
     this.cancelTimers.delete(promptId);
     const taskId = this.tasksByPrompt.get(promptId);
-    if (taskId) this.options.tasks.finish(taskId, outcome, sessionFile);
+    if (taskId) this.recordTaskOutcome(taskId, outcome, extra);
     this.tasksByPrompt.delete(promptId);
     if (taskId) this.promptsByTask.delete(taskId);
-    const conversation = this.conversationsByPrompt.get(promptId) ?? sessionFile.sessionFile;
+    const conversation = this.conversationsByPrompt.get(promptId) ?? extra.sessionFile;
     this.conversationsByPrompt.delete(promptId);
     this.taskProgress.delete(promptId);
     // A claim this prompt created but the worker never confirmed (no session event arrived: the
@@ -940,8 +993,10 @@ export class AgentProcess {
       // journal format lives in the worker, so the host only records the directory here; the next
       // start of this agent process settles those entries before anything reads them.
       this.orphanReceiptDirs.add(this.options.tasks.receiptDirectory(taskId));
-      this.options.onEvent(taskId, { kind: "error", id: null, message: "agent process stopped" });
-      this.options.tasks.finish(taskId, "failed");
+      const event = { kind: "error", id: null, message: "agent process stopped" } as const;
+      this.options.onEvent(taskId, event);
+      this.recordTaskEvent(taskId, event);
+      this.recordTaskOutcome(taskId, "failed");
     }
     for (const timer of this.cancelTimers.values()) clearTimeout(timer);
     this.tasksByPrompt.clear();

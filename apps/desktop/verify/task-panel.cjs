@@ -13,7 +13,7 @@ const { removeProfile } = require("./cleanup-profile.cjs");
 const REAL = process.env.TASK_PANEL_MODEL === "real";
 const TAB_LAYOUT = process.env.TASK_PANEL_LAYOUT ?? "horizontal";
 const profile = mkdtempSync(join(tmpdir(), "pibrowser-task-panel-"));
-writeFileSync(join(profile, "settings.json"), JSON.stringify({}));
+writeFileSync(join(profile, "settings.json"), JSON.stringify({ workspaceDir: profile, chromeImportPromptDismissed: true }));
 app.setPath("userData", profile);
 app.on("before-quit", (event) => event.preventDefault());
 require("../out/main/index.js");
@@ -37,6 +37,7 @@ function stream(res, delta, finish_reason) {
 
 let base;
 let claimTarget;
+const openTaskGate = Promise.withResolvers();
 const server = createServer((req, res) => {
   if (req.url === "/v1/chat/completions") {
     let raw = "";
@@ -53,6 +54,10 @@ const server = createServer((req, res) => {
           const b = await context.newPage(); await b.goto(${JSON.stringify(base + "/work?n=2")});
           return 'opened';
         `);
+      }
+      if (intent === "open-task-pages") {
+        void openTaskGate.promise.then(() => { if (!res.destroyed) stream(res, { content: "panel-ok" }, "stop"); });
+        return;
       }
       if (intent === "claim-task-tab" && turn === 0) {
         return call("claim", `const claimed = await claimTab(${JSON.stringify(claimTarget)}); usePage(claimed); return 'claimed';`);
@@ -81,8 +86,8 @@ async function main() {
     return contents ? contents.executeJavaScript("innerWidth") : undefined;
   };
   const activate = (id) => js((tabId) => window.piBrowser.tabs.activate(tabId), id);
-  const run = async (fixturePrompt, realPrompt) => {
-    const task = await js((text) => window.piBrowser.agent.prompt(text, { mode: "local" }), REAL ? realPrompt : fixturePrompt);
+  const startTask = (fixturePrompt, realPrompt) => js((text) => window.piBrowser.agent.prompt(text, { mode: "local" }), REAL ? realPrompt : fixturePrompt);
+  const finishTask = async (task, fixturePrompt) => {
     const outcome = await waitFor(`task ${fixturePrompt} finished`, () => JSON.parse(readFileSync(join(profile, "tasks", task, "task.json"), "utf8")).outcome, REAL ? 240_000 : 40_000);
     if (outcome !== "done") {
       console.error("task.json", readFileSync(join(profile, "tasks", task, "task.json"), "utf8").slice(0, 1500));
@@ -100,109 +105,116 @@ async function main() {
   const openState = await layout();
 
   // The agent opens two task pages in the background: the user's tab stays in front with its panel.
-  await run("open-task-pages", `Open these two pages in the browser, each in its own new page, and tell me the text on each: ${base}/work?n=1 and ${base}/work?n=2`);
-  const tabs = await list();
-  const taskTabs = tabs.filter((tab) => tab.taskGroup && tab.id !== user.id);
-  assert.ok(taskTabs.length >= (REAL ? 1 : 2), `task pages opened: ${JSON.stringify(tabs.map((tab) => [tab.url, tab.taskGroup]))}`);
+  const task = await startTask("open-task-pages", `Open these two pages in the browser, each in its own new page, and tell me the text on each: ${base}/work?n=1 and ${base}/work?n=2`);
+  if (REAL) await finishTask(task, "open-task-pages");
+  const taskTabs = await waitFor("task pages opened", async () => {
+    const tabs = (await list()).filter((tab) => tab.taskGroup && tab.id !== user.id && tab.url.startsWith(`${base}/work`));
+    return tabs.length >= (REAL ? 1 : 2) ? tabs : undefined;
+  });
   assert.ok(taskTabs.every((tab) => !tab.active), "task pages opened in the background");
-  assert.ok(tabs.some((tab) => tab.id === user.id && tab.active), "the user's tab is still in front");
+  assert.ok((await list()).some((tab) => tab.id === user.id && tab.active), "the user's tab is still in front");
   assert.equal((await layout()).panelVisible, true, "opening task pages leaves the panel alone");
   assert.equal(await pageWidth(`${base}/user`), userWidthOpen);
   await waitFor("task pages loaded", () => pageWidth(taskTabs[0].url), 10_000);
-  const taskWidthOpen = await pageWidth(taskTabs[0].url);
-
-  // Switching to a task page closes the panel through the width transition.
-  await activate(taskTabs[0].id);
-  const frames = [];
-  const deadline = Date.now() + 2000;
-  while (Date.now() < deadline) {
-    const state = await layout();
-    frames.push(state.panelSidebarWidth);
-    if (await sidebarHidden()) break;
-    await delay(30);
-  }
-  await waitFor("panel closed on the task page", async () => (await sidebarHidden()) && (await layout()).panelSidebarWidth === 0);
-  const framesSeen = [...new Set(frames)];
-  assert.ok(framesSeen.length >= 2 && framesSeen.some((width) => width > 0 && width < openState.panelSidebarWidth), `intermediate widths seen: ${framesSeen}`);
-  assert.equal((await layout()).panelVisible, false);
-  const taskWidthClosed = await waitFor("task page widens", async () => { const width = await pageWidth(taskTabs[0].url); return width > taskWidthOpen ? width : undefined; });
-  console.log(`[${TAB_LAYOUT}${REAL ? " real model" : ""}] task page width ${taskWidthOpen} -> ${taskWidthClosed}; panel frames ${framesSeen.join(",")}`);
-
-  // Task page to task page: stays closed.
-  if (taskTabs[1]) {
-    await activate(taskTabs[1].id);
-    await delay(150);
-    assert.equal((await layout()).panelVisible, false, "task to task keeps the panel closed");
+  if (!REAL) {
+    assert.ok(taskTabs.every((tab) => tab.taskOperating), "the fixture holds the task open while the panel is checked");
+    await verifyDuringTask(taskTabs, openState, userWidthOpen);
+    openTaskGate.resolve();
+    await finishTask(task, "open-task-pages");
   }
 
-  // Back to the user's tab: the panel returns.
-  await activate(user.id);
-  await waitFor("panel reopened on the user's tab", async () => !(await sidebarHidden()) && (await layout()).panelSidebarWidth === (await layout()).panelWidth);
-  assert.equal((await layout()).panelVisible, true);
-  await waitFor("user page width restored", async () => (await pageWidth(`${base}/user`)) === userWidthOpen);
-  console.log(`user page width back to ${userWidthOpen}`);
+  // Pages kept when the task finishes are regular tabs for the panel's visibility rules.
+  await activate(taskTabs[0].id);
+  await waitFor("the kept page shows the panel", async () => !(await sidebarHidden()) && (await layout()).panelVisible);
+  assert.ok((await list()).filter(({ id }) => taskTabs.some((tab) => tab.id === id)).every((tab) => !tab.taskOperating));
 
-  // The user's own toggle on a task page stands while they move to their tab and back.
-  await activate(taskTabs[0].id);
-  await waitFor("panel closed again", () => js(async () => (await window.piBrowser.shell.layout()).panelVisible === false));
-  await js(() => window.piBrowser.shell.togglePanel(false));
-  assert.equal((await layout()).panelVisible, true, "the user can open the panel on a task page");
   await activate(user.id);
-  await delay(150);
-  assert.equal((await layout()).panelVisible, true, "no double toggle on the user's tab");
-  if (taskTabs[1]) {
-    await activate(taskTabs[1].id);
-    await delay(150);
-    assert.equal((await layout()).panelVisible, true, "once opened on a task page, the panel stays open on task pages");
-  }
-  await activate(taskTabs[0].id);
-  await delay(150);
-  assert.equal((await layout()).panelVisible, true);
-
-  // Closing it on a task page is the user's decision too: task pages close it by default again.
-  await js(() => window.piBrowser.shell.togglePanel(false));
-  assert.equal((await layout()).panelVisible, false);
-  await activate(user.id);
-  await delay(150);
-  assert.equal((await layout()).panelVisible, false, "a manual close is not undone on the user's tab");
-  await js(() => window.piBrowser.shell.togglePanel(false));
-  assert.equal((await layout()).panelVisible, true);
-  // A close made on the user's own tab is the same decision: it stands on task pages too.
-  await js(() => window.piBrowser.shell.togglePanel(false));
-  assert.equal((await layout()).panelVisible, false, "closed on the user's tab");
-  await activate(taskTabs[0].id);
-  await delay(150);
-  assert.equal((await layout()).panelVisible, false, "the close made on the user's tab stands on task pages");
-  await activate(user.id);
-  await delay(150);
-  assert.equal((await layout()).panelVisible, false, "and stays closed back on the user's tab");
-  await js(() => window.piBrowser.shell.togglePanel(false));
-  assert.equal((await layout()).panelVisible, true);
-  await activate(taskTabs[0].id);
-  await waitFor("panel closed by default again", () => js(async () => (await window.piBrowser.shell.layout()).panelVisible === false));
-
-  // A task page the agent claims for the user becomes the user's own: the panel shows on it.
-  await activate(user.id);
-  await waitFor("panel open on the user's tab", () => js(async () => (await window.piBrowser.shell.layout()).panelVisible === true));
   claimTarget = taskTabs[taskTabs.length - 1].id;
-  await run("claim-task-tab", `Use claimTab to take over the tab with id ${claimTarget} (it is in tabList()), then reply done.`);
-  const afterClaim = await list();
-  const claimed = afterClaim.find((tab) => tab.id === claimTarget);
-  assert.ok(claimed?.active, `the claimed tab is in front: ${JSON.stringify(afterClaim.map((tab) => [tab.url, tab.active]))}`);
+  await finishTask(await startTask("claim-task-tab", `Use claimTab to take over the tab with id ${claimTarget} (it is in tabList()), then reply done.`), "claim-task-tab");
+  const claimed = (await list()).find((tab) => tab.id === claimTarget);
+  assert.ok(claimed?.active, "the claimed tab is in front");
   assert.equal(claimed.taskGroup, undefined, "the claimed tab left its task group");
   assert.equal((await layout()).panelVisible, true, "the panel stays open on the tab the agent claimed");
-  assert.equal(await sidebarHidden(), false);
-  await activate(taskTabs[0].id);
-  await waitFor("panel closed on the task page that was not claimed", () => js(async () => (await window.piBrowser.shell.layout()).panelVisible === false));
-  await activate(claimTarget);
-  await waitFor("panel open on the claimed tab", async () => !(await sidebarHidden()) && (await layout()).panelVisible === true);
-  await activate(user.id);
-  await delay(150);
-  assert.equal((await layout()).panelVisible, true);
-  console.log(`PASS [${TAB_LAYOUT}${REAL ? " real model" : ""}] task-opened tabs: panel closes through the width transition, returns on the user's tab, task-to-task keeps it closed, a manual toggle on a task page is kept until the user toggles it on a task page again, a claimed task page shows the panel`);
+  console.log(`PASS [${TAB_LAYOUT}${REAL ? " real model" : ""}] task-opened tabs, kept tabs after settlement, and claimed tabs`);
+
+  async function verifyDuringTask(taskTabs, openState, userWidthOpen) {
+    const taskWidthOpen = await pageWidth(taskTabs[0].url);
+
+    // Switching to a task page closes the panel through the width transition.
+    await activate(taskTabs[0].id);
+    const frames = [];
+    const deadline = Date.now() + 2000;
+    while (Date.now() < deadline) {
+      const state = await layout();
+      frames.push(state.panelSidebarWidth);
+      if (await sidebarHidden()) break;
+      await delay(30);
+    }
+    await waitFor("panel closed on the task page", async () => (await sidebarHidden()) && (await layout()).panelSidebarWidth === 0);
+    const framesSeen = [...new Set(frames)];
+    assert.ok(framesSeen.length >= 2 && framesSeen.some((width) => width > 0 && width < openState.panelSidebarWidth), `intermediate widths seen: ${framesSeen}`);
+    assert.equal((await layout()).panelVisible, false);
+    const taskWidthClosed = await waitFor("task page widens", async () => { const width = await pageWidth(taskTabs[0].url); return width > taskWidthOpen ? width : undefined; });
+    console.log(`[${TAB_LAYOUT}${REAL ? " real model" : ""}] task page width ${taskWidthOpen} -> ${taskWidthClosed}; panel frames ${framesSeen.join(",")}`);
+
+    // Task page to task page: stays closed.
+    if (taskTabs[1]) {
+      await activate(taskTabs[1].id);
+      await delay(150);
+      assert.equal((await layout()).panelVisible, false, "task to task keeps the panel closed");
+    }
+
+    // Back to the user's tab: the panel returns.
+    await activate(user.id);
+    await waitFor("panel reopened on the user's tab", async () => !(await sidebarHidden()) && (await layout()).panelSidebarWidth === (await layout()).panelWidth);
+    assert.equal((await layout()).panelVisible, true);
+    await waitFor("user page width restored", async () => (await pageWidth(`${base}/user`)) === userWidthOpen);
+    console.log(`user page width back to ${userWidthOpen}`);
+
+    // The user's own toggle on a task page stands while they move to their tab and back.
+    await activate(taskTabs[0].id);
+    await waitFor("panel closed again", () => js(async () => (await window.piBrowser.shell.layout()).panelVisible === false));
+    await js(() => window.piBrowser.shell.togglePanel(false));
+    assert.equal((await layout()).panelVisible, true, "the user can open the panel on a task page");
+    await activate(user.id);
+    await delay(150);
+    assert.equal((await layout()).panelVisible, true, "no double toggle on the user's tab");
+    if (taskTabs[1]) {
+      await activate(taskTabs[1].id);
+      await delay(150);
+      assert.equal((await layout()).panelVisible, true, "once opened on a task page, the panel stays open on task pages");
+    }
+    await activate(taskTabs[0].id);
+    await delay(150);
+    assert.equal((await layout()).panelVisible, true);
+
+    // Closing it on a task page is the user's decision too: task pages close it by default again.
+    await js(() => window.piBrowser.shell.togglePanel(false));
+    assert.equal((await layout()).panelVisible, false);
+    await activate(user.id);
+    await delay(150);
+    assert.equal((await layout()).panelVisible, false, "a manual close is not undone on the user's tab");
+    await js(() => window.piBrowser.shell.togglePanel(false));
+    assert.equal((await layout()).panelVisible, true);
+    // A close made on the user's own tab is the same decision: it stands on task pages too.
+    await js(() => window.piBrowser.shell.togglePanel(false));
+    assert.equal((await layout()).panelVisible, false, "closed on the user's tab");
+    await activate(taskTabs[0].id);
+    await delay(150);
+    assert.equal((await layout()).panelVisible, false, "the close made on the user's tab stands on task pages");
+    await activate(user.id);
+    await delay(150);
+    assert.equal((await layout()).panelVisible, false, "and stays closed back on the user's tab");
+    await js(() => window.piBrowser.shell.togglePanel(false));
+    assert.equal((await layout()).panelVisible, true);
+    await activate(taskTabs[0].id);
+    await waitFor("panel closed by default again", () => js(async () => (await window.piBrowser.shell.layout()).panelVisible === false));
+
+  }
 }
 
 main().then(() => 0, (error) => { console.error(error); return 1; }).then(async (code) => {
+  openTaskGate.resolve();
   server.close();
   server.closeAllConnections();
   for (const window of BrowserWindow.getAllWindows()) window.destroy();

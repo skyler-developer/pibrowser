@@ -2,7 +2,6 @@ import { createHash, randomUUID } from "node:crypto";
 import { appendFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Worker } from "node:worker_threads";
-import type { TabInfo } from "@pibrowser/browser-adapter";
 import type { BrowserInventoryResult, BrowserTrace, TaskBrowserScope } from "./protocol.js";
 import {
   emptyBrowserEvidence,
@@ -36,24 +35,19 @@ interface JournalEntry {
   id: string;
   fingerprint: string;
   at: string;
-  phase?: "queued" | "running";
+  phase: "queued" | "running";
   result?: ReplResult;
 }
 
 interface ReplOptions {
-  /** Legacy loopback is only used by the stand-alone adapter verification. */
-  debuggingPort?: number;
   taskDir: string;
-  tabs?(): { tabs: TabInfo[]; activeTabId: string | null };
   /** The original tab as the shell described it when the turn was sent; null when there is none. */
   source?(): { url: string; title: string } | null;
-  taskTransport?: {
+  taskTransport: {
     send(connection: number, scope: TaskBrowserScope, message: unknown): void;
     inventory(scope: TaskBrowserScope): Promise<BrowserInventoryResult>;
     close(connection: number): void;
   };
-  deadlineMs?: number;
-  idleMs?: number;
   signal?: AbortSignal;
   onTrace?(event: BrowserTrace): void;
   onFinish?(): void;
@@ -77,7 +71,6 @@ export interface BrowserQuery {
 
 interface ActiveCall {
   id: string;
-  fingerprint: string;
   phase: "queued" | "running";
   evidence: BrowserEvidence;
   result?: ReplResult;
@@ -88,8 +81,60 @@ const DEFAULT_WAIT_MS = 20_000;
 const MAX_WAIT_MS = 200_000;
 const DEFAULT_DEADLINE_MS = 120_000;
 const MAX_DEADLINE_MS = 600_000;
-const INVENTORY_CODE = "return await tabList();";
+const IDLE_WORKER_MS = 90_000;
 const JOURNAL_FILE = "browser-receipts.jsonl";
+const REQUEST_ID = /^[a-zA-Z0-9._-]{1,128}$/;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function isStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((entry) => typeof entry === "string");
+}
+
+function isJournalResult(value: unknown): value is ReplResult {
+  if (!isRecord(value)) return false;
+  const { status, message, outcome, recovery, issues } = value;
+  if (status !== "ok" && !((status === "error" || status === "uncertain") && typeof message === "string")) return false;
+  if (!Array.isArray(issues) || !issues.every((issue) => isRecord(issue) && typeof issue.code === "string" &&
+    (issue.severity === "error" || issue.severity === "warning" || issue.severity === "info") &&
+    typeof issue.recoverable === "boolean" && typeof issue.timestamp === "string")) return false;
+  if (!isRecord(outcome) || typeof outcome.url !== "string" || typeof outcome.urlChanged !== "boolean" ||
+    !isStringArray(outcome.openedPages) || !isStringArray(outcome.closedPages) || !Array.isArray(outcome.pageRoles) ||
+    !outcome.pageRoles.every((page) => isRecord(page) && typeof page.pageUrl === "string" &&
+      (page.role === "scratch" || page.role === "result" || page.role === "login-handoff" || page.role === "user-original"))) return false;
+  if (!isRecord(recovery) || (recovery.pageStillResponsive !== null && typeof recovery.pageStillResponsive !== "boolean") ||
+    !isStringArray(recovery.retainedTabIds)) return false;
+  const cancellation = recovery.cancellation;
+  if (cancellation !== undefined && (!isRecord(cancellation) ||
+    (cancellation.phase !== "queued" && cancellation.phase !== "running") ||
+    !["stop", "deadline", "worker_exit", "transport_closed", "finish"].some((source) => source === cancellation.source))) return false;
+  return value.image === undefined;
+}
+
+function parseJournalEntry(line: string): JournalEntry {
+  let entry: unknown;
+  try {
+    entry = JSON.parse(line);
+  } catch {
+    throw new Error("Invalid browser receipt journal");
+  }
+  if (!isRecord(entry) || typeof entry.id !== "string" || !REQUEST_ID.test(entry.id) ||
+    typeof entry.fingerprint !== "string" || !/^[0-9a-f]{64}$/.test(entry.fingerprint) ||
+    typeof entry.at !== "string" || !Number.isFinite(Date.parse(entry.at)) ||
+    (entry.phase !== "queued" && entry.phase !== "running") ||
+    (entry.result !== undefined && !isJournalResult(entry.result))) {
+    throw new Error("Invalid browser receipt journal");
+  }
+  return {
+    id: entry.id,
+    fingerprint: entry.fingerprint,
+    at: entry.at,
+    phase: entry.phase,
+    ...(entry.result === undefined ? {} : { result: entry.result }),
+  };
+}
 
 /** A journal entry's result without the screenshot: the receipt fields stay, the base64 image is not
  * persisted (one screenshot would add megabytes to the journal per run). */
@@ -100,7 +145,7 @@ function journalResult(result: ReplResult): ReplResult {
   return rest;
 }
 
-function recoveredTransportResult(phase: "queued" | "running" = "running"): ReplResult {
+function recoveredTransportResult(phase: JournalEntry["phase"]): ReplResult {
   return {
     ...emptyBrowserEvidence(),
     status: "uncertain",
@@ -121,26 +166,30 @@ function recoveredTransportResult(phase: "queued" | "running" = "running"): Repl
  * flushes a real result after this ran, its later line simply wins on load — nothing is lost. */
 export function settleOrphanedJournal(taskDir: string): void {
   const file = join(taskDir, JOURNAL_FILE);
-  let lines: string[];
+  let contents: string;
   try {
-    lines = readFileSync(file, "utf8").split("\n").filter(Boolean);
+    contents = readFileSync(file, "utf8");
   } catch {
     return; // No journal, nothing to settle.
   }
   const entries = new Map<string, JournalEntry>();
-  for (const line of lines) {
+  for (const line of contents.split("\n")) {
+    if (!line) continue;
     try {
-      const entry = JSON.parse(line) as JournalEntry;
-      if (typeof entry.id === "string" && typeof entry.fingerprint === "string") entries.set(entry.id, entry);
+      const entry = parseJournalEntry(line);
+      entries.set(entry.id, entry);
     } catch {
       continue;
     }
   }
+  // A torn last line remains corrupt, but an appended recovery must start on a fresh line.
+  let separator = contents.endsWith("\n") ? "" : "\n";
   for (const entry of entries.values()) {
     if (entry.result) continue;
-    const settled = { ...entry, at: new Date().toISOString(), result: recoveredTransportResult(entry.phase ?? "running") };
+    const settled = { ...entry, at: new Date().toISOString(), result: recoveredTransportResult(entry.phase) };
     try {
-      appendFileSync(file, `${JSON.stringify(settled)}\n`, { mode: 0o600, flush: true });
+      appendFileSync(file, `${separator}${JSON.stringify(settled)}\n`, { mode: 0o600, flush: true });
+      separator = "";
     } catch {
       return; // Disk trouble: leave the rest to the next open's normalization.
     }
@@ -153,14 +202,14 @@ function validateWait(value: number | undefined): number {
   return wait;
 }
 
-function validateDeadline(value: number | undefined, fallback: number | undefined): number {
-  const deadline = value ?? fallback ?? DEFAULT_DEADLINE_MS;
+function validateDeadline(value: number | undefined): number {
+  const deadline = value ?? DEFAULT_DEADLINE_MS;
   if (!Number.isInteger(deadline) || deadline < 1 || deadline > MAX_DEADLINE_MS) throw new Error(`deadline_ms must be an integer from 1 to ${MAX_DEADLINE_MS}.`);
   return deadline;
 }
 
 function validateRequestId(value: unknown): asserts value is string {
-  if (typeof value !== "string" || !/^[a-zA-Z0-9._-]{1,128}$/.test(value)) throw new Error("Invalid request_id (use 1–128 letters, digits, dots, underscores or hyphens).");
+  if (typeof value !== "string" || !REQUEST_ID.test(value)) throw new Error("Invalid request_id (use 1–128 letters, digits, dots, underscores or hyphens).");
 }
 
 /** Owns one prompt's serial execution thread and on-disk idempotency journal. Waiting, execution and
@@ -169,6 +218,7 @@ export class BrowserRepl {
   private readonly file: string;
   private readonly options: ReplOptions;
   private readonly journal = new Map<string, JournalEntry>();
+  private journalNeedsNewline = false;
   private readonly active = new Map<string, ActiveCall>();
   private queue: Promise<unknown> = Promise.resolve();
   private worker?: Worker;
@@ -189,11 +239,12 @@ export class BrowserRepl {
     this.options = options;
     this.file = join(options.taskDir, JOURNAL_FILE);
     try {
-      for (const line of readFileSync(this.file, "utf8").split("\n")) {
+      const contents = readFileSync(this.file, "utf8");
+      this.journalNeedsNewline = contents.length > 0 && !contents.endsWith("\n");
+      for (const line of contents.split("\n")) {
         if (!line) continue;
         // Malformed/truncated journals fail closed instead of accidentally repeating an action.
-        const entry = JSON.parse(line) as JournalEntry;
-        if (typeof entry.id !== "string" || typeof entry.fingerprint !== "string") throw new Error("Invalid browser receipt journal");
+        const entry = parseJournalEntry(line);
         this.journal.set(entry.id, entry);
       }
     } catch (error) {
@@ -202,7 +253,7 @@ export class BrowserRepl {
     // A process can die between the start and final append. Normalize every such entry in memory and
     // on disk; no phase inference and no automatic replay are safe after a transport interruption.
     for (const entry of [...this.journal.values()]) {
-      if (!entry.result) this.append({ ...entry, at: new Date().toISOString(), result: recoveredTransportResult(entry.phase ?? "running") });
+      if (!entry.result) this.append({ ...entry, at: new Date().toISOString(), result: recoveredTransportResult(entry.phase) });
     }
   }
 
@@ -217,9 +268,8 @@ export class BrowserRepl {
   run(input: BrowserRun, signal?: AbortSignal): Promise<ReplReceipt> {
     const { code, effect, request_id, scope = "task" } = input;
     const waitMs = validateWait(input.wait_ms);
-    const deadlineMs = validateDeadline(input.deadline_ms, this.options.deadlineMs);
+    const deadlineMs = validateDeadline(input.deadline_ms);
     if (scope !== "task" && scope !== "source") throw new Error("Unknown browser scope.");
-    if (scope === "source" && !this.options.taskTransport) throw new Error("No original tab is available.");
     if (effect !== "read" && effect !== "mutate") throw new Error("Declare effect as read or mutate.");
     if (effect === "mutate" && !request_id) throw new Error("Mutating scripts require an explicit request_id.");
     if (request_id !== undefined) validateRequestId(request_id);
@@ -231,7 +281,7 @@ export class BrowserRepl {
       if (previous.fingerprint !== fingerprint) throw new Error("This request_id already names a different script, effect or browser scope; use a new ID for new work.");
       const current = this.active.get(id);
       if (current) return this.wait(current, waitMs, signal);
-      const receipt = { request_id: id, ...(previous.result ?? recoveredTransportResult()) } as ReplReceipt;
+      const receipt = { ...(previous.result ?? recoveredTransportResult(previous.phase)), request_id: id };
       this.emit(receipt);
       return Promise.resolve(receipt);
     }
@@ -239,7 +289,7 @@ export class BrowserRepl {
     const start: JournalEntry = { id, fingerprint, at: new Date().toISOString(), phase: "queued" };
     this.append(start);
     clearTimeout(this.idle);
-    const call = { id, fingerprint, phase: "queued", evidence: emptyBrowserEvidence(), promise: undefined as unknown as Promise<ReplResult> } as ActiveCall;
+    const call = { id, phase: "queued", evidence: emptyBrowserEvidence(), promise: undefined as unknown as Promise<ReplResult> } as ActiveCall;
     this.active.set(id, call);
     call.promise = this.queue.then(() => this.executeCall(call, start, code, effect, scope, deadlineMs));
     this.queue = call.promise.catch(() => {}).finally(() => {
@@ -257,24 +307,17 @@ export class BrowserRepl {
     if (call) return this.wait(call, waitMs, signal);
     const entry = this.journal.get(input.request_id);
     if (!entry) throw new Error("Unknown request_id for this browser task.");
-    const receipt = { request_id: input.request_id, ...(entry.result ?? recoveredTransportResult()) } as ReplReceipt;
+    const receipt = { ...(entry.result ?? recoveredTransportResult(entry.phase)), request_id: input.request_id };
     this.emit(receipt);
     return Promise.resolve(receipt);
   }
 
-  /** Lists the tabs this task can see. The host answers from its own registry without waiting for
-   * the script queue; only the stand-alone adapter verification keeps the worker-backed fallback. */
+  /** Lists visible tabs from the host registry without waiting for the script queue. */
   async inventory(): Promise<ReplResult> {
-    const transport = this.options.taskTransport;
-    if (transport) {
-      const inventory = await transport.inventory(this.workerScope ?? "task");
-      return inventory.status === "ok"
-        ? { ...emptyBrowserEvidence(), status: "ok", value: toReplValue({ tabs: inventory.tabs }) ?? { tabs: [] } }
-        : { ...emptyBrowserEvidence(), status: "error", message: inventory.message };
-    }
-    const inventory = this.queue.then(() => this.execute(INVENTORY_CODE, this.workerScope ?? "task", DEFAULT_DEADLINE_MS, true));
-    this.queue = inventory.catch(() => {}).finally(() => this.scheduleIdle());
-    return inventory;
+    const inventory = await this.options.taskTransport.inventory(this.workerScope ?? "task");
+    return inventory.status === "ok"
+      ? { ...emptyBrowserEvidence(), status: "ok", value: toReplValue({ tabs: inventory.tabs }) ?? { tabs: [] } }
+      : { ...emptyBrowserEvidence(), status: "error", message: inventory.message };
   }
 
   /** Releases the thread and all JS state, not user tabs or receipts. Existing IDs remain queryable. */
@@ -295,7 +338,9 @@ export class BrowserRepl {
     // Flush before dispatch and before replying. The journal contains results, not raw scripts, and
     // never a screenshot's bytes: it is the on-disk receipt log and only ever grows.
     const record = entry.result ? { ...entry, result: journalResult(entry.result) } : entry;
-    appendFileSync(this.file, JSON.stringify(record) + "\n", { mode: 0o600, flush: true });
+    const separator = this.journalNeedsNewline ? "\n" : "";
+    appendFileSync(this.file, separator + JSON.stringify(record) + "\n", { mode: 0o600, flush: true });
+    this.journalNeedsNewline = false;
     this.journal.set(entry.id, record);
   }
 
@@ -304,7 +349,7 @@ export class BrowserRepl {
     if (this.closed || this.active.size || !this.worker) return;
     this.idle = setTimeout(() => {
       if (!this.active.size && !this.closed) void this.stopWorker();
-    }, this.options.idleMs ?? 90_000).unref();
+    }, IDLE_WORKER_MS).unref();
   }
 
   private publish(call: ActiveCall): void {
@@ -367,7 +412,7 @@ export class BrowserRepl {
     call.phase = "running";
     this.append({ ...start, at: new Date().toISOString(), phase: "running" });
     this.publish(call);
-    const execution = await this.execute(code, scope, deadlineMs, false, call.id, (issue) => {
+    const execution = await this.execute(code, scope, deadlineMs, call.id, (issue) => {
       // Host prompt issues stream in while the script runs (ADR 0036 P0): a waiting call and a
       // deadline receipt must both carry them, not just a normally finished one.
       const duplicate = call.evidence.issues.some((existing) => existing.code === issue.code && existing.details === issue.details && existing.pageUrl === issue.pageUrl);
@@ -391,12 +436,12 @@ export class BrowserRepl {
     const final = { ...result, recovery: { ...result.recovery, pageStillResponsive, retainedTabIds } };
     call.result = final;
     call.evidence = { issues: final.issues, outcome: final.outcome, recovery: final.recovery };
-    this.append({ ...start, at: new Date().toISOString(), result: final });
+    this.append({ ...start, at: new Date().toISOString(), phase: call.phase, result: final });
     this.publish(call);
     return final;
   }
 
-  private async execute(code: string, scope: TaskBrowserScope, deadlineMs: number, inventory = false, requestId?: string, onStreamedIssue?: (issue: BrowserIssue) => void): Promise<ReplResult> {
+  private async execute(code: string, scope: TaskBrowserScope, deadlineMs: number, requestId: string, onStreamedIssue: (issue: BrowserIssue) => void): Promise<ReplResult> {
     const taskSignal = this.options.signal;
     const startedAt = Date.now();
     clearTimeout(this.idle);
@@ -411,7 +456,6 @@ export class BrowserRepl {
           recovery: { cancellation: { source: this.closed ? "finish" : "stop", phase: "running" }, pageStillResponsive: null, retainedTabIds: [] },
         };
       }
-      const tabs = this.options.tabs?.();
       const worker = this.worker ??= this.startWorker(scope);
       return await new Promise<ReplResult>((resolve) => {
         const settle = (result: ReplResult) => {
@@ -449,7 +493,7 @@ export class BrowserRepl {
         const completed = (message: { type: string; result?: ReplResult; issue?: BrowserIssue }) => {
           if (message.type === "hostIssue" && message.issue) {
             streamedIssues.push(message.issue);
-            onStreamedIssue?.(message.issue);
+            onStreamedIssue(message.issue);
             return;
           }
           if (!stopReason && message.type === "result" && message.result) settle(message.result);
@@ -461,11 +505,9 @@ export class BrowserRepl {
         try {
           worker.postMessage({
             type: "run",
-            ...tabs,
             code,
             requestId,
             source: this.options.source?.() ?? null,
-            inventory,
           });
         } catch (error) {
           failed(error as Error);
@@ -481,16 +523,14 @@ export class BrowserRepl {
     const connection = ++this.connection;
     const transport = this.options.taskTransport;
     const worker = new Worker(new URL("./browser-repl-worker.js", import.meta.url), {
-      workerData: { debuggingPort: transport ? undefined : this.options.debuggingPort, scoped: Boolean(transport), scope, taskDir: this.options.taskDir },
+      workerData: { scope, taskDir: this.options.taskDir },
     });
-    if (transport) {
-      worker.on("message", (message: { type: string; message: unknown; event?: BrowserTrace }) => {
-        if (message.type === "cdp") transport.send(connection, scope, message.message);
-        else if (message.type === "cdp.close") transport.close(connection);
-        else if (message.type === "trace" && message.event) this.trace(message.event);
-      });
-      worker.once("exit", () => transport.close(connection));
-    }
+    worker.on("message", (message: { type: string; message: unknown; event?: BrowserTrace }) => {
+      if (message.type === "cdp") transport.send(connection, scope, message.message);
+      else if (message.type === "cdp.close") transport.close(connection);
+      else if (message.type === "trace" && message.event) this.trace(message.event);
+    });
+    worker.once("exit", () => transport.close(connection));
     // A detached script callback can still fail while the worker is idle; do not crash its host.
     worker.on("error", () => {});
     worker.once("exit", () => { if (this.worker === worker) this.worker = undefined; });

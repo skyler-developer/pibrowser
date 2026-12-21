@@ -4,7 +4,7 @@
 // A fresh store starts in local mode and a saved default mode is kept as saved. Run with: pnpm test
 
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { register } from "node:module";
@@ -38,6 +38,19 @@ test("a fresh store yields the DeepSeek default with an empty custom list", asyn
   assert.deepEqual(settings.customProviders, []);
 });
 
+test("committing a model selection keeps the model memory within its input limit", () => {
+  const { store, dir } = newStore();
+  try {
+    const modelByProvider = Object.fromEntries(Array.from({ length: 200 }, (_, index) => ["provider-" + index, "model"]));
+    const saved = store.update(store.load(), { modelByProvider });
+    assert.equal(Object.keys(saved.modelByProvider).length, 200);
+    assert.equal(saved.modelByProvider.deepseek, saved.selectedModel.modelId);
+    assert.doesNotThrow(() => store.update(store.load(), { modelByProvider: saved.modelByProvider }));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("a corrupt settings file that cannot be moved aside still loads defaults", () => {
   const { store, dir } = newStore();
   writeFileSync(join(dir, "settings.json"), "{ broken");
@@ -64,13 +77,20 @@ test("a file without a valid selectedModel falls back to the default selection",
   assert.deepEqual(settings.blockedSites, ["x.com"]);
 });
 
-test("the removed provider field is dropped instead of being re-saved", () => {
+test("only current settings fields load and reach the next save", () => {
   const { store, dir } = newStore();
-  write(dir, "settings.json", { selectedModel: { providerId: "deepseek", modelId: "deepseek-chat" }, provider: { id: "stale" } });
+  write(dir, "settings.json", {
+    selectedModel: { providerId: "deepseek", modelId: "deepseek-chat", unknownField: true },
+    provider: { id: "stale" },
+    unknownField: true,
+  });
   const settings = store.load();
   assert.deepEqual(settings.selectedModel, { providerId: "deepseek", modelId: "deepseek-chat" });
+  assert.equal(Object.hasOwn(settings, "unknownField"), false);
   store.save(settings);
-  assert.equal("provider" in JSON.parse(readFileSync(join(dir, "settings.json"), "utf8")), false);
+  const saved = JSON.parse(readFileSync(join(dir, "settings.json"), "utf8"));
+  assert.equal(Object.hasOwn(saved, "unknownField"), false);
+  assert.equal(Object.hasOwn(saved, "provider"), false);
 });
 
 test("a chosen deliverables directory stays as saved", async () => {
@@ -85,6 +105,54 @@ test("a non-list customProviders value reads as an empty list", () => {
   const { store, dir } = newStore();
   write(dir, "settings.json", { customProviders: "nope" });
   assert.deepEqual(store.load().customProviders, []);
+});
+
+test("the current custom provider configuration is validated on disk and during updates", () => {
+  const { store, dir } = newStore();
+  const custom = { id: "custom-test", name: "Test", baseUrl: "http://127.0.0.1:9/v1", api: "openai-completions", models: [{ id: "a" }] };
+  const selectedModel = { providerId: custom.id, modelId: "a" };
+  for (const invalid of [null, { ...custom, models: [null] }]) {
+    write(dir, "settings.json", { selectedModel, customProviders: [invalid], defaultMode: "chat" });
+    const settings = store.load();
+    assert.deepEqual(settings.customProviders, []);
+    assert.equal(settings.defaultMode, "chat");
+    assert.equal(resolveAgentProvider(settings).id, "deepseek");
+    assert.throws(() => store.update(settings, { customProviders: [invalid] }), /格式无效/);
+  }
+  const updated = store.update(store.load(), { selectedModel, customProviders: [custom] });
+  assert.deepEqual(store.load(), updated);
+  assert.equal(resolveAgentProvider(updated).id, custom.id);
+  assert.throws(() => store.update(updated, { customProviders: [] }), /不存在/);
+});
+
+test("a selection pointing to the retired bare custom provider uses the default", () => {
+  const { store, dir } = newStore();
+  const selectedModel = { providerId: "custom", modelId: "old" };
+  write(dir, "settings.json", {
+    selectedModel,
+    customProviders: [{ id: "custom", name: "Old endpoint", baseUrl: "http://127.0.0.1:9/v1", api: "openai-completions", models: [{ id: "old" }] }],
+  });
+  const settings = store.load();
+  assert.deepEqual(settings.customProviders, []);
+  assert.deepEqual(settings.selectedModel, { providerId: "deepseek", modelId: "deepseek-flash" });
+  assert.throws(() => store.update(settings, { selectedModel }), /不存在/);
+});
+
+test("preparing the deliverables directory is part of saving a settings update", () => {
+  const { store, dir } = newStore();
+  const before = store.update(store.load(), { workspaceDir: join(dir, "original") });
+  const settingsFile = join(dir, "settings.json");
+  const saved = readFileSync(settingsFile, "utf8");
+  assert.throws(() => store.update(before, { workspaceDir: settingsFile, defaultMode: "chat" }));
+  assert.equal(readFileSync(settingsFile, "utf8"), saved);
+  assert.deepEqual(store.load(), before);
+
+  const workspaceDir = join(dir, "new", "deliverables");
+  const after = store.update(before, { workspaceDir, defaultMode: "chat" });
+  assert.equal(statSync(workspaceDir).isDirectory(), true);
+  assert.equal(after.workspaceDir, workspaceDir);
+  assert.equal(after.defaultMode, "chat");
+  assert.deepEqual(store.load(), after);
 });
 
 test("keys are stored per provider, isolated, clearable, and never in the clear", async () => {

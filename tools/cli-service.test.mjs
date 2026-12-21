@@ -329,3 +329,24 @@ test("a start that fails leaves nothing half-started, so a retry can succeed", a
   await service.start();
   assert.equal(readEndpoint(userData).transport, "unix_socket");
 });
+
+test("stopping during start leaves the restarted service's endpoint intact", async (t) => {
+  const userData = tempUserData();
+  const service = new CliService({ userData, browserPid: process.pid, delegate: { handle: async () => ({}) } });
+  t.after(() => {
+    service.stop();
+    rmSync(userData, { recursive: true, force: true });
+  });
+  const firstStart = service.start();
+  assert.equal(service.start(), firstStart, "concurrent starts await the same listening attempt");
+  const stopped = assert.rejects(firstStart, /stopped/);
+  service.stop();
+  await service.start();
+  await stopped;
+  const { address, token } = readEndpoint(userData);
+  const c = client(address);
+  t.after(() => c.end());
+  await c.connected;
+  c.send({ type: "hello", token });
+  assert.deepEqual(await c.next(), { type: "hello.result", ok: true });
+});

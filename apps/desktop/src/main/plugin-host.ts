@@ -10,13 +10,13 @@ import { SerializedQueue } from "./serialized-queue";
 
 const MAX_PLUGINS = 12;
 const MAX_MANIFEST = 16 * 1024;
-const catalogSchema = z.array(z.strictObject({
-  manifest: z.object({ id: pluginId, name: z.string().min(1).max(48), version: z.string().max(80) }).passthrough(),
-  source: z.string().min(1).max(MAX_PLUGIN_SOURCE),
+const catalogSchema = z.array(z.unknown()).max(MAX_PLUGINS);
+const installedSchema = z.strictObject({
+  manifest: manifestSchema,
+  source: z.string().refine((source) => source.trim().length > 0 && Buffer.byteLength(source) <= MAX_PLUGIN_SOURCE),
   enabled: z.boolean(),
-})).max(MAX_PLUGINS);
-type SavedPlugin = z.infer<typeof catalogSchema>[number];
-type Installed = Omit<SavedPlugin, "manifest"> & { manifest: PluginManifest };
+});
+type Installed = z.infer<typeof installedSchema>;
 type Tab = Pick<TabSummary, "id" | "active" | "pinned">;
 interface Running {
   worker: Worker;
@@ -58,7 +58,6 @@ async function readPluginFile(path: string, max: number): Promise<string> {
 
 export class PluginHost {
   private readonly entries = new Map<string, Entry>();
-  private readonly incompatible = new Map<string, SavedPlugin>();
   private readonly catalog: string;
   private readonly mutations = new SerializedQueue();
   private catalogUnreadable = false;
@@ -68,11 +67,10 @@ export class PluginHost {
   }
 
   async load(): Promise<void> {
-    let saved: SavedPlugin[];
+    let saved: unknown[];
     try {
       const maxCatalog = MAX_PLUGINS * (MAX_PLUGIN_SOURCE * 6 + MAX_MANIFEST + 128);
       saved = catalogSchema.parse(JSON.parse(await readPluginFile(this.catalog, maxCatalog)));
-      if (new Set(saved.map(({ manifest }) => manifest.id)).size !== saved.length) throw new Error("duplicate plugin ID");
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
         this.catalogUnreadable = true;
@@ -80,31 +78,34 @@ export class PluginHost {
       }
       return;
     }
-    for (const item of saved) {
-      const manifest = manifestSchema.safeParse(item.manifest);
-      if (!manifest.success) {
-        this.incompatible.set(item.manifest.id, { ...item, enabled: false });
-        continue;
-      }
-      this.entries.set(item.manifest.id, { ...item, manifest: manifest.data, enabled: false });
+    const valid = saved.flatMap((item) => {
+      const parsed = installedSchema.safeParse(item);
+      return parsed.success ? [parsed.data] : [];
+    });
+    if (new Set(valid.map(({ manifest }) => manifest.id)).size !== valid.length) {
+      // Duplicate IDs are ambiguous: never pick one source to run or overwrite the file.
+      this.catalogUnreadable = true;
+      console.warn("[plugins] duplicate installed plugin IDs; leaving the file untouched");
+      return;
     }
-    await Promise.all(saved.filter(({ enabled }) => enabled).map(async ({ manifest }) => {
-      const entry = this.entries.get(manifest.id);
-      if (!entry) return;
+    if (valid.length < saved.length) console.warn("[plugins] ignoring invalid installed plugin records");
+    await Promise.all(valid.map(async ({ enabled, ...installed }) => {
+      const entry: Entry = { ...installed, enabled: false };
+      this.entries.set(entry.manifest.id, entry);
+      if (!enabled) return;
       const result = await this.start(entry);
       entry.enabled = result.ok && Boolean(entry.runtime);
     }));
-    // Keep incompatible plugins visible and removable without loading their code.
-    if (saved.some((item) => item.enabled && !this.entries.get(item.manifest.id)?.enabled)) await this.persist().catch(() => undefined);
+    if (valid.some(({ enabled, manifest }) => enabled && !this.entries.get(manifest.id)?.enabled)) await this.persist().catch(() => undefined);
   }
 
   install(directory: string): Promise<PluginResult> {
     return this.edit(async () => {
       if (this.catalogUnreadable) return failure("插件配置无法读取，原文件已保留；请备份并修复 plugins-v1.json 后重启");
-      if (this.entries.size + this.incompatible.size >= MAX_PLUGINS) return failure("已达到插件安装上限");
+      if (this.entries.size >= MAX_PLUGINS) return failure("已达到插件安装上限");
       try {
         const manifest = manifestSchema.parse(JSON.parse(await readPluginFile(join(directory, "plugin.json"), MAX_MANIFEST)));
-        if (this.entries.has(manifest.id) || this.incompatible.has(manifest.id)) return failure("同 ID 插件已安装，请先卸载");
+        if (this.entries.has(manifest.id)) return failure("同 ID 插件已安装，请先卸载");
         const source = await readPluginFile(join(directory, manifest.entry), MAX_PLUGIN_SOURCE);
         if (!source.trim()) return failure("插件入口为空");
         const installed = { manifest, source, enabled: false };
@@ -151,14 +152,12 @@ export class PluginHost {
 
   uninstall(id: unknown): Promise<PluginResult> {
     return this.edit(async () => {
-      const parsed = pluginId.safeParse(id);
-      if (!parsed.success) return failure("插件不存在");
-      const entry = this.entries.get(parsed.data);
-      if (!entry && !this.incompatible.has(parsed.data)) return failure("插件不存在");
-      try { await this.persist({ id: parsed.data }); } catch { return failure("无法保存卸载状态"); }
-      this.entries.delete(parsed.data);
-      this.incompatible.delete(parsed.data);
-      if (entry) this.stop(entry);
+      const entry = this.find(id);
+      if (!entry) return failure("插件不存在");
+      const pluginId = entry.manifest.id;
+      try { await this.persist({ id: pluginId }); } catch { return failure("无法保存卸载状态"); }
+      this.entries.delete(pluginId);
+      this.stop(entry);
       this.changed();
       return ok;
     });
@@ -173,9 +172,6 @@ export class PluginHost {
   view(available: boolean): PluginView {
     const installed: PluginInfo[] = [];
     const toolbar: PluginView["toolbar"] = [];
-    if (available) for (const { manifest } of this.incompatible.values()) {
-      installed.push({ id: manifest.id, name: manifest.name, version: manifest.version, capabilities: [], status: "failed", error: "插件使用不兼容的清单，请卸载后安装新版本" });
-    }
     if (available) for (const { manifest, enabled, error, runtime } of this.entries.values()) {
       installed.push({ id: manifest.id, name: manifest.name, version: manifest.version, capabilities: manifest.capabilities, status: enabled ? "enabled" : error ? "failed" : "disabled", error });
       if (!runtime || !enabled) continue;
@@ -308,11 +304,10 @@ export class PluginHost {
   }
 
   private async persist(change?: { id: string; replacement?: Installed }): Promise<void> {
-    const snapshot = new Map<string, SavedPlugin>(this.incompatible);
-    for (const [id, entry] of this.entries) snapshot.set(id, entry);
+    const snapshot = new Map<string, Installed>(this.entries);
     if (change?.replacement) snapshot.set(change.id, change.replacement);
     else if (change) snapshot.delete(change.id);
-    const saved: SavedPlugin[] = [...snapshot.values()].map(({ manifest, source, enabled }) => ({ manifest, source, enabled }));
+    const saved = [...snapshot.values()].map(({ manifest, source, enabled }) => ({ manifest, source, enabled }));
     const tempDir = await mkdtemp(join(dirname(this.catalog), ".plugins-v1-"));
     const temp = join(tempDir, "catalog");
     try {

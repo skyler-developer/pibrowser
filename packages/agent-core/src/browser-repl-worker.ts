@@ -6,7 +6,7 @@ import { PassThrough } from "node:stream";
 import { pathToFileURL } from "node:url";
 import { constants as vmConstants, runInContext } from "node:vm";
 import { parentPort, workerData } from "node:worker_threads";
-import { BrowserAdapter, loadBrowserExpect, type ConnectOverCDPTransport, type Page, type TabInfo } from "@pibrowser/browser-adapter";
+import { BrowserAdapter, loadBrowserExpect, type ConnectOverCDPTransport, type Page } from "@pibrowser/browser-adapter";
 import type { ReplResult, ReplValue } from "./browser-repl.js";
 import {
   BrowserReceiptCollector,
@@ -19,21 +19,17 @@ import { withBrowserErrorHint } from "./browser-error-hints.js";
 import { tabTitle } from "./tab-title.js";
 import { PageIdentity, type WireMessage } from "./page-identity.js";
 import { fetchPageFromBrowser, parsePageFetchOptions } from "./page-fetch.js";
-import type { BrowserTrace } from "./protocol.js";
+import type { BrowserTrace, TaskBrowserScope } from "./protocol.js";
 
 interface RunMessage {
   type: "run";
   code: string;
-  requestId?: string;
-  tabs?: TabInfo[];
-  activeTabId?: string | null;
+  requestId: string;
   /** The original tab as the shell described it when the turn was sent. */
   source?: { url: string; title: string } | null;
-  /** True for the tab inventory: it is host and page metadata only, so no evidence is collected. */
-  inventory?: boolean;
 }
 /** One tab as the tab inventory lists it. */
-export interface TabEntry {
+interface TabEntry {
   url: string;
   title: string;
   role: BrowserPageRole;
@@ -45,7 +41,7 @@ export interface TabEntry {
   reason?: string;
 }
 
-const { debuggingPort, scoped, scope, taskDir } = workerData as { debuggingPort?: number; scoped: boolean; scope?: "task" | "source"; taskDir: string };
+const { scope, taskDir } = workerData as { scope: TaskBrowserScope; taskDir: string };
 const port = parentPort;
 if (!port) throw new Error("The browser REPL entry must run in a worker thread.");
 // A script may create an event promise it never awaits (for example a popup wait whose click
@@ -95,7 +91,6 @@ function hostCommand(method: string, params: object): Promise<unknown> {
     transport.send({ id, method, params });
   });
 }
-let adapter: BrowserAdapter | undefined;
 let repl: ReturnType<typeof startRepl> | undefined;
 let collector: BrowserReceiptCollector | undefined;
 type HostEventParams = Parameters<BrowserReceiptCollector["reportHostEvent"]>[0];
@@ -228,28 +223,19 @@ async function pageMetrics(): Promise<{ devicePixelRatio: number; viewport: { wi
   }
 }
 
-async function evaluate({ code, requestId, tabs, activeTabId, source: original, inventory }: RunMessage): Promise<ReplResult> {
+async function evaluate({ code, requestId, source: original }: RunMessage): Promise<ReplResult> {
   let mark: ReturnType<BrowserReceiptCollector["begin"]> | undefined;
   let result: WorkerResult;
   activeRequestId = requestId;
   try {
     source = original ?? null;
-    if (!adapter) {
-      mkdirSync(artifactsDir, { recursive: true, mode: 0o700 });
-      if (!scoped && debuggingPort === undefined) throw new Error("Missing browser connection");
-      adapter = scoped
-        ? await BrowserAdapter.connect({ transport, artifactsDir, onTrace: (phase, durationMs) => trace({ stage: "adapter.connect", phase, requestId, durationMs }) })
-        : await BrowserAdapter.connect({ debuggingPort: debuggingPort!, artifactsDir });
-    }
-    if (!scoped) {
-      adapter.setTabs(tabs ?? [], activeTabId ?? null);
-      await adapter.reindex();
-    }
     if (!repl) {
-      const { browser, context, page, pages } = scoped ? adapter.scopedReplHandles() : await adapter.replHandles();
+      mkdirSync(artifactsDir, { recursive: true, mode: 0o700 });
+      const adapter = await BrowserAdapter.connect({ transport, artifactsDir, onTrace: (phase, durationMs) => trace({ stage: "adapter.connect", phase, requestId, durationMs }) });
+      const { browser, context, page, pages } = adapter.scopedReplHandles();
       const expect = await loadBrowserExpect();
       const server = startRepl({ input: new PassThrough(), output: new PassThrough(), terminal: false, useGlobal: false, prompt: "" });
-      const receipts = new BrowserReceiptCollector(context, scope === "source" || !scoped ? "user-original" : "scratch");
+      const receipts = new BrowserReceiptCollector(context, scope === "source" ? "user-original" : "scratch");
       collector = receipts;
       // window.print on a task page would freeze the renderer behind a native print panel the
       // model cannot see (ADR 0036). Hook task-owned pages only — the current document and every
@@ -266,7 +252,7 @@ async function evaluate({ code, requestId, tabs, activeTabId, source: original, 
       flushHostEvents();
       // The shell takes kept result pages back while the connection opens, so their addresses are
       // asked for here rather than sent with the run.
-      if (scoped) receipts.restoreResults(((await hostCommand("PI_BROWSER.results", {})) as { results: string[] }).results, (open) => open.url());
+      receipts.restoreResults(((await hostCommand("PI_BROWSER.results", {})) as { results: string[] }).results, (open) => open.url());
       const selectedPage = () => server.context.page as Page | undefined;
       const fetchPage = async (url: unknown, rawOptions?: unknown) => {
         const { options, page: requestedPage } = parsePageFetchOptions(rawOptions);
@@ -297,18 +283,13 @@ async function evaluate({ code, requestId, tabs, activeTabId, source: original, 
         // On demand and in the task scope, the inventory also names every other tab of the window
         // that the model may claim (ADR 0021); the original tab keeps its own entry.
         tabList: async (): Promise<{ tabs: TabEntry[] }> => {
-          if (scope !== "task" || !scoped) {
-            return { tabs: [
-              ...(scope === "source" || !source ? [] : [{ url: source.url, title: source.title.slice(0, 200), role: "user-original" as const, original: true }]),
-              ...await Promise.all(pages().map(async (open): Promise<TabEntry> => ({
-                // A freshly opened popup reports an empty address until CDP attach completes;
-                // show about:blank instead so the agent can recognize it as a real page.
-                url: open.url() || "about:blank",
-                title: (await tabTitle(open)).slice(0, 200),
-                role: receipts.roleOf(open),
-                original: scope === "source",
-              }))),
-            ] };
+          if (scope === "source") {
+            return { tabs: await Promise.all(pages().map(async (open): Promise<TabEntry> => ({
+              url: open.url() || "about:blank",
+              title: (await tabTitle(open)).slice(0, 200),
+              role: receipts.roleOf(open),
+              original: true,
+            }))) };
           }
           const { tabs, claimedUrls, claimedTargets } = await hostCommand("PI_BROWSER.claimableTabs", {}) as { tabs: { tabId: string; url: string; title: string; claimable: boolean; reason?: string }[]; claimedUrls: string[]; claimedTargets: string[] };
           // Claimed pages are named by target id over the wire. Without a claim in force nothing
@@ -395,7 +376,7 @@ async function evaluate({ code, requestId, tabs, activeTabId, source: original, 
     }
     const visiblePages = repl.context.pages() as Page[];
     if (!visiblePages.includes(repl.context.page as Page)) repl.context.page = visiblePages[0];
-    if (!inventory) mark = collector?.begin(repl.context.page as Page | undefined);
+    mark = collector?.begin(repl.context.page as Page | undefined);
     const scriptStartedAt = Date.now();
     trace({ stage: "script", phase: "start", requestId });
     let value: unknown;

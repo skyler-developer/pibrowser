@@ -33,10 +33,10 @@ import { installBundledSkills } from "./bundled-skills.js";
 import { createBrowserJsTool } from "./browser-js-tool.js";
 import { BrowserRepl, settleOrphanedJournal } from "./browser-repl.js";
 import type { GoalMode } from "./goal.js";
-import { forkSessionFile, sessionDirFor } from "./fork-session.js";
+import { forkSessionFile, sessionBoundary, sessionDirFor } from "./fork-session.js";
 import { renderReferences, resolveReferences, referenceSources, type ResolvedReference } from "./references.js";
 import { translateBatch } from "./translate.js";
-import type { AgentEvent, AgentMode, AgentPrompt, AgentSettings, AgentSteer, AgentToHost, AgentTranslateBatch, BrowserInventoryResult, DiscoverModelsRequest, HostToAgent, ModelProviderSettings, TaskBrowserScope } from "./protocol.js";
+import type { AgentEvent, AgentFork, AgentMode, AgentPrompt, AgentSettings, AgentSteer, AgentToHost, AgentTranslateBatch, BrowserInventoryResult, DiscoverModelsRequest, HostToAgent, ModelProviderSettings, TaskBrowserScope } from "./protocol.js";
 
 /** The `cli.task.*` requests `answerCli` serves: each carries the task's prompt-space id and the
  * host-side call id the answer is routed by. */
@@ -87,9 +87,11 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
     mode: AgentMode;
     /** Absolute working root captured when the session file is opened. */
     cwd: string;
-    /** Null for legacy/unassociated sessions; a selected project cannot change within one file. */
+    /** Null for a session without a project; a selected project cannot change within one file. */
     projectPath: string | null;
     promptId: number | null;
+    /** First pi message makes a new session file durable, then it can be used for follow-ups. */
+    announceSession?: () => void;
     lastUsed: number;
     /** Settings revision the session was created under; a change releases the conversation when idle. */
     configVersion: number;
@@ -281,6 +283,11 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
     // running-task check below rejects it instead of racing a second session onto the file.
     const pending = conversationFile ? openingByFile.get(conversationFile) : undefined;
     if (pending) await pending.catch(() => {});
+    if (conversationFile && !existsSync(conversationFile)) {
+      const existing = conversations.get(conversationFile);
+      if (existing?.promptId === null) disposeMemory(existing);
+      throw new Error("会话文件已不存在，请从历史打开其他会话或开始新对话。");
+    }
     const cwd = conversationCwd(mode, projectPath, settings.workspaceDir, agentDir);
     const existing = conversationFile ? conversations.get(conversationFile) : undefined;
     if (existing && existing.promptId !== null) {
@@ -369,7 +376,10 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
           const stream = (e as { assistantMessageEvent?: { type?: string; delta?: string } }).assistantMessageEvent;
           if (stream?.type === "text_delta" && stream.delta) queueDelta(conversation, "text", stream.delta);
           else if (stream?.type === "thinking_delta" && stream.delta) queueDelta(conversation, "thinking", stream.delta);
-        } else if (e.type === "message_end" && e.message?.role === "assistant") {
+        } else if (e.type === "message_end" && e.message.role === "user") {
+          // pi appends synchronously after calling subscribers. Announce on the other side of it.
+          if (conversation.announceSession) queueMicrotask(conversation.announceSession);
+        } else if (e.type === "message_end" && e.message.role === "assistant") {
           flushDeltas(conversation, "text");
           flushDeltas(conversation, "thinking");
           const blocks = (e.message.content as { type: string; text?: string; thinking?: string }[] | undefined);
@@ -408,7 +418,8 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
   /** Answers a fork request: the forked session file is written from the source file on disk only,
    * never from in-memory state, so the source conversation (open or not) is untouched. A
    * conversation running a prompt right now is refused — its newest turns are not on disk yet. */
-  function forkConversation(requestId: number, sourceFile: string, mode: AgentMode, projectPath: string | undefined, turnIndex: number | undefined): void {
+  function forkConversation(request: AgentFork): void {
+    const { requestId, sourceFile, mode, projectPath, entryId } = request;
     try {
       const live = conversations.get(sourceFile);
       if (live && live.promptId !== null) throw new Error("该会话正在执行任务，请等它结束或先停止再分叉。");
@@ -416,8 +427,8 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
       if (projectPath) {
         if (!existsSync(cwd) || !statSync(cwd).isDirectory()) throw new Error("项目目录不存在或不可用，无法分叉。");
       } else mkdirSync(cwd, { recursive: true });
-      const forked = forkSessionFile({ sourceFile, sessionDir: sessionDirFor(agentDir, mode), cwd, ...(turnIndex !== undefined ? { turnIndex } : {}) });
-      send({ type: "fork.result", requestId, sessionFile: forked.sessionFile, sourceTurns: forked.sourceTurns, forkedTurns: forked.forkedTurns });
+      const sessionFile = forkSessionFile({ sourceFile, sessionDir: sessionDirFor(agentDir, mode), cwd, entryId });
+      send({ type: "fork.result", requestId, sessionFile });
     } catch (error) {
       send({ type: "fork.failure", requestId, message: String((error as Error)?.message ?? error) });
     }
@@ -450,7 +461,7 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
       // task, so this only drops an idle in-memory session that would otherwise recreate its file.
       if (conversation && conversation.promptId === null) dispose(conversation);
     } else if (msg.type === "fork") {
-      forkConversation(msg.requestId, msg.sourceFile, msg.mode, msg.projectPath, msg.turnIndex);
+      forkConversation(msg);
     } else if (msg.type === "cancel") {
       cancelled.add(msg.id);
       cancelSignals.get(msg.id)?.abort();
@@ -510,6 +521,9 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
       if (msg.mode === "local" && msg.sourcePage) sourceTabs.set(msg.id, { url: msg.sourcePage.url, title: msg.sourcePage.title });
       void (async () => {
         let conversation: Conversation | null = null;
+        let startLeaf: string | null = null;
+        let terminal: Extract<AgentEvent, { kind: "done" | "cancelled" | "error" }>;
+        let announced = false;
         // Goal mode (ADR 0029): set once the goal prompt has started its goal in the conversation.
         let goal: GoalMode | null = null;
         let baseTools: string[] | null = null;
@@ -517,8 +531,17 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
           conversation = await open(msg.mode, msg.conversation, msg.projectPath, msg.provider ? { provider: msg.provider, apiKey: msg.apiKey ?? "" } : null);
           conversation.promptId = msg.id;
           conversation.sessionFile ||= conversation.sessionManager.getSessionFile() || "";
-          // Associate every turn before execution, even when reusing an open session and the prompt fails.
-          if (conversation.sessionFile) event({ kind: "session", sessionFile: conversation.sessionFile, mode: msg.mode }, msg.id);
+          // Record the preceding context before pi can append this task's messages. A fresh
+          // session may have setup entries in memory but no file and no prior conversation yet.
+          startLeaf = sessionBoundary(conversation.sessionManager);
+          const sessionFile = conversation.sessionFile;
+          const sessionStartId = msg.conversation ? startLeaf : null;
+          conversation.announceSession = () => {
+            if (announced || !sessionFile || !existsSync(sessionFile)) return;
+            announced = true;
+            event({ kind: "session", sessionFile, mode: msg.mode, sessionStartId }, msg.id);
+          };
+          conversation.announceSession();
           // pi drops stopped replies from the next request's context; put the partial text back.
           await salvageInterruptedReply(conversation.session);
           const continuation = msg.mode === "chat" ? "Page state may have changed; call browser with action list_tabs before acting on a tab." : "This turn has its own task browser. Check the site before repeating earlier mutations.";
@@ -533,12 +556,9 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
           }
           const goalText = goal && msg.goal ? goalPromptNote(msg.goal.maxTurns) : "";
           // Referenced pages are read here and inlined, so the model has their content without a tool call.
-          const references = msg.references?.length ? await resolveReferences(adapter, msg.references, { blockedSites: settings.blockedSites, signal: cancelSignal.signal }) : [];
+          const references = msg.references?.length ? await resolveReferences(adapter, msg.references, { blockedSites: settings.blockedSites, signal: cancelSignal.signal, matchUrl: msg.matchReferenceUrls }) : [];
           if (cancelled.has(msg.id)) {
-            // The terminal event is sent only after the REPL has appended every final receipt and
-            // released its channel; main uses that event as the point where tab ownership can end.
-            await replays.get(msg.id)?.finish();
-            event({ kind: "cancelled", id: msg.id, sessionFile: conversation.sessionFile }, msg.id);
+            terminal = { kind: "cancelled", id: msg.id, sessionFile: conversation.sessionFile };
           } else {
             const { referenceBlock, sourceBlock } = contextBlocks(msg.sourcePage, references);
             // The citation row rides its own logged event, ahead of the reply it annotates.
@@ -547,27 +567,21 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
             // pi converts unsupported formats, downscales oversized images and appends the size note to the text.
             const images = msg.images?.map((image) => ({ type: "image" as const, data: image.data, mimeType: image.mimeType }));
             await conversation.session.prompt(fullText, images?.length ? { images } : undefined);
-            await replays.get(msg.id)?.finish();
-            flushDeltas(conversation, "text");
-            flushDeltas(conversation, "thinking");
             // pi resolves prompt() even when the model call failed; surface that instead of an empty "done".
             const last = conversation.session.messages.findLast((m) => m.role === "assistant");
             const failure = last && last.stopReason === "error" ? last.errorMessage || "model request failed" : null;
-            if (cancelled.has(msg.id)) event({ kind: "cancelled", id: msg.id, sessionFile: conversation.sessionFile }, msg.id);
-            else if (failure) event({ kind: "error", id: msg.id, message: failure }, msg.id);
+            if (cancelled.has(msg.id)) terminal = { kind: "cancelled", id: msg.id, sessionFile: conversation.sessionFile };
+            else if (failure) terminal = { kind: "error", id: msg.id, message: failure };
             else {
               const goalOutcome = goal?.outcome();
-              event({ kind: "done", id: msg.id, text: (conversation.session.getLastAssistantText() ?? "").trim(), sessionFile: conversation.sessionFile, ...(goalOutcome ? { goal: goalOutcome } : {}) }, msg.id);
+              terminal = { kind: "done", id: msg.id, text: (conversation.session.getLastAssistantText() ?? "").trim(), sessionFile: conversation.sessionFile, ...(goalOutcome ? { goal: goalOutcome } : {}) };
             }
           }
+          // Finish the browser before settlement so its final receipts reach the task log first.
+          await replays.get(msg.id)?.finish();
         } catch (error) {
           await replays.get(msg.id)?.finish().catch(() => {});
-          // An open that dropped the old in-memory session but failed to rebuild leaves nothing
-          // holding the file; report the release so the host's claim does not outlive the memory.
-          // The host keeps claims its own live prompts still name, and a held conversation (one
-          // that refused this prompt without dropping its session) never reaches this report.
-          if (msg.conversation && !conversations.has(msg.conversation)) send({ type: "conversations.released", sessionFiles: [msg.conversation] });
-          event({ kind: "error", id: msg.id, message: String((error as Error)?.message ?? error) }, msg.id);
+          terminal = { kind: "error", id: msg.id, message: String((error as Error)?.message ?? error) };
         } finally {
           // A goal still active here was stopped or failed before the model reported; it ends with the
           // task so the next prompt never inherits it. The tool set goes back to the conversation's own.
@@ -575,23 +589,29 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
             goal.stop("The task stopped before the goal was reported.");
             if (baseTools && conversation) conversation.session.setActiveToolsByName(baseTools);
           }
-          await replays.get(msg.id)?.finish().catch(() => {});
           replays.delete(msg.id);
           localTaskDirs.delete(msg.id);
           sourceTabs.delete(msg.id);
-          // The cancel marker only matters while the prompt runs; prompt ids are never reused.
-          cancelled.delete(msg.id);
           cancelSignals.delete(msg.id);
           if (conversation) {
             flushDeltas(conversation, "text");
             flushDeltas(conversation, "thinking");
+            conversation.announceSession?.();
+            conversation.announceSession = undefined;
             conversation.promptId = null;
             conversation.lastUsed = Date.now();
-            // The prompt ran on its own config snapshot; if settings changed meanwhile, drop the
-            // session so the next message reopens the same file with the new model.
-            if (conversation.configVersion !== configVersion) dispose(conversation);
           }
         }
+        const wasCancelled = cancelled.delete(msg.id);
+        if (wasCancelled) terminal = { kind: "cancelled", id: msg.id, sessionFile: conversation?.sessionFile ?? "" };
+        if (terminal.kind !== "error" && !announced) terminal.sessionFile = "";
+        const endLeaf = conversation && sessionBoundary(conversation.sessionManager);
+        const sessionEndId = announced && endLeaf && endLeaf !== startLeaf ? endLeaf : undefined;
+        event({ ...terminal, ...(sessionEndId ? { sessionEndId } : {}) }, msg.id);
+        // If opening failed, release a previously held file after the host has settled its task.
+        if (msg.conversation && !conversations.has(msg.conversation)) send({ type: "conversations.released", sessionFiles: [msg.conversation] });
+        // The prompt ran on its own config snapshot. Reopen with current settings next time.
+        if (conversation && conversation.configVersion !== configVersion) dispose(conversation);
       })();
     }
   });
@@ -616,7 +636,7 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
     void (async () => {
       try {
         const references = request.references?.length
-          ? await resolveReferences(adapter, request.references, { blockedSites: settings.blockedSites, signal: cancelSignals.get(request.promptId)?.signal })
+          ? await resolveReferences(adapter, request.references, { blockedSites: settings.blockedSites, signal: cancelSignals.get(request.promptId)?.signal, matchUrl: request.matchReferenceUrls })
           : [];
         // Resolving references yields; the run may have settled or been cancelled meanwhile.
         if (!live()) {

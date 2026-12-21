@@ -1,6 +1,6 @@
 // Phase 2 verification: control Electron tabs with Playwright from a utility process over CDP.
 //   cd apps/desktop && pnpm verify:cdp
-//   after pnpm build: pnpm verify:cdp --repl (runs the production REPL components)
+//   pnpm verify:task-browser exercises the REPL over the production task transport.
 //   pnpm verify:cdp --routes probes the ADR 0018 route-only policy; intentionally reports failure
 //   when shared-context routing cannot isolate shell navigation or block redirected destinations.
 //   pnpm verify:cdp --isolated-routes checks WebContents-scoped request blocking and shared cookies.
@@ -21,7 +21,6 @@ const { tmpdir } = require("node:os");
 const path = require("node:path");
 const { removeProfile } = require("./cleanup-profile.cjs");
 
-const VERIFY_REPL = process.argv.includes("--repl");
 const VERIFY_ROUTES = process.argv.includes("--routes");
 const VERIFY_ISOLATED_ROUTES = process.argv.includes("--isolated-routes");
 if (VERIFY_ROUTES && VERIFY_ISOLATED_ROUTES) throw new Error("Run the shared and isolated route probes separately.");
@@ -51,6 +50,7 @@ function freeLoopbackPort() {
 }
 
 async function main() {
+  if (process.argv.includes("--repl")) throw new Error("Run pnpm verify:task-browser for the production browser REPL.");
   const debuggingPort = await freeLoopbackPort();
   let routeServer;
   let routeFixture;
@@ -215,7 +215,7 @@ async function main() {
     exit(3);
   }, WATCHDOG_MS);
 
-  child.postMessage({ type: "init", debuggingPort, verifyRepl: VERIFY_REPL, verifyRoutes: VERIFY_ROUTES, agentTab, routeFixture, files: { a: PAGE_A, b: PAGE_B }, dark: nativeTheme.shouldUseDarkColors, reducedMotion: nativeTheme.shouldUseReducedMotion ?? false }, [port2]);
+  child.postMessage({ type: "init", debuggingPort, verifyRoutes: VERIFY_ROUTES, agentTab, routeFixture, files: { a: PAGE_A, b: PAGE_B }, dark: nativeTheme.shouldUseDarkColors, reducedMotion: nativeTheme.shouldUseReducedMotion ?? false }, [port2]);
   // A worker that dies before reporting (e.g. a syntax error at load) must fail fast, not hit the watchdog.
   child.on("exit", (code) => {
     if (finished) return;

@@ -39,6 +39,8 @@ export class CliService {
   private readonly connections = new Set<ConnectionState>();
   private server?: Server;
   private runtimeDir?: { dir: string; remove: () => void };
+  private starting?: Promise<void>;
+  private cancelStart?: () => void;
 
   constructor(options: CliServiceOptions) {
     this.options = options;
@@ -48,32 +50,36 @@ export class CliService {
     return join(this.options.userData, ENDPOINT_DIR, ENDPOINT_FILE);
   }
 
-  async start(): Promise<void> {
-    if (this.server) return;
-    this.runtimeDir = createRuntimeDir();
-    const runtimeDir = this.runtimeDir;
+  start(): Promise<void> {
+    if (this.starting) return this.starting;
+    if (this.server) return Promise.resolve();
+    const starting = this.listen().finally(() => {
+      if (this.starting === starting) this.starting = undefined;
+    });
+    this.starting = starting;
+    return starting;
+  }
+
+  private async listen(): Promise<void> {
+    const runtimeDir = createRuntimeDir();
+    this.runtimeDir = runtimeDir;
     const socketPath = join(runtimeDir.dir, "runtime.sock");
-    let server: Server | undefined;
+    const server = createServer((socket) => this.accept(socket));
+    this.server = server;
     try {
-      const token = await new Promise<string>((resolve, reject) => {
-        server = createServer((socket) => this.accept(socket));
-        this.server = server;
-        server.on("error", reject);
-        server.listen(socketPath, () => resolve(socketPath));
-      }).then((address) => writeEndpoint(this.options.userData, address, this.options.browserPid).token);
-      // Serve with the freshly written token so a concurrent CLI run never races a stale one.
-      this.token = token;
+      await new Promise<void>((resolve, reject) => {
+        this.cancelStart = () => reject(new Error("CLI control plane stopped before listening"));
+        server.once("error", reject);
+        server.listen(socketPath, resolve);
+      });
+      if (this.server !== server) throw new Error("CLI control plane stopped before publishing its endpoint");
+      this.token = writeEndpoint(this.options.userData, socketPath, this.options.browserPid).token;
     } catch (error) {
-      // A failed listen or endpoint write used to leave this.server set, so every retry returned
-      // early while no socket existed. Drop the half-started state so the next start() can retry.
-      // The server is closed through the local reference: control-flow analysis cannot see the
-      // assignment made inside the promise executor.
-      server?.close();
-      this.server = undefined;
-      runtimeDir.remove();
-      this.runtimeDir = undefined;
-      removeEndpoint(this.options.userData);
+      // stop() may already have closed this server and a newer start may own the endpoint.
+      if (this.server === server) this.stop();
       throw error;
+    } finally {
+      if (this.server === server) this.cancelStart = undefined;
     }
   }
 
@@ -186,11 +192,16 @@ export class CliService {
   }
 
   stop(): void {
+    this.cancelStart?.();
+    this.cancelStart = undefined;
+    this.starting = undefined;
     for (const state of this.connections) this.drop(state);
     this.server?.close();
     this.server = undefined;
-    removeEndpoint(this.options.userData);
-    this.runtimeDir?.remove();
+    this.token = "";
+    const runtimeDir = this.runtimeDir;
     this.runtimeDir = undefined;
+    removeEndpoint(this.options.userData);
+    runtimeDir?.remove();
   }
 }

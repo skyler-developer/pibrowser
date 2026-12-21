@@ -22,6 +22,8 @@ export interface ResolveOptions {
   signal?: AbortSignal;
   /** Upper bound for one page read, including its recipe. */
   readTimeoutMs?: number;
+  /** A regenerated prompt's saved identifier may belong to a different window or launch. */
+  matchUrl?: boolean;
 }
 
 const EXTENSION_ISOLATION = "extension pages are isolated from the agent";
@@ -56,9 +58,10 @@ async function readPage(adapter: BrowserAdapter, reference: AgentReference, opti
     // the prompt still goes out, with a note in place of that page.
     const page = await adapter.pageFor(reference.tabId).catch(() => null);
     if (!page) return { kind: "unavailable", title, url: reference.url, reason: "the tab was closed or cannot be read" };
+    if (options.matchUrl && page.url() !== reference.url) return { kind: "unavailable", title, url: reference.url, reason: "the referenced tab no longer shows this address" };
     const context = await extractPageContext(page, options.maxChars !== undefined ? { maxChars: options.maxChars } : {}).catch(() => null);
     if (!context) return { kind: "unavailable", title, url: reference.url, reason: "the page could not be read" };
-    // The chip's URL can be stale: the tab may have navigated after the user picked it.
+    if (options.matchUrl && (context.url !== reference.url || page.url() !== reference.url)) return { kind: "unavailable", title, url: reference.url, reason: "the referenced tab changed during the read" };
     const currentUrl = URL.parse(context.url);
     if (currentUrl?.protocol === "chrome-extension:") return { kind: "unavailable", title, url: context.url, reason: EXTENSION_ISOLATION };
     if (!currentUrl || (currentUrl.protocol !== "http:" && currentUrl.protocol !== "https:")) return { kind: "unavailable", title, url: context.url || reference.url, reason: "this page type cannot be read" };
@@ -81,22 +84,24 @@ async function readPage(adapter: BrowserAdapter, reference: AgentReference, opti
 export async function resolveReferences(adapter: BrowserAdapter, references: readonly AgentReference[], options: ResolveOptions = {}): Promise<ResolvedReference[]> {
   const resolved: ResolvedReference[] = [];
   const selectionsSeen = new Set<string>();
-  // The chip's URL can be stale (the tab may have navigated after the pick). Pages are read first,
-  // once per tab, so a selection on a tab that is also referenced on its own cites the URL that read
-  // actually resolved without a second read; a selection-only tab reads its page in the loop below.
+  // Read explicit pages first so a selection can reuse the same read. For a saved prompt, a tab
+  // can satisfy only the reference matching its address, so cache by both fields in that case.
+  const referenceKey = (reference: AgentReference) => options.matchUrl ? JSON.stringify([reference.tabId, reference.url]) : reference.tabId;
   const pageByTab = new Map<string, ResolvedReference | null>();
   for (const reference of references) {
     if (options.signal?.aborted) break;
-    if (reference.type !== "webpage" || pageByTab.has(reference.tabId)) continue;
-    pageByTab.set(reference.tabId, await readPage(adapter, reference, options));
+    const key = referenceKey(reference);
+    if (reference.type !== "webpage" || pageByTab.has(key)) continue;
+    pageByTab.set(key, await readPage(adapter, reference, options));
   }
   for (const reference of references) {
     if (options.signal?.aborted) break;
+    const key = referenceKey(reference);
     if (reference.type === "selection") {
-      if (selectionsSeen.has(reference.tabId)) continue;
-      selectionsSeen.add(reference.tabId);
-      if (!pageByTab.has(reference.tabId)) pageByTab.set(reference.tabId, await readPage(adapter, reference, options));
-      const page = pageByTab.get(reference.tabId);
+      if (selectionsSeen.has(key)) continue;
+      selectionsSeen.add(key);
+      if (!pageByTab.has(key)) pageByTab.set(key, await readPage(adapter, reference, options));
+      const page = pageByTab.get(key);
       // With a page read the selection cites the address that was actually resolved, so the citation
       // row and the inlined page block agree; without one the chip URL is all there is.
       const selectionUrl = page?.kind === "page" ? page.url : reference.url;
@@ -104,10 +109,10 @@ export async function resolveReferences(adapter: BrowserAdapter, references: rea
       if (page && !resolved.includes(page)) resolved.push(page);
       continue;
     }
-    let page = pageByTab.get(reference.tabId);
+    let page = pageByTab.get(key);
     if (page === undefined) {
       page = await readPage(adapter, reference, options);
-      pageByTab.set(reference.tabId, page);
+      pageByTab.set(key, page);
     }
     // The page of a tab whose selection came first is already in place; push each read exactly once.
     if (page && !resolved.includes(page)) resolved.push(page);

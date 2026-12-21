@@ -34,18 +34,6 @@ test("stopping and failing keep their own state words", () => {
   assert.equal(error[1].text, "失败 · 2s");
 });
 
-test("an event kind the protocol no longer has renders no row instead of failing the replay", async () => {
-  const { replayEntries } = await import("../apps/desktop/src/renderer/src/agent-entries.ts");
-  // A pre-ADR 0037 task.jsonl still holds `handoff` lines; task-store reads lines as JSON without validation.
-  const removed = { kind: "handoff", callId: "c1", category: "login", reason: "sign in", tabIds: [] };
-  assert.deepEqual(entriesFor(removed, { current: 0 }, { startedAt: 0 }), []);
-  const replayed = replayEntries({
-    sessionFile: "/tmp/session.jsonl",
-    turns: [{ id: "t0", startedAt: "2026-12-20T00:00:00.000Z", text: "历史任务", mode: "local", outcome: "done", events: [removed, { kind: "message", text: "回答" }] }],
-  });
-  assert.deepEqual(replayed.entries.map((entry) => entry.kind), ["user", "agent", "mode"]);
-});
-
 test("a prompt without a wall clock shows the state word alone", () => {
   assert.equal(resultText({ kind: "cancelled" }, 0), "已暂停生成");
 });

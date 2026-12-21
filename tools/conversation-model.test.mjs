@@ -17,7 +17,7 @@ const listeners = [];
 globalThis.window = { piBrowser: { agent: { onEvent: (listener) => { listeners.push(listener); return () => {}; } } } };
 
 const { ConversationStore } = await import("../apps/desktop/src/renderer/src/conversations.ts");
-const { browserPhaseLabel, replayEntries } = await import("../apps/desktop/src/renderer/src/agent-entries.ts");
+const { browserPhaseLabel, replayEntries, taskReplies } = await import("../apps/desktop/src/renderer/src/agent-entries.ts");
 
 const emit = (taskId, event) => { for (const listener of listeners) listener(taskId, event); };
 const receipt = (requestId, status) => ({
@@ -97,7 +97,7 @@ test("two tab-local snapshots cannot submit into the same running session file",
   store.attach(running, "task-running");
   emit("task-running", { kind: "session", sessionFile: "shared.jsonl", mode: "chat" });
   store.startDraft();
-  const history = { sessionFile: "shared.jsonl", turns: [{ id: "old", startedAt: "2026-12-05T10:00:00.000Z", text: "旧任务", mode: "chat", outcome: "done", events: [] }] };
+  const history = { id: "old", title: "前一任务", mode: "chat", sessionFile: "shared.jsonl", turns: [{ id: "old", startedAt: "2026-12-05T10:00:00.000Z", text: "前一任务", mode: "chat", outcome: "done", events: [] }] };
   store.loadFromHistory(history);
   assert.equal(store.sessionRunningElsewhere("shared.jsonl"), true);
   assert.equal(store.sessionRunningElsewhere("other.jsonl"), false);
@@ -145,6 +145,22 @@ test("a queued follow-up that fires becomes the running task and logs its user r
   assert.equal(store.owns("task-next"), true);
 });
 
+test("a duplicate view of a session does not receive another tab's queued task", () => {
+  const store = new ConversationStore();
+  const sessionFile = "shared.jsonl";
+  const detail = { id: "shared", title: "共享会话", mode: "local", sessionFile, turns: [] };
+  const original = store.loadFromHistory(detail);
+  const later = store.loadFromHistory(detail);
+  store.beginPrompt("主任务");
+  store.attach(later, "owner-task");
+  store.enqueuePrompt("owner-queue", "排队消息", [], undefined, "local");
+  emit("next-task", { kind: "queued", sessionFile, queueId: "owner-queue" });
+  assert.equal(store.get(original).entries.length, 0);
+  assert.equal(store.get(later).queue.length, 0);
+  assert.equal(store.get(later).entries.at(-1).prompt.taskId, "next-task");
+  assert.equal(store.get(later).entries.at(-1).text, "排队消息");
+});
+
 test("立即追问 moves a queued follow-up into the running turn without ending the task", () => {
   const store = new ConversationStore();
   const id = store.beginPrompt("正在执行");
@@ -172,8 +188,39 @@ test("model events that beat the task id are buffered and replayed like any othe
   assert.deepEqual(snapshot.entries.map((entry) => entry.text), ["先到的事件", "流式"]);
 });
 
+test("live and replayed replies share the task's recorded fork boundaries after a steer", () => {
+  const store = new ConversationStore();
+  const id = store.beginPrompt("首条任务", [], undefined, "local", undefined, { sourceDetached: true });
+  const session = { kind: "session", mode: "local", sessionFile: "session.jsonl", sessionStartId: null };
+  const done = { kind: "done", id: 1, text: "最终回答", sessionFile: "session.jsonl", sessionEndId: "end" };
+  const events = [
+    session,
+    { kind: "message", text: "中间回答" },
+    { kind: "steered", queueId: "q-1", text: "立即追问" },
+    { kind: "message", text: "最终回答" },
+    done,
+  ];
+  // Events that race ahead of the invoke result are replayed when the task ID arrives.
+  events.forEach((event) => emit("steered-task", event));
+  store.attach(id, "steered-task");
+  const replayed = replayEntries({
+    id: "steered-conversation", title: "首条任务", mode: "local", sessionFile: "session.jsonl",
+    turns: [{ id: "steered-task", startedAt: "2026-12-05T10:00:00.000Z", text: "首条任务", mode: "local", outcome: "done", sessionStartId: null, sessionEndId: "end", sourceDetached: true, events }],
+  });
+  for (const entries of [store.get(id).entries, replayed.entries]) {
+    const pairs = taskReplies(entries);
+    assert.equal(pairs.size, 1);
+    const [key, prompt] = [...pairs][0];
+    assert.equal(entries.find((entry) => entry.key === key).text, "最终回答");
+    assert.equal(prompt.text, "首条任务");
+    const { taskId, sessionStartId, sessionEndId, sourceDetached } = prompt.prompt;
+    assert.deepEqual({ taskId, sessionStartId, sessionEndId, sourceDetached }, { taskId: "steered-task", sessionStartId: null, sessionEndId: "end", sourceDetached: true });
+  }
+});
+
 test("history replay restores the model from turn metadata and shows it on the turn line", () => {
   const detail = {
+    id: "history-conversation", title: "历史任务", mode: "chat",
     sessionFile: "s.jsonl",
     turns: [
       {
@@ -217,9 +264,8 @@ test("history replay restores the model from turn metadata and shows it on the t
   const store = new ConversationStore();
   const id = store.loadFromHistory(detail);
   assert.equal(store.get(id).model.modelName, "Claude Sonnet 4");
-  // Old tasks recorded before model metadata existed fall back to the default placeholder.
-  const legacy = replayEntries({ turns: [{ id: "t0", startedAt: "2026-11-01T00:00:00.000Z", text: "旧任务", mode: "chat", outcome: "failed", events: [] }] });
-  assert.equal(legacy.model, null);
+  const failed = replayEntries({ id: "failed", title: "任务失败", mode: "chat", turns: [{ id: "t0", startedAt: "2026-11-01T00:00:00.000Z", text: "任务失败", mode: "chat", outcome: "failed", events: [] }] });
+  assert.equal(failed.model, null);
 });
 
 test("history replay restores a capsule turn's chips from htmlContent; a quote-only turn stays text", () => {
@@ -316,14 +362,16 @@ test("retitle renames every in-memory snapshot of a session file and history rep
 
   // A later prompt in the renamed conversation keeps the name instead of its own first prompt.
   const resumed = store.loadFromHistory({
+    id: "renamed-chat", title: "项目复盘", mode: "chat",
     sessionFile: "/tmp/sessions/chat/c.jsonl",
     turns: [
-      { id: "t-old", startedAt: "2026-12-01T00:00:00.000Z", text: "旧提问", mode: "chat", title: "项目复盘", events: [] },
-      { id: "t-new", startedAt: "2026-12-02T00:00:00.000Z", text: "新提问", mode: "chat", title: "项目复盘", events: [] },
+      { id: "t-old", startedAt: "2026-12-01T00:00:00.000Z", text: "旧提问", mode: "chat", events: [] },
+      { id: "t-new", startedAt: "2026-12-02T00:00:00.000Z", text: "新提问", mode: "chat", events: [] },
     ],
   });
   assert.equal(store.get(resumed).title, "项目复盘", "a renamed conversation replays under its custom title");
   const unnamed = store.loadFromHistory({
+    id: "plain-chat", title: "普通提问", mode: "chat",
     turns: [{ id: "t-plain", startedAt: "2026-12-01T00:00:00.000Z", text: "普通提问", mode: "chat", events: [] }],
   });
   assert.equal(store.get(unnamed).title, "普通提问", "a conversation without a custom title replays under its first prompt");

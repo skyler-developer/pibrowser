@@ -535,7 +535,7 @@ export interface AgentApi {
    * main skips the source-tab capture, so the model sees no sourcePage metadata and a local task
    * borrows no user tab. `queueId` is the renderer's id of a queued follow-up: when the prompt goes
    * behind a running task, the item stays out of the log and its `queued`/`steered` events name it. */
-  prompt(text: string, options?: { conversation?: string; continued?: boolean; projectId?: string | null; images?: PromptImage[]; markup?: string; references?: PromptReference[]; htmlContent?: string; model?: PromptModelSelection; mode?: AgentMode; sourceDetached?: boolean; goal?: boolean; queueId?: string }): Promise<string>;
+  prompt(text: string, options?: { conversation?: string; continued?: boolean; projectId?: string | null; images?: PromptImage[]; markup?: string; references?: PromptReference[]; matchReferenceUrls?: boolean; htmlContent?: string; model?: PromptModelSelection; mode?: AgentMode; sourceDetached?: boolean; goal?: boolean; queueId?: string }): Promise<string>;
   /** Releases conversations that are not running. */
   reset(): Promise<void>;
   /** Stops the task with this id; other conversations keep running. */
@@ -574,28 +574,25 @@ export interface TaskMeta {
   endedAt?: string;
   /** Conversation file the task ran in, if one was recorded. */
   sessionFile?: string;
-  /** Starred state of the conversation; written onto every task of the conversation together. */
-  starred?: boolean;
-  /** Title the user gave the conversation; written onto every task of the conversation together and
-   * inherited by later turns. Absent while the conversation is titled by its first prompt. */
-  title?: string;
-  /** When the user last changed the title. A real rename moves the conversation to the top of the
-   * list, as it does in Tabbit, without touching the turn times the row displays. */
-  renamedAt?: string;
-  /** Project directory snapshot; absent on tasks recorded before project selection existed. */
+  /** pi entry just before the prompt. Null means the conversation had no prior context. */
+  sessionStartId?: string | null;
+  /** pi entry at settlement, when the task wrote to the session. */
+  sessionEndId?: string;
+  /** Project directory snapshot, when the conversation chose a project. */
   projectId?: string;
   projectName?: string;
   projectPath?: string;
-  /** Source page at send time, for current-page history matching; absent on detached/legacy turns. */
+  /** Source page granted at send time, for current-page history matching. */
   sourceUrl?: string;
-  /** Images the user pasted into the prompt; the bytes live beside task.json under `file`.
-   * Absent on tasks recorded before image paste existed. */
+  sourceDetached?: true;
+  references?: PromptReference[];
+  /** Images pasted into the prompt. The named files live beside task.json. */
   attachments?: TaskAttachment[];
   /** The prompt as the user laid it out: the text with each attached image standing as `@name` where
    * it was pasted. The replay puts the image chips back between the words. */
   markup?: string;
   /** The draft's structured form: reference chips as `<pibrowser-reference data-*>` elements, so the
-   * replay can restore them. Absent on tasks recorded before references existed. */
+   * replay can restore them. */
   htmlContent?: string;
 }
 
@@ -617,9 +614,9 @@ export interface TaskDetail extends TaskMeta {
 }
 
 export interface ConversationSummary {
-  /** ID of the oldest retained task in this conversation. */
+  /** Durable conversation ID, independent of task retention. */
   id: string;
-  /** The user's title when one was set, otherwise the oldest retained turn's prompt. */
+  /** The user's title when one was set, otherwise the first prompt. */
   title: string;
   updatedAt: string;
   turnCount: number;
@@ -641,31 +638,40 @@ export interface ConversationSummary {
   projectId?: string;
   projectName?: string;
   projectPath?: string;
-  /** Unique source pages of retained turns, most recent first; absent on legacy conversations. */
+  /** Unique source pages of retained turns, most recent first. */
   sourceUrls?: string[];
 }
 
 export interface ConversationDetail {
+  id: string;
+  title: string;
+  mode: AgentMode;
+  project?: ProjectRef;
   sessionFile?: string;
   /** Retained turns, oldest first. */
   turns: TaskDetail[];
 }
 
+export interface HistoryForkBoundary {
+  taskId: string;
+  /** Stop before this task's prompt, to rerun it against the preceding model context. */
+  before?: boolean;
+}
+
 export interface HistoryApi {
   list(): Promise<ConversationSummary[]>;
   get(id: string): Promise<ConversationDetail | null>;
-  /** Stars or unstars one conversation (the id of any of its retained turns works). */
+  /** Stars or unstars one conversation by its durable ID. */
   setStarred(id: string, starred: boolean): Promise<void>;
-  /** Sets the title of one conversation (the id of any of its retained turns works). Resolves to the
+  /** Sets the title of one conversation by its durable ID. Resolves to the
    * title that was saved; rejects when it is blank or longer than `CONVERSATION_TITLE_MAX`. */
   rename(id: string, title: string): Promise<string>;
   /** Deletes one conversation's task records and its session file; refuses while a turn runs.
    * Resolves to the removed conversation's session file (null when it had none) so open views can
    * drop it, or null when the conversation no longer exists. */
   delete(id: string): Promise<{ sessionFile: string | null } | null>;
-  /** Forks the conversation running in a session file — the whole file, or only up to `turnIndex`
-   * (1-based user turn, that turn's reply included) — and resolves to the new conversation. */
-  fork(sessionFile: string, turnIndex?: number): Promise<ConversationDetail | null>;
+  /** Forks the whole session or at a retained task boundary, returning the new conversation. */
+  fork(sessionFile: string, boundary?: HistoryForkBoundary): Promise<ConversationDetail | null>;
 }
 
 export type ThemePreference = "system" | "light" | "dark";

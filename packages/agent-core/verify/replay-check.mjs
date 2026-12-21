@@ -20,6 +20,9 @@ if (process.versions.electron) {
   const { app } = await import("electron");
   assert.ok(process.env.PI_BROWSER_HISTORY_TEST_PROFILE);
   app.setPath("userData", process.env.PI_BROWSER_HISTORY_TEST_PROFILE);
+  app.on("browser-window-created", (_event, win) => {
+    win.once("ready-to-show", () => { win.focus(); app.focus({ steal: true }); });
+  });
   await import(new URL("out/main/index.js", desktop));
 } else {
   await verify();
@@ -98,9 +101,9 @@ async function verify() {
       // The disposable profile has no dismissed-import marker; on machines with Chrome installed
       // the first-launch import prompt would modal over the composer and block every click.
       chromeImportPromptDismissed: true,
-      selectedModel: { providerId: "history-mock", modelId: "history-fixture" },
+      selectedModel: { providerId: "custom-history-mock", modelId: "history-fixture" },
       customProviders: [{
-        id: "history-mock",
+        id: "custom-history-mock",
         name: "History Mock",
         baseUrl: `http://127.0.0.1:${server.address().port}/v1`,
         api: "openai-completions",
@@ -109,12 +112,16 @@ async function verify() {
       workspaceDir: join(profile, "workspace"),
     }));
     // Two similar failures without a session must remain two independent history rows.
+    const conversationsDir = join(profile, "conversations");
+    mkdirSync(conversationsDir);
     for (let i = 1; i <= 2; i++) {
       const id = `standalone-${i}`;
       const dir = join(profile, "tasks", id);
       mkdirSync(dir, { recursive: true });
-      writeFileSync(join(dir, "task.json"), JSON.stringify({ id, startedAt: `2026-01-01T00:00:0${i}.000Z`, text: "Standalone failure", mode: "chat", outcome: "failed" }));
-      writeFileSync(join(dir, "task.jsonl"), `${JSON.stringify({ kind: "error", id: i, message: "No session was saved" })}\n`);
+      const startedAt = `2026-01-01T00:00:0${i}.000Z`;
+      writeFileSync(join(conversationsDir, id + ".json"), JSON.stringify({ id, createdAt: startedAt, nextSequence: 1, title: "Standalone failure", mode: "chat", starred: false }));
+      writeFileSync(join(dir, "task.json"), JSON.stringify({ id, conversationId: id, sequence: 0, startedAt, endedAt: startedAt, text: "Standalone failure", mode: "chat", outcome: "failed" }));
+      writeFileSync(join(dir, "task.jsonl"), JSON.stringify({ at: startedAt, kind: "error", id: i, message: "No session was saved" }) + "\n");
     }
 
     const env = { ...process.env, PI_BROWSER_HISTORY_TEST_PROFILE: profile, DEEPSEEK_API_KEY: "test-key" };
@@ -408,7 +415,7 @@ async function verify() {
     ]);
     const [conversation, standalone] = await list();
     assert.deepEqual(conversation.sourceUrls, [fixtureUrl], "the conversation records its source page");
-    assert.equal(standalone.sourceUrls, undefined, "legacy records stay outside page-related history");
+    assert.equal(standalone.sourceUrls, undefined, "tasks without a source stay outside page-related history");
     const detail = await get(conversation.id);
     assert.ok(detail.sessionFile);
     assert.deepEqual(detail.turns.map(({ text, outcome }) => [text, outcome]), [
@@ -581,8 +588,11 @@ async function verify() {
     const regenerateRequests = requests.length;
     await ui.locator(".entry.agent:not(.error) .model-trigger").last().click();
     await ui.getByRole("menuitem", { name: "用当前模型重新回答", exact: true }).click();
-    await ui.locator(".entry.result").waitFor({ state: "detached" });
-    await ui.locator(".entry.result").waitFor();
+    await ui.waitForFunction((prior) => {
+      const result = document.querySelector(".agent-log .entry.result");
+      const replies = [...document.querySelectorAll(".agent-log .entry.agent")];
+      return Boolean(result && replies.at(-1)?.textContent.includes(prior));
+    }, "Mock reply " + (regenerateRequests + 1));
     assert.match(await ui.locator(".entry.result").textContent(), /完成/);
     assert.equal(requests.length, regenerateRequests + 1);
     assert.ok(requests.at(-1).at(-1).startsWith("Follow-up question"), "regeneration resends the selected turn");
@@ -601,8 +611,11 @@ async function verify() {
     const singleRequests = requests.length;
     await ui.locator(".entry.agent:not(.error) .model-trigger").last().click();
     await ui.getByRole("menuitem", { name: "用当前模型重新回答", exact: true }).click();
-    await ui.locator(".entry.result").waitFor({ state: "detached" });
-    await ui.locator(".entry.result").waitFor();
+    await ui.waitForFunction((expected) => {
+      const result = document.querySelector(".agent-log .entry.result");
+      const replies = [...document.querySelectorAll(".agent-log .entry.agent")];
+      return Boolean(result && replies.at(-1)?.textContent.includes(expected));
+    }, "Mock reply " + (singleRequests + 2));
     assert.match(await ui.locator(".entry.result").textContent(), /完成/);
     // The fixture's "First question" requests a list_tabs tool call, so one regenerated turn
     // reaches the mock model twice: the tool-call request and the follow-up carrying its result.
@@ -737,6 +750,21 @@ async function verify() {
     assert.match(await result.last().textContent(), /完成/);
     assert.ok(requests.at(-1).some((text) => text.startsWith(draft)), "the steered message reaches the model in the same task");
     assert.equal(await stopButton.count(), 0);
+    const steeredSource = (await list())[0];
+    const steeredDetail = await get(steeredSource.id);
+    const steeredTask = steeredDetail.turns.at(-1);
+    assert.ok(steeredTask.sessionEndId && steeredTask.sessionStartId);
+    assert.ok(steeredTask.events.some(({ kind, text }) => kind === "steered" && text === draft));
+    await send("Later prompt excluded from fork", "done");
+    const branch = await ui.evaluate(({ sessionFile, taskId }) => window.piBrowser.history.fork(sessionFile, { taskId }), { sessionFile: steeredSource.sessionFile, taskId: steeredTask.id });
+    assert.equal(branch.turns.length, steeredDetail.turns.length);
+    assert.ok(branch.turns.at(-1).events.some(({ kind, text }) => kind === "steered" && text === draft));
+    const forkEntries = readFileSync(branch.sessionFile, "utf8").trim().split("\n").map(JSON.parse);
+    const forkUserTexts = forkEntries.filter((entry) => entry.type === "message" && entry.message.role === "user")
+      .flatMap(({ message }) => message.content.map(({ text }) => text));
+    assert.ok(forkUserTexts.some((text) => text?.startsWith(draft)));
+    assert.ok(!forkUserTexts.some((text) => text?.startsWith("Later prompt excluded from fork")));
+    assert.equal((await get(steeredSource.id)).turns.at(-1).text, "Later prompt excluded from fork");
     await selectMode("chat");
 
     await ui.evaluate(() => window.piBrowser.tabs.create());

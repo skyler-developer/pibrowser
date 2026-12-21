@@ -1,14 +1,12 @@
-// Focused tests for TaskStore conversation actions (ExecPlan 2026-12-06): starring flags every turn
-// of one conversation, delete refuses a running conversation and removes records plus the recorded
-// session file, and forkCopy replays a prefix of turns onto the forked session file. Run: pnpm test
+// TaskStore tests for conversation identity, retention, disk validation and forked history.
 
 import assert from "node:assert/strict";
-import { mkdtempSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync, appendFileSync } from "node:fs";
+import fs, { mkdtempSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync, appendFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { register } from "node:module";
+import { register, syncBuiltinESMExports } from "node:module";
 
 // agent-core/desktop sources use .js specifiers for their .ts files; plain Node needs the hook.
 register("./ts-resolve.mjs", import.meta.url);
@@ -18,8 +16,6 @@ const { TaskStore } = await import("../apps/desktop/src/main/task-store.ts");
 async function seedConversation(store, { turns, sessionFile, running = false }) {
   let oldestId;
   for (const [index, text] of turns.entries()) {
-    // Task ids carry a millisecond timestamp; begins in the same millisecond would collide.
-    if (index > 0) await delay(2);
     const task = store.begin({ text, mode: "chat" });
     oldestId ??= task.id;
     store.append(task.id, { kind: "message", text: `回答${index + 1}` });
@@ -29,7 +25,25 @@ async function seedConversation(store, { turns, sessionFile, running = false }) 
   return oldestId;
 }
 
-test("setStarred flags every turn of one conversation and listConversations surfaces it", async () => {
+function setStart(store, id, startedAt) {
+  const file = join(store.receiptDirectory(id), "task.json");
+  writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), startedAt }));
+}
+
+function seedFinishedTasks(userData, count, startedAt) {
+  // Seed at disk boundaries to reach the cap in one pruning pass.
+  for (let i = 0; i < count; i++) {
+    const id = "finished-" + i;
+    const dir = join(userData, "tasks", id);
+    mkdirSync(dir);
+    writeFileSync(join(dir, "task.json"), JSON.stringify({
+      id, conversationId: id, sequence: 0, text: "finished", mode: "local",
+      startedAt, endedAt: startedAt, outcome: "done",
+    }));
+  }
+}
+
+test("setStarred updates only the conversation record", async () => {
   const userData = mkdtempSync(join(tmpdir(), "pibrowser-tasks-"));
   try {
     const store = new TaskStore(userData);
@@ -41,6 +55,7 @@ test("setStarred flags every turn of one conversation and listConversations surf
     store.setStarred(id, true);
     assert.ok(store.listConversations().find((c) => c.id === id)?.starred, "the conversation is starred");
     assert.ok(!store.listConversations().find((c) => c.id === plain.id)?.starred, "other conversations are untouched");
+    assert.ok(store.readConversation(id).turns.every((turn) => !Object.hasOwn(turn, "starred")));
 
     store.setStarred(id, false);
     assert.ok(!store.listConversations().find((c) => c.id === id)?.starred, "un-starring clears the flag");
@@ -49,7 +64,7 @@ test("setStarred flags every turn of one conversation and listConversations surf
   }
 });
 
-test("renameConversation titles every turn, is inherited by later turns and kept by forks", async () => {
+test("renameConversation updates a single record and forks keep its title", async () => {
   const userData = mkdtempSync(join(tmpdir(), "pibrowser-tasks-"));
   try {
     const store = new TaskStore(userData);
@@ -64,9 +79,11 @@ test("renameConversation titles every turn, is inherited by later turns and kept
     assert.equal(listed[0].id, id, "a real rename moves the conversation to the top, as in Tabbit");
     assert.equal(listed.find((c) => c.id === id)?.title, "周报", "the conversation lists under the new title");
     assert.equal(listed.find((c) => c.id === plain.id)?.title, "独立任务", "other conversations keep their prompt title");
-    assert.deepEqual(store.readConversation(id).turns.map((turn) => turn.title), ["周报", "周报"], "every turn carries the title");
+    assert.equal(store.readConversation(id).title, "周报");
+    assert.ok(store.readConversation(id).turns.every((turn) => !Object.hasOwn(turn, "title")));
 
     // Saving the title it already has is not a rename: a newer conversation stays above it.
+    await delay(2);
     const newer = store.begin({ text: "更晚的任务", mode: "chat" });
     store.finish(newer.id, "done");
     assert.equal(store.listConversations()[0].id, newer.id, "a newer turn leads the list");
@@ -77,14 +94,17 @@ test("renameConversation titles every turn, is inherited by later turns and kept
     assert.equal(store.listConversations()[0].id, id, "a changed title moves the conversation back to the top");
     store.renameConversation(id, "周报");
 
-    // A turn that starts after the rename joins the conversation and inherits the title.
+    // A later turn joins the same conversation record.
     await delay(2);
     const next = store.begin({ text: "三", mode: "chat" });
     store.attachSession(next.id, sessionFile);
-    assert.equal(store.readConversation(id).turns.at(-1).title, "周报", "a later turn inherits the title");
+    assert.equal(store.readConversation(id).title, "周报");
+    assert.equal(store.readConversation(id).turns.at(-1).id, next.id);
+    store.setStarred(id, true);
 
     const forkId = store.forkCopy(sessionFile, join(userData, "sessions", "chat", "b.jsonl"));
     assert.equal(store.listConversations().find((c) => c.id === forkId)?.title, "周报", "a fork keeps the title");
+    assert.equal(store.listConversations().find((c) => c.id === forkId)?.starred, false, "a fork starts unpinned");
 
     assert.throws(() => store.renameConversation(id, "   "), /会话名称/, "a blank title is refused");
     assert.equal(store.renameConversation(plain.id, "长".repeat(500)).length, 500, "a title at the limit is accepted");
@@ -98,17 +118,18 @@ test("renameConversation titles every turn, is inherited by later turns and kept
 test("deleteConversation refuses a running conversation and reports the session file", async () => {
   const userData = mkdtempSync(join(tmpdir(), "pibrowser-tasks-"));
   try {
-    const store = new TaskStore(userData);
+    const running = new Set();
+    const store = new TaskStore(userData, () => running);
     const sessionFile = join(userData, "sessions", "chat", "a.jsonl");
     const id = await seedConversation(store, { turns: ["一"], sessionFile, running: true });
-    const inFlight = store.list().find((task) => !task.outcome);
+    running.add(id);
 
-    assert.throws(() => store.deleteConversation(id, new Set([inFlight.id])), /在执行/);
+    assert.throws(() => store.deleteConversation(id), /在执行/);
     // A task without an outcome that nothing is executing is a crash leftover: deleting is the way out.
-    const leftover = store.deleteConversation(id, new Set());
+    const leftover = new TaskStore(userData).deleteConversation(id);
     assert.deepEqual(leftover, { sessionFile });
     assert.equal(store.listConversations().length, 0, "the conversation's records are gone");
-    assert.equal(store.deleteConversation(id, new Set()), null, "deleting again finds nothing");
+    assert.equal(store.deleteConversation(id), null, "deleting again finds nothing");
   } finally {
     rmSync(userData, { recursive: true, force: true });
   }
@@ -120,7 +141,8 @@ test("forkCopy replays the prefix turns onto the forked session file", async () 
     const store = new TaskStore(userData);
     const sessionFile = join(userData, "sessions", "chat", "a.jsonl");
     const forkedFile = join(userData, "sessions", "chat", "b.jsonl");
-    await seedConversation(store, { turns: ["一", "二", "三"], sessionFile });
+    const sourceId = await seedConversation(store, { turns: ["一", "二", "三"], sessionFile });
+    const sourceTurns = store.readConversation(sourceId).turns;
 
     const whole = store.forkCopy(sessionFile, forkedFile);
     assert.ok(whole);
@@ -128,7 +150,7 @@ test("forkCopy replays the prefix turns onto the forked session file", async () 
     assert.equal(store.readConversation(whole)?.sessionFile, forkedFile);
     assert.equal(store.listConversations().length, 2, "source and fork are separate conversations");
 
-    const partialId = store.forkCopy(sessionFile, `${forkedFile}.2`, 2);
+    const partialId = store.forkCopy(sessionFile, `${forkedFile}.2`, { taskId: sourceTurns[1].id });
     assert.notEqual(partialId, null);
     const partial = store.readConversation(partialId);
     assert.equal(partial.turns.length, 2, "a turn-limited fork copies the prefix only");
@@ -143,20 +165,192 @@ test("forkCopy replays the prefix turns onto the forked session file", async () 
     assert.equal(store.readConversation(secondFork)?.turns.length, 3);
     const sourceConversation = store.listConversations().find((c) => c.sessionFile === sessionFile);
     assert.equal(store.conversationBySession(sessionFile).id, sourceConversation.id, "the source conversation keeps its identity");
-    assert.equal(store.conversationBySession(sessionFile).turnCount, 3, "the retained turn count feeds the fork alignment check");
   } finally {
     rmSync(userData, { recursive: true, force: true });
   }
 });
 
-test("conversationSessionFile finds the session of any retained turn", async () => {
+test("forks preserve numeric order, session boundaries and original times across restart", async (t) => {
+  const userData = mkdtempSync(join(tmpdir(), "pibrowser-task-order-"));
+  t.after(() => rmSync(userData, { recursive: true, force: true }));
+  const store = new TaskStore(userData);
+  const sessionFile = "source.jsonl";
+  const forkedFile = "branch.jsonl";
+  const turnTexts = Array.from({ length: 12 }, (_, i) => String(i + 1));
+  const id = await seedConversation(store, { turns: turnTexts, sessionFile });
+  const [, second] = store.readConversation(id).turns;
+  store.attachSession(second.id, sessionFile, "pi-first-reply");
+  store.append(second.id, { kind: "session", sessionFile, mode: "chat", sessionStartId: "pi-first-reply" });
+  const forkId = store.forkCopy(sessionFile, forkedFile);
+  const restored = new TaskStore(userData);
+  assert.equal(restored.conversationBySession(forkedFile).id, forkId);
+  const detail = restored.readConversation(forkId);
+  assert.deepEqual(detail.turns.map((task) => task.text), turnTexts);
+  assert.deepEqual(detail.turns.map((task) => task.startedAt), store.readConversation(id).turns.map((task) => task.startedAt));
+  assert.equal(detail.turns[1].sessionStartId, "pi-first-reply");
+  assert.equal(detail.turns[1].events.find((event) => event.kind === "session").sessionFile, forkedFile);
+  const continued = restored.begin({ text: "13", mode: "local" });
+  restored.attachSession(continued.id, forkedFile, "pi-twelfth-reply");
+  restored.finish(continued.id, "done", { sessionEndId: "pi-thirteenth-reply" });
+  assert.equal(restored.readConversation(forkId).turns.at(-1).sessionEndId, "pi-thirteenth-reply");
+});
+
+test("a fork before the oldest visible task can resume pi context with zero copied turns", async (t) => {
+  const userData = mkdtempSync(join(tmpdir(), "pibrowser-empty-branch-"));
+  t.after(() => rmSync(userData, { recursive: true, force: true }));
+  const store = new TaskStore(userData);
+  const original = store.begin({ text: "原会话", mode: "local", projectId: "project-a", projectName: "A", projectPath: "/projects/a" });
+  store.attachSession(original.id, "source.jsonl", "pi-pruned-reply");
+  store.finish(original.id, "done", { sessionEndId: "pi-current-reply" });
+  assert.throws(() => store.forkCopy("source.jsonl", "bad-branch.jsonl", { taskId: "missing" }), /已不可用/);
+  assert.equal(store.conversationBySession("bad-branch.jsonl"), null);
+  const forkId = store.forkCopy("source.jsonl", "branch.jsonl", { taskId: original.id, before: true });
+  assert.deepEqual(store.readConversation(forkId), {
+    id: forkId, title: "原会话", mode: "local", project: { id: "project-a", name: "A", path: "/projects/a" },
+    sessionFile: "branch.jsonl", turns: [],
+  });
+  const next = store.begin({ text: "重试", mode: "local", projectId: "project-a", projectName: "A", projectPath: "/projects/a" });
+  store.attachSession(next.id, "branch.jsonl", "pi-pruned-reply");
+  assert.equal(store.readConversation(forkId).turns[0].id, next.id);
+  assert.deepEqual(store.deleteConversation(forkId), { sessionFile: "branch.jsonl" });
+  assert.equal(store.readConversation(forkId), null);
+});
+
+for (const name of ["attachment-1.png", "task.jsonl"]) {
+  test("an unreadable " + name + " rolls back staged turns and leaves the source readable", async (t) => {
+    const userData = mkdtempSync(join(tmpdir(), "pibrowser-fork-rollback-"));
+    t.after(() => rmSync(userData, { recursive: true, force: true }));
+    const store = new TaskStore(userData);
+    const sessionFile = "source.jsonl";
+    const sourceId = await seedConversation(store, { turns: ["一", "二"], sessionFile });
+    const second = store.readConversation(sourceId).turns[1];
+    const dir = store.receiptDirectory(second.id);
+    if (name === "attachment-1.png") {
+      const record = join(dir, "task.json");
+      const meta = JSON.parse(readFileSync(record, "utf8"));
+      writeFileSync(record, JSON.stringify({ ...meta, attachments: [{ file: name, name: "image.png", mimeType: "image/png" }] }));
+    } else rmSync(join(dir, name));
+    // Reading/copying a directory as a transcript or image is an I/O error, even as root.
+    mkdirSync(join(dir, name));
+    const existing = readdirSync(join(userData, "tasks"));
+    assert.throws(() => store.forkCopy(sessionFile, "branch.jsonl"));
+    assert.deepEqual(readdirSync(join(userData, "tasks")), existing);
+    assert.equal(store.conversationBySession("branch.jsonl"), null);
+    assert.deepEqual(store.readConversation(sourceId).turns.map((task) => task.text), ["一", "二"]);
+  });
+}
+
+test("forked tasks retain explicit references and whether the implicit source was detached", (t) => {
+  const userData = mkdtempSync(join(tmpdir(), "pibrowser-task-references-"));
+  t.after(() => rmSync(userData, { recursive: true, force: true }));
+  const store = new TaskStore(userData);
+  const references = [{ type: "selection", tabId: "tab:2", title: "Explicit page", url: "https://example.test/", text: "Quoted words" }];
+  const task = store.begin({ text: "总结选区", mode: "local", sourceDetached: true, references });
+  store.attachSession(task.id, "source.jsonl", null);
+  store.finish(task.id, "done", { sessionEndId: "finished-entry" });
+  const clone = store.forkCopy("source.jsonl", "branch.jsonl", { taskId: task.id });
+  const reloaded = new TaskStore(userData);
+  const turn = reloaded.readConversation(clone).turns[0];
+  assert.deepEqual(turn.references, references);
+  assert.equal(turn.sourceDetached, true);
+  assert.equal(turn.sourceUrl, undefined);
+  assert.equal(reloaded.listConversations().find((item) => item.id === clone).sourceUrls, undefined);
+});
+
+test("retention protects live tasks and keeps a conversation id, title and pin after the first turn is pruned", (t) => {
+  const userData = mkdtempSync(join(tmpdir(), "pibrowser-task-retention-"));
+  t.after(() => rmSync(userData, { recursive: true, force: true }));
+  const running = new Set();
+  const store = new TaskStore(userData, () => running);
+  const active = store.begin({ text: "运行中", mode: "local" });
+  running.add(active.id);
+  const original = store.begin({ text: "原名", mode: "chat" });
+  const sessionFile = "keep-identity.jsonl";
+  store.attachSession(original.id, sessionFile, null);
+  store.finish(original.id, "done", { sessionEndId: "old-leaf" });
+  store.renameConversation(original.id, "新名字");
+  store.setStarred(original.id, true);
+  const next = store.begin({ text: "第二轮", mode: "local" });
+  store.attachSession(next.id, sessionFile, "old-leaf");
+  store.finish(next.id, "done", { sessionEndId: "new-leaf" });
+
+  setStart(store, active.id, "2025-11-01T00:00:00.000Z");
+  setStart(store, original.id, "2025-11-02T00:00:00.000Z");
+  setStart(store, next.id, "2025-11-04T00:00:00.000Z");
+  seedFinishedTasks(userData, 498, "2025-11-03T00:00:00.000Z");
+  store.prune();
+  assert.equal(readdirSync(join(userData, "tasks")).length, 500);
+  assert.ok(existsSync(store.receiptDirectory(active.id)), "an older running task survives");
+  assert.equal(existsSync(store.receiptDirectory(original.id)), false, "the oldest eligible task is removed");
+  const restarted = new TaskStore(userData);
+  const summary = restarted.listConversations().find((item) => item.id === original.id);
+  assert.equal(summary.title, "新名字");
+  assert.equal(summary.starred, true);
+  assert.equal(summary.turnCount, 1);
+  assert.equal(restarted.readConversation(original.id).turns[0].id, next.id);
+});
+
+test("forking enforces the retention cap and preserves live turns and the new copies", async (t) => {
+  const userData = mkdtempSync(join(tmpdir(), "pibrowser-fork-retention-"));
+  t.after(() => rmSync(userData, { recursive: true, force: true }));
+  const running = new Set();
+  const store = new TaskStore(userData, () => running);
+  const active = store.begin({ text: "Active in another window", mode: "local" });
+  running.add(active.id);
+  setStart(store, active.id, "2000-01-01T00:00:00.000Z");
+  const sessionFile = "source.jsonl";
+  const source = await seedConversation(store, { turns: ["一", "二"], sessionFile });
+  // Straddle the new copy's clock time: a clock correction must not age a new fork out.
+  const current = store.readConversation(source);
+  setStart(store, current.turns[0].id, "2100-01-01T00:00:00.000Z");
+  setStart(store, current.turns[1].id, "2100-01-02T00:00:00.000Z");
+  seedFinishedTasks(userData, 497, "2099-01-01T00:00:00.000Z");
+  const fork = store.forkCopy(sessionFile, "branch.jsonl");
+  assert.equal(readdirSync(join(userData, "tasks")).length, 500);
+  assert.ok(existsSync(store.receiptDirectory(active.id)));
+  assert.deepEqual(store.readConversation(source).turns.map((turn) => turn.text), ["一", "二"]);
+  assert.deepEqual(store.readConversation(fork).turns.map((turn) => turn.text), ["一", "二"]);
+});
+
+test("a retention I/O failure after publishing a fork leaves the fork committed", (t) => {
+  const userData = mkdtempSync(join(tmpdir(), "pibrowser-fork-prune-failure-"));
+  const store = new TaskStore(userData);
+  const sessionFile = "source.jsonl";
+  const turn = store.begin({ text: "Fork source", mode: "chat" });
+  store.attachSession(turn.id, sessionFile);
+  store.finish(turn.id, "done");
+  seedFinishedTasks(userData, 499, "2000-01-01T00:00:00.000Z");
+
+  const originalRemove = fs.rmSync;
+  const blocked = join(userData, "tasks", "finished-0");
+  const removal = t.mock.method(fs, "rmSync", (file, options) => {
+    if (file === blocked) throw Object.assign(new Error("Cannot remove old history"), { code: "EIO" });
+    return originalRemove(file, options);
+  });
+  syncBuiltinESMExports();
+  t.after(() => {
+    removal.mock.restore();
+    syncBuiltinESMExports();
+    rmSync(userData, { recursive: true, force: true });
+  });
+  const warn = t.mock.method(console, "warn", () => {});
+  const fork = store.forkCopy(sessionFile, "branch.jsonl");
+  assert.equal(warn.mock.callCount(), 1);
+  assert.deepEqual(new TaskStore(userData).readConversation(fork).turns.map((task) => task.text), ["Fork source"]);
+  assert.ok(existsSync(blocked), "unremoved stale turn can be retried later");
+});
+
+test("conversation lookup takes the conversation id and task lookup takes a retained task id", async () => {
   const userData = mkdtempSync(join(tmpdir(), "pibrowser-tasks-"));
   try {
     const store = new TaskStore(userData);
     const sessionFile = join(userData, "sessions", "chat", "a.jsonl");
     const id = await seedConversation(store, { turns: ["一", "二"], sessionFile });
     const tasks = store.readConversation(id).turns;
-    assert.equal(store.conversationSessionFile(tasks[tasks.length - 1].id), sessionFile, "the newest turn also resolves the conversation");
+    assert.equal(store.conversationSessionFile(id), sessionFile);
+    assert.equal(store.conversationSessionFile(tasks.at(-1).id), null, "individual turn ids cannot manage a conversation");
+    assert.equal(store.taskForSession(sessionFile, tasks.at(-1).id).text, "二");
+    assert.equal(store.taskForSession("other-session.jsonl", tasks.at(-1).id), null);
     assert.equal(store.conversationSessionFile("missing"), null);
   } finally {
     rmSync(userData, { recursive: true, force: true });
@@ -187,6 +381,26 @@ test("a corrupt task.json is quarantined instead of breaking history, finish and
   } finally {
     rmSync(userData, { recursive: true, force: true });
   }
+});
+
+test("valid JSON with the wrong task or event shape is rejected at the disk boundary", (t) => {
+  const userData = mkdtempSync(join(tmpdir(), "pibrowser-task-schema-"));
+  t.after(() => rmSync(userData, { recursive: true, force: true }));
+  const store = new TaskStore(userData);
+  const good = store.begin({ text: "正常任务", mode: "local" });
+  const bad = store.begin({ text: "有坏记录", mode: "local" });
+  const badFile = join(userData, "tasks", bad.id, "task.json");
+  const { startedAt, ...missingStartedAt } = JSON.parse(readFileSync(badFile, "utf8"));
+  writeFileSync(badFile, JSON.stringify(missingStartedAt));
+  const eventsFile = join(userData, "tasks", good.id, "task.jsonl");
+  store.append(good.id, { kind: "message", text: "好消息" });
+  for (const event of [null, { kind: "message", at: startedAt, text: 42 }, { kind: "handoff", at: startedAt }, { kind: "sources", at: startedAt, sources: [null] }]) {
+    appendFileSync(eventsFile, JSON.stringify(event) + "\n");
+  }
+  store.append(good.id, { kind: "message", text: "另一条好消息" });
+  assert.deepEqual(store.listConversations().map((item) => item.id), [good.id]);
+  assert.ok(existsSync(badFile + ".corrupt"));
+  assert.deepEqual(store.readConversation(good.id).turns[0].events.map((event) => event.text), ["好消息", "另一条好消息"]);
 });
 
 test("a tampered task.json id is quarantined and never reaches a filesystem path", () => {
@@ -223,7 +437,8 @@ test("task.json writes go through a temp file, and an unreadable record is skipp
     store.finish(task.id, "done");
     store.renameConversation(task.id, "新名字");
     assert.deepEqual(readdirSync(join(userData, "tasks", task.id)).sort(), ["task.json"], "no temp file is left behind");
-    assert.equal(JSON.parse(readFileSync(join(userData, "tasks", task.id, "task.json"), "utf8")).title, "新名字");
+    assert.deepEqual(readdirSync(join(userData, "conversations")), [task.id + ".json"], "the conversation write leaves no temp file");
+    assert.equal(store.readConversation(task.id).title, "新名字");
 
     // An I/O error says nothing about the record: a directory where task.json belongs is skipped
     // for this read and stays where it is (a parse failure, by contrast, is quarantined above).

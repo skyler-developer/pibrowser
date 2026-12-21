@@ -84,9 +84,10 @@ test("an explicit empty-draft selection survives later default changes", () => {
   assert.equal(store.get(follower).project, B, "untouched drafts still follow the default");
 });
 
-test("history restores the newest project snapshot; legacy history has none", () => {
+test("history restores the conversation's project snapshot when one exists", () => {
   const store = new ConversationStore();
   const detail = {
+    id: "project-chat", title: "第一轮", mode: "local", project: A,
     sessionFile: "session.jsonl",
     turns: [
       { id: "t1", startedAt: "2026-12-06T09:00:00.000Z", text: "第一轮", mode: "local", outcome: "done", projectId: A.id, projectName: A.name, projectPath: A.path, events: [] },
@@ -95,8 +96,8 @@ test("history restores the newest project snapshot; legacy history has none", ()
   };
   const id = store.loadFromHistory(detail);
   assert.deepEqual(store.get(id).project, A);
-  const legacy = store.loadFromHistory({ sessionFile: "old.jsonl", turns: [{ id: "old", startedAt: "2026-11-01T00:00:00.000Z", text: "旧任务", mode: "chat", events: [] }] });
-  assert.equal(store.get(legacy).project, null);
+  const unassociated = store.loadFromHistory({ id: "plain", title: "任务", mode: "chat", sessionFile: "plain.jsonl", turns: [{ id: "plain", startedAt: "2026-11-01T00:00:00.000Z", text: "任务", mode: "chat", events: [] }] });
+  assert.equal(store.get(unassociated).project, null);
 });
 
 test("task history persists project metadata and exposes it on conversation summaries", () => {
