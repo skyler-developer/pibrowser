@@ -1182,6 +1182,20 @@ export class ShellApp {
       !candidate.temporary && candidate.win === window && candidate.tabs.findByWebContentsId(contents.id));
   }
 
+  /** A URL another application asked the browser to open: a new foreground tab in the focused main window,
+   * or the first main window when none exists; the main partition keeps the user's logins. */
+  async openExternalUrl(url: string): Promise<void> {
+    const mainWindows = [...this.shells.values()].filter((candidate) => !candidate.temporary && !candidate.win.isDestroyed());
+    const target = mainWindows.find((candidate) => candidate.win.isFocused()) ?? mainWindows[0];
+    if (!target) {
+      await this.openWindow({ partition: MAIN_PARTITION, initialUrls: [url] });
+      return;
+    }
+    await target.tabs.create(url, { activate: true });
+    if (target.win.isMinimized()) target.win.restore();
+    target.win.show();
+  }
+
   private async extensionCreateTab(details: chrome.tabs.CreateProperties): Promise<[WebContents, BrowserWindow]> {
     const requested = typeof details.windowId === "number" && details.windowId >= 0
       ? [...this.shells.values()].find((candidate) => candidate.win.id === details.windowId)
@@ -2562,6 +2576,19 @@ async function main(): Promise<void> {
     app.quit();
     return;
   }
+  // Another application (an IM client, the OS "open with") hands URLs over in two ways: `open-url` on
+  // macOS, which fires before `ready` on a cold launch, and `second-instance` when a second process was
+  // started with the URL as an argument (Windows and Linux start the browser this way too). Both
+  // listeners must exist before the first await or the cold-launch URL is lost. The browser is not up
+  // yet, so URLs queue until ShellApp has started.
+  const queuedExternalUrls: string[] = [];
+  let openExternalUrl: (url: string) => void = (url) => { queuedExternalUrls.push(url); };
+  app.on("open-url", (event, url) => {
+    event.preventDefault();
+    if (isWebUrl(url)) openExternalUrl(url);
+  });
+  app.on("second-instance", (_event, argv) => { for (const url of webUrls(argv)) openExternalUrl(url); });
+  for (const url of webUrls(process.argv)) openExternalUrl(url);
   loadDevEnv(app);
   const debuggingPort = await freeLoopbackPort();
   app.commandLine.appendSwitch("remote-debugging-port", String(debuggingPort));
@@ -2579,8 +2606,16 @@ async function main(): Promise<void> {
   if (!existsSync(join(app.getPath("userData"), "settings.json")) && !process.env.DEEPSEEK_API_KEY) {
     console.error("[main] no API key yet; set one on the settings page");
   }
-  await new ShellApp(debuggingPort, app.getPath("userData")).start();
+  const shellApp = new ShellApp(debuggingPort, app.getPath("userData"));
+  await shellApp.start();
+  openExternalUrl = (url) => { void shellApp.openExternalUrl(url).catch((error) => console.error(error)); };
+  for (const url of queuedExternalUrls.splice(0)) openExternalUrl(url);
   app.on("window-all-closed", () => app.quit());
+}
+
+/** http(s) URLs among command-line arguments; a launch hands them over positionally, mixed with flags. */
+function webUrls(argv: string[]): string[] {
+  return argv.filter(isWebUrl);
 }
 
 main().catch((error) => {

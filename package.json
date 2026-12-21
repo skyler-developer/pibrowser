@@ -29,6 +29,7 @@
     "verify:page-menu": "pnpm build && pnpm --filter @pibrowser/desktop verify:page-menu",
     "verify:translate": "pnpm build && pnpm --filter @pibrowser/desktop verify:translate",
     "verify:task-panel": "pnpm build && pnpm --filter @pibrowser/desktop verify:task-panel",
+    "verify:external-url": "pnpm build && pnpm --filter @pibrowser/desktop verify:external-url",
     "verify:extensions": "pnpm build && pnpm --filter @pibrowser/desktop verify:extensions",
     "verify:extensions:store": "pnpm build && pnpm --filter @pibrowser/desktop verify:extensions:store",
     "verify:bench": "node packages/agent-core/verify/bench.mjs"

@@ -28,6 +28,11 @@ mac:
         - arm64
   # 本项目没有 Apple Developer 证书，签名由 scripts/after-pack.mjs 做 ad-hoc。
   identity: null
+  # 默认浏览器必须声明 http/https，否则 macOS 不把外部应用的 URL 交给 open-url 事件；
+  # 只在 mac 下声明，Windows 上写进注册表会抢走系统的 http 关联。
+  protocols:
+    - name: Web URL
+      schemes: [http, https]
 win:
   icon: build/icon.ico
   target:
