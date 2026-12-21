@@ -50,13 +50,25 @@ test("parseArgs rejects unknown flags, bad values and bare commands", () => {
   assert.throws(() => parseArgs(["nodejs", "--task", "x", "--effect", "mutate"]), /explicit request id/);
   assert.throws(() => parseArgs(["diagnose", "--effect", "read"]), /only valid for nodejs/);
   assert.throws(() => parseArgs(["nodejs", "--task", ".."]), /\.' or '\.\.'/);
+  assert.throws(() => parseArgs(["frobnicate"]), /Unknown command: frobnicate\. Run "pibrowser-cli help"/);
 });
 
 test("help prints usage and exits 0", async () => {
-  const s = streams();
-  const code = await cliMain(["help"], { userData: "/tmp/unused", ...s });
-  assert.equal(code, 0);
-  assert.match(s.stdout.chunks.join(""), /usage: pibrowser-cli/);
+  for (const argv of [
+    ["help"],
+    ["--help"],
+    ["-h"],
+    ["nodejs", "--help"],
+    [],
+  ]) {
+    const s = streams();
+    const code = await cliMain(argv, { userData: "/tmp/unused", ...s });
+    assert.equal(code, 0, `${JSON.stringify(argv)} exits 0`);
+    const out = s.stdout.chunks.join("");
+    assert.match(out, /usage: pibrowser-cli/, `${JSON.stringify(argv)} prints usage`);
+    assert.match(out, /skill install \| uninstall/);
+    assert.match(out, /help \| --help \| -h/);
+  }
 });
 
 test("missing endpoint.json maps to CLI_ENDPOINT_MISSING with the friendly message", async () => {

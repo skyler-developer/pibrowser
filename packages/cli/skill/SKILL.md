@@ -1,7 +1,7 @@
 ---
 name: pibrowser
 description: Drive PI 浏览器 (a real Chromium browser with the user's logins) from any agent that can run shell commands. Use it when the user asks to browse, read, fill, scrape or automate web pages with their existing sessions — the CLI takes whole Playwright JavaScript programs on stdin and returns JSON receipts.
-version: 0.1.3
+version: 0.1.4
 ---
 
 # PI 浏览器 CLI
@@ -33,6 +33,7 @@ worker or blank tab.
 | Run JavaScript | `pibrowser-cli nodejs --task NAME --effect read|mutate [--request-id ID] [--timeout-ms MS] < script.js` |
 | Finish a task | `pibrowser-cli finish --task NAME` |
 | Poll a receipt | `pibrowser-cli receipt --task NAME --request-id ID [--wait-ms MS]` |
+| Show usage | `pibrowser-cli help` (or `--help`) |
 
 ## Rules that keep the browser safe
 

@@ -54,9 +54,13 @@ export interface ParsedCommand {
   skillAction?: "install" | "uninstall";
 }
 
+const COMMANDS: readonly ParsedCommand["command"][] = ["diagnose", "nodejs", "claim", "resume", "receipt", "finish", "skill", "help"];
+
 /** Parses argv into one command. Throws a plain Error whose message is user-facing. */
 export function parseArgs(argv: string[]): ParsedCommand {
   const [command, ...rest] = argv;
+  // `--help`/`-h` are the usual first thing an Agent tries; all three spellings print usage.
+  if (command === "--help" || command === "-h") return { command: "help", claims: [] };
   const parsed: ParsedCommand = { command: (command ?? "help") as ParsedCommand["command"], claims: [] };
   for (let index = 0; index < rest.length; index++) {
     const flag = rest[index];
@@ -108,12 +112,16 @@ export function parseArgs(argv: string[]): ParsedCommand {
         parsed.command = "skill";
         break;
       }
+      case "--help":
+      case "-h":
+        return { command: "help", claims: [] };
       default:
         throw new Error(`Unknown argument: ${flag}`);
     }
   }
   if (parsed.claims.some((claim) => !/^tab:\d+$/.test(claim))) throw new Error("Claims must be repeated tab:<id> values.");
   if (parsed.task !== undefined) validateTaskName(parsed.task);
+  if (!COMMANDS.includes(parsed.command)) throw new Error(`Unknown command: ${parsed.command}. Run "pibrowser-cli help" for usage.`);
   if (parsed.effect !== undefined && parsed.command !== "nodejs") throw new Error("--effect is only valid for nodejs.");
   if (parsed.effect !== undefined) validateEffect(parsed.effect, parsed.requestId);
   return parsed;
@@ -340,4 +348,6 @@ const USAGE = `usage: pibrowser-cli <command> [options]
   resume --task NAME
   receipt --task NAME --request-id ID [--wait-ms MS]
   finish --task NAME
+  skill install | uninstall
+  help | --help | -h
 `;
