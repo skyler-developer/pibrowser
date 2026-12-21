@@ -1109,28 +1109,30 @@ body.translate-bubble-view #root {
   position: absolute;
   top: var(--panel-top, var(--page-top, 44px));
   bottom: 0;
-  width: 12px;
-  /* The full hit area stays inside the sidebar; only the 2px edge and grip become visible. */
+  width: 9px;
+  /* Match the native side-panel border hit area; the handle appears only on hover or focus. */
   z-index: 30;
   cursor: col-resize;
 }
 
-.panel-resizer::before,
 .panel-resizer::after {
   position: absolute;
-  left: 0;
+  top: calc(50% - 12px);
+  left: 2px;
+  width: 4px;
+  height: 24px;
+  border-radius: 2px;
   background: var(--accent);
   content: "";
   opacity: 0;
   pointer-events: none;
-  transition: opacity var(--motion-fast) ease-out;
 }
-.panel-resizer::before { inset-block: 0; width: 2px; }
-.panel-resizer::after { top: calc(50% - 20px); width: 3px; height: 40px; border-radius: 2px; }
-/* The full-height edge means a drag is in progress; hover and focus only light the grip. */
-.panel-resizer.dragging::before { opacity: .65; }
-.panel-resizer:is(:hover, .dragging)::after { opacity: .9; }
-.panel-resizer:focus-visible::after { background: var(--accent-ink); opacity: 1; }
+.panel-resizer:is(:hover, .dragging)::after { opacity: 1; }
+.panel-resizer:focus-visible::after {
+  outline: 2px solid var(--accent-ink);
+  outline-offset: 2px;
+  opacity: 1;
+}
 body.panel-dragging { cursor: col-resize; user-select: none; }
 
 /* Shared shell states. Window geometry is deliberately not animated. */
@@ -1754,7 +1756,7 @@ body.panel-dragging { cursor: col-resize; user-select: none; }
 .surface-state[role="alert"] .surface-state-title { color: var(--danger); }
 .surface-state-action { min-height: 32px; padding: 0 12px; border: 1px solid var(--control-line); border-radius: 8px; color: var(--accent-ink); }
 .surface-state-action:not(:disabled):hover { background: var(--accent-soft); }
-/* The edge and grip indicate keyboard focus without outlining the full-height hit area. */
+/* Only the short handle carries the focus ring, not the full-height hit area. */
 .panel-resizer:focus-visible { outline: none; }
 .sidebar[hidden] { display: none; }
 

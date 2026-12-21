@@ -34,7 +34,7 @@ import { bindProductTabs } from "./product-plugin-host/tabs";
 
 /** Page-area overlays hide the native page views while they are open. */
 type Overlay = "none" | "taskHistory" | "browserHistory";
-const PANEL_RESIZER_WIDTH = 12;
+const PANEL_RESIZER_WIDTH = 9;
 const HISTORY_EXIT_MS = 160;
 function ToolbarIcon({ kind }: { kind: "window" | "settings" | "chat" | "close" | "puzzle" }) {
   return (
@@ -530,13 +530,11 @@ export function App({ productPlugins }: { productPlugins: readonly ProductUiPlug
             aria-valuemax={panelMaxWidth}
             aria-valuenow={panelWidth}
             aria-valuetext={t(`${panelWidth} 像素`, `${panelWidth} px`)}
-            title={t("调整 AI 助手宽度：左右方向键，Home 最窄，End 最宽", "Resize the AI assistant: Left and Right arrows, Home for narrowest, End for widest")}
             style={{ right: sidebarWidth - PANEL_RESIZER_WIDTH, touchAction: "none" }}
             onKeyDown={(event) => {
               if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) return;
-              const step = event.shiftKey ? 40 : 10;
-              const width = event.key === "Home" ? panelMinWidth : event.key === "End" ? panelMaxWidth
-                : event.key === "ArrowLeft" ? clampPanelWidth(panelWidth + step, panelMaxWidth)
+              const step = 50;
+              const width = event.key === "ArrowLeft" ? clampPanelWidth(panelWidth + step, panelMaxWidth)
                 : event.key === "ArrowRight" ? clampPanelWidth(panelWidth - step, panelMaxWidth) : null;
               if (width === null) return;
               event.preventDefault();

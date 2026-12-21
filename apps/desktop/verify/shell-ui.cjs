@@ -3173,43 +3173,56 @@ async function verifyShellUi(window, js) {
       }
     }
   }
+  await js(() => window.piBrowser.shell.setPanelWidth(344));
+  await until("keyboard setup restores the 344px panel", () => js(() => document.querySelector(".panel-resizer").getAttribute("aria-valuenow") === "344"));
+  await until("panel handle is hidden without hover or focus", () => js(() =>
+    Number(getComputedStyle(document.querySelector(".panel-resizer"), "::after").opacity) === 0));
   await focus(".panel-resizer");
-  window.webContents.sendInputEvent({ type: "keyDown", keyCode: "Home" });
-  window.webContents.sendInputEvent({ type: "keyUp", keyCode: "Home" });
-  await until("keyboard resize to 280", () => js(() => document.querySelector(".panel-resizer").getAttribute("aria-valuenow") === "280"));
+  window.webContents.sendInputEvent({ type: "keyDown", keyCode: "Right" });
+  window.webContents.sendInputEvent({ type: "keyUp", keyCode: "Right" });
+  await until("ArrowRight narrows the panel by the native 50px step", () => js(() => document.querySelector(".panel-resizer").getAttribute("aria-valuenow") === "294"));
+  window.webContents.sendInputEvent({ type: "keyDown", keyCode: "Left" });
+  window.webContents.sendInputEvent({ type: "keyUp", keyCode: "Left" });
+  await until("ArrowLeft widens the panel by the native 50px step", () => js(() => document.querySelector(".panel-resizer").getAttribute("aria-valuenow") === "344"));
   window.webContents.debugger.attach("1.3");
   try {
     const { root } = await window.webContents.debugger.sendCommand("DOM.getDocument");
     const { nodeId } = await window.webContents.debugger.sendCommand("DOM.querySelector", { nodeId: root.nodeId, selector: ".panel-resizer" });
     await window.webContents.debugger.sendCommand("CSS.enable");
     await window.webContents.debugger.sendCommand("CSS.forcePseudoState", { nodeId, forcedPseudoClasses: ["focus-visible"] });
-    await until("keyboard focus highlights the grip without showing a drag edge", () => js(() => {
+    await until("keyboard focus shows the 4 by 24 handle and its focus ring without a drag edge", () => js(() => {
       const grip = document.querySelector(".panel-resizer");
+      const handle = getComputedStyle(grip, "::after");
       return grip.matches(":focus-visible") && getComputedStyle(grip).outlineStyle === "none" &&
-        Number(getComputedStyle(grip, "::before").opacity) === 0 && Number(getComputedStyle(grip, "::after").opacity) === 1;
+        getComputedStyle(grip, "::before").content === "none" && Number(handle.opacity) === 1 &&
+        handle.width === "4px" && handle.height === "24px" && handle.left === "2px" &&
+        handle.borderRadius === "2px" && handle.outlineStyle === "solid" && handle.outlineWidth === "2px";
     }));
     await window.webContents.debugger.sendCommand("CSS.forcePseudoState", { nodeId, forcedPseudoClasses: [] });
   } finally { window.webContents.debugger.detach(); }
   await js(() => document.querySelector(".panel-resizer").blur());
+  await js(() => window.piBrowser.shell.setPanelWidth(280));
+  await until("pointer setup restores the 280px panel", () => js(() => document.querySelector(".panel-resizer").getAttribute("aria-valuenow") === "280"));
   const panelGrip = await js(() => {
     const grip = document.querySelector(".panel-resizer").getBoundingClientRect();
     const sidebar = document.querySelector(".sidebar").getBoundingClientRect();
     return { x: grip.left + grip.width / 2, y: grip.top + 200, width: grip.width, inside: grip.left === sidebar.left };
   });
-  assert(panelGrip.width === 12 && panelGrip.inside, "the panel has a 12px grip inside the sidebar edge");
+  assert(panelGrip.width === 9 && panelGrip.inside, "the panel has a 9px grip inside the sidebar edge");
+  assert(await js(() => !document.querySelector(".panel-resizer").hasAttribute("title")), "hovering the panel grip does not show a tooltip");
   window.webContents.debugger.attach("1.3");
   try {
     await window.webContents.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mousePressed", x: panelGrip.x, y: panelGrip.y, button: "left", buttons: 1, clickCount: 1 });
-    await until("panel drag state and blue edge appear on press", () => js(() => {
+    await until("panel drag state and short handle appear on press without a full-height edge", () => js(() => {
       const grip = document.querySelector(".panel-resizer");
       return grip.classList.contains("dragging") && document.body.classList.contains("panel-dragging") &&
-        Number(getComputedStyle(grip, "::before").opacity) > 0;
+        getComputedStyle(grip, "::before").content === "none" && Number(getComputedStyle(grip, "::after").opacity) > 0;
     }));
     assert(await js(() => getComputedStyle(document.querySelector(".panel-resizer")).outlineStyle === "none"),
       "pointer dragging never outlines the full-height panel grip");
     await window.webContents.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseMoved", x: panelGrip.x - 64, y: panelGrip.y, button: "left", buttons: 1 });
     await until("panel and native page follow the same drag frame", async () => await js(() => document.querySelector(".panel-resizer").getAttribute("aria-valuenow") === "344") &&
-      page.getBounds().x + page.getBounds().width === Math.round(panelGrip.x - 6 - 64));
+      page.getBounds().x + page.getBounds().width === Math.round(panelGrip.x - panelGrip.width / 2 - 64));
     const firstRelease = { x: panelGrip.x - 64, y: panelGrip.y };
     await window.webContents.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseReleased", ...firstRelease, button: "left", buttons: 0, clickCount: 1 });
     await until("first pointer release clears the drag state", () => js(() => !document.querySelector(".panel-resizer").classList.contains("dragging") &&
@@ -3222,9 +3235,9 @@ async function verifyShellUi(window, js) {
     // A native child view may take hover during synthetic input; keep it explicitly on the grip to
     // check the case where a trackpad pointer is still on the divider after release.
     await window.webContents.debugger.sendCommand("CSS.forcePseudoState", { nodeId, forcedPseudoClasses: ["hover"] });
-    await until("the blue edge clears even when hovering over the released grip", () => js(() => {
+    await until("the short handle stays visible while hovering over the released grip without a full-height edge", () => js(() => {
       const grip = document.querySelector(".panel-resizer");
-      return Number(getComputedStyle(grip, "::before").opacity) === 0 && Number(getComputedStyle(grip, "::after").opacity) > 0;
+      return getComputedStyle(grip, "::before").content === "none" && Number(getComputedStyle(grip, "::after").opacity) > 0;
     }));
     await window.webContents.debugger.sendCommand("CSS.forcePseudoState", { nodeId, forcedPseudoClasses: [] });
     // Start a second drag without clicking anywhere else first.
@@ -3248,12 +3261,9 @@ async function verifyShellUi(window, js) {
   }, width, max, page.getBounds().x + page.getBounds().width);
   await js(() => window.piBrowser.shell.setPanelWidth(344));
   await until("sidebar restores its normal width", () => panelAligned(344, 708));
-  await focus(".panel-resizer");
-  window.webContents.sendInputEvent({ type: "keyDown", keyCode: "End" });
-  window.webContents.sendInputEvent({ type: "keyUp", keyCode: "End" });
-  await until("End also reaches the current 60% limit", () => panelAligned(708, 708));
   await js(() => window.piBrowser.shell.setPanelWidth(2000));
-  assert(await panelAligned(708, 708), "the main process clamps a width above 60%");
+  await until("the main process clamps a width above 60%", () => panelAligned(708, 708));
+  assert(await panelAligned(708, 708), "the main process and native page share the clamped width");
   window.setContentSize(801, 690);
   await until("narrower windows clamp the sidebar and native view together", () => panelAligned(480, 480));
   window.setContentSize(1180, 690);
