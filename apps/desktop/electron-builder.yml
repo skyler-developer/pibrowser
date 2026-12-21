@@ -10,7 +10,14 @@ directories:
 # 只打 electron-vite 的产物，生产依赖由 electron-builder 按 package.json 的 dependencies 自动收集。
 files:
   - out/**
+  - "!out/cli/**"
+  - "!out/skill/**"
   - package.json
+extraResources:
+  - from: out/cli
+    to: cli
+  - from: out/skill
+    to: skill
 # quickjs-wasi 在运行时从磁盘读 .wasm，asar 内的文件读不到，必须解包。
 # 内置技能（skill-creator）随 agent-core 包分发，worker 在 utility process 里复制安装，一并解包避免 asar 读取差异。
 asarUnpack:

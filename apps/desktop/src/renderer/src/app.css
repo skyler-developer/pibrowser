@@ -1679,6 +1679,9 @@ body.panel-dragging { cursor: col-resize; user-select: none; }
 .settings-icon-button { position: absolute; top: 3px; right: 3px; display: grid; place-items: center; width: 30px; height: 30px; padding: 0; border-radius: 6px; color: var(--muted); }
 .settings-icon-button:hover { background: var(--hover); color: var(--fg); }
 .settings-directory-editor input { flex: 1; font-family: ui-monospace, monospace; font-size: 12px; }
+.settings-cli-row { display: flex; align-items: flex-start; gap: 12px; }
+.settings-cli-install { display: grid; gap: 2px; min-width: 0; flex: 1; }
+.settings-cli-install code { font-family: ui-monospace, monospace; font-size: 12px; overflow-wrap: anywhere; }
 .settings-button {
   min-height: 34px;
   width: fit-content;

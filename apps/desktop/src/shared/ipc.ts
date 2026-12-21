@@ -690,6 +690,8 @@ export interface AppSettingsView {
   warnBeforeQuit: boolean;
   /** External Agent CLI control plane (ADR 0028): token-gated socket for pibrowser-cli. */
   externalAgentCli: boolean;
+  /** Where the app-managed pibrowser-cli launcher lives and how to verify it. */
+  externalAgentCliInstall: { path: string; installed: boolean; verifyCommand: string };
   /** Default search engine for omnibox searches and the new-tab page fallback. */
   searchEngine: SearchEngine;
   /** Always show `https://` in the address bar (View menu checkbox, matrix D8). */
@@ -709,7 +711,7 @@ export interface AppSettingsView {
 
 /** Settings the page may write back; key state is read-only. Absent model-selection fields keep the
  * stored selection. */
-export type AppSettingsUpdate = Omit<AppSettingsView, "hasApiKeys" | "keyStorageAvailable" | "theme" | "selectedModel" | "modelByProvider" | "customProviders" | "chromeImportPrompt" | "lastChromeImport">
+export type AppSettingsUpdate = Omit<AppSettingsView, "hasApiKeys" | "keyStorageAvailable" | "theme" | "selectedModel" | "modelByProvider" | "customProviders" | "chromeImportPrompt" | "lastChromeImport" | "externalAgentCliInstall">
   & Partial<Pick<AppSettingsView, "selectedModel" | "modelByProvider" | "customProviders">>;
 
 /** A model-selection-only save: the Agent panel's quick switcher writes exactly these two fields. */

@@ -5,9 +5,12 @@ fields. The contract source of truth lives in the product repo (`docs/reference/
 
 ## Discovery and authentication
 
-The CLI reads `<userData>/LocalAgent/endpoint.json` (written by the browser at every launch):
-a random unix socket path plus a per-launch token. You never handle the token yourself — the
-CLI does. The file missing means the browser is not running; start it, then retry.
+The CLI reads `<userData>/LocalAgent/endpoint.json` (written by the browser when the External
+agent CLI switch is on): a random unix socket path plus a per-launch token. You never handle the
+token yourself — the CLI does. If the file is missing, the CLI error tells you whether the
+browser is not running, is running with the External agent CLI switch off, or has not published
+its endpoint yet; `PI_BROWSER_USER_DATA` selects the browser data folder and must match the
+running browser.
 
 ## Exit codes
 

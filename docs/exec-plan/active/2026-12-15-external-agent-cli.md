@@ -1,6 +1,6 @@
 # 外部 Agent 接入：CLI 与 Skill 分发
 
-- 状态：进行中（验收收口：A–F 全部落地，真机验收 10/10 pass；余项见 §12 待办遗留——`~/.local/bin` 安装器、Codex 真宿主联跑）
+- 状态：进行中（验收收口：A–F 全部落地，真机验收 10/10 pass；`~/.local/bin` 启动器安装已补齐；余项见 §12 待办遗留——Codex 真宿主联跑）
 - 创建：2026-12-15
 - 对应里程碑：MVP 迭代（外部接口；见 PRD §5 外部接入预留与架构设计外部接口章节）
 
@@ -60,7 +60,7 @@
 ## 8. 进展（Progress）
 
 - 已完成：阶段 A–F 全部落地；真机验收（两轮子代理外部 Agent 实跑，复验 10/10 pass，含 implicit page 修复）完成。
-- 当前状态：功能与验收收口；余项见「待办遗留」（~/.local/bin 安装器、Codex 真宿主联跑）。
+- 当前状态：功能与验收收口；余项见「待办遗留」（Codex 真宿主联跑）。
 
 ## 9. 决策记录（Decision Log）
 
@@ -103,7 +103,7 @@
 
 ### 待办遗留
 
-- `~/.local/bin` 安装器（App 随包分发写 bin）未实现；开发期用 `node packages/cli/bin/pibrowser-cli.mjs`。
+- ~~`~/.local/bin` 安装器~~：2026-12-21 已实现（`apps/desktop/scripts/build-cli.mjs` 打包 `out/cli/pibrowser-cli.js` 与 `out/skill/`，开关开启时主进程写 `~/.local/bin/pibrowser-cli` 启动器；设置页显示路径与验证命令；`control-plane.json` 供 CLI 区分开关关闭与未运行）。
 - Codex 真实宿主（非子代理模拟）联跑未做——用户在 Codex/CatPaw 中实际使用时如有问题再补。
 
 ### 结项回写

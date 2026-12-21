@@ -14,6 +14,13 @@ export const ENDPOINT_VERSION = 1;
 export const ENDPOINT_DIR = "LocalAgent";
 /** File name inside ENDPOINT_DIR. */
 export const ENDPOINT_FILE = "endpoint.json";
+/** File name inside ENDPOINT_DIR describing whether the control-plane switch is on. */
+export const CONTROL_STATE_FILE = "control-plane.json";
+
+export interface CliControlState {
+  enabled: boolean;
+  browserPid: number;
+}
 
 export interface CliEndpoint {
   address: string;
@@ -54,5 +61,22 @@ export function removeEndpoint(userData: string): void {
     // Best-effort cleanup: any failure (a hand-created file where the endpoint directory belongs
     // gives ENOTDIR, a read-only directory EACCES) leaves nothing the caller can act on, and the
     // caller is usually already unwinding a failed start.
+  }
+}
+
+/** Writes the control-plane switch state so the CLI can tell "switch off" from "not running". */
+export function writeControlState(userData: string, enabled: boolean, browserPid: number): void {
+  const dir = join(userData, ENDPOINT_DIR);
+  mkdirSync(dir, { recursive: true });
+  const state: CliControlState = { enabled, browserPid };
+  writeFileSync(join(dir, CONTROL_STATE_FILE), JSON.stringify(state) + "\n", { mode: 0o600 });
+}
+
+/** Removes the control-plane switch state; safe when absent. */
+export function removeControlState(userData: string): void {
+  try {
+    rmSync(join(userData, ENDPOINT_DIR, CONTROL_STATE_FILE), { force: true });
+  } catch {
+    // Same best-effort cleanup as removeEndpoint: nothing actionable when the directory is gone.
   }
 }

@@ -182,12 +182,14 @@ packages/agent-core/     Agent core on the pi SDK. No Electron, no Playwright.
 
 packages/cli/           pibrowser-cli: the external Agent entry point (ADR 0028). JS in on stdin, JSON receipts
                          out on stdout, over the desktop's token-gated unix socket.
-  src/index.ts           Argument parsing, endpoint discovery (MISSING/STALE friendly errors), the NDJSON
-                         socket client and exit codes 0/1/2
+  src/index.ts           Argument parsing, endpoint discovery (MISSING / CONTROL_PLANE_OFF / STALE friendly errors),
+                         the NDJSON socket client and exit codes 0/1/2
   src/skill-install.ts   Skill package install/uninstall: copy + wholesale replace + .pibrowser-managed
                          marker; refuses to replace or remove a same-name directory without the marker
-  bin/pibrowser-cli.mjs  The executable entry (target install path `~/.local/bin/pibrowser-cli`; the app-side
-                         installer is not implemented yet, run this file directly in development)
+  src/bin.ts             Process entry (argv/stdio -> cliMain); bundled by apps/desktop/scripts/build-cli.mjs
+                         into out/cli, and the app installs a launcher at `~/.local/bin/pibrowser-cli` when
+                         the external Agent CLI switch is on
+  bin/pibrowser-cli.mjs  Development launcher that runs dist/bin.js directly
   skill/                 The skill package: SKILL.md + references/{cli,recovery}.md + agents/openai.yaml
 packages/browser-adapter/ Browser access layer. The only place that imports Playwright.
   src/index.ts           BrowserAdapter: connect over CDP, tab registry, tab -> Page by target id

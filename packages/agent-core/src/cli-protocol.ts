@@ -12,6 +12,13 @@ export const ENDPOINT_VERSION = 1;
 export const ENDPOINT_DIR = "LocalAgent";
 /** File name inside ENDPOINT_DIR. */
 export const ENDPOINT_FILE = "endpoint.json";
+/** File name inside ENDPOINT_DIR telling the CLI whether the control-plane switch is on. */
+export const CONTROL_STATE_FILE = "control-plane.json";
+
+export interface CliControlState {
+  enabled: boolean;
+  browserPid: number;
+}
 
 export interface CliEndpoint {
   address: string;
@@ -41,6 +48,7 @@ export type CliFrame =
 export type CliErrorName =
   | "CLI_ENDPOINT_MISSING"
   | "CLI_ENDPOINT_STALE"
+  | "CLI_CONTROL_PLANE_OFF"
   | "CLI_UNAUTHORIZED"
   | "CLI_INVALID_ARGUMENT"
   | "CLI_TRANSPORT_ERROR";
@@ -51,7 +59,7 @@ export const CLI_EXIT_BUSINESS = 1;
 export const CLI_EXIT_TRANSPORT = 2;
 
 export function exitCodeForError(error: CliErrorName): number {
-  return error === "CLI_ENDPOINT_MISSING" || error === "CLI_ENDPOINT_STALE" || error === "CLI_UNAUTHORIZED" || error === "CLI_TRANSPORT_ERROR"
+  return error === "CLI_ENDPOINT_MISSING" || error === "CLI_ENDPOINT_STALE" || error === "CLI_CONTROL_PLANE_OFF" || error === "CLI_UNAUTHORIZED" || error === "CLI_TRANSPORT_ERROR"
     ? CLI_EXIT_TRANSPORT
     : CLI_EXIT_BUSINESS;
 }
@@ -89,4 +97,15 @@ export function readEndpoint(userData: string): CliEndpoint {
     throw new Error("Endpoint metadata protocol mismatch.");
   }
   return parsed;
+}
+
+/** Reads the control-plane switch state written by the browser; null when absent or malformed. */
+export function readControlState(userData: string): CliControlState | null {
+  try {
+    const parsed = JSON.parse(readFileSync(join(userData, ENDPOINT_DIR, CONTROL_STATE_FILE), "utf8")) as Partial<CliControlState>;
+    if (typeof parsed.enabled !== "boolean" || typeof parsed.browserPid !== "number") return null;
+    return { enabled: parsed.enabled, browserPid: parsed.browserPid };
+  } catch {
+    return null;
+  }
 }

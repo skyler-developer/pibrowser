@@ -12,6 +12,7 @@ import {
   CLI_EXIT_OK,
   ENDPOINT_VERSION,
   exitCodeForError,
+  readControlState,
   readEndpoint,
   validateEffect,
   validateTaskName,
@@ -234,7 +235,15 @@ export function loadEndpoint(userData: string, overrides: Pick<CliOptions, "addr
     endpoint = readEndpoint(userData);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-      throw new EndpointError("CLI_ENDPOINT_MISSING", "PI 浏览器 is not running. Start it, then retry.");
+      const state = readControlState(userData);
+      const running = state !== null && processAlive(state.browserPid);
+      if (running && state.enabled === false) {
+        throw new EndpointError("CLI_CONTROL_PLANE_OFF", "PI 浏览器 is running, but the external Agent CLI switch is off. Turn it on in Settings → AI and Agent → External agent CLI, then retry.");
+      }
+      if (running && state.enabled === true) {
+        throw new EndpointError("CLI_ENDPOINT_MISSING", "PI 浏览器 is running but has not published its CLI endpoint yet. Wait a moment or restart PI 浏览器, then retry.");
+      }
+      throw new EndpointError("CLI_ENDPOINT_MISSING", "PI 浏览器 is not running. Start it, then retry. If PI_BROWSER_USER_DATA is set, confirm it matches the running browser's data folder.");
     }
     throw new EndpointError("CLI_ENDPOINT_STALE", "Endpoint metadata is unreadable. Restart PI 浏览器, then retry.");
   }
@@ -249,6 +258,17 @@ export class EndpointError extends Error {
   constructor(code: CliErrorName, message: string) {
     super(message);
     this.code = code;
+  }
+}
+
+/** Whether the recorded browser pid is still alive (EPERM means it exists but belongs to someone else). */
+function processAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
   }
 }
 

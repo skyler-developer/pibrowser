@@ -5,7 +5,8 @@ import { BrowserWindow, Menu, MenuItem, WebContentsView, app, clipboard, dialog,
 import http from "node:http";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { join, resolve, sep } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { AgentMode, AgentSettings, CustomProviderConfig } from "@pibrowser/agent-core";
 import type { ProductMenuItem, ProductMenuRequest } from "@pibrowser/plugin-sdk";
 import {
@@ -39,6 +40,8 @@ import {
 import { AgentProcess } from "./agent";
 import { ConversationClaims } from "./conversation-claims";
 import { CliBridge } from "./cli-bridge";
+import { removeControlState, writeControlState } from "./cli-endpoint";
+import { cliLauncherStatus, installCliLauncher } from "./cli-install";
 import { CliService } from "./cli-service";
 import { blockedTaskHost } from "./blocked-host";
 import { isTaskPageUrl } from "./task-browser";
@@ -331,7 +334,10 @@ export class ShellApp {
     // External Agent CLI control plane (ADR 0028), off by default: the settings switch is the
     // explicit act; failing to start never blocks the browser, the CLI just reports it down.
     await this.syncExternalAgentCli();
-    app.once("will-quit", () => this.cli?.stop());
+    app.once("will-quit", () => {
+      this.cli?.stop();
+      removeControlState(this.userData);
+    });
     this.rebuildMenu();
     await this.openWindow({ partition: MAIN_PARTITION });
   }
@@ -339,11 +345,13 @@ export class ShellApp {
   /** External Agent CLI control plane (ADR 0028); started once per app lifetime. */
   private cli?: CliService;
 
-  /** Starts or stops the control plane to match the settings switch. The skill package is a
-   * separate explicit act (pibrowser-cli skill install), not part of this switch. */
+  /** Starts or stops the control plane and refreshes the ~/.local/bin launcher to match the
+   * settings switch. The skill package is a separate explicit act (pibrowser-cli skill install). */
   private async syncExternalAgentCli(): Promise<void> {
     const settings = await this.settingsStore.load();
     if (settings.externalAgentCli) {
+      this.ensureCliLauncher();
+      writeControlState(this.userData, true, process.pid);
       if (this.cli) return;
       this.cli = new CliService({
         userData: this.userData,
@@ -355,6 +363,21 @@ export class ShellApp {
     }
     this.cli?.stop();
     this.cli = undefined;
+    writeControlState(this.userData, false, process.pid);
+  }
+
+  /** Best-effort refresh of ~/.local/bin/pibrowser-cli; a failure never blocks the browser. */
+  private ensureCliLauncher(): void {
+    const mainDir = dirname(fileURLToPath(import.meta.url));
+    const bundled = join(mainDir, "..", "cli", "pibrowser-cli.js");
+    const entry = app.isPackaged
+      ? join(process.resourcesPath, "cli", "pibrowser-cli.js")
+      : existsSync(bundled) ? bundled : resolve(mainDir, "../../../../packages/cli/bin/pibrowser-cli.mjs");
+    try {
+      installCliLauncher({ executable: process.execPath, entry });
+    } catch (error) {
+      console.error("[cli] launcher install failed:", error);
+    }
   }
 
   private readonly taskPagePolicies = new Map<number, (host: string) => void>();
@@ -1673,6 +1696,7 @@ export class ShellApp {
       blockedSites: this.settings.blockedSites,
       warnBeforeQuit: this.settings.warnBeforeQuit,
       externalAgentCli: this.settings.externalAgentCli,
+      externalAgentCliInstall: this.cliInstallView(),
       searchEngine: this.settings.searchEngine,
       alwaysShowFullUrls: this.settings.alwaysShowFullUrls,
       tabLayout: this.settings.tabLayout,
@@ -1682,6 +1706,11 @@ export class ShellApp {
       chromeImportPrompt: this.chromeImport.promptPending(),
       lastChromeImport: this.settings.lastChromeImport ? { profileName: this.settings.lastChromeImport.profileName, at: this.settings.lastChromeImport.at } : null,
     };
+  }
+
+  private cliInstallView(): AppSettingsView["externalAgentCliInstall"] {
+    const { path, installed } = cliLauncherStatus();
+    return { path, installed, verifyCommand: `"${path}" --help` };
   }
 
   /** Validates a settings-page save and merges it into a candidate AppSettings without committing
@@ -2254,6 +2283,7 @@ export class ShellApp {
       this.publishSettingsChange();
       // The external CLI switch (ADR 0028) starts/stops the control plane immediately.
       await this.syncExternalAgentCli();
+      this.publishSettingsChange();
       await Promise.all([...this.shells.values()].map((shell) => shell.agent.updateSettings()));
     });
     ipcMain.handle(IPC.SETTINGS_SET_THEME, (_e, theme: unknown) => {

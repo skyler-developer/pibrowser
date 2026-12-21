@@ -53,7 +53,8 @@
 
 | CLI 错误码 | 含义 |
 |---|---|
-| `CLI_ENDPOINT_MISSING` | endpoint.json 不存在——浏览器未运行 |
+| `CLI_ENDPOINT_MISSING` | endpoint.json 不存在且无法判定为开关关闭：浏览器未运行（含 `control-plane.json` 记录的 browserPid 已退出），或浏览器已开启开关但尚未发布 endpoint。提示启动/等待或重启浏览器；若设置了 `PI_BROWSER_USER_DATA`，提示确认与运行中浏览器的数据目录一致 |
+| `CLI_CONTROL_PLANE_OFF` | endpoint.json 不存在且 `control-plane.json` 记录的 browserPid 存活、`enabled: false`：浏览器正在运行但「外部 Agent 命令行」开关关闭；提示在设置页开启后重试 |
 | `CLI_ENDPOINT_STALE` | endpoint.json 存在但不可用：读不出或 JSON 解析失败，或缺少 `address`/`token`、`version` 与当前协议版本不一致（例如升级后的旧格式）；提示重启 PI 浏览器。不校验 browserPid 存活——进程已死时表现为后续连接失败，报 `CLI_TRANSPORT_ERROR` |
 | `CLI_UNAUTHORIZED` | 控制面拒绝鉴权：hello 携带的 token 与当前运行实例不匹配（含浏览器重启后旧 token 失效，CLI 提示重新启动浏览器换取新 token），或未 hello 就发送请求 |
 | `CLI_INVALID_ARGUMENT` | 参数缺失/非法、任务名不存在、request_id 未知、帧超限 |
@@ -74,21 +75,28 @@
 - 浏览器重启 = 旧任务全部失效；CLI 必须报错而非挂起：连接被提前关闭、响应不可解析或在客户端等待预算内无响应时退出 2 并报 `CLI_TRANSPORT_ERROR`（结果未知，禁自动重放）；续跑走「diagnose → 新任务认领」。客户端等待预算：`nodejs`/`receipt` 为服务端等待预算 + 15s 宽限，`finish` 120s，其余控制命令 30s。
 - 同一任务的并发帧按 host 分配的 `callId` 关联回执，互不覆盖：被中断或仍在运行的旧帧晚到结果不会结算新帧的等待；客户端断开后其它连接继续正常服务。
 
+## 安装与启动器
+
+- `apps/desktop` 构建时由 `scripts/build-cli.mjs` 把 CLI 入口与 `skill/` 打成 `out/cli/pibrowser-cli.js` 与 `out/skill/`（打包后在 `Resources/cli/` 与 `Resources/skill/`）。
+- 开关打开时（启动及每次保存设置）主进程把 `~/.local/bin/pibrowser-cli` 写成一个可执行 shell 启动器：用 Electron 的 Node 模式（`ELECTRON_RUN_AS_NODE=1`）运行应用自带的 CLI 产物，因此不需要系统 Node，也不依赖 `~/.local/bin` 在 PATH 中。内容未变时不重写，带托管标记的文件不会被同名用户文件覆盖。
+- 设置页「外部 Agent 命令行」开关下方显示启动器路径、是否已安装及验证命令（`"<路径>" --help`）。`PI_BROWSER_CLI_BIN_DIR` 可覆盖安装目录（测试用）。
+- 开关状态写入 `<userData>/LocalAgent/control-plane.json`（`enabled` / `browserPid`），浏览器退出时删除，供 CLI 区分「浏览器未运行」「开关关闭」与「已开启但未发布端点」。
+
 ## 已知限制（一期）
 
 - `diagnose` 的 `tasks` 字段为已开 CLI 任务名数组，尚未提供 owned/claimed/idle 细分；`--task` 参数当前忽略。
 - `finish` 只有释放语义：丢弃场景（是否关任务页、清回执）从未定案，`--discard` 标志已于 2026-12-20 删除（协议从未实现过它，无用户依赖）。`nodejs --claim` 在开新任务时忽略（认领统一走脚本内 `claimTab`）。
-- `~/.local/bin` 安装器未随 App 分发实现；开发期用 `node packages/cli/bin/pibrowser-cli.mjs`。
+- 启动器目前是 POSIX shell 脚本（macOS 先行）；Windows 尚未实现对应 `.cmd` 启动器。
 
 ## Skill 包（`~/.agents/skills/pibrowser`）
 
-- 设置页「AI 与 Agent → Agent → 外部 Agent 命令行」开关默认关；开关即时启停控制面（`pibrowser-cli skill install` 独立安装 Skill 包）。
-- SKILL.md 短主文档 + `references/{cli,recovery}.md` 分层按需读 + `agents/openai.yaml` 宿主元数据。
+- 设置页「AI 与 Agent → Agent → 外部 Agent 命令行」开关默认关；开启后启动控制面并安装/刷新 `~/.local/bin/pibrowser-cli` 启动器，关闭只停控制面（启动器保留）；`pibrowser-cli skill install` 独立安装 Skill 包。
+- SKILL.md 短主文档 + `references/{cli,recovery}.md` 分层按需读 + `agents/openai.yaml` 宿主元数据；示例用 `~/.local/bin/pibrowser-cli` 完整路径，不假设 `~/.local/bin` 在 PATH 中。
 - 文件由应用托管，更新整体替换，带应用管理标记（勿手改）。
 - 安装显式：设置页开关（默认关）只管控制面启停；Skill 包经 `pibrowser-cli skill install`；不自动铺宿主目录，卸载拒绝删非托管同名目录。
 
 ## 验证
 
 - 单测：`pnpm test`（cli-service / cli-protocol / pibrowser-cli / cli-task / cli-skill / browser-error-hints 六组）。
-- 端到端：`pnpm verify:external-cli`（真实 Electron 壳 + socket + 六命令全链路，覆盖隐藏任务页点击、popup、artifact 写入、动态 import、orphan rejection、同任务并发帧、Playwright 错误 Hint 与轻量 diagnose，无需模型与 Key）。
+- 端到端：`pnpm verify:external-cli`（真实 Electron 壳 + socket + 六命令全链路，覆盖启动器安装与运行、隐藏任务页点击、popup、artifact 写入、动态 import、orphan rejection、同任务并发帧、Playwright 错误 Hint 与轻量 diagnose，无需模型与 Key）。
 - CLI 任务回执目录：用户数据目录 `cli-tasks/<任务名>/browser-receipts.jsonl`（CLI 任务无任务记录，journal 按名存档）；任务名先清洗为单个路径段，需要改写时再附原名 8 位摘要，使 `a b` 与 `a/b` 这类清洗后同形的名字各有独立目录；journal 不写入截图 base64（回执字段保留）。

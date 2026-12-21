@@ -2,8 +2,9 @@
 // against a real CliService. Run: pnpm test
 
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
-import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { register } from "node:module";
@@ -77,6 +78,43 @@ test("missing endpoint.json maps to CLI_ENDPOINT_MISSING with the friendly messa
   assert.equal(code, 2);
   assert.match(s.stderr.chunks.join(""), /CLI_ENDPOINT_MISSING/);
   assert.match(s.stderr.chunks.join(""), /PI 浏览器 is not running/);
+});
+
+test("a live browser with the external CLI switch off reports CLI_CONTROL_PLANE_OFF", async () => {
+  const userData = mkdtempSync(join(tmpdir(), "pib-cli-off-"));
+  mkdirSync(join(userData, "LocalAgent"), { recursive: true });
+  writeFileSync(join(userData, "LocalAgent", "control-plane.json"), JSON.stringify({ enabled: false, browserPid: process.pid }) + "\n");
+  const s = streams();
+  const code = await cliMain(["diagnose"], { userData, ...s });
+  assert.equal(code, 2);
+  const err = s.stderr.chunks.join("");
+  assert.match(err, /CLI_CONTROL_PLANE_OFF/);
+  assert.match(err, /switch is off/);
+});
+
+test("a stale control state from a dead browser falls back to CLI_ENDPOINT_MISSING", async () => {
+  const userData = mkdtempSync(join(tmpdir(), "pib-cli-dead-"));
+  mkdirSync(join(userData, "LocalAgent"), { recursive: true });
+  const deadPid = spawnSync(process.execPath, ["-e", ""]).pid;
+  writeFileSync(join(userData, "LocalAgent", "control-plane.json"), JSON.stringify({ enabled: false, browserPid: deadPid }) + "\n");
+  const s = streams();
+  const code = await cliMain(["diagnose"], { userData, ...s });
+  assert.equal(code, 2);
+  const err = s.stderr.chunks.join("");
+  assert.match(err, /CLI_ENDPOINT_MISSING/);
+  assert.match(err, /not running/);
+});
+
+test("a live browser with the switch on but no endpoint yet reports the startup case", async () => {
+  const userData = mkdtempSync(join(tmpdir(), "pib-cli-starting-"));
+  mkdirSync(join(userData, "LocalAgent"), { recursive: true });
+  writeFileSync(join(userData, "LocalAgent", "control-plane.json"), JSON.stringify({ enabled: true, browserPid: process.pid }) + "\n");
+  const s = streams();
+  const code = await cliMain(["diagnose"], { userData, ...s });
+  assert.equal(code, 2);
+  const err = s.stderr.chunks.join("");
+  assert.match(err, /CLI_ENDPOINT_MISSING/);
+  assert.match(err, /not published its CLI endpoint yet/);
 });
 
 test("nodejs without --task is a business refusal", async () => {

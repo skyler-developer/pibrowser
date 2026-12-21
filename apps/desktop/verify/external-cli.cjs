@@ -2,6 +2,8 @@
 // over the token-gated unix socket with the CLI's own framing, and drives the six commands
 // against a loopback fixture page — no model, no key.
 const assert = require("node:assert/strict");
+const { execFile, spawnSync } = require("node:child_process");
+const { promisify } = require("node:util");
 const { createServer } = require("node:http");
 const { connect } = require("node:net");
 const { mkdtempSync, readFileSync, writeFileSync, existsSync } = require("node:fs");
@@ -10,8 +12,11 @@ const { join } = require("node:path");
 const { setTimeout: delay } = require("node:timers/promises");
 const { app, BrowserWindow } = require("electron");
 const { removeProfile } = require("./cleanup-profile.cjs");
+const execFileAsync = promisify(execFile);
 
 const profile = mkdtempSync(join(tmpdir(), "pibrowser-external-cli-"));
+// Keep the launcher install inside the temporary profile instead of ~/.local/bin.
+process.env.PI_BROWSER_CLI_BIN_DIR = join(profile, "bin");
 writeFileSync(join(profile, "settings.json"), JSON.stringify({ workspaceDir: profile, externalAgentCli: true }));
 app.setPath("userData", profile);
 app.on("before-quit", (event) => event.preventDefault());
@@ -80,6 +85,16 @@ async function main() {
   assert.equal(endpoint.transport, "unix_socket");
   assert.ok(endpoint.token.length > 20);
   assert.equal(endpoint.browserPid, process.pid);
+
+  // 0. the app-managed launcher is installed and runs the bundled CLI with Electron in Node mode.
+  const launcher = join(profile, "bin", "pibrowser-cli");
+  await waitFor("CLI launcher installed", () => existsSync(launcher));
+  const help = spawnSync(launcher, ["--help"], { encoding: "utf8" });
+  assert.equal(help.status, 0, help.stderr);
+  assert.match(help.stdout, /usage: pibrowser-cli/);
+  // Async: the browser is this process, so a blocking child wait would stall its control plane.
+  const viaLauncher = await execFileAsync(launcher, ["diagnose"], { encoding: "utf8", env: { ...process.env, PI_BROWSER_USER_DATA: profile } });
+  assert.ok(Array.isArray(JSON.parse(viaLauncher.stdout).tabs), viaLauncher.stdout.slice(0, 200));
 
   // 1. diagnose: the tab list over the real window (about:home is the new-tab page).
   const diagnose = await cliCommand(endpoint, { type: "request", command: "diagnose", id: 1 });

@@ -11,9 +11,9 @@ import { test } from "node:test";
 
 register("./ts-resolve.mjs", import.meta.url);
 
-const { ENDPOINT_VERSION, readEndpoint, validateClaims, validateEffect, validateTaskName } = await import("../packages/agent-core/src/cli-protocol.ts");
+const { ENDPOINT_VERSION, readControlState, readEndpoint, validateClaims, validateEffect, validateTaskName } = await import("../packages/agent-core/src/cli-protocol.ts");
 const { CliCallRegistry } = await import("../apps/desktop/src/main/cli-calls.ts");
-const { createRuntimeDir, removeEndpoint, writeEndpoint } = await import("../apps/desktop/src/main/cli-endpoint.ts");
+const { createRuntimeDir, removeControlState, removeEndpoint, writeControlState, writeEndpoint } = await import("../apps/desktop/src/main/cli-endpoint.ts");
 
 function tempUserData() {
   return mkdtempSync(join(tmpdir(), "pib-cli-proto-"));
@@ -42,6 +42,21 @@ test("readEndpoint on a missing file throws; removeEndpoint is safe when absent"
   assert.throws(() => readEndpoint(userData), { code: "ENOENT" });
   removeEndpoint(userData);
   assert.equal(existsSync(join(userData, "LocalAgent", "endpoint.json")), false);
+});
+
+test("control-plane state round-trips, is removed safely, and malformed files read as null", (t) => {
+  const userData = tempUserData();
+  t.after(() => rmSync(userData, { recursive: true, force: true }));
+  assert.equal(readControlState(userData), null);
+  writeControlState(userData, false, 4242);
+  assert.deepEqual(readControlState(userData), { enabled: false, browserPid: 4242 });
+  writeControlState(userData, true, 4242);
+  assert.deepEqual(readControlState(userData), { enabled: true, browserPid: 4242 });
+  writeFileSync(join(userData, "LocalAgent", "control-plane.json"), "{not json");
+  assert.equal(readControlState(userData), null);
+  removeControlState(userData);
+  assert.equal(existsSync(join(userData, "LocalAgent", "control-plane.json")), false);
+  removeControlState(userData);
 });
 
 test("readEndpoint rejects a protocol-mismatched version", (t) => {

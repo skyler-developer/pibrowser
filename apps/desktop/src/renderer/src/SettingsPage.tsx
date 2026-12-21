@@ -570,8 +570,18 @@ export function SettingsPage({ tabId, visible, productPluginOptions, sectionRequ
                     </div>
                     <NoticeText notice={notice} scope="directory" />
                   </SettingRow>
-                  <SettingRow id="settings-external-cli" title={t("外部 Agent 命令行（pibrowser-cli）", "External agent CLI (pibrowser-cli)")} description={t("允许本机其他 Agent（Codex、Claude Code 等）通过命令行复用本浏览器的登录态执行网页任务，权限与面板本机任务相同。给其他 Agent 安装使用说明需运行一次 pibrowser-cli skill install。", "Lets other agents on this Mac (Codex, Claude Code, …) drive this browser's logins over the CLI, with the same permissions as panel local tasks. Run pibrowser-cli skill install once to give those agents the usage skill.")}>
-                    <SettingToggle id="settings-external-cli" checked={draft.externalAgentCli} onChange={(externalAgentCli) => updateDraft({ externalAgentCli }, true)} />
+                  <SettingRow id="settings-external-cli" title={t("外部 Agent 命令行（pibrowser-cli）", "External agent CLI (pibrowser-cli)")} description={t("允许本机其他 Agent（Codex、Claude Code 等）通过命令行复用本浏览器的登录态执行网页任务，权限与面板本机任务相同。开启后会把 pibrowser-cli 启动器安装到 ~/.local/bin；给外部 Agent 安装使用说明需运行一次 pibrowser-cli skill install。", "Lets other agents on this Mac (Codex, Claude Code, …) drive this browser's logins over the CLI, with the same permissions as panel local tasks. Turning this on installs the pibrowser-cli launcher in ~/.local/bin; run pibrowser-cli skill install once to give those agents the usage skill.")} stacked>
+                    <div className="settings-cli-row">
+                      <SettingToggle id="settings-external-cli" checked={draft.externalAgentCli} onChange={(externalAgentCli) => updateDraft({ externalAgentCli }, true)} />
+                      <div className="settings-cli-install">
+                        <p className="settings-status-line">
+                          {t("可执行文件：", "Command: ")}<code>{view.externalAgentCliInstall.path}</code>{view.externalAgentCliInstall.installed ? t("（已安装）", " (installed)") : t("（未安装）", " (not installed)")}
+                        </p>
+                        {view.externalAgentCliInstall.installed ? (
+                          <p className="settings-status-line">{t("验证：", "Verify: ")}<code>{view.externalAgentCliInstall.verifyCommand}</code></p>
+                        ) : null}
+                      </div>
+                    </div>
                   </SettingRow>
                 </section>
               </>

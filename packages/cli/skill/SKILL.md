@@ -1,21 +1,25 @@
 ---
 name: pibrowser
 description: Drive PI 浏览器 (a real Chromium browser with the user's logins) from any agent that can run shell commands. Use it when the user asks to browse, read, fill, scrape or automate web pages with their existing sessions — the CLI takes whole Playwright JavaScript programs on stdin and returns JSON receipts.
-version: 0.1.6
+version: 0.1.7
 ---
 
 # PI 浏览器 CLI
 
-You run `pibrowser-cli` (installed by PI 浏览器; requires the browser running on this machine).
-JavaScript goes in on stdin; one JSON receipt comes out on stdout. The browser and its logins
-belong to the user — every run has exactly the permissions of the app's own local tasks.
+You run `pibrowser-cli`, installed by PI 浏览器 at `~/.local/bin/pibrowser-cli` when the
+External agent CLI switch is on (the browser must be running on this machine). JavaScript goes
+in on stdin; one JSON receipt comes out on stdout. The browser and its logins belong to the
+user — every run has exactly the permissions of the app's own local tasks.
 
-**Quick start: a new task page**
+Use the installed launcher: `~/.local/bin` is often not on `PATH`. If its directory is on `PATH`,
+`pibrowser-cli` is equivalent.
 
 ```bash
-pibrowser-cli nodejs --task "Read example" --effect mutate --request-id open-1 <<'JS'
+pibrowser_cli="$HOME/.local/bin/pibrowser-cli"
+"$pibrowser_cli" nodejs --task "Read example" --effect mutate --request-id open-1 <<'JS'
 await page.goto("https://example.com/", {waitUntil: "domcontentloaded"});
-return await page.title();
+await page.getByRole("heading", {name: "Example Domain"}).waitFor();
+return {title: await page.title(), heading: await page.getByRole("heading").first().innerText()};
 JS
 ```
 
@@ -29,11 +33,11 @@ worker or blank tab.
 
 | Command | Form |
 |---|---|
-| List tabs | `pibrowser-cli diagnose` |
-| Run JavaScript | `pibrowser-cli nodejs --task NAME --effect read|mutate [--request-id ID] [--timeout-ms MS] < script.js` |
-| Finish a task | `pibrowser-cli finish --task NAME` |
-| Poll a receipt | `pibrowser-cli receipt --task NAME --request-id ID [--wait-ms MS]` |
-| Show usage | `pibrowser-cli help` (or `--help`) |
+| List tabs | `"$pibrowser_cli" diagnose` |
+| Run JavaScript | `"$pibrowser_cli" nodejs --task NAME --effect read|mutate [--request-id ID] [--timeout-ms MS] < script.js` |
+| Finish a task | `"$pibrowser_cli" finish --task NAME` |
+| Poll a receipt | `"$pibrowser_cli" receipt --task NAME --request-id ID [--wait-ms MS]` |
+| Show usage | `"$pibrowser_cli" help` (or `--help`) |
 
 ## Rules that keep the browser safe
 
@@ -58,6 +62,10 @@ worker or blank tab.
    (`page.url()`, `tabList()`) before repeating anything. Its `value` is your script's return
    value as JSON: `return {count, last}` arrives as an object at `.value.count`, with no
    `JSON.stringify` needed; results over 100,000 serialized characters come back as truncated text.
+6. **Wait for the state you read.** `domcontentloaded` can fire while the content, list or
+   counter your script reads is still loading. Before returning data, wait for the element or
+   condition you depend on (`locator.waitFor()`, `page.waitForSelector()`, `page.waitForURL()`,
+   `page.waitForFunction()`); never replace that wait with `waitForTimeout()`.
 
 Injected in every script: `page` (the task's implicit page — the first one is open when the
 first script runs), `context`, `pages()`, `usePage(page)`, `claimTab(tabId)`, `tabList()`,
