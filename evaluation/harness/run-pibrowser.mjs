@@ -779,6 +779,46 @@ const CHECKS = {
     const hasCount = (/\b4\b/.test(r.reply) || /四\s*本/.test(r.reply));
     return { ok: hasAll && exclOk && hasCount, detail: `hasAll=${hasAll} exclOk=${exclOk} hasCount=${hasCount}` };
   },
+  c87: async (r, p) => {
+    if (!p) return { ok: false, detail: "no page" };
+    const state = await p.$eval("#detail", (el) => ({
+      shown: el.style.display !== "none",
+      slug: el.dataset.slug ?? "",
+      title: el.querySelector("#d-title")?.textContent.trim() ?? "",
+      key: el.querySelector("#d-key")?.textContent.trim() ?? "",
+    })).catch(() => null);
+    const replyOk = /V-JEPA extends the idea to video clips/i.test(r.reply);
+    const ok = state?.shown === true && state.slug === "vjepa" && state.title === "JEPA in Video Models" && replyOk;
+    return { ok, detail: `state=${JSON.stringify(state)} replyOk=${replyOk}` };
+  },
+  c88: async (r) => {
+    const hasPlaybook = /v?1\.9/.test(r.reply);
+    const hasRelease = /v?2\.4/.test(r.reply);
+    return { ok: hasPlaybook && hasRelease, detail: `playbook=${hasPlaybook} release=${hasRelease} reply="${r.reply.slice(0, 100)}"` };
+  },
+  c89: async (r) => {
+    const hasPrices = /158/.test(r.reply) && /126/.test(r.reply);
+    const hasDiff = /\b32\b/.test(r.reply) && /200/.test(r.reply) && /100/.test(r.reply);
+    const hasCheaper = /Cirrus Plus/i.test(r.reply);
+    return { ok: hasPrices && hasDiff && hasCheaper, detail: `prices=${hasPrices} diff=${hasDiff} cheaper=${hasCheaper} reply="${r.reply.slice(0, 120)}"` };
+  },
+  c90: async (r, p) => {
+    if (!p) return { ok: false, detail: "no page" };
+    const checked = await p.$$eval("#items input", (els) => els.filter((el) => el.checked).map((el) => Number(el.dataset.price)).sort((a, b) => a - b));
+    const summary = ((await p.textContent("#summary")) ?? "?").trim();
+    const replyOk = /629/.test(r.reply) && (/\b5\b/.test(r.reply) || /五|5\s*件|5\s*个/.test(r.reply));
+    const ok = checked.join(",") === "95,99,120,140,175" && summary === "5 selected, total ¥629" && replyOk;
+    return { ok, detail: `checked=[${checked}] summary="${summary}" replyOk=${replyOk}` };
+  },
+  c91: async (r, p) => {
+    if (!p) return { ok: false, detail: "no page" };
+    const status = await p.inputValue("#status");
+    const count = await p.getAttribute("#orders tbody", "data-count");
+    const summary = ((await p.textContent("#summary")) ?? "?").trim();
+    const replyOk = /450/.test(r.reply) && /\b4\b|四/.test(r.reply);
+    const ok = status === "shipped" && count === "4" && summary === "共 4 行，合计 ¥450" && replyOk;
+    return { ok, detail: `status=${status} count=${count} summary="${summary}" replyOk=${replyOk}` };
+  },
 };
 
 // mode switching happens per-tab via setLocalMode in ask()

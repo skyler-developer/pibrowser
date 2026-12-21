@@ -1,6 +1,6 @@
 # 评测取证与对标方法论（PI 浏览器 vs 参考产品）
 
-- 版本：v3.2（2026-12-21，文档修订号，与用例集版本号各自独立）
+- 版本：v3.3（2026-12-22，文档修订号，与用例集版本号各自独立）
 - 用途：对 PI 浏览器与参考产品（对标浏览器）做能力、速度、轮次对比评测时，**先定义证据从哪来、可信到什么程度，再跑数字**。本文沉淀 2026-12-09/10 全量对比实测（28 用例）中验证过与踩过坑的取证方式。
 - 不适用：不需要跨产品对比的单侧自测（PI 浏览器本身只读原生日志即可）；参考产品不开放本机运行或流量不可见时，相关指标降级为「不可比」。
 
@@ -131,6 +131,12 @@ open -na "<App>.app" --args --remote-debugging-port=9333 \
 63. **会话匹配扫全文会被后续用例的 stale 标签页标题命中（2026-12-21）**：上一例的 prompt 留在浏览器标签标题里，下一例 `pages()`/tabs 回执把标题带进 `toolResult`，于是 `findPiBrowserSession` 全文件 `containsInOrder` 让 c1/c2/c3/c5/c18/c24/c27/c80 全部匹配到同一份后跑会话（c80），`toolCalls / contaminated / browserJsRuns` 张冠李戴。修复：只匹配会话**首个 user 消息**的文本（`firstUserMessageText`，附回归测试）。
 64. **隔离实例跑次必须带 `PI_BROWSER_USER_DATA`（2026-12-21）**：驱动按该环境变量找会话目录，不传就读默认 `~/Library/Application Support/PI 浏览器/...`，隔离 profile 的会话找不到 → 整批 `toolCalls / contaminated` 为 null。开跑后检查 jsonl 首行 `toolCalls` 非空即可早发现；本轮 20 例全 null 已从隔离 profile 会话离线回算（84 calls、js 56、effectMissing 0、污染 0）。
 65. **用例集 v3.3 滚动执行（2026-12-21）**：按「每天 ≥5 新例、上限 20」执行一次完整滚动——删除 c69/c70/c71/c72/c78，新增 c82–c86（排序切换、搜索过滤、点击详情、异步加载汇总、条件筛选汇总；均为既有 fixture 页 sortable/searchfilter/catalog/feed/books，只补双侧 CHECKS，无新增 fixture）；pinned 13 未动。规则张力（坑 60）仍待用户定夺：沿用当前规则即每天淘汰全部 7 个滚动位中的 5 个。
+66. **用例集 v3.4 滚动执行（2026-12-22）**：继续按「每天 ≥5 新例、上限 20」滚动——删除 c74/c82/c83/c84/c85，新增 c87–c91（文章详情、版本文档对照、两期容量对比、批量勾选合计、订单筛选汇总；均为既有 fixture 页 search-hub/docs-portal/plans/bulk-select/filter-table，只补 `run-pibrowser.mjs` 与本地 `run-tabbit.mjs` 的 CHECKS，无新增 fixture）；pinned 13 未改。规则张力（坑 60）仍待用户定夺：当天新增 5 例即淘汰全部 7 个滚动位中的 5 个。
+67. **评测驱动必须后台化并串行跑（2026-12-22）**：前台 bash 约 2 分钟超时，直接运行长驱动会在中途被杀并留下残缺跑次；随后用 `--only` 补跑时若 `--out` 指向同一文件，会因追加写混入两次数据，必须换新输出文件或先删旧文件。A 线 PIB 与 Tabbit 两轮同时跑还会争抢 CPU、拉长会话并制造伪超时；两侧跑次应串行（`nohup ... &` 启动后轮询日志/进程）。
+68. **Tabbit wire body 200KB 截断需要时间窗归属（2026-12-22）**：长会话后段的请求体被截断后既看不到用户 message 也看不到 `prompt_cache_key`，不能按 cache key 分组；改用以已解析分组起点时间为边界，把未归属的 function_call 按时间窗归到上一已解析会话，才与驱动 `toolCalls` 对齐（本轮 247 calls、227 个可解析模型请求全为 `deepseek-flash`）。截断请求仍计入耗时与请求数，但字段级证据须标注截断。
+69. **Wikipedia 仍为 DNS 污染环境故障（2026-12-22）**：`en.wikipedia.org` 直连/代理均被污染（解析到 `199.59.148.20` / `2001::1`），DoH 得到的真实 IP 也超时。c2 首跑 425.8s 超时后重跑 174.2s 通过、c24 两轮均 `waitForFunction` 420s 超时（Tabbit 走可访问镜像通过）；c18 也显著拉长。报告须给出全 20 例与本地 16 例子集（排除 c2/c5/c18/c24）两套汇总，并明确 pinned 基线待网络恢复后重建。
+70. **B 线墙钟 `seconds` 含子 Agent 思考间隙（2026-12-22）**：外部 Agent CLI 对比里 `seconds` 是子 Agent 墙钟，包含读 Skill、思考与写/改脚本的时间；不能直接拿三侧墙钟差归因 CLI 性能。报告须并列 `commands[].durationMs` 累计与业务轮次：本轮 PIB c86–c90 墙钟 24–37s 但 CLI 累计约 0.5–0.6s，ego c51 32.6s 但 CLI 累计 0.74s，三侧单步 CLI 执行多数 <1.7s（仅 c2 失败步 25–30s）。
+71. **B 线三侧记录 schema 存在偏差（2026-12-22）**：三侧 jsonl 顶层字段、`commandCount == len(commands)`、`contaminated: null` 齐全，但 PIB 38 条协议命令（`diagnose`/`finish`）缺 `urlBefore/urlAfter/script/stdin`；Tabbit 用 `stdin/script` 键而非 `script`，只读/handoff 命令 requestId 为空；ego 无协议命令层、用 `stdoutSummary` 摘要文本替代 `stdout/stderr/stdin`，无 `receipt` 对象与可选 `operations`，18 个 `finish({keep:[]})` 与 c51 handoff 收尾轮不计入 `businessRoundCount`。复核时按原始 jsonl 标注差异，不改写证据；下轮子 Agent 记录模板应要求每条命令带齐字段或显式 null。
 
 ## 6. 机制化工具（2026-12-11 落地，驱动的内置能力）
 
@@ -234,3 +240,4 @@ node evaluation/harness/ledger.mjs show
 - 2026-12-20 v3.1：修复坑 57（`findPiBrowserSession` 将 prompt 前 40 字符按 `{SETUP_HTTP}` 拆成字面段顺序匹配，附回归测试）与坑 58（c24 在 wiki 标签页落在网络错误页且读不到表格时，要求回复说明失败、点名 API 降级并给出一个一位小数份额，其余情况仍判失败并按环境故障重跑）；改动见 commit 746ca80。改后按同命令复跑 pinned 13 例 ×3（39/39 通过，c80 的 `toolCalls` 3/3 有值，台账 L-016 vs L-015，判定 no_change：秒数 +0.59、调用数 −0.16）；复跑中途遇 Wikipedia 不可达致 c18#2、c24#2 触发驱动 deadline（wedged 行已剔除，按规范重启隔离实例 `--resume` 补跑，其余全过）。
 
 - 2026-12-21 v3.2：新增坑 62–65（c86 checker 对「解释中提及被排除项」误伤并修复；`findPiBrowserSession` 只匹配首个 user 消息修复坑 63；驱动跑次须带 `PI_BROWSER_USER_DATA`；用例集 v3.3 滚动执行与规则张力）。`run-pibrowser.mjs`/`run-tabbit.mjs` 新增 c82–c86 CHECKS，`lib.mjs` 修会话匹配并补单测。来源：cases v3.3 夜间全量（双侧原判 19/20，c86 经离线复核改判后均 20/20）+ cli-cases v1.5 三侧 CLI（均 19/20，唯一未过为 c51 handoff）。属评测器改动，下一轮产品侧跑次前先重建基线（本轮末尾已跑 pinned 13 例 ×3，台账 L-018）。
+- 2026-12-22 v3.3：新增坑 66–71（v3.4 再滚动与规则张力；驱动必须后台化且两侧串行、`--out` 追加写；Tabbit 200KB wire 截断的时间窗归属；Wikipedia DNS 污染环境故障与全量/本地子集两套口径；B 线墙钟含子 Agent 思考间隙；B 线三侧记录 schema 偏差）。`run-pibrowser.mjs` 新增 c87–c91 CHECKS（本地 `run-tabbit.mjs` 同步），与 cases v3.4/cli-cases v1.6 滚动同步。来源：cases v3.4 夜间全量（PIB 19/20：c24 环境；Tabbit 20/20，c24 走镜像）+ cli-cases v1.6 三侧 CLI（均 18/20：c2 环境、c51 handoff，本地能力 18/18）。本轮无产品 P0/P1 落码，未改产品代码，也未新增 `ledger.tsv`/`cli-ledger.tsv` 行（Wikipedia 不可达使 pinned 含 c2/c24 不稳定，待网络恢复后、下一轮产品改动前先重建基线）。属评测器改动，与产品优化分开提交。
