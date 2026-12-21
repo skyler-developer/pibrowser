@@ -3,8 +3,6 @@ export interface PluginAction {
   command: string;
 }
 
-export type RunPlugin = (action: PluginAction, target?: { tabId?: string }) => Promise<boolean>;
-
 export interface PluginToolbarItem extends PluginAction {
   label: string;
   needsTab: boolean;

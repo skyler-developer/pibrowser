@@ -98,10 +98,11 @@ async function main() {
     await writeFile(settingsFile, JSON.stringify({ workspaceDir, chromeImportPromptDismissed: true }));
     const { window, js } = await launchShell(profile);
     const only = process.env.PI_BROWSER_VERIFY_ONLY;
-    if (only && only !== "model" && only !== "downloads" && only !== "shell" && only !== "newtab" && only !== "visual" && only !== "omnibox") throw new Error(`Unknown PI_BROWSER_VERIFY_ONLY: ${only}`);
+    if (only && !["model", "downloads", "shell", "newtab", "visual", "omnibox", "browser-menu"].includes(only)) throw new Error(`Unknown PI_BROWSER_VERIFY_ONLY: ${only}`);
     if (only === "model") await verifyModelSwitcher(window, js, settingsFile);
     else if (only === "omnibox") await verifyOmniboxSuggestions(window, js);
     else if (only === "downloads") await verifyDownloadsTab(window, js, profile);
+    else if (only === "browser-menu") await verifyBrowserMenu(window, js);
     else if (only === "newtab") await verifyNewTabWindow(window, js);
     else if (only === "visual") await verifySurfaceColors(window, js);
     else if (only === "shell") {
@@ -111,9 +112,10 @@ async function main() {
     else {
       await verifyBundledTopTabs(js);
       await verifyBundledVerticalTabs(js);
+      await verifyBrowserMenu(window, js);
       await verifySettingsTab(window, js);
       await verifyDownloadsTab(window, js, profile);
-      await verifyThemePreference(js, settingsFile);
+      await verifyThemePreference(window, js, settingsFile);
       await verifySettingsExperience(window, js, settingsFile);
       await verifyModelSwitcher(window, js, settingsFile);
       await verifySurfaceColors(window, js);
@@ -131,6 +133,116 @@ async function main() {
     nativeTheme.themeSource = sourceTheme;
     for (const window of BrowserWindow.getAllWindows()) window.destroy();
     await removeProfile(profile);
+  }
+}
+
+const browserMenuView = (window) => window.contentView.children.find((view) => view.webContents?.getURL().includes("view=browser-menu"));
+
+async function openBrowserMenu(window, js) {
+  await until("browser menu is closed", () => js(() => document.querySelector(".browser-menu-trigger")?.ariaExpanded === "false"));
+  await js(() => document.querySelector(".browser-menu-trigger").click());
+  await until("browser menu is visible", () => Boolean(browserMenuView(window)));
+  return browserMenuView(window).webContents;
+}
+
+async function chooseBrowserMenu(window, js, action, twice = false) {
+  const menu = await openBrowserMenu(window, js);
+  // A selected item destroys this menu view, so the script may outlive its renderer reply.
+  await menu.executeJavaScript(`(() => { const item = document.querySelector('[data-menu-action="${action}"]'); item.click(); if (${twice}) item.click(); })()`).catch((error) => { if (!menu.isDestroyed()) throw error; });
+}
+
+async function verifyBrowserMenu(window, js) {
+  const tabs = () => js(() => window.piBrowser.tabs.list());
+  await until("initial tab is ready", async () => (await tabs()).some((tab) => tab.active));
+  const original = (await tabs()).find((tab) => tab.active);
+  const tab = await js(() => window.piBrowser.tabs.create('data:text/html,<title>Toolbar menu test</title><button id="page">Source</button>'));
+  const page = window.contentView.children.find((view) => view.webContents?.id === tab.webContentsId);
+  const closed = () => until("browser menu dismissed", async () => !browserMenuView(window) &&
+    await js(() => document.querySelector(".browser-menu-trigger").ariaExpanded === "false"));
+  const triggerFocused = () => js(() => document.activeElement.matches(".browser-menu-trigger"));
+  const originalTheme = nativeTheme.themeSource;
+  const originalSize = window.getContentSize();
+  const viewItem = Menu.getApplicationMenu().items.find((item) => item.label === "查看").submenu.items.find((item) => item.label === "显示垂直标签页");
+  const wasVertical = viewItem.checked;
+  const key = (contents, keyCode) => {
+    contents.sendInputEvent({ type: "keyDown", keyCode });
+    if (!contents.isDestroyed()) contents.sendInputEvent({ type: "keyUp", keyCode });
+  };
+  try {
+    await until("native page visible", () => page.getVisible() && !page.webContents.isLoading());
+    assert(await js(() => {
+      const actions = document.querySelector(".strip-actions");
+      return actions.lastElementChild.matches(".browser-menu-trigger") && actions.querySelectorAll("button").length === 2;
+    }), "only Chat and the browser menu use permanent toolbar space");
+    for (const theme of ["light", "dark"]) {
+      nativeTheme.themeSource = theme;
+      if (theme === "dark") {
+        if (!wasVertical) viewItem.click();
+        window.setContentSize(640, 345);
+        await until("vertical layout measured", () => js(() => Boolean(document.querySelector(".rail-slot-fixed"))));
+      }
+      const before = page.getBounds();
+      const menu = await openBrowserMenu(window, js);
+      const shell = await js(() => {
+        const trigger = document.querySelector(".browser-menu-trigger").getBoundingClientRect();
+        return { right: trigger.right, bottom: trigger.bottom, width: innerWidth, height: innerHeight };
+      });
+      const bounds = browserMenuView(window).getBounds();
+      const layout = await menu.executeJavaScript(`(() => { const menu = document.querySelector(".browser-menu"); const rect = menu.getBoundingClientRect(); return { right: rect.right, top: rect.top, dark: matchMedia("(prefers-color-scheme: dark)").matches, scrolls: menu.scrollHeight > menu.clientHeight, unprivileged: typeof window.piBrowser === "undefined" }; })()`);
+      assert(page.getVisible());
+      assert.deepEqual(page.getBounds(), before);
+      assert(window.contentView.children.indexOf(browserMenuView(window)) > window.contentView.children.indexOf(page));
+      assert(Math.abs(bounds.x + layout.right - shell.right) <= 1 && Math.abs(bounds.y + layout.top - shell.bottom - 4) <= 1);
+      assert(bounds.x + bounds.width <= shell.width && bounds.y + bounds.height <= shell.height);
+      assert.equal(layout.dark, theme === "dark");
+      assert.equal(layout.unprivileged, true);
+      if (theme === "dark") assert(layout.scrolls, "the menu scrolls within a short window");
+      await writeWindowCapture(join(tmpdir(), `pibrowser-browser-menu-${theme}.png`), window);
+      key(menu, "End");
+      await until("End focuses settings", () => menu.executeJavaScript('document.activeElement.dataset.menuAction === "settings"'));
+      key(menu, "Escape");
+      await closed();
+      await until("Escape restores the menu trigger", triggerFocused);
+    }
+    const menu = await openBrowserMenu(window, js);
+    await menu.executeJavaScript(`document.querySelector('[data-menu-action="extensions"]').focus()`);
+    key(menu, "Right");
+    await until("extension section opens from the keyboard", () => menu.executeJavaScript('document.activeElement.dataset.menuAction === "back"'));
+    key(menu, "Escape");
+    await until("Escape returns from extensions", () => menu.executeJavaScript('document.activeElement.dataset.menuAction === "extensions"'));
+    await js(() => document.querySelector(".browser-menu-trigger").click());
+    await closed();
+
+    const fileMenu = Menu.getApplicationMenu().items.find((item) => item.label === "文件").submenu;
+    await openBrowserMenu(window, js);
+    fileMenu.items.find((item) => item.label === "打开位置…").click();
+    await closed();
+    assert(await js(() => document.activeElement.matches(".omnibox input")), "the location shortcut keeps its focus after closing the menu");
+
+    await openBrowserMenu(window, js);
+    page.webContents.sendInputEvent({ type: "mouseDown", button: "left", x: 20, y: 15, clickCount: 1 });
+    page.webContents.sendInputEvent({ type: "mouseUp", button: "left", x: 20, y: 15, clickCount: 1 });
+    await closed();
+    assert(page.getVisible());
+    const historyMenu = await openBrowserMenu(window, js);
+    assert(await historyMenu.executeJavaScript(`Boolean(document.querySelector('[data-menu-action="find"]'))`));
+    await historyMenu.executeJavaScript(`(() => { const key = (name) => document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true })); key("Home"); for (let i = 0; i < 3; i++) key("ArrowDown"); if (document.activeElement.dataset.menuAction !== "history") throw new Error("ArrowDown should focus History"); key("Enter"); })()`).catch((error) => { if (!historyMenu.isDestroyed()) throw error; });
+    await until("history opens and receives focus", () => js(() => document.activeElement.matches(".page-overlay-search")));
+    assert(!page.getVisible());
+    const overlayMenu = await openBrowserMenu(window, js);
+    assert(await overlayMenu.executeJavaScript(`!document.querySelector('[data-menu-action="find"]')`));
+    key(overlayMenu, "Escape");
+    await closed();
+    await js(() => document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
+    await until("closing history restores the source page and trigger", async () => page.getVisible() && await triggerFocused());
+    console.log("PASS: right-aligned browser menu overlays native pages, follows theme, fits short windows, restores focus and opens history");
+  } finally {
+    nativeTheme.themeSource = originalTheme;
+    const currentViewItem = Menu.getApplicationMenu().items.find((item) => item.label === "查看").submenu.items.find((item) => item.label === "显示垂直标签页");
+    if (currentViewItem.checked !== wasVertical) currentViewItem.click();
+    window.setContentSize(...originalSize);
+    await js((id) => window.piBrowser.tabs.close(id), tab.id);
+    await until("browser menu test restores the original tab", async () => (await tabs()).find((item) => item.active)?.id === original.id);
   }
 }
 
@@ -241,11 +353,8 @@ async function verifyDownloadsTab(window, js, profile) {
       });
     } finally { diagState = priorDiagnostics; }
     assert.equal((await tabs()).length, priorCount, 'downloading does not take over the current tab');
-    await js(() => {
-      const button = document.querySelector('.downloads-indicator');
-      button.click();
-      button.click();
-    });
+    await until('the browser menu trigger shows the download count', () => js(() => document.querySelector('.browser-menu-trigger .downloads-badge')?.textContent === '1'));
+    await chooseBrowserMenu(window, js, 'downloads', true);
     await until('download tab takes focus and hides the native page', async () => !native.getVisible() && await visible() &&
       await js((selector) => document.activeElement?.matches(selector), search));
     const download = (await tabs()).find((tab) => tab.active);
@@ -338,11 +447,7 @@ async function verifySettingsTab(window, js) {
   await until("web tab is visible", () => nativePage.getVisible() && !nativePage.webContents.isLoading());
   await nativePage.webContents.executeJavaScript("document.querySelector('#retained').value = 'preserved'");
   const initialCount = (await tabs()).length;
-  await js(() => {
-    const button = document.querySelector('button[title="设置"]');
-    button.click();
-    button.click();
-  });
+  await chooseBrowserMenu(window, js, "settings", true);
   await until("settings opens a foreground tab", async () => !nativePage.getVisible() && await settingsVisible());
   const settings = (await tabs()).find((tab) => tab.active);
   assert.equal(settings.url, "pibrowser://settings");
@@ -387,7 +492,6 @@ async function verifySettingsTab(window, js) {
 }
 
 async function verifySettingsExperience(window, js, settingsFile) {
-  const settingsButton = 'button[title="设置"]';
   const click = (selector) => js((selector) => document.querySelector(selector)?.click(), selector);
   const key = (key) => js((key) => document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })), key);
   const setInput = (selector, value) => js((selector, value) => {
@@ -401,7 +505,7 @@ async function verifySettingsExperience(window, js, settingsFile) {
   }, label);
 
   window.setContentSize(1280, 800);
-  await click(settingsButton);
+  await chooseBrowserMenu(window, js, "settings");
   await until("redesigned settings ready", () => js(() => Boolean(document.querySelector('.settings:not([hidden]) #settings-provider'))));
   // Six sections since the Chrome import settings (ai/appearance/privacy/import/shortcuts/plugins).
   assert.equal(await js(() => document.querySelectorAll(".settings-nav button").length), 6);
@@ -2442,11 +2546,10 @@ async function verifyTabInteractions(window, js) {
   }
 }
 
-async function verifyThemePreference(js, settingsFile) {
-  const settingsButton = 'button[title="设置"]';
+async function verifyThemePreference(window, js, settingsFile) {
   const themeSelect = "#settings-theme";
   const openAppearance = async () => {
-    await js((selector) => document.querySelector(selector).click(), settingsButton);
+    await chooseBrowserMenu(window, js, "settings");
     await until("settings takes focus before theme selection", () => js(() => document.activeElement?.matches('input[aria-label="搜索设置"]')));
     await js(() => Array.from(document.querySelectorAll(".settings-nav button")).find((button) => button.textContent === "外观与行为").click());
     await until("theme selector ready", () => js((selector) => Boolean(document.querySelector(selector)), themeSelect));
@@ -3189,7 +3292,6 @@ async function verifyShellUi(window, js) {
   }
   await verifyNavigationError(page, js);
   await verifyPendingAddress(page, js);
-  const settings = 'button[title="设置"]';
   const verticalTabs = () => appItems("查看").find((item) => item.label === "显示垂直标签页");
   const bookmarksBar = () => appItems("书签").find((item) => item.label === "显示书签栏");
   // The strip is only rendered once a bookmark exists; the preference alone must not leave a blank band.
@@ -3239,7 +3341,7 @@ async function verifyShellUi(window, js) {
               bounds.x + bounds.width === shell.left && shell.address >= 100 && shell.composerFits;
           });
         }
-        await click(settings);
+        await chooseBrowserMenu(window, js, "settings");
         await until("settings focus and native view hidden", async () => !page.getVisible() && await focused('input[aria-label="搜索设置"]'));
         await closeSettingsTab(js);
         await until("closing the settings tab restores the native view", async () => page.getVisible() && !await js(() => Boolean(document.querySelector(".settings"))));
@@ -3372,7 +3474,7 @@ async function verifyShellUi(window, js) {
   await until("reduced-motion sidebar show is immediate and aligned", () => panelAligned(344, 708));
   await until("the open sidebar toggle shows its collapse glyph", () => js(() =>
     Number(getComputedStyle(document.querySelector(".chat-toggle .toolbar-icon")).opacity) === 1));
-  await focus(".downloads-indicator");
+  await focus(".browser-menu-trigger");
 
   appItems("编辑").find((item) => item.label === "查找").submenu.items.find((item) => item.label === "查找…").click();
   await until("find is focused", () => focused(".findbar input"));
@@ -3380,7 +3482,7 @@ async function verifyShellUi(window, js) {
   await key("Escape", { isComposing: true });
   assert(await focused(".findbar input"), "IME Escape does not close Find");
   await key("Escape");
-  await until("Find Escape restores focus", () => focused(".downloads-indicator"));
+  await until("Find Escape restores focus", () => focused(".browser-menu-trigger"));
 
   window.webContents.debugger.attach("1.3");
   try {

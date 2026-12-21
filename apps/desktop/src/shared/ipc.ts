@@ -882,13 +882,32 @@ export interface LayoutState {
   panelSidebarWidth: number;
   /** Current drag limit, derived from this window's content width. */
   panelMaxWidth: number;
-  /** Main windows expose extension actions; temporary windows do not. */
-  chromeExtensionsAvailable: boolean;
 }
 
 export interface SiteInfoPopupState {
   open: boolean;
   focus?: "trigger" | "address";
+}
+
+export type BrowserMenuPageAction = "history" | "downloads" | "manage-extensions" | "find" | "settings";
+export type BrowserMenuAction = BrowserMenuPageAction | "new-tab" | "new-window" | "temporary-window" | "bookmarks-bar";
+
+export interface BrowserMenuState {
+  mac: boolean;
+  bookmarksBar: boolean;
+  canFindInPage: boolean;
+  extensions: { tabId: number; x: number; y: number } | null;
+  pluginCommands: { label: string; enabled: boolean }[];
+  focusLast: boolean;
+  maxHeight: number;
+}
+
+export interface BrowserMenuPopupApi {
+  onState(listener: (state: BrowserMenuState) => void): () => void;
+  ready(): void;
+  resize(height: number): void;
+  select(action: BrowserMenuAction | number): Promise<void>;
+  close(restoreFocus?: boolean): void;
 }
 
 export interface ShellApi {
@@ -899,6 +918,9 @@ export interface ShellApi {
    * is a real new tab, and a navigation clears it. */
   setTabTitle(title: string | null): Promise<void>;
   newTemporaryWindow(): Promise<void>;
+  /** Opens the toolbar menu. Only shell-rendered actions are returned to the trigger. */
+  popupBrowserMenu(right: number, bottom: number, focusLast: boolean, canFindInPage: boolean): Promise<BrowserMenuPageAction | "restore-focus" | null>;
+  dismissBrowserMenu(restoreFocus?: boolean): Promise<void>;
   /** Opens the native tab context menu, optionally including bounded product-provider items. */
   popupTabMenu(id: string, items?: readonly ProductMenuItem[]): Promise<string | null>;
   /** A bounded native menu for trusted product UI providers; no plugin-specific interpretation. */
@@ -1047,6 +1069,13 @@ export const IPC = {
   SHELL_SET_PAGE_HIDDEN: "shell:set-page-hidden",
   SHELL_SET_TAB_TITLE: "shell:set-tab-title",
   SHELL_NEW_TEMP_WINDOW: "shell:new-temp-window",
+  SHELL_POPUP_BROWSER_MENU: "shell:popup-browser-menu",
+  SHELL_DISMISS_BROWSER_MENU: "shell:dismiss-browser-menu",
+  BROWSER_MENU_STATE: "browser-menu:state",
+  BROWSER_MENU_READY: "browser-menu:ready",
+  BROWSER_MENU_RESIZE: "browser-menu:resize",
+  BROWSER_MENU_SELECT: "browser-menu:select",
+  BROWSER_MENU_CLOSE: "browser-menu:close",
   SHELL_POPUP_TAB_MENU: "shell:popup-tab-menu",
   SHELL_POPUP_PRODUCT_MENU: "shell:popup-product-menu",
   SHELL_GET_LAYOUT: "shell:get-layout",

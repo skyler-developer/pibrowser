@@ -12,9 +12,8 @@ import { PanelIcon } from "./PanelIcon";
 import type { ModelSelectionView } from "./ModelSwitcher";
 import { BookmarksBar } from "./BookmarksBar";
 import { TrafficLights } from "./TrafficLights";
-import { ChromeExtensionActions } from "./ChromeExtensions";
 import { AuthPrompt } from "./AuthPrompt";
-import { DownloadsIndicator, DownloadsPage } from "./Downloads";
+import { DownloadsPage, useActiveDownloadCount } from "./Downloads";
 import { FindBar } from "./FindBar";
 import { HistoryDrawer } from "./HistoryDrawer";
 import { HistoryPage } from "./HistoryPage";
@@ -26,8 +25,6 @@ import { TaskGroupPage } from "./TaskGroupPage";
 import { ProjectManagerPage } from "./ProjectManagerPage";
 import { ProjectTrustDialog } from "./ProjectTrustDialog";
 import { TooltipLayer } from "./TooltipLayer";
-import type { RunPlugin } from "../../shared/plugins";
-import { usePluginView } from "./installed-plugin-ui/PluginUi";
 import { createProductUiRegistry, ProductUiSlot } from "./product-plugin-host/ProductUi";
 import type { ProductUiPlugin } from "@pibrowser/plugin-sdk";
 import { bindProductTabs } from "./product-plugin-host/tabs";
@@ -36,14 +33,12 @@ import { bindProductTabs } from "./product-plugin-host/tabs";
 type Overlay = "none" | "taskHistory" | "browserHistory";
 const PANEL_RESIZER_WIDTH = 9;
 const HISTORY_EXIT_MS = 160;
-function ToolbarIcon({ kind }: { kind: "window" | "settings" | "chat" | "close" | "puzzle" }) {
+function ToolbarIcon({ kind }: { kind: "chat" | "close" | "menu" }) {
   return (
     <svg className="toolbar-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
-      {kind === "window" ? <><rect x="8" y="8" width="12" height="12" rx="2" /><path d="M16 5V4H4v12h1" /></> : null}
-      {kind === "settings" ? <><path d="m9 3-.7 2.4-2 .9L4 5.8l-2 3.4 1.7 1.8v2L2 14.8l2 3.4 2.3-.5 2 .9L9 21h6l.7-2.4 2-.9 2.3.5 2-3.4-1.7-1.8v-2L22 9.2l-2-3.4-2.3.5-2-.9L15 3Z" /><circle cx="12" cy="12" r="3" /></> : null}
       {kind === "chat" ? <><rect x="3" y="4" width="18" height="16" rx="3" /><path d="M15 4v16M7 9l3 3-3 3" /></> : null}
       {kind === "close" ? <path d="m6 6 12 12M18 6 6 18" /> : null}
-      {kind === "puzzle" ? <path d="M9 4.5a2 2 0 0 1 4 0V6h3.5A1.5 1.5 0 0 1 18 7.5V11h-1.5a2 2 0 0 0 0 4H18v3.5a1.5 1.5 0 0 1-1.5 1.5H13v-1.5a2 2 0 0 0-4 0V20H5.5A1.5 1.5 0 0 1 4 18.5V15h1.5a2 2 0 0 0 0-4H4V7.5A1.5 1.5 0 0 1 5.5 6H9V4.5Z" /> : null}
+      {kind === "menu" ? <path d="M12 5h.01M12 12h.01M12 19h.01" strokeWidth="3" /> : null}
     </svg>
   );
 }
@@ -84,7 +79,6 @@ export function App({ productPlugins }: { productPlugins: readonly ProductUiPlug
   const [panelSidebarWidth, setPanelSidebarWidth] = useState<number>(LAYOUT.sidebarWidth);
   const [panelDragging, setPanelDragging] = useState(false);
   const [historyLeaving, setHistoryLeaving] = useState(false);
-  const [chromeExtensionsAvailable, setChromeExtensionsAvailable] = useState(false);
   const [sectionRequest, setSectionRequest] = useState<{ tabId: string } & SettingsSectionRequest>();
   // False until the first settings snapshot says whether the import offer is due, so nothing else
   // claims the new-tab surface first.
@@ -93,22 +87,13 @@ export function App({ productPlugins }: { productPlugins: readonly ProductUiPlug
   const [modelView, setModelView] = useState<ModelSelectionView | null>(null);
   const [findOpen, setFindOpen] = useState(false);
   const findTrigger = useRef<HTMLElement | null>(null);
-  const plugins = usePluginView();
+  const activeDownloads = useActiveDownloadCount();
+  const [browserMenuOpen, setBrowserMenuOpen] = useState(false);
   const [pluginError, setPluginError] = useState("");
-  const runPlugin: RunPlugin = async (action, target) => {
-    setPluginError("");
-    try {
-      const result = await window.piBrowser.plugins.run(action, target);
-      if (!result.ok) setPluginError(result.error);
-      return result.ok;
-    } catch {
-      setPluginError(t("无法运行插件命令", "The plugin command could not run"));
-      return false;
-    }
-  };
   useEffect(() => window.piBrowser.plugins.onError(setPluginError), []);
   const panel = useRef<AgentPanelHandle>(null);
-  const settingsTrigger = useRef<HTMLButtonElement>(null);
+  const browserMenuTrigger = useRef<HTMLButtonElement>(null);
+  const browserMenuPending = useRef(false);
   const chatTrigger = useRef<HTMLButtonElement>(null);
   const overlayRef = useRef<Overlay>("none");
   const returnFocus = useRef<HTMLElement | null>(null);
@@ -283,7 +268,6 @@ export function App({ productPlugins }: { productPlugins: readonly ProductUiPlug
       setPanelMaxWidth(state.panelMaxWidth);
       if (!drag.current) setPanelWidth(state.panelWidth);
       setPanelSidebarWidth(state.panelSidebarWidth);
-      setChromeExtensionsAvailable(state.chromeExtensionsAvailable);
       if (!state.panelVisible && panelVisibleRef.current) {
         if (overlayRef.current === "taskHistory") closeOverlay(false);
         if (document.activeElement?.closest(".sidebar, .panel-resizer")) chatTrigger.current?.focus({ preventScroll: true });
@@ -354,7 +338,7 @@ export function App({ productPlugins }: { productPlugins: readonly ProductUiPlug
           else if (isNewTab && document.querySelector<HTMLButtonElement>(".sidebar-toggle")) document.querySelector<HTMLButtonElement>(".sidebar-toggle")?.focus({ preventScroll: true });
           else if (settingsActive || downloadsActive) document.querySelector<HTMLInputElement>(settingsActive ? ".settings-search-field input" : ".downloads-search input")?.focus({ preventScroll: true });
           else if (panelVisibleRef.current || isNewTab) panel.current?.focusComposer();
-          else (settingsTrigger.current ?? chatTrigger.current)?.focus({ preventScroll: true });
+          else (browserMenuTrigger.current ?? chatTrigger.current)?.focus({ preventScroll: true });
         }
       });
     };
@@ -365,6 +349,11 @@ export function App({ productPlugins }: { productPlugins: readonly ProductUiPlug
   useEffect(() => {
     const onEscape = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || event.keyCode === 229 || document.querySelector(".permission-pop")) return;
+      if (browserMenuPending.current) {
+        event.preventDefault();
+        void window.piBrowser.shell.dismissBrowserMenu(true).catch(() => undefined);
+        return;
+      }
       // Child popovers and HistoryDrawer get first refusal through normal bubbling.
       if (overlayRef.current === "browserHistory") {
         event.preventDefault();
@@ -375,29 +364,71 @@ export function App({ productPlugins }: { productPlugins: readonly ProductUiPlug
     return () => window.removeEventListener("keydown", onEscape);
   }, [closeOverlay]);
 
+  const openFind = useCallback(() => {
+    const existing = document.querySelector<HTMLInputElement>(".findbar input");
+    if (existing) { existing.focus(); existing.select(); return; }
+    if (overlayRef.current !== "none") return;
+    if (settingsActive || downloadsActive) {
+      document.querySelector<HTMLInputElement>(settingsActive ? ".settings-search-field input" : ".downloads-search input")?.focus();
+      return;
+    }
+    findTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setFindOpen(true);
+  }, [settingsActive, downloadsActive]);
+
+  const toggleBrowserMenu = async (trigger: HTMLButtonElement, focusLast = false) => {
+    if (browserMenuPending.current) {
+      void window.piBrowser.shell.dismissBrowserMenu(true).catch(() => undefined);
+      return;
+    }
+    trigger.focus({ preventScroll: true });
+    const { right, bottom } = trigger.getBoundingClientRect();
+    const canFindInPage = overlayRef.current === "none" &&
+      (settingsActive || downloadsActive || (!internalActive && !isNewTab && !active?.navigationError));
+    browserMenuPending.current = true;
+    setBrowserMenuOpen(true);
+    try {
+      const action = await window.piBrowser.shell.popupBrowserMenu(right, bottom + 4, focusLast, canFindInPage);
+      if (!action) return;
+      trigger.focus({ preventScroll: true });
+      switch (action) {
+        case "settings": openSettings(); break;
+        case "manage-extensions": openSettings("plugins"); break;
+        case "history": openOverlay("browserHistory", trigger); break;
+        case "downloads": openDownloads(); break;
+        case "find": openFind(); break;
+      }
+    } catch {
+      setPluginError(t("无法完成浏览器菜单操作，请重试", "The browser menu action could not be completed. Try again"));
+    } finally {
+      browserMenuPending.current = false;
+      setBrowserMenuOpen(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!browserMenuOpen) return;
+    const dismiss = (event: PointerEvent) => {
+      if (event.target instanceof Node && browserMenuTrigger.current?.contains(event.target)) return;
+      void window.piBrowser.shell.dismissBrowserMenu().catch(() => undefined);
+    };
+    document.addEventListener("pointerdown", dismiss, true);
+    return () => document.removeEventListener("pointerdown", dismiss, true);
+  }, [browserMenuOpen]);
+
   // Menu-driven actions (⌘D / ⌘F / ⌘Y / ⌘⇧J and the Bookmarks bar toggle).
   useEffect(() => {
     const offSettings = window.piBrowser.shell.onOpenSettings(() => openSettings());
     const offHistory = window.piBrowser.shell.onOpenHistory(() => openOverlay("browserHistory"));
     const offDownloads = window.piBrowser.shell.onOpenDownloads(openDownloads);
-    const offFind = window.piBrowser.shell.onOpenFind(() => {
-      const existing = document.querySelector<HTMLInputElement>(".findbar input");
-      if (existing) { existing.focus(); existing.select(); return; }
-      if (overlayRef.current !== "none") return;
-      if (settingsActive || downloadsActive) {
-        document.querySelector<HTMLInputElement>(settingsActive ? ".settings-search-field input" : ".downloads-search input")?.focus();
-        return;
-      }
-      findTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-      setFindOpen(true);
-    });
+    const offFind = window.piBrowser.shell.onOpenFind(openFind);
     return () => {
       offSettings();
       offHistory();
       offDownloads();
       offFind();
     };
-  }, [openOverlay, openSettings, openDownloads, settingsActive, downloadsActive]);
+  }, [openOverlay, openSettings, openDownloads, openFind]);
 
   // ⌘D: toggle a bookmark for the current page. The star button does the same.
   const toggleBookmark = () => {
@@ -476,27 +507,8 @@ export function App({ productPlugins }: { productPlugins: readonly ProductUiPlug
             if (isNewTab && panelVisibleRef.current) void window.piBrowser.shell.togglePanel();
           }} />
         <span className="strip-actions">
-          {chromeExtensionsAvailable ? <ChromeExtensionActions tabId={active?.webContentsId ?? -1} /> : null}
-          {chromeExtensionsAvailable ? (
-            <button type="button" className="nav" title={t("管理 Chrome 扩展", "Manage Chrome extensions")} aria-label={t("管理 Chrome 扩展", "Manage Chrome extensions")}
-                onClick={() => openSettings("plugins")}>
-              <ToolbarIcon kind="puzzle" />
-            </button>
-          ) : null}
-          {plugins?.toolbar.map(({ pluginId, command, label, needsTab }, index) => (
-            <button key={`${pluginId}:${command}:${index}`} type="button" className="nav plugin-toolbar" title={label}
-              disabled={needsTab && !active}
-              onClick={() => void runPlugin({ pluginId, command }, needsTab && active ? { tabId: active.id } : undefined)}>{label}</button>
-          ))}
           {pluginError && <button type="button" className="nav plugin-error" title={pluginError} aria-label={t(`插件：${pluginError}，点击关闭`, `Plugins: ${pluginError}. Click to dismiss`)}
             onClick={() => setPluginError("")}><span role="alert">{pluginError}</span><ToolbarIcon kind="close" /></button>}
-          <button type="button" className="nav" title={t("新临时窗口（关闭后不保留登录状态）", "New temporary window (logins are not kept after it closes)")} aria-label={t("新建临时窗口，关闭后不保留登录状态", "Open a new temporary window; logins are not kept after it closes")} onClick={() => void window.piBrowser.shell.newTemporaryWindow()}>
-            <ToolbarIcon kind="window" />
-          </button>
-          <DownloadsIndicator active={downloadsVisible} onOpen={openDownloads} />
-          <button ref={settingsTrigger} type="button" className="nav" title={t("设置", "Settings")} aria-label={t("设置", "Settings")} onClick={() => openSettings()}>
-            <ToolbarIcon kind="settings" />
-          </button>
           {!newTabSurface && !internalActive ? <button
             ref={chatTrigger}
             type="button"
@@ -515,6 +527,18 @@ export function App({ productPlugins }: { productPlugins: readonly ProductUiPlug
             </span>
             <span>{t("对话", "Chat")}</span>
           </button> : null}
+          <button ref={browserMenuTrigger} type="button" className="nav browser-menu-trigger" aria-haspopup="menu" aria-expanded={browserMenuOpen}
+            aria-label={activeDownloads ? t(`浏览器菜单，${activeDownloads} 个未完成的下载`, `Browser menu, ${activeDownloads} downloads in progress`) : t("浏览器菜单", "Browser menu")}
+            title={browserMenuOpen ? undefined : t("浏览器菜单", "Browser menu")}
+            onClick={(event) => void toggleBrowserMenu(event.currentTarget)}
+            onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing || !["ArrowDown", "ArrowUp"].includes(event.key)) return;
+              event.preventDefault();
+              if (!event.repeat && !browserMenuPending.current) void toggleBrowserMenu(event.currentTarget, event.key === "ArrowUp");
+            }}>
+            <ToolbarIcon kind="menu" />
+            {activeDownloads ? <span className="downloads-badge" aria-hidden="true">{activeDownloads > 9 ? "9+" : activeDownloads}</span> : null}
+          </button>
         </span>
       </div>
       {bookmarksBarVisible ? <BookmarksBar bookmarks={bookmarks} railWidth={railWidth} top={stripTop + LAYOUT.stripHeight} /> : null}

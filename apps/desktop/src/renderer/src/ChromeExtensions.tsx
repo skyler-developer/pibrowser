@@ -1,17 +1,89 @@
 import { t } from "./ui-text";
-import { createElement, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ChromeExtensionsView } from "../../shared/ipc";
 
 const MAIN_PARTITION = "persist:pibrowser-main";
 
-/** The upstream web component owns native action popups, badges and per-tab icons. */
-export function ChromeExtensionActions({ tabId }: { tabId: number }) {
-  return createElement("browser-action-list", {
-    className: "chrome-extension-actions",
-    partition: MAIN_PARTITION,
-    tab: tabId,
-    alignment: "bottom right",
-    "aria-label": t("Chrome 扩展", "Chrome extensions"),
+interface ChromeActionState {
+  id: string;
+  title?: string;
+  text?: string;
+  iconModified?: number;
+  tabs: Record<string, Omit<ChromeActionState, "id" | "tabs">>;
+}
+
+type BrowserActionBridge = {
+  addEventListener(name: "update", listener: (state: { actions: ChromeActionState[] }) => void): void;
+  removeEventListener(name: "update", listener: (state: { actions: ChromeActionState[] }) => void): void;
+  addObserver(partition: string): void;
+  removeObserver(partition: string): void;
+  getState(partition: string): Promise<unknown>;
+  activate(partition: string, details: {
+    eventType: "click" | "contextmenu";
+    extensionId: string;
+    tabId: number;
+    alignment: string;
+    anchorRect: { x: number; y: number; width: number; height: number };
+  }): Promise<void>;
+};
+
+/** The same upstream bridge as browser-action-list, with labels and parent-window coordinates. */
+export function ChromeExtensionActions({ tabId, x, y, onActivate }: { tabId: number; x: number; y: number; onActivate(): void }) {
+  const { browserAction } = window as Window & { browserAction?: BrowserActionBridge };
+  const [actions, setActions] = useState<ChromeActionState[]>([]);
+  const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
+  const [failedIcons, setFailedIcons] = useState<ReadonlySet<string>>(() => new Set());
+  const activating = useRef(false);
+
+  useEffect(() => {
+    if (!browserAction) return;
+    let mounted = true;
+    const update = (state: { actions: ChromeActionState[] }) => {
+      setActions(state.actions);
+      setStatus("ready");
+    };
+    browserAction.addEventListener("update", update);
+    browserAction.addObserver(MAIN_PARTITION);
+    void browserAction.getState(MAIN_PARTITION).catch(() => { if (mounted) setStatus("error"); });
+    return () => {
+      mounted = false;
+      browserAction.removeEventListener("update", update);
+      browserAction.removeObserver(MAIN_PARTITION);
+    };
+  }, [browserAction]);
+
+  if (!browserAction || status === "error") return <p className="browser-menu-note" role="status">{t("无法读取扩展", "Extensions could not be loaded")}</p>;
+  if (status === "loading") return <p className="browser-menu-note" role="status">{t("正在读取扩展…", "Loading extensions…")}</p>;
+  if (!actions.length) return <p className="browser-menu-note">{t("没有可用的扩展操作", "No extension actions available")}</p>;
+
+  const activate = (extensionId: string, button: HTMLButtonElement, eventType: "click" | "contextmenu") => {
+    if (activating.current) return;
+    activating.current = true;
+    const rect = button.getBoundingClientRect();
+    void browserAction.activate(MAIN_PARTITION, {
+      eventType, extensionId, tabId, alignment: "bottom left",
+      anchorRect: { x: x + rect.x, y: y + rect.y, width: rect.width, height: rect.height },
+    }).then(() => {
+      if (eventType === "click") onActivate();
+      else activating.current = false;
+    }, () => {
+      activating.current = false;
+      setStatus("error");
+    });
+  };
+
+  return actions.map((action) => {
+    const info = { ...action, ...action.tabs[tabId] };
+    const title = info.title || action.title || action.id;
+    const iconUrl = `crx://extension-icon/${action.id}/32/2?tabId=${tabId}&partition=${encodeURIComponent(MAIN_PARTITION)}&t=${info.iconModified ?? 0}`;
+    return <button key={action.id} data-extension-action={action.id} type="button" className="browser-menu-row" role="menuitem" tabIndex={-1} title={title}
+      onClick={(event) => activate(action.id, event.currentTarget, "click")}
+      onContextMenu={(event) => { event.preventDefault(); activate(action.id, event.currentTarget, "contextmenu"); }}>
+      {failedIcons.has(iconUrl) ? <span className="browser-menu-extension-icon" aria-hidden="true">{Array.from(title)[0]}</span>
+        : <img className="browser-menu-extension-icon" src={iconUrl} alt="" onError={() => setFailedIcons((icons) => new Set([...icons, iconUrl]))} />}
+      <span className="browser-menu-label">{title}</span>
+      {info.text ? <span className="browser-menu-count">{info.text}</span> : null}
+    </button>;
   });
 }
 

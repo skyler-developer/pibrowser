@@ -32,7 +32,7 @@ async function main() {
     const catalog = join(profile, "plugins-v1.json");
     const manifest = JSON.parse(await readFile(join(demo, "plugin.json"), "utf8"));
     await mkdir(workspaceDir);
-    await writeFile(join(profile, "settings.json"), JSON.stringify({ workspaceDir }));
+    await writeFile(join(profile, "settings.json"), JSON.stringify({ workspaceDir, chromeImportPromptDismissed: true }));
     await writeFile(catalog, JSON.stringify([{
       manifest: { ...manifest, id: "example.old", capabilities: ["tabs.layout"] },
       source: "() => { throw new Error('obsolete plugin must not be loaded'); }", enabled: true,
@@ -67,8 +67,17 @@ async function main() {
     };
     const exists = (selector) => js((selector) => Boolean(document.querySelector(selector)), selector);
     const appItems = (label) => Menu.getApplicationMenu().items.find((item) => item.label === label)?.submenu?.items ?? [];
+    const menuView = () => window.contentView.children.find((view) => view.webContents?.getURL().includes("view=browser-menu"));
+    const openBrowserMenu = async () => {
+      window.focus();
+      app.focus({ steal: true });
+      await until("browser menu closed", () => js(() => document.querySelector(".browser-menu-trigger")?.ariaExpanded === "false"));
+      assert(await click(".browser-menu-trigger"));
+      await until("browser menu visible", () => Boolean(menuView()));
+      return menuView().webContents;
+    };
     const openSettings = async () => {
-      assert(await click('button[title="设置"]'));
+      await js(() => window.piBrowser.settings.open());
       await until("open plugin settings", () => click(".settings:not([hidden]) .settings-nav button", "插件"));
     };
     const closeSettings = async () => {
@@ -208,8 +217,12 @@ async function main() {
     await until("install command plugin", () => click(".settings-body button", "安装本地插件…"));
     await until("installed disabled", async () => (await view()).installed[0]?.status === "disabled");
     await until("enable command plugin", () => click(".plugin-settings-entry button", "启用"));
-    await until("command toolbar visible", () => exists(".plugin-toolbar"));
+    await until("command contributed to the toolbar", async () => (await view()).toolbar.some((item) => item.label === "检查标签"));
     await closeSettings();
+    const commandMenu = await openBrowserMenu();
+    assert.equal(await commandMenu.executeJavaScript('document.querySelector(".plugin-toolbar")?.textContent'), "检查标签");
+    await commandMenu.executeJavaScript('document.querySelector(".plugin-toolbar").click()').catch((error) => { if (!commandMenu.isDestroyed()) throw error; });
+    await until("selecting a plugin command dismisses the browser menu", () => !menuView());
     const appCommand = appItems("插件").find((item) => item.label === "检查当前标签");
     assert(appCommand, "native application contribution");
     appCommand.click();
@@ -228,7 +241,10 @@ async function main() {
     await until("granted tab snapshot is usable", async () => (await run()).ok);
     assert((await run(ids[1])).ok, "pinned tabs are visible through the same atomic API");
     assert((await js((id) => window.piBrowser.plugins.setEnabled(id, false), manifest.id)).ok);
-    await until("disable removes commands and toolbar", async () => !await exists(".plugin-toolbar") && appItems("插件").length === 0);
+    await until("disable removes commands", () => appItems("插件").length === 0);
+    const disabledMenu = await openBrowserMenu();
+    assert(await disabledMenu.executeJavaScript('!document.querySelector(".plugin-toolbar")'));
+    await disabledMenu.executeJavaScript('window.piBrowserBrowserMenu.close()').catch((error) => { if (!disabledMenu.isDestroyed()) throw error; });
     const uninstall = () => js((id) => window.piBrowser.plugins.uninstall(id), manifest.id);
     assert((await uninstall()).ok);
     assert.deepEqual(JSON.parse(await readFile(catalog, "utf8")), []);

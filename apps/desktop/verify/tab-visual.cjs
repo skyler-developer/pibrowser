@@ -81,7 +81,7 @@ async function main() {
     };
     const paths = [await capture("tabs-horizontal-light")];
 
-    await js(() => document.querySelector('button[title="设置"]').click());
+    await js(() => window.piBrowser.settings.open());
     await until("plugin settings", () => js(() => {
       const button = [...document.querySelectorAll(".settings-nav button")].find((item) => item.textContent === "插件");
       button?.click();

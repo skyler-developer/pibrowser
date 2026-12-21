@@ -47,16 +47,9 @@ function DownloadIcon({ name }: { name: IconName }) {
   return <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={ICON_PATHS[name]} /></svg>;
 }
 
-export function DownloadsIndicator({ active, onOpen }: { active: boolean; onOpen(): void }) {
+export function useActiveDownloadCount() {
   const { rows } = useDownloadState();
-  const count = rows.filter((row) => isActiveDownload(row.state)).length;
-  const label = count ? t(`下载记录，${count} 个未完成`, `Downloads, ${count} in progress`) : t("下载记录", "Downloads");
-  return (
-    <button type="button" className={`nav downloads-indicator ${active ? "on" : ""}`} onClick={onOpen} aria-label={label} title={`${label} (⇧⌘J)`}>
-      <DownloadIcon name="download" />
-      {count ? <span aria-hidden="true" className="downloads-badge">{count > 9 ? "9+" : count}</span> : null}
-    </button>
-  );
+  return rows.filter((row) => isActiveDownload(row.state)).length;
 }
 
 const dateFormatter = new Intl.DateTimeFormat("zh-CN", { dateStyle: "long" });

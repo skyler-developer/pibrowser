@@ -38,10 +38,11 @@ async function orchestrate() {
   });
   const baseUrl = `http://127.0.0.1:${server.address().port}`;
   try {
-    await writeFile(join(profile, "settings.json"), JSON.stringify({ workspaceDir: profile }));
+    await writeFile(join(profile, "settings.json"), JSON.stringify({ workspaceDir: profile, chromeImportPromptDismissed: true }));
     for (const stage of ["install", "restart"]) {
+      console.log(`RUN: ${stage}`);
       const { stdout, stderr } = await execFileAsync(electron, [__filename, "--stage", stage, profile, baseUrl], {
-        timeout: 300_000,
+        timeout: 370_000,
         maxBuffer: 8 * 1024 * 1024,
         env: { ...process.env },
       });
@@ -57,7 +58,7 @@ async function orchestrate() {
 
 async function runStage(stage, profile, baseUrl) {
   const { app, BrowserWindow, dialog, nativeTheme, session, webContents } = require("electron");
-  const watchdog = setTimeout(() => { console.error("store verification timed out"); app.exit(1); }, 290_000);
+  const watchdog = setTimeout(() => { console.error("store verification timed out"); app.exit(1); }, 360_000);
   const prompts = [];
   let accept = false;
   dialog.showMessageBox = async (...args) => {
@@ -74,6 +75,46 @@ async function runStage(stage, profile, baseUrl) {
     await until("browser shell", () => BrowserWindow.getAllWindows().some((win) => win.webContents.getURL().includes("/renderer/")));
     const shellWindow = BrowserWindow.getAllWindows().find((win) => win.webContents.getURL().includes("/renderer/"));
     const js = (fn, ...args) => shellWindow.webContents.executeJavaScript(`(${fn})(...${JSON.stringify(args)})`);
+    const menuView = () => shellWindow.contentView.children.find((view) => view.webContents?.getURL().includes("view=browser-menu"));
+    const openExtensionsMenu = async (target) => {
+      shellWindow.show();
+      app.focus({ steal: true });
+      shellWindow.focus();
+      const tabs = () => js(() => window.piBrowser.tabs.list());
+      const triggerReady = () => js(() => document.querySelector(".browser-menu-trigger")?.ariaExpanded === "false");
+      let opening = false;
+      await until("browser menu visible", async () => {
+        if (menuView()) return true;
+        if (!shellWindow.isFocused() || !await triggerReady()) return false;
+        if (target) {
+          const list = await tabs();
+          const tab = list.find((candidate) => candidate.webContentsId === target.id);
+          assert(tab, "popup test target should still be open");
+          if (!tab.active) {
+            await js((id) => window.piBrowser.tabs.activate(id), tab.id);
+            return false;
+          }
+          if (tab.loading) return false;
+        }
+        // If the last opening lost focus while loading, confirm it is closed on two polls before retrying.
+        if (opening) {
+          opening = false;
+          return false;
+        }
+        opening = true;
+        await js(() => {
+          const trigger = document.querySelector(".browser-menu-trigger");
+          trigger.focus();
+          trigger.click();
+        });
+        return false;
+      });
+      const menu = menuView().webContents;
+      await menu.executeJavaScript(`document.querySelector('[data-menu-action="extensions"]').click()`);
+      return menu;
+    };
+    const clickMenuItem = (menu, selector) => menu.executeJavaScript(`document.querySelector(${JSON.stringify(selector)}).click()`)
+      .catch((error) => { if (!menu.isDestroyed()) throw error; });
     const view = () => js(() => window.piBrowser.chromeExtensions.view());
     const mainSession = session.fromPartition("persist:pibrowser-main");
     const entry = async (id) => (await view()).entries.find((item) => item.id === id);
@@ -83,9 +124,12 @@ async function runStage(stage, profile, baseUrl) {
     };
     const createTab = async (url) => {
       const summary = await js((url) => window.piBrowser.tabs.create(url), url);
-      const contents = webContents.fromId(summary.webContentsId);
-      await until(`tab loaded ${url}`, () => !contents.isDestroyed() && !contents.isLoading());
-      return { summary, contents };
+      return webContents.fromId(summary.webContentsId);
+    };
+    const storeUrl = (id) => `https://chromewebstore.google.com/detail/${id}`;
+    const storeFrame = (contents) => {
+      if (contents.isDestroyed() || !contents.getURL().startsWith("https://chromewebstore.google.com/")) return null;
+      return contents.mainFrame;
     };
     const openOptions = async (id) => {
       await js((id) => window.piBrowser.chromeExtensions.openOptions(id), id);
@@ -100,34 +144,48 @@ async function runStage(stage, profile, baseUrl) {
 
     if (stage === "install") {
       nativeTheme.themeSource = "dark";
-      const openStore = (id) => createTab(`https://chromewebstore.google.com/detail/${id}`);
-      const clickInstall = async (store) => {
-        const point = await store.contents.executeJavaScript(`(() => {
+      const manageExtensions = await openExtensionsMenu();
+      await clickMenuItem(manageExtensions, '[data-menu-action="manage-extensions"]');
+      await until("Chrome extensions settings", () => js(() => Boolean(document.querySelector(".settings:not([hidden]) .chrome-extension-install-actions .primary"))));
+      await js(() => document.querySelector(".settings:not([hidden]) .chrome-extension-install-actions .primary").click());
+      let store;
+      await until("Chrome Web Store opens from settings", async () => {
+        const tabs = await js(() => window.piBrowser.tabs.list());
+        const active = tabs.find((tab) => tab.active);
+        store = active && webContents.fromId(active.webContentsId);
+        return Boolean(store && storeFrame(store));
+      }, 60_000);
+      await js((url) => window.piBrowser.tabs.navigate(url), storeUrl(EXTENSIONS.ublock));
+
+      const clickInstall = async (contents, id) => {
+        const frame = storeFrame(contents);
+        if (!frame || !new URL(frame.url).pathname.endsWith(`/${id}`)) return false;
+        // Store subresources can remain pending well after the install control is interactive.
+        const point = await frame.executeJavaScript(`(() => {
           const button = [...document.querySelectorAll("button")].find((item) =>
             /^(?:add to |添加至|install extension|安装扩展)/i.test(item.innerText.trim()) && !item.disabled);
           if (!button) return null;
           button.scrollIntoView({ block: "center" });
           const rect = button.getBoundingClientRect();
           return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
-        })()`);
+        })()`).catch(() => null);
         if (!point) return false;
         shellWindow.focus();
-        store.contents.focus();
-        store.contents.sendInputEvent({ type: "mouseMove", x: point.x, y: point.y });
-        store.contents.sendInputEvent({ type: "mouseDown", x: point.x, y: point.y, button: "left", clickCount: 1 });
-        store.contents.sendInputEvent({ type: "mouseUp", x: point.x, y: point.y, button: "left", clickCount: 1 });
+        contents.focus();
+        contents.sendInputEvent({ type: "mouseMove", x: point.x, y: point.y });
+        contents.sendInputEvent({ type: "mouseDown", x: point.x, y: point.y, button: "left", clickCount: 1 });
+        contents.sendInputEvent({ type: "mouseUp", x: point.x, y: point.y, button: "left", clickCount: 1 });
         return true;
       };
-      const store = await openStore(EXTENSIONS.ublock);
-      await until("uBlock Origin Lite store install button", () => clickInstall(store), 45_000);
+      await until("uBlock Origin Lite store install button", () => clickInstall(store, EXTENSIONS.ublock), 60_000);
       try {
         await until("cancel store installation prompt", () => prompts.length === 1, 70_000);
       } catch (error) {
-        console.error("Store state after click:", await store.contents.executeJavaScript(`({
+        console.error("Store state after click:", await storeFrame(store)?.executeJavaScript(`({
           text: document.body.innerText.slice(-4000),
           error: chrome.extension?.lastError ?? null,
           buttons: [...document.querySelectorAll("button")].map((button) => button.innerText),
-        })`));
+        })`).catch(() => null));
         throw error;
       }
       assert.equal(prompts[0].defaultId, 0);
@@ -136,7 +194,7 @@ async function runStage(stage, profile, baseUrl) {
       assert.equal(await entry(EXTENSIONS.ublock), undefined);
 
       accept = true;
-      await until("store install button after cancellation", () => clickInstall(store));
+      await until("store install button after cancellation", () => clickInstall(store, EXTENSIONS.ublock));
       await until("confirmed store installation", async () => Boolean(await entry(EXTENSIONS.ublock)), 60_000);
       assert.equal(prompts.length, 2);
       const ublock = await waitEntry(EXTENSIONS.ublock);
@@ -163,8 +221,8 @@ async function runStage(stage, profile, baseUrl) {
       }
 
       for (const id of [EXTENSIONS.darkReader, EXTENSIONS.immersiveTranslate]) {
-        const extensionStore = await openStore(id);
-        await until(`store install button ${id}`, () => clickInstall(extensionStore), 45_000);
+        const extensionStore = await createTab(storeUrl(id));
+        await until(`store install button ${id}`, () => clickInstall(extensionStore, id), 60_000);
         await until(`confirmed store install ${id}`, async () => Boolean(await entry(id)), 60_000);
         const installed = await waitEntry(id);
         assert.equal(installed.source, "store");
@@ -173,7 +231,7 @@ async function runStage(stage, profile, baseUrl) {
       }
 
       const darkPage = await createTab(baseUrl);
-      await until("Dark Reader transforms a real page", () => darkPage.contents.executeJavaScript(`
+      await until("Dark Reader transforms a real page", () => darkPage.executeJavaScript(`
         document.documentElement.hasAttribute("data-darkreader-mode") ||
         Boolean(document.querySelector("style.darkreader"))`).catch(() => false));
 
@@ -183,16 +241,10 @@ async function runStage(stage, profile, baseUrl) {
       await until("immersive translate service worker", () => Object.values(mainSession.serviceWorkers.getAllRunning())
         .some((worker) => worker.scope.startsWith(`chrome-extension://${EXTENSIONS.immersiveTranslate}/`)));
 
-      await js((id) => window.piBrowser.tabs.list().then((tabs) => {
-        const target = tabs.find((tab) => tab.url.startsWith("http://127.0.0.1:"));
-        return window.piBrowser.tabs.activate(target.id);
-      }), EXTENSIONS.darkReader);
-      shellWindow.focus();
-      await until("Dark Reader toolbar action", () => js((id) => {
-        const list = document.querySelector("browser-action-list");
-        return Boolean(list?.shadowRoot?.querySelector(`[id="${id}"]`));
-      }, EXTENSIONS.darkReader));
-      await js((id) => document.querySelector("browser-action-list").shadowRoot.querySelector(`[id="${id}"]`).click(), EXTENSIONS.darkReader);
+      const menu = await openExtensionsMenu(darkPage);
+      const selector = `[data-extension-action="${EXTENSIONS.darkReader}"]`;
+      await until("Dark Reader menu action", () => menu.executeJavaScript(`Boolean(document.querySelector(${JSON.stringify(selector)}))`));
+      await clickMenuItem(menu, selector);
       await until("Dark Reader native popup", () => BrowserWindow.getAllWindows().some((win) =>
         win.webContents.getURL().startsWith(`chrome-extension://${EXTENSIONS.darkReader}/`) && win.isVisible()));
       const popup = BrowserWindow.getAllWindows().find((win) =>
@@ -209,6 +261,7 @@ async function runStage(stage, profile, baseUrl) {
           return [name, { id, name: item.name, version: item.version, manifestVersion: item.manifestVersion }];
         })),
         checks: {
+          storeOpenedFromBrowserMenu: true,
           storeCancellationAndConfirmation: true,
           ublockEnabledRulesets: enabledRulesets,
           darkReaderPageTransform: true,
@@ -229,12 +282,12 @@ async function runStage(stage, profile, baseUrl) {
         assert(mainSession.extensions.getExtension(id));
       }
       const darkPage = await createTab(baseUrl);
-      await until("Dark Reader transforms after restart", () => darkPage.contents.executeJavaScript(`
+      await until("Dark Reader transforms after restart", () => darkPage.executeJavaScript(`
         document.documentElement.hasAttribute("data-darkreader-mode") ||
         Boolean(document.querySelector("style.darkreader"))`).catch(() => false));
-      const store = await createTab(`https://chromewebstore.google.com/detail/${EXTENSIONS.ublock}`);
-      await until("store removal API", () => store.contents.executeJavaScript("typeof chrome.management?.uninstall === 'function'").catch(() => false));
-      const removeFromStore = () => store.contents.executeJavaScript(`new Promise((resolve) => {
+      const store = await createTab(storeUrl(EXTENSIONS.ublock));
+      await until("store removal API", () => storeFrame(store)?.executeJavaScript("typeof chrome.management?.uninstall === 'function'").catch(() => false), 60_000);
+      const removeFromStore = () => store.mainFrame.executeJavaScript(`new Promise((resolve) => {
         chrome.management.uninstall(${JSON.stringify(EXTENSIONS.ublock)}, { showConfirmDialog: true }, resolve);
       })`);
       await removeFromStore();

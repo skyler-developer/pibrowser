@@ -5,6 +5,7 @@ import { injectBrowserAction } from "electron-chrome-extensions/browser-action";
 import { IPC, type AgentApi, type AgentEvent, type AgentMode, type AgentState, type BookmarksApi, type BrowserHistoryApi, type ChromeExtensionsApi, type ChromeImportApi, type DownloadsApi, type HistoryApi, type OmniboxApi, type OmniboxPopupApi, type AuthApi, type PermissionsApi, type ProjectsApi, type SettingsApi, type ShellApi, type ShellTooltipApi, type StatusBubbleApi, type TabsApi, type TranslateBubbleApi } from "../shared/ipc";
 
 import type { PluginsApi } from "../shared/plugins";
+import type { BrowserMenuPopupApi } from "../shared/ipc";
 
 function on<T>(channel: string, listener: (value: T) => void): () => void {
   const handler = (_event: unknown, value: T) => listener(value);
@@ -163,6 +164,8 @@ const shell: ShellApi = {
   onTooltipConcealed: (listener) => on(IPC.SHELL_TOOLTIP_CONCEALED, listener),
   setTabTitle: (title) => ipcRenderer.invoke(IPC.SHELL_SET_TAB_TITLE, title ?? null),
   newTemporaryWindow: () => ipcRenderer.invoke(IPC.SHELL_NEW_TEMP_WINDOW),
+  popupBrowserMenu: (right, bottom, focusLast, canFindInPage) => ipcRenderer.invoke(IPC.SHELL_POPUP_BROWSER_MENU, right, bottom, focusLast, canFindInPage),
+  dismissBrowserMenu: (restoreFocus) => ipcRenderer.invoke(IPC.SHELL_DISMISS_BROWSER_MENU, restoreFocus),
   popupTabMenu: (id, items) => ipcRenderer.invoke(IPC.SHELL_POPUP_TAB_MENU, id, items),
   popupProductMenu: (request) => ipcRenderer.invoke(IPC.SHELL_POPUP_PRODUCT_MENU, request),
   layout: () => ipcRenderer.invoke(IPC.SHELL_GET_LAYOUT),
@@ -227,6 +230,16 @@ contextBridge.exposeInMainWorld("piBrowserUiLanguage", ipcRenderer.sendSync(IPC.
 if (process.argv.includes("--pibrowser-site-info")) {
   // The floating view cannot access the shell's browser, settings, or Agent APIs.
   contextBridge.exposeInMainWorld("piBrowserSiteInfo", { close: (focusAddress = false) => ipcRenderer.send(IPC.SITE_INFO_CLOSE, focusAddress) });
+} else if (process.argv.includes("--pibrowser-browser-menu")) {
+  if (process.argv.includes("--pibrowser-extension-actions")) injectBrowserAction();
+  const menu: BrowserMenuPopupApi = {
+    onState: (listener) => on(IPC.BROWSER_MENU_STATE, listener),
+    ready: () => ipcRenderer.send(IPC.BROWSER_MENU_READY),
+    resize: (height) => ipcRenderer.send(IPC.BROWSER_MENU_RESIZE, height),
+    select: (action) => ipcRenderer.invoke(IPC.BROWSER_MENU_SELECT, action),
+    close: (restoreFocus) => ipcRenderer.send(IPC.BROWSER_MENU_CLOSE, restoreFocus),
+  };
+  contextBridge.exposeInMainWorld("piBrowserBrowserMenu", menu);
 } else if (process.argv.includes("--pibrowser-omnibox-popup")) {
   // Same restriction for the omnibox suggestions view: it only receives rows and reports pointer intent.
   const omniboxPopup: OmniboxPopupApi = {
@@ -271,6 +284,5 @@ if (process.argv.includes("--pibrowser-site-info")) {
   };
   contextBridge.exposeInMainWorld("piBrowserTranslateBubble", translateBubble);
 } else {
-  if (process.argv.includes("--pibrowser-extension-actions")) injectBrowserAction();
   contextBridge.exposeInMainWorld("piBrowser", { tabs, omnibox, agent, history, browserHistory, bookmarks, downloads, permissions, auth, settings, projects, shell, plugins, chromeExtensions, chromeImport });
 }

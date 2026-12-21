@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import "./app.css";
 import "./agent-panel.css";
 import { App } from "./App";
+import { BrowserMenu } from "./BrowserMenu";
 import { SiteInfoPanel, OmniboxSuggestions } from "./AddressBar";
 import { ShellTooltipView } from "./ShellTooltipView";
 import { StatusBubble } from "./StatusBubble";
@@ -12,11 +13,13 @@ import { productPlugins } from "./product-plugins";
 const root = document.getElementById("root");
 if (!root) throw new Error("missing #root");
 const siteInfo = window.piBrowserSiteInfo;
+const browserMenu = window.piBrowserBrowserMenu;
 const omniboxPopup = window.piBrowserOmniboxPopup;
 const statusBubble = window.piBrowserStatusBubble;
 const shellTooltip = window.piBrowserShellTooltip;
 const translateBubble = window.piBrowserTranslateBubble;
 const params = new URLSearchParams(window.location.search);
+if (browserMenu) document.body.classList.add("browser-menu-view");
 // The status bubble is painted over the page, so its view must stay transparent wherever the bubble is not.
 if (statusBubble) document.body.classList.add("status-bubble-view");
 // Same for the translate bubble's card.
@@ -26,6 +29,7 @@ if (shellTooltip) document.body.classList.add("shell-tooltip-view");
 createRoot(root).render(
   <StrictMode>
     {siteInfo ? <SiteInfoPanel host={params.get("host") ?? ""} secure={params.get("secure") === "true"} onClose={siteInfo.close} />
+      : browserMenu ? <BrowserMenu api={browserMenu} />
       : omniboxPopup ? <OmniboxSuggestions />
       : statusBubble ? <StatusBubble />
       : shellTooltip ? <ShellTooltipView />

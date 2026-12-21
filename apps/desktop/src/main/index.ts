@@ -3,6 +3,7 @@
 
 import { BrowserWindow, Menu, MenuItem, WebContentsView, app, clipboard, dialog, ipcMain, nativeTheme, safeStorage, session, shell, type WebContents } from "electron";
 import http from "node:http";
+import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 import type { AgentMode, AgentSettings, CustomProviderConfig } from "@pibrowser/agent-core";
@@ -17,6 +18,8 @@ import {
   type AgentState,
   type AppSettingsView,
   type BookmarkEntry,
+  type BrowserMenuPageAction,
+  type BrowserMenuState,
   type ChromeImportOptions,
   type ConversationDetail,
   type CustomModelConfig,
@@ -77,6 +80,9 @@ const MAIN_PARTITION = "persist:pibrowser-main";
  * (derived by Electron before whenReady). */
 const APP_NAME = "PI 浏览器";
 const IS_MAC = process.platform === "darwin";
+const BROWSER_MENU_WIDTH = 288;
+const BROWSER_MENU_SHADOW = 12;
+type BrowserMenuResult = BrowserMenuPageAction | "restore-focus" | null;
 /** Sidebar show/hide transition: one eased width sweep, re-laid out at roughly display rate. */
 const PANEL_TOGGLE_MS = 220;
 const PANEL_TOGGLE_FRAME_MS = 16;
@@ -156,6 +162,7 @@ interface Shell {
   /** Session partition of the window's tabs; a window opened from it keeps the same login state. */
   partition: string;
   siteInfo?: { context: string; close(focus?: SiteInfoPopupState["focus"]): void };
+  browserMenu?: { close(result?: BrowserMenuResult): void };
   /** The omnibox suggestions view (D4), kept per window and shown while the shell has rows for it.
    * `request` numbers the latest show or hide so a load finishing late cannot show rows the shell closed;
    * `attached` says whether the view is in the window's content view (it is attached only once loaded). */
@@ -279,6 +286,7 @@ export class ShellApp {
     });
     this.bookmarks.onChange(() => {
       for (const shell of this.shells.values()) {
+        shell.browserMenu?.close();
         // The first or last bookmark adds or removes the band the page views sit below.
         shell.tabs.layout();
         shell.win.webContents.send(IPC.BOOKMARKS_CHANGED, this.bookmarks.list());
@@ -422,11 +430,13 @@ export class ShellApp {
 
   /** Shows a server's login form in the strip of the window that owns the tab. */
   private requestAuth(webContentsId: number, server: string, realm: string, answer: (credentials: string[] | null) => void): void {
-    const win = [...this.shells.values()].find((s) => s.tabs.findByWebContentsId(webContentsId))?.win;
-    if (!win || win.isDestroyed()) {
+    const owner = [...this.shells.values()].find((s) => s.tabs.findByWebContentsId(webContentsId));
+    if (!owner || owner.win.isDestroyed()) {
       answer(null);
       return;
     }
+    const { win } = owner;
+    owner.browserMenu?.close();
     // A second request from the same page (a rejected retry) replaces the form; the first is
     // cancelled so its request does not wait forever.
     this.cancelAuth(webContentsId, "superseded");
@@ -506,6 +516,7 @@ export class ShellApp {
     }
     const id = this.nextPermissionId++;
     this.pendingPermissions.set(id, { webContentsId, origin, permission: kind, callback });
+    shellRecord.browserMenu?.close();
     shellRecord.win.webContents.send(IPC.PERMISSION_REQUEST, { id, origin, kind, label: PERMISSION_LABELS[kind] });
     this.notifyTaskHostEvent(webContentsId, { kind: "permission", state: "pending", origin, detail: kind });
   }
@@ -641,7 +652,6 @@ export class ShellApp {
       panelWidth: clampPanelWidth(this.settings.panelWidth, panelMaxWidth),
       panelSidebarWidth: this.panelSidebarWidth(shell),
       panelMaxWidth,
-      chromeExtensionsAvailable: !shell.temporary,
       fullScreen: shell.fullScreen,
       historyColumnWidth: this.settings.historyColumnWidth,
     };
@@ -674,7 +684,6 @@ export class ShellApp {
       backgroundColor: shellBackgroundColor(),
       webPreferences: {
         preload: join(import.meta.dirname, "../preload/index.js"), sandbox: true,
-        additionalArguments: temporary ? [] : ["--pibrowser-extension-actions"],
       },
     });
     const windowTitle = () => (temporary ? `${APP_NAME} — ${t("临时窗口", "Temporary Window")}` : APP_NAME);
@@ -760,7 +769,10 @@ export class ShellApp {
       onReloadInternalPage: (page, tabId) => sendToShell(page === "settings" ? IPC.SETTINGS_RELOAD : page === "projects" ? IPC.PROJECTS_RELOAD : IPC.DOWNLOADS_RELOAD, tabId),
       networkLog,
       consoleLog,
-      onPageInteract: () => this.dismissOmniboxPopup(shellRecord),
+      onPageInteract: () => {
+        shellRecord.browserMenu?.close();
+        this.dismissOmniboxPopup(shellRecord);
+      },
       onEmpty: () => {
         if (!closing) win.close();
       },
@@ -772,7 +784,10 @@ export class ShellApp {
       cancelAuth: (webContentsId) => this.cancelAuth(webContentsId),
       taskHostEvent: (webContentsId, event) => this.notifyTaskHostEvent(webContentsId, event),
       onTargetUrl: (url) => shellRecord.statusBubble?.setUrl(url),
-      onMainFrameNavigated: (tabId) => shellRecord.translate?.navigated(tabId),
+      onMainFrameNavigated: (tabId) => {
+        if (tabId === tabs.activeTabId()) shellRecord.browserMenu?.close();
+        shellRecord.translate?.navigated(tabId);
+      },
       onDocumentReady: (tabId) => shellRecord.translate?.noteDocumentReady(tabId),
       onTabClosed: (tabId) => shellRecord.translate?.closed(tabId),
       onNavigationError: () => {
@@ -792,7 +807,10 @@ export class ShellApp {
     shellRecord.tabs = tabs;
     // macOS hides the native traffic lights in native fullscreen. The renderer draws stand-ins in
     // the strip's clearance, and a blank title keeps the revealed title bar free of the app name.
-    const syncLayout = () => win.webContents.send(IPC.SHELL_LAYOUT_CHANGED, this.layoutState(shellRecord));
+    const syncLayout = () => {
+      shellRecord.browserMenu?.close("restore-focus");
+      win.webContents.send(IPC.SHELL_LAYOUT_CHANGED, this.layoutState(shellRecord));
+    };
     win.on("enter-full-screen", () => {
       win.setTitle("");
       shellRecord.fullScreen = IS_MAC;
@@ -812,15 +830,18 @@ export class ShellApp {
     // Trackpad Settings is set to "Swipe with two or three fingers".
     win.on("swipe", (_event, direction) => tabs.swipe(direction));
     win.on("blur", () => {
+      shellRecord.browserMenu?.close();
       shellRecord.siteInfo?.close();
       shellRecord.statusBubble?.hide();
       shellRecord.tooltip?.hide();
     });
     win.on("close", () => {
       closing = true;
+      shellRecord.browserMenu?.close();
       shellRecord.siteInfo?.close();
     });
     win.webContents.on("render-process-gone", () => {
+      shellRecord.browserMenu?.close();
       shellRecord.siteInfo?.close();
       this.hideOmniboxPopup(shellRecord);
       // The shell tracked the tooltip; its replacement starts without one.
@@ -828,6 +849,7 @@ export class ShellApp {
     });
     win.webContents.on("did-start-navigation", ({ isMainFrame }) => {
       if (isMainFrame) {
+        shellRecord.browserMenu?.close();
         shellRecord.siteInfo?.close();
         shellRecord.tooltip?.hide();
       }
@@ -883,6 +905,7 @@ export class ShellApp {
     this.shells.set(windowId, shellRecord);
     win.on("focus", () => this.rebuildMenu());
     win.on("closed", () => {
+      shellRecord.browserMenu?.close();
       shellRecord.siteInfo?.close();
       shellRecord.statusBubble?.destroy();
       shellRecord.translateBubble?.destroy();
@@ -901,7 +924,10 @@ export class ShellApp {
       const list = tabs.list() satisfies TabSummary[];
       const active = list.find((tab) => tab.active);
       // Chrome drops the bubble at once on a tab switch: the link belonged to the page that was in front.
-      if (active?.id !== previousActiveId) shellRecord.statusBubble?.hide();
+      if (active?.id !== previousActiveId) {
+        shellRecord.statusBubble?.hide();
+        shellRecord.browserMenu?.close();
+      }
       previousActiveId = active?.id;
       this.syncPanelForActiveTab(shellRecord);
       if (shellRecord.siteInfo && (active?.navigationError || shellRecord.siteInfo.context !== `${active?.id}:${active?.url}`)) shellRecord.siteInfo.close();
@@ -928,6 +954,130 @@ export class ShellApp {
       shellRecord.statusBubble?.setOverlayHidden(true);
     }
     return shellRecord;
+  }
+
+  /** Stack the toolbar menu over native pages without changing their bounds or visibility. */
+  private popupBrowserMenu(owner: Shell, right: unknown, bottom: unknown, focusLast: unknown, canFindInPage: unknown): Promise<BrowserMenuResult> {
+    const anchor = finitePoint(right, bottom);
+    if (!anchor || owner.browserMenu) return Promise.resolve(null);
+    const { win, tabs } = owner;
+    const { width, height } = win.getContentBounds();
+    const menuWidth = Math.min(BROWSER_MENU_WIDTH, width - BROWSER_MENU_SHADOW * 2);
+    const y = Math.max(0, Math.min(height - 1, Math.round(anchor[1])));
+    const x = Math.max(0, Math.min(width - menuWidth - BROWSER_MENU_SHADOW * 2, Math.round(anchor[0]) - menuWidth - BROWSER_MENU_SHADOW));
+    const maxHeight = height - y - BROWSER_MENU_SHADOW;
+    if (menuWidth < 1 || maxHeight < 24) return Promise.resolve(null);
+
+    owner.siteInfo?.close();
+    this.dismissOmniboxPopup(owner);
+    owner.tooltip?.hide();
+    const active = tabs.list().find((tab) => tab.active);
+    const toolbar = this.pluginView(owner).toolbar;
+    const state: BrowserMenuState = {
+      mac: IS_MAC,
+      bookmarksBar: this.settings.showBookmarksBar,
+      canFindInPage: canFindInPage === true,
+      extensions: owner.temporary ? null : { tabId: active?.webContentsId ?? -1, x, y },
+      pluginCommands: toolbar.map(({ label, needsTab }) => ({ label, enabled: !needsTab || Boolean(active) })),
+      focusLast: focusLast === true,
+      maxHeight,
+    };
+    const view = new WebContentsView({ webPreferences: {
+      preload: join(import.meta.dirname, "../preload/index.js"), sandbox: true,
+      additionalArguments: ["--pibrowser-browser-menu", ...(owner.temporary ? [] : ["--pibrowser-extension-actions"])],
+    } });
+    view.setBackgroundColor("#00000000");
+    view.setBounds({ x, y, width: menuWidth + BROWSER_MENU_SHADOW * 2, height: maxHeight + BROWSER_MENU_SHADOW });
+    const contents = view.webContents;
+    return new Promise<BrowserMenuResult>((resolve, reject) => {
+      let attached = false;
+      const popup = {
+        close: (result: BrowserMenuResult = null, action?: () => Promise<unknown>) => {
+          if (owner.browserMenu !== popup) return;
+          owner.browserMenu = undefined;
+          if (attached && !win.isDestroyed()) {
+            win.contentView.removeChildView(view);
+            if (result && win.isFocused()) win.webContents.focus();
+          }
+          if (!contents.isDestroyed()) contents.close();
+          if (action) void action().then(() => resolve(result), reject);
+          else resolve(result);
+        },
+      };
+      owner.browserMenu = popup;
+      contents.on("destroyed", () => popup.close());
+      contents.on("render-process-gone", () => popup.close("restore-focus"));
+      contents.setWindowOpenHandler(() => ({ action: "deny" }));
+      contents.on("will-frame-navigate", (event) => event.preventDefault());
+      contents.ipc.on(IPC.BROWSER_MENU_READY, () => contents.send(IPC.BROWSER_MENU_STATE, state));
+      contents.ipc.on(IPC.BROWSER_MENU_RESIZE, (_event, measured: unknown) => {
+        if (owner.browserMenu !== popup || win.isDestroyed() || typeof measured !== "number" || !Number.isFinite(measured) || measured < 24) return;
+        view.setBounds({ x, y, width: menuWidth + BROWSER_MENU_SHADOW * 2, height: Math.min(maxHeight, Math.ceil(measured)) + BROWSER_MENU_SHADOW });
+        if (!attached) {
+          attached = true;
+          win.contentView.addChildView(view);
+          contents.focus();
+        }
+      });
+      contents.ipc.on(IPC.BROWSER_MENU_CLOSE, (_event, restore: unknown) => popup.close(restore === true ? "restore-focus" : null));
+      contents.ipc.handle(IPC.BROWSER_MENU_SELECT, (_event, action: unknown) => {
+        if (owner.browserMenu !== popup) return;
+        switch (action) {
+          case "history": case "downloads": case "settings":
+            popup.close(action);
+            return;
+          case "find":
+            if (state.canFindInPage) popup.close(action);
+            return;
+          case "manage-extensions":
+            if (!owner.temporary) popup.close(action);
+            return;
+          case "new-tab":
+            popup.close(null, () => this.newTabNextToActive(owner));
+            return;
+          case "new-window": case "temporary-window":
+            popup.close(null, () => this.openWindow({ partition: action === "new-window" ? MAIN_PARTITION : this.temporaryPartition() }));
+            return;
+          case "bookmarks-bar":
+            popup.close("restore-focus");
+            this.toggleBookmarksBar();
+            return;
+        }
+        if (typeof action !== "number" || !Number.isInteger(action)) return;
+        const command = toolbar[action];
+        if (!command || (command.needsTab && !active)) return;
+        popup.close("restore-focus");
+        this.clickPlugin(owner, command, command.needsTab ? { tabId: active?.id } : undefined);
+      });
+      const rendererUrl = process.env.ELECTRON_RENDERER_URL;
+      const query = { view: "browser-menu" };
+      const load = rendererUrl
+        ? contents.loadURL(new URL("?view=browser-menu", rendererUrl).href)
+        : contents.loadFile(join(import.meta.dirname, "../renderer/index.html"), { query });
+      void load.catch((error: unknown) => {
+        if (owner.browserMenu !== popup) return;
+        reject(error);
+        popup.close("restore-focus");
+      });
+    });
+  }
+
+  private newTabNextToActive(shell: Shell): Promise<TabSummary> {
+    return shell.tabs.create(HOME_URL, { atIndex: shell.tabs.indexOf(shell.tabs.activeTabId() ?? "") + 1 });
+  }
+
+  private temporaryPartition(): string {
+    return `pibrowser-temp-${randomUUID()}`;
+  }
+
+  private toggleBookmarksBar(): void {
+    this.settings.showBookmarksBar = !this.settings.showBookmarksBar;
+    this.settingsStore.save(this.settings);
+    this.rebuildMenu();
+    for (const shell of this.shells.values()) {
+      shell.tabs.layout();
+      shell.win.webContents.send(IPC.SHELL_LAYOUT_CHANGED, this.layoutState(shell));
+    }
   }
 
   /** Site info must be stacked above the tab's native view, not merely above the shell DOM. */
@@ -1140,6 +1290,7 @@ export class ShellApp {
   private publishPlugins(): void {
     this.rebuildMenu();
     for (const shell of this.shells.values()) {
+      shell.browserMenu?.close("restore-focus");
       if (!shell.win.isDestroyed() && !shell.temporary) shell.win.webContents.send(IPC.PLUGINS_CHANGED, this.pluginView(shell));
     }
   }
@@ -1960,6 +2111,8 @@ export class ShellApp {
 
     ipcMain.handle(IPC.SHELL_POPUP_TAB_MENU, perWindow((s, id, items) => this.popupTabMenu(s, String(id), items)));
     ipcMain.handle(IPC.SHELL_POPUP_PRODUCT_MENU, perWindow((s, request) => this.popupProductMenu(s, request)));
+    ipcMain.handle(IPC.SHELL_POPUP_BROWSER_MENU, perWindow((s, right, bottom, focusLast, canFindInPage) => this.popupBrowserMenu(s, right, bottom, focusLast, canFindInPage)));
+    ipcMain.handle(IPC.SHELL_DISMISS_BROWSER_MENU, perWindow((s, restore) => s.browserMenu?.close(restore === true ? "restore-focus" : null)));
     ipcMain.handle(IPC.SHELL_GET_LAYOUT, perWindow((s) => this.layoutState(s)));
     ipcMain.handle(IPC.SHELL_SET_RAIL_COLLAPSED, perWindow((s, collapsed) => {
       s.railCollapsed = Boolean(collapsed);
@@ -2064,7 +2217,7 @@ export class ShellApp {
 
     // The handler result crosses IPC, so only plain data may be returned (never the shell record).
     ipcMain.handle(IPC.SHELL_NEW_TEMP_WINDOW, async () => {
-      await this.openWindow({ partition: `pibrowser-temp-${Date.now().toString(36)}` });
+      await this.openWindow({ partition: this.temporaryPartition() });
     });
 
     ipcMain.handle(IPC.HISTORY_LIST, () => this.tasks.listConversations());
@@ -2268,10 +2421,10 @@ export class ShellApp {
             this.rebuildMenu();
           },
           // Cmd-T opens next to the active tab; the strip's "+" button still appends, as in Chrome.
-          onNewTab: () => this.forEachShell((s) => s.tabs.create(HOME_URL, { atIndex: s.tabs.indexOf(s.tabs.activeTabId() ?? "") + 1 })),
+          onNewTab: () => this.forEachShell((s) => this.newTabNextToActive(s)),
           onReopenTab: () => this.forEachShell((s) => void s.tabs.reopenClosedTab()),
           onNewWindow: () => void this.openWindow({ partition: MAIN_PARTITION }),
-          onNewTempWindow: () => void this.openWindow({ partition: `pibrowser-temp-${Date.now().toString(36)}` }),
+          onNewTempWindow: () => void this.openWindow({ partition: this.temporaryPartition() }),
           onToggleRail: () => this.forEachShell((s) => this.setRailCollapsed(s, !s.railCollapsed)),
           verticalTabs: this.settings.tabLayout === "vertical",
           onToggleVerticalTabs: () => {
@@ -2308,15 +2461,7 @@ export class ShellApp {
             for (const shell of this.shells.values()) shell.win.webContents.send(IPC.SHELL_LAYOUT_CHANGED, this.layoutState(shell));
           },
           showBookmarksBar: this.settings.showBookmarksBar,
-          onToggleBookmarksBar: () => {
-            this.settings.showBookmarksBar = !this.settings.showBookmarksBar;
-            this.settingsStore.save(this.settings);
-            this.rebuildMenu();
-            for (const shell of this.shells.values()) {
-              shell.tabs.layout();
-              shell.win.webContents.send(IPC.SHELL_LAYOUT_CHANGED, this.layoutState(shell));
-            }
-          },
+          onToggleBookmarksBar: () => this.toggleBookmarksBar(),
           onTogglePanel: () => this.forEachShell((s) => this.userTogglePanel(s)),
           onFind: () => this.forEachShell((s) => s.win.webContents.send(IPC.SHELL_OPEN_FIND)),
           onFindNext: () => this.forEachShell((s) => s.win.webContents.send(IPC.SHELL_FIND_NEXT)),
@@ -2342,7 +2487,14 @@ export class ShellApp {
 
     private forEachShell(fn: (shell: Shell) => void): void {
       const focused = this.focusedShell();
-      if (focused) fn(focused);
+      if (focused) {
+        if (focused.browserMenu) {
+          focused.browserMenu.close();
+          // Native shortcuts choose their own focus target after the menu releases the window.
+          if (focused.win.isFocused()) focused.win.webContents.focus();
+        }
+        fn(focused);
+      }
     }
 
     /** Whether a window-level overlay is covering the page area. */

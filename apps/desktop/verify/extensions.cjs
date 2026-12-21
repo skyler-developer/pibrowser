@@ -45,7 +45,7 @@ async function orchestrate() {
       server.listen(0, "127.0.0.1", resolve);
     });
     const baseUrl = `http://127.0.0.1:${server.address().port}`;
-    await writeFile(join(profile, "settings.json"), JSON.stringify({ workspaceDir: profile }));
+    await writeFile(join(profile, "settings.json"), JSON.stringify({ workspaceDir: profile, chromeImportPromptDismissed: true }));
     let id = "";
     const stages = externalBundle ? ["external-install", "external-restart"] : ["install", "disabled-restart", "enabled-restart"];
     for (const stage of stages) {
@@ -121,6 +121,27 @@ async function runStage(stage, profile, baseUrl, knownId) {
     shellWindow = BrowserWindow.getAllWindows().find((win) => win.webContents.getURL().includes("/renderer/"));
     const js = (fn, ...args) => shellWindow.webContents.executeJavaScript(`(${fn})(...${JSON.stringify(args)})`);
     const view = () => js(() => window.piBrowser.chromeExtensions.view());
+    const menuView = (window = shellWindow) => window.contentView.children.find((view) => view.webContents?.getURL().includes("view=browser-menu"));
+    const openMenu = async (window = shellWindow) => {
+      window.focus();
+      app.focus({ steal: true });
+      await until("browser menu closed", () => window.webContents.executeJavaScript('document.querySelector(".browser-menu-trigger")?.ariaExpanded === "false"'));
+      await window.webContents.executeJavaScript('document.querySelector(".browser-menu-trigger").click()');
+      await until("browser menu visible", () => Boolean(menuView(window)));
+      return menuView(window).webContents;
+    };
+    const openExtensionsMenu = async () => {
+      const menu = await openMenu();
+      await menu.executeJavaScript(`document.querySelector('[data-menu-action="extensions"]').click()`);
+      return menu;
+    };
+    const clickExtensionAction = async (id, twice = false) => {
+      const menu = await openExtensionsMenu();
+      const selector = `[data-extension-action="${id}"]`;
+      await until("extension action in the browser menu", () => menu.executeJavaScript(`Boolean(document.querySelector(${JSON.stringify(selector)}))`));
+      await menu.executeJavaScript(`(() => { const button = document.querySelector(${JSON.stringify(selector)}); button.click(); if (${twice}) button.click(); })()`)
+        .catch((error) => { if (!menu.isDestroyed()) throw error; });
+    };
     const mainSession = session.fromPartition("persist:pibrowser-main");
     const createPage = async (path, expectScript) => {
       const summary = await js((url) => window.piBrowser.tabs.create(url), `${baseUrl}${path}`);
@@ -136,7 +157,8 @@ async function runStage(stage, profile, baseUrl, knownId) {
       return summary;
     };
     const openSettings = async () => {
-      await js(() => document.querySelector('button[aria-label="管理 Chrome 扩展"]').click());
+      const menu = await openExtensionsMenu();
+      await menu.executeJavaScript(`document.querySelector('[data-menu-action="manage-extensions"]').click()`).catch((error) => { if (!menu.isDestroyed()) throw error; });
       await until("extension settings", () => js(() => Boolean(document.querySelector(".settings:not([hidden]) .chrome-extension-settings"))));
     };
     const closeSettings = async () => {
@@ -165,8 +187,7 @@ async function runStage(stage, profile, baseUrl, knownId) {
       await until("external extension worker running", () => Object.values(mainSession.serviceWorkers.getAllRunning()).some((worker) => worker.scope === origin));
       await createPage("/external", false);
       shellWindow.focus();
-      await until("external extension action", () => js((id) => Boolean(document.querySelector("browser-action-list")?.shadowRoot?.getElementById(id)), entry.id));
-      await js((id) => document.querySelector("browser-action-list").shadowRoot.getElementById(id).click(), entry.id);
+      await clickExtensionAction(entry.id);
       const popupUrl = new URL(manifest.action.default_popup, origin).href;
       const findPopup = () => BrowserWindow.getAllWindows().find((win) => win.webContents.getURL() === popupUrl && win.isVisible());
       await until("external action popup window", () => Boolean(findPopup()));
@@ -263,27 +284,27 @@ async function runStage(stage, profile, baseUrl, knownId) {
 
       await js((id) => window.piBrowser.tabs.activate(id), normal.id);
       shellWindow.focus();
-      await until("browser action button", () => js((id) => {
-        const list = document.querySelector("browser-action-list");
-        return Boolean(list?.shadowRoot?.querySelector(`[id="${id}"]`));
-      }, id));
-      await js((id) => document.querySelector("browser-action-list").shadowRoot.querySelector(`[id="${id}"]`).click(), id);
+      await clickExtensionAction(id, true);
       await until("native action popup", () => BrowserWindow.getAllWindows().some((win) => win.webContents.getURL().includes("/popup.html") && win.isVisible()));
       const popup = BrowserWindow.getAllWindows().find((win) => win.webContents.getURL().includes("/popup.html"));
+      await until("extension activation closes the browser menu", () => !menuView());
       await until("popup storage and runtime messaging", () => popup.webContents.executeJavaScript(`document.body.dataset.ready === "true" &&
         JSON.parse(document.querySelector("#result").textContent).probe.ok`).catch(() => false));
       assert(popup.getBounds().width > 0 && popup.getBounds().height > 0);
       await writeFile("/tmp/pibrowser-chrome-extension-popup.png", (await popup.webContents.capturePage()).toPNG());
       popup.close();
 
-      await js(() => window.piBrowser.shell.newTemporaryWindow());
+      const menu = await openMenu();
+      await menu.executeJavaScript(`document.querySelector('[data-menu-action="temporary-window"]').click()`).catch((error) => { if (!menu.isDestroyed()) throw error; });
       await until("temporary shell", () => BrowserWindow.getAllWindows().some((win) =>
         win !== shellWindow && win.webContents.getURL().includes("/renderer/")));
       const temporary = BrowserWindow.getAllWindows().find((win) =>
         win !== shellWindow && win.webContents.getURL().includes("/renderer/"));
       await until("temporary extension isolation", () => temporary.webContents.executeJavaScript(`window.piBrowser.chromeExtensions.view().then((view) =>
-        !view.managementAvailable && view.entries.length === 0 && !customElements.get("browser-action-list") && !document.querySelector("browser-action-list") &&
-        window.piBrowser.shell.layout().then((layout) => !layout.chromeExtensionsAvailable))`).catch(() => false));
+        !view.managementAvailable && view.entries.length === 0 && typeof window.browserAction === "undefined")`).catch(() => false));
+      const temporaryMenu = await openMenu(temporary);
+      assert(await temporaryMenu.executeJavaScript(`!document.querySelector('[data-menu-action="extensions"]') && typeof window.browserAction === "undefined"`));
+      await temporaryMenu.executeJavaScript('window.piBrowserBrowserMenu.close()').catch((error) => { if (!temporaryMenu.isDestroyed()) throw error; });
       const temporaryError = await temporary.webContents.executeJavaScript(`window.piBrowser.chromeExtensions.setEnabled(${JSON.stringify(id)}, true).then(() => "", (error) => error.message)`);
       assert.match(temporaryError, /临时窗口/);
       temporary.close();

@@ -1,12 +1,12 @@
 # Chrome 扩展兼容现状
 
-更新日期：2026-12-13。本文记录已实现行为与实测范围，不代表完整 Chrome API 兼容承诺。
+更新日期：2026-12-21。本文记录已实现行为与实测范围，不代表完整 Chrome API 兼容承诺。
 
 ## 用户能力
 
 - 从 Chrome 应用商店安装 Manifest V3 扩展，或选择包含 `manifest.json` 的本地 unpacked 目录。本地目录会复制到 PI 浏览器的受管目录，不依赖原始路径继续存在。
 - 在「设置 → 插件 → Chrome 扩展」查看名称、版本、来源和权限，执行启用、停用、打开选项页与确认卸载。
-- 工具栏展示扩展 action，支持 badge 与原生弹窗。扩展的 `tabs/windows` 调用映射到真实 PI 浏览器标签和窗口，扩展右键菜单并入网页菜单。
+- 工具栏右侧三点菜单的「扩展」列表展示扩展操作，支持 badge 与原生弹窗。扩展的 `tabs/windows` 调用映射到真实 PI 浏览器标签和窗口，扩展右键菜单并入网页菜单。
 - 本地与商店安装均按实际待安装包的清单显示命名和权限；可选权限请求与卸载也显示原生确认，默认选择取消/拒绝。商店页面与设置页使用同一卸载流程。
 - 安装、启停和卸载串行执行，状态原子写入本机注册表。重启只恢复注册表中已启用且路径匹配的版本，不扫描加载磁盘上的其他版本。暂不自动更新商店扩展；如需新版本，需卸载后重新安装。
 
@@ -19,13 +19,13 @@
 
 ## 实测记录
 
-以下结果来自真实 Chrome 应用商店和本地网页，不是仅检查扩展是否出现在管理列表中。
+以下结果来自 macOS 上的官方 Chrome 应用商店和本地测试网页。验证从「三点菜单 → 扩展 → 管理 Chrome 扩展」打开商店。Windows 尚待实测。
 
 | 扩展 | 版本 | 已验证 | 未据此承诺 |
 |---|---|---|---|
-| uBlock Origin Lite | 2026.1127.1828 | 商店取消/确认安装；后台启动；`ublock-filters`、EasyList、EasyPrivacy 等默认 DNR 规则集启用；重启恢复；卸载 | 所有自定义规则、zapper/picker、快捷键和 `userScripts` 路径 |
-| Dark Reader | 4.9.135 | 实际页面应用深色样式；原生 action 弹窗；重启后再次应用；卸载 | 所有站点、PDF、`fontSettings` 与全部设置项 |
-| Immersive Translate | 1.35.4 | 商店安装；选项页加载；MV3 后台 worker 运行；重启恢复；卸载 | 完整网页/PDF/视频翻译、登录同步、侧边栏与全部 AI 服务 |
+| uBlock Origin Lite | 2026.1218.1630 | 商店取消/确认安装和卸载；`ublock-filters`、EasyList、EasyPrivacy 等 7 个默认 DNR 规则集启用；重启恢复 | 所有自定义规则、zapper/picker、快捷键和 `userScripts` 路径 |
+| Dark Reader | 4.9.135 | 实际页面应用深色样式；三点菜单打开原生弹窗；重启后再次应用；卸载 | 所有站点、PDF、`fontSettings` 与全部设置项 |
+| Immersive Translate | 1.36.5 | 商店安装；选项页加载；MV3 后台 worker 运行；重启恢复；卸载 | 完整网页/PDF/视频翻译、登录同步、侧边栏与全部 AI 服务 |
 
 固定 MV3 夹具还覆盖 content script、storage、runtime messaging、`tabs.query/create`、options、action popup、临时窗口隔离、重复/并发安装、启停与两次重启。DNR 由商店实测覆盖：uBOL 的默认静态规则集已在真实安装中注册启用。Electron 的 unpacked 安装路径未可靠触发 `runtime.onInstalled`，该项不在通过条件中。
 
@@ -36,7 +36,7 @@
 - 真实扩展可能打印未知权限或 CSP 警告。只有核心路径通过时才记录为对应能力可用，警告本身不被隐藏或视为全量兼容。
 - 从 Chrome 导入扩展列表已实现（2026-12-13，[ADR 0026](../adr/0026-chrome-import-and-bookmark-folders.md)）：商店扩展按 ID 重新下载安装，本地目录中的扩展复制安装，每个扩展安装前仍显示与手动安装相同的权限确认；Chrome 内置、由组织管理、已停用、Manifest V2 和找不到文件的扩展不导入，导入报告逐条说明原因。扩展的设置与数据不随扩展迁移。
 - 尚未实现 Chrome 密码导入、云同步、多 profile，也未完成 Top 20 全量验收。
-- 扩展 action 弹窗在正常 Electron 启动时可能收不到首选尺寸事件；现有兼容补丁只在事件未到达时兜底显示。Dark Reader 已在开发实例验证；Chromium 层根因以及完整真实启动路径的自动化覆盖仍未收口。见 [弹窗修复归档](../exec-plan/completed/2026-12-05-extension-popup-invisible.md)。
+- 扩展弹窗在 Electron 上可能收不到首选尺寸事件，兼容补丁会在事件未到达时测量内容并显示弹窗。商店验证覆盖 Dark Reader 在 macOS 上从三点菜单打开弹窗的路径。见 [弹窗修复归档](../exec-plan/completed/2026-12-05-extension-popup-invisible.md)。
 
 ## 验证
 

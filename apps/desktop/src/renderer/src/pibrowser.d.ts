@@ -1,10 +1,12 @@
 import type { TabsApi, AgentApi, AuthApi, BookmarksApi, BrowserHistoryApi, ChromeExtensionsApi, ChromeImportApi, DownloadsApi, HistoryApi, OmniboxApi, OmniboxPopupApi, PermissionsApi, ProjectsApi, SettingsApi, ShellApi, ShellTooltipApi, StatusBubbleApi, TranslateBubbleApi } from "../../shared/ipc";
 
 import type { PluginsApi } from "../../shared/plugins";
+import type { BrowserMenuPopupApi } from "../../shared/ipc";
 import type { UiLanguage } from "../../shared/ui-language";
 
 declare global {
   interface Window {
+    piBrowserBrowserMenu?: BrowserMenuPopupApi;
     piBrowserSiteInfo?: { close(focusAddress?: boolean): void };
     piBrowserOmniboxPopup?: OmniboxPopupApi;
     piBrowserStatusBubble?: StatusBubbleApi;

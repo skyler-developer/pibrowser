@@ -39,7 +39,10 @@ export function PermissionPrompt({ railWidth, top }: { railWidth: number; top: n
         // Never steal focus if the user already moved to a different shell control.
         if (document.activeElement !== document.body && document.activeElement !== document.documentElement) return;
         if (target?.isConnected && target !== document.body && target !== document.documentElement && !target.closest("[inert]") && !target.matches(":disabled")) target.focus({ preventScroll: true });
-        else document.querySelector<HTMLElement>(t(".settings-head button, .page-overlay-search, .page-overlay-head button, .history-head button, button[title=\"设置\"]", ".settings-head button, .page-overlay-search, .page-overlay-head button, .history-head button, button[title=\"Settings\"]"))?.focus({ preventScroll: true });
+        else {
+          const surface = document.querySelector<HTMLElement>(".settings:not([hidden]) .settings-head button, .page-overlay-search, .page-overlay-head button, .history-head button");
+          (surface ?? document.querySelector<HTMLElement>(".browser-menu-trigger"))?.focus({ preventScroll: true });
+        }
       }
     });
     return () => cancelAnimationFrame(frame);

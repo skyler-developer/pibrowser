@@ -82,7 +82,7 @@ button {
   --pibrowser-tab-motion: var(--motion-fast);
 }
 
-.strip-actions > .plugin-toolbar, .strip-actions > .plugin-error {
+.strip-actions > .plugin-error {
   width: auto;
   max-width: min(116px, 12vw);
   padding: 0 6px;
@@ -126,7 +126,8 @@ button {
 /* While the address bar shows suggestions, the drag regions take the click that closes them (Chrome
    closes the dropdown on a click in the tab strip or the toolbar's empty space). */
 body.omnibox-editing .topbar,
-body.omnibox-editing .top-tabs-slot {
+body.omnibox-editing .top-tabs-slot,
+body:has(.browser-menu-trigger[aria-expanded="true"]) :is(.topbar, .top-tabs-slot) {
   -webkit-app-region: no-drag;
 }
 
@@ -423,7 +424,7 @@ body.omnibox-editing .top-tabs-slot {
   z-index: 2;
 }
 
-/* ---- top strip actions: temp window + settings ---- */
+/* ---- top strip actions ---- */
 .strip-actions {
   display: flex;
   gap: 2px;
@@ -435,7 +436,7 @@ body.omnibox-editing .top-tabs-slot {
   color: var(--fg);
 }
 
-/* Panel toggle at the toolbar's right end, matching Tabbit's "Chat" pill. */
+/* Independent panel toggle, matching Tabbit's "Chat" pill. */
 .chat-toggle {
   display: inline-flex;
   align-items: center;
@@ -698,8 +699,9 @@ body.omnibox-editing .top-tabs-slot {
 
 .history-row:focus-within { background: var(--hover); }
 
-/* ---- downloads status in shell chrome (H6) ---- */
-.downloads-indicator { position: relative; }
+/* ---- browser menu and its toolbar trigger ---- */
+.browser-menu-trigger { position: relative; margin-left: 4px; }
+.browser-menu-trigger[aria-expanded="true"] { color: var(--fg); background: var(--hover); }
 .downloads-badge {
   position: absolute;
   top: -3px;
@@ -712,6 +714,54 @@ body.omnibox-editing .top-tabs-slot {
   color: var(--on-accent);
   font-size: 9px;
   line-height: 14px;
+}
+
+html:has(body.browser-menu-view),
+body.browser-menu-view,
+body.browser-menu-view #root { background: transparent; }
+
+.browser-menu {
+  margin: 0 12px;
+  padding: 6px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: var(--shadow-pop);
+}
+.browser-menu-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 32px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  line-height: 20px;
+  text-align: left;
+}
+.browser-menu-row:disabled { opacity: .55; }
+.browser-menu-row:not(:disabled):hover { background: var(--hover); }
+.browser-menu-row:not(:disabled):active { background: var(--pressed); }
+.browser-menu-row:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: -2px; }
+.browser-menu-row .panel-icon { width: 16px; height: 16px; color: var(--muted); }
+.browser-menu-label { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.browser-menu-shortcut { flex: none; white-space: nowrap; color: var(--muted); font-size: 12px; }
+.browser-menu-count { padding: 0 6px; border-radius: 999px; background: var(--accent-soft); color: var(--accent-ink); font-size: 12px; }
+.browser-menu-divider { height: 1px; margin: 4px 0; background: var(--line); }
+.browser-menu-note { margin: 0; padding: 8px; color: var(--muted); line-height: 20px; }
+.browser-menu-extension-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  background-color: var(--surface-inset);
+  object-fit: contain;
+  font-size: 11px;
+  line-height: 16px;
 }
 
 /* ---- downloads tab (H6) ---- */
@@ -1184,24 +1234,6 @@ body.panel-dragging { cursor: col-resize; user-select: none; }
 .strip-actions .nav.on { color: var(--fg); background: var(--hover); }
 .suggest-row.on { color: var(--fg); background: var(--hover); }
 .strip-actions { flex: none; align-items: center; }
-.topbar .chrome-extension-actions {
-  flex: none;
-  max-width: 196px;
-  min-height: 30px;
-  padding: 1px 2px;
-  overflow-x: auto;
-  scrollbar-width: none;
-  -webkit-app-region: no-drag;
-}
-.topbar .chrome-extension-actions::-webkit-scrollbar { display: none; }
-.chrome-extension-actions::part(action) {
-  flex: none;
-  width: 28px;
-  height: 28px;
-  border-radius: 6px;
-}
-.chrome-extension-actions::part(action):hover { background-color: var(--hover); }
-.chrome-extension-actions::part(action):focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 1px; }
 .input:focus-visible { border-color: var(--accent-ink); outline: 2px solid var(--accent-ink); outline-offset: -2px; }
 .suggest-icon { flex: none; opacity: 1; color: var(--muted); }
 .zoom-panel, .findbar, .permission-pop {
