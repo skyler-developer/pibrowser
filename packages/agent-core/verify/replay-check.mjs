@@ -280,7 +280,7 @@ async function verify() {
     assert.ok(await liveQuote.evaluate((node) => { const editor = node.closest("[role='textbox']"); const quote = node.getBoundingClientRect(); const box = editor.getBoundingClientRect(); return quote.top >= box.top && quote.bottom <= box.bottom; }), "the quoted selection stays in view beside the capsule");
     await capsule.getByRole("button", { name: "移除建议 润色", exact: true }).click();
     assert.equal(await capsule.count(), 0, "the capsule chip can be removed");
-    await liveQuote.getByRole("button", { name: /移除来自 .* 的选文引用/ }).click();
+    await liveQuote.getByRole("button", { name: "移除选中文本引用", exact: true }).click();
     assert.equal(await liveQuote.count(), 0, "the quoted selection can be removed");
     await referenceButton.click();
     await picker.waitFor();

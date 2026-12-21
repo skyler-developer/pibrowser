@@ -3026,6 +3026,79 @@ async function verifyShellUi(window, js) {
         chip?.querySelector(".agent-page-link")?.getAttribute("aria-label") === "取消引用";
     }));
     await js(() => window.piBrowser.agent.setMode("chat")).catch(() => {});
+
+    // Tabbit 2.1.39 selection chip: the full quote stays in the DOM and tooltip, while the inline
+    // mention is capped at 160px and ellipsized. A real mouseUp makes the host mirror the selection.
+    const quoteText = "长选文排版验证：算法能力是各业务发展的刚需，推荐、搜索、风控、增长、治理、供给运营等都希望用前沿算法提升模型效果与业务指标。".repeat(4);
+    await page.webContents.executeJavaScript(`(() => {
+      document.body.innerHTML = ${JSON.stringify(`<p id="quote-fixture">${quoteText}</p>`)};
+      const paragraph = document.querySelector("#quote-fixture");
+      const range = document.createRange();
+      range.selectNodeContents(paragraph);
+      getSelection().removeAllRanges();
+      getSelection().addRange(range);
+    })()`);
+    page.webContents.sendInputEvent({ type: "mouseUp", x: 20, y: 20, button: "left", clickCount: 1 });
+    await until("a long selection stays a 160px inline chip without horizontal overflow", () => js((expected) => {
+      const chip = document.querySelector(".agent-panel .quote-chip");
+      const editor = document.querySelector(".agent-panel .composer-editor");
+      if (!chip || !editor) return false;
+      const rect = chip.getBoundingClientRect();
+      return chip.querySelector(".quote-chip-text")?.textContent === expected && chip.title === expected &&
+        rect.width <= 160 && Math.round(rect.height) === 24 && getComputedStyle(chip).backgroundColor === "rgba(0, 0, 0, 0)" &&
+        !chip.querySelector(".quote-chip-origin") && Boolean(chip.querySelector(".panel-icon")) &&
+        editor.scrollWidth <= editor.clientWidth + 1 && chip.closest(".composer-chip-node").getBoundingClientRect().width <= 160;
+    }, quoteText));
+    for (const width of [280, 360, 560]) {
+      await js((value) => window.piBrowser.shell.setPanelWidth(value), width);
+      await until(`the quote chip does not overflow a ${width}px sidebar`, () => js(() => {
+        const chip = document.querySelector(".agent-panel .quote-chip");
+        const editor = document.querySelector(".agent-panel .composer-editor");
+        return chip.getBoundingClientRect().width <= 160 && editor.scrollWidth <= editor.clientWidth + 1;
+      }));
+    }
+    await js(() => window.piBrowser.shell.setPanelWidth(344));
+    await until("the quote chip returns with the working sidebar width", () => js(() =>
+      document.querySelector(".sidebar").getBoundingClientRect().width === 344));
+    await js(() => window.piBrowser.settings.setTheme("light"));
+    await until("the quote chip also fits the light sidebar", () => js(() => {
+      const chip = document.querySelector(".agent-panel .quote-chip");
+      const editor = document.querySelector(".agent-panel .composer-editor");
+      return matchMedia("(prefers-color-scheme: light)").matches &&
+        chip.getBoundingClientRect().width <= 160 && editor.scrollWidth <= editor.clientWidth + 1;
+    }));
+    await writeWindowCapture("/tmp/pibrowser-selection-quote-light.png", window);
+    await js(() => window.piBrowser.settings.setTheme("dark"));
+    await until("the dark quote chip is ready for hover", () => js(() => matchMedia("(prefers-color-scheme: dark)").matches));
+    await writeWindowCapture("/tmp/pibrowser-selection-quote-dark.png", window);
+    const quotePoint = await js(() => {
+      const rect = document.querySelector(".agent-panel .quote-chip").getBoundingClientRect();
+      return { x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height / 2) };
+    });
+    window.webContents.sendInputEvent({ type: "mouseMove", x: 12, y: 12 });
+    await until("the quote remove control is hidden at rest", () => js(() =>
+      getComputedStyle(document.querySelector(".agent-panel .quote-chip-remove")).opacity === "0"));
+    window.webContents.sendInputEvent({ type: "mouseMove", ...quotePoint });
+    await until("hover reveals the quote remove control without expanding the chip", () => js(() => {
+      const chip = document.querySelector(".agent-panel .quote-chip");
+      return getComputedStyle(chip.querySelector(".quote-chip-remove")).opacity === "1" &&
+        getComputedStyle(chip.querySelector(".quote-chip-text")).clipPath !== "none" &&
+        chip.getBoundingClientRect().width <= 160;
+    }));
+    window.webContents.sendInputEvent({ type: "mouseMove", x: 12, y: 12 });
+    await until("the quote remove control hides again after hover", () => js(() =>
+      getComputedStyle(document.querySelector(".agent-panel .quote-chip-remove")).opacity === "0"));
+    await js(() => document.querySelector(".agent-panel .quote-chip-remove").focus());
+    await until("keyboard focus reveals the quote remove control", () => js(() =>
+      document.activeElement === document.querySelector(".agent-panel .quote-chip-remove") &&
+      getComputedStyle(document.querySelector(".agent-panel .quote-chip-remove")).opacity === "1"));
+    await js(() => document.querySelector(".agent-panel .quote-chip-remove").click());
+    await until("removing the quote clears the chip and restores editor focus", () => js(() =>
+      !document.querySelector(".agent-panel .quote-chip") && document.activeElement === document.querySelector(".agent-panel .composer-editor")));
+    await page.webContents.executeJavaScript("getSelection().removeAllRanges()");
+    page.webContents.sendInputEvent({ type: "mouseUp", x: 20, y: 20, button: "left", clickCount: 1 });
+    window.webContents.sendInputEvent({ type: "mouseMove", x: 12, y: 12 });
+
     assert(await js((selector) => {
       const button = document.querySelector(selector);
       const input = document.querySelector(".omnibox input");

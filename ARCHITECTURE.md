@@ -79,7 +79,7 @@ apps/desktop/            Electron shell
     agent-entries.ts     pure entry model for the panel: one entry per user message, mode line, tool call and receipt
     HistoryDrawer.tsx    history: current-page/all groups in the sidebar, search/filter/continuation, and the new-tab history column
     ModelSwitcher.tsx    composer model quick switcher (no search box, A12); the regenerate-with-another-model entry lives in AgentPanel
-    Composer.tsx         the composer: Lexical plain-text editor; pasted images become inline atomic chips in the text flow (ImageChipNode, the same mechanism as the reference/quote chips); reports the draft
+    Composer.tsx         the composer: Lexical plain-text editor; pasted images become inline atomic chips in the text flow (ImageChipNode, the same mechanism as the reference/quote chips); selected-text quote chips cap the Lexical wrapper and chip at 160px, keep the full quote in the DOM/tooltip and reveal Remove on hover/focus; reports the draft
     TaskGroupPage.tsx    internal task-group home (`pibrowser://task-group/<id>`): member cards with close and activate, bookmark-all and a new-tab entry
     PanelIcon.tsx        the panel's stroke icons
     ProjectPicker.tsx    project chip and search dialog over the 24 recent projects, with 管理项目 / 创建项目

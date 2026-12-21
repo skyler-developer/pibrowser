@@ -420,7 +420,8 @@ function $createImageChipNode(image: ComposerImage): ImageChipNode {
   return new ImageChipNode(image);
 }
 
-/** Decorates a quote chip: origin label, excerpt, Remove control. */
+/** Decorates a quote chip the way Tabbit does: a list glyph and the full excerpt in the DOM,
+ * visually truncated to one line; the shell tooltip exposes the full text on hover or focus. */
 function QuoteChip({ node }: { node: QuoteChipNode }) {
   const [editor] = useLexicalComposerContext();
   const quote = node.__quote;
@@ -431,12 +432,13 @@ function QuoteChip({ node }: { node: QuoteChipNode }) {
     });
     editor.focus();
   };
-  const clipped = quote.text.length > 120 ? `${quote.text.slice(0, 120)}…` : quote.text;
   return (
-    <span className="quote-chip" title={t(`选自 ${quote.origin}：\n${quote.text.slice(0, 600)}`, `From ${quote.origin}:\n${quote.text.slice(0, 600)}`)}>
-      <span className="quote-chip-origin">{quote.origin}</span>
-      <span className="quote-chip-text">“{clipped}”</span>
-      <button type="button" className="quote-chip-remove" aria-label={t(`移除来自 ${quote.origin} 的选文引用`, `Remove the quote from ${quote.origin}`)} onClick={remove}>×</button>
+    <span className="quote-chip" title={quote.text}>
+      <PanelIcon name="list" />
+      <span className="quote-chip-text">{quote.text}</span>
+      <button type="button" className="quote-chip-remove" aria-label={t("移除选中文本引用", "Remove selected text quote")} onMouseDown={(event) => event.preventDefault()} onClick={remove}>
+        <PanelIcon name="close" />
+      </button>
     </span>
   );
 }

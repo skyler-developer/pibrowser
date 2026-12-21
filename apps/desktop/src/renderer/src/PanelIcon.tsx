@@ -72,6 +72,8 @@ export const ICON_PATH = {
   gauge: ["M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm0-9 4.5-4.5"],
   /** Lucide `target`, the composer's goal-mode switch. */
   target: ["M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20Z", "M12 18a6 6 0 1 0 0-12 6 6 0 0 0 0 12Z", "M12 14a2 2 0 1 0 0-4 2 2 0 0 0 0 4Z"],
+  /** Lucide `list`, the selected-text quote chip glyph. */
+  list: ["M8 6h13", "M8 12h13", "M8 18h13", "M3 6h.01", "M3 12h.01", "M3 18h.01"],
   /** Lucide `list-end`, the queued-messages header (Tabbit's queue section, 2026-12-17 CDP). */
   listEnd: ["M16 12H3", "M16 6H3", "M10 18H3", "M21 6v10a2 2 0 0 1-2 2h-5", "m16 16-2 2 2 2"],
   /** Lucide `loader-circle`; the 立即追问 button's spinner, also Tabbit's queue row glyph. */

@@ -390,12 +390,18 @@
 .regen-option:hover, .regen-option:focus-visible { background: var(--agent-hover); }
 .regen-option.cancel { color: var(--muted); }
 
-/* Selection quote chip (F1): an inline excerpt with its origin, at most one line of it shown. */
-.quote-chip { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; padding: 2px 4px 2px 8px; border-radius: 7px; background: var(--agent-hover); vertical-align: middle; }
-.quote-chip-origin { flex: none; max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; line-height: 16px; color: var(--muted); }
-.quote-chip-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; line-height: 18px; }
-.quote-chip-remove { flex: none; display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--muted); font-size: 13px; line-height: 1; }
-.quote-chip-remove:hover, .quote-chip-remove:focus-visible { background: var(--agent-line); color: var(--fg); }
+/* Selection quote chip (Tabbit 2.1.39 live CDP): a transparent, accent-coloured inline mention,
+ * capped at 160px including its glyph. The Lexical wrapper needs the cap too: without it the
+ * inline-block sizes to the excerpt and a percentage cap on the child cannot constrain it. */
+.composer-chip-node:has(.quote-chip) { min-width: 0; max-width: min(calc(100% - 6px), 160px); vertical-align: baseline; }
+.quote-chip { position: relative; display: inline-flex; align-items: baseline; gap: 4px; min-width: 0; max-width: 100%; margin: 0 3px; padding: 0 2px; border-radius: 999px; background: transparent; color: var(--agent-accent); font-size: 13px; font-weight: 500; line-height: 24px; white-space: nowrap; vertical-align: baseline; user-select: none; -webkit-user-select: none; }
+.quote-chip > .panel-icon { flex: none; width: 16px; height: 16px; align-self: center; color: currentColor; }
+.quote-chip-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.quote-chip:is(:hover, :focus-within) .quote-chip-text { clip-path: inset(0 22px 0 0); }
+.quote-chip-remove { position: absolute; top: 50%; right: 2px; z-index: 1; display: grid; place-items: center; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 999px; background: transparent; color: currentColor; opacity: 0; pointer-events: none; transform: translateY(-50%); }
+.quote-chip:is(:hover, :focus-within) .quote-chip-remove { opacity: 1; pointer-events: auto; }
+.quote-chip-remove:hover, .quote-chip-remove:focus-visible { background: var(--agent-hover); }
+.quote-chip-remove .panel-icon { width: 16px; height: 16px; }
 /* A suggestion capsule in the composer (Tabbit's skill chip): icon + label pill; the full prompt is the tooltip. */
 .composer-capsule-chip { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; margin: 0 2px; padding: 1px 4px 1px 8px; border-radius: 999px; background: var(--agent-accent-soft); color: var(--agent-accent); font-size: 13px; font-weight: 500; line-height: 18px; white-space: nowrap; vertical-align: middle; user-select: none; -webkit-user-select: none; }
 .composer-capsule-chip > .panel-icon { width: 14px; height: 14px; color: currentColor; }
