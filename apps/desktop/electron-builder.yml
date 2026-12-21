@@ -44,5 +44,7 @@ nsis:
   allowToChangeInstallationDirectory: true
 # 没有 Windows 代码签名证书，安装包未签名，首次运行会有 SmartScreen 提示。
 afterPack: scripts/after-pack.mjs
+# dmg/zip 生成后删掉中间应用包 dist/mac-arm64/，否则 Spotlight 会把它索引进启动台，与已安装的同名应用重复。
+afterAllArtifactBuild: scripts/after-all-artifacts.mjs
 dmg:
   title: ${productName} ${version}
