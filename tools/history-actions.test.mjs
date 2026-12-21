@@ -135,6 +135,12 @@ test("forkCopy replays the prefix turns onto the forked session file", async () 
     assert.deepEqual(partial.turns.map((turn) => turn.text), ["一", "二"]);
     assert.equal(partial.sessionFile, `${forkedFile}.2`);
     assert.ok(existsSync(join(userData, "tasks", partialId, "task.jsonl")), "events are copied along");
+    // Two forks within the same millisecond must not overwrite each other: ids carry a random UUID.
+    const firstFork = store.forkCopy(sessionFile, `${forkedFile}.3`);
+    const secondFork = store.forkCopy(sessionFile, `${forkedFile}.4`);
+    assert.notEqual(firstFork, secondFork);
+    assert.equal(store.readConversation(firstFork)?.turns.length, 3);
+    assert.equal(store.readConversation(secondFork)?.turns.length, 3);
     const sourceConversation = store.listConversations().find((c) => c.sessionFile === sessionFile);
     assert.equal(store.conversationBySession(sessionFile).id, sourceConversation.id, "the source conversation keeps its identity");
     assert.equal(store.conversationBySession(sessionFile).turnCount, 3, "the retained turn count feeds the fork alignment check");
@@ -241,8 +247,10 @@ test("a CLI task name always becomes one directory directly under cli-tasks", ()
       assert.equal(join(directory, ".."), root, `${name} resolves to a direct child of cli-tasks`);
       assert.match(directory.slice(root.length + 1), /^[A-Za-z0-9_][\w.-]*$/, `${name} is one safe path segment`);
     }
-    assert.equal(store.cliReceiptDirectory("research"), join(root, "research"));
-    assert.equal(store.cliReceiptDirectory("Read example"), join(root, "Read-example"));
+    assert.equal(store.cliReceiptDirectory("research"), join(root, "research"), "an already safe name is kept as is");
+    const rewritten = store.cliReceiptDirectory("Read example").slice(root.length + 1);
+    assert.match(rewritten, /^Read-example-[0-9a-f]{8}$/, "a rewritten name gains a digest of the original");
+    assert.notEqual(store.cliReceiptDirectory("a b"), store.cliReceiptDirectory("a/b"), "distinct names that sanitise alike get distinct directories");
   } finally {
     rmSync(userData, { recursive: true, force: true });
   }

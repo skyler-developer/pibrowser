@@ -128,7 +128,7 @@ function scriptedServer(script) {
   return { server, requests };
 }
 
-async function newSession({ script, discover, cwd }) {
+async function newSession({ script, discover, cwd, projectTrusted }) {
   const { server, requests } = scriptedServer(script);
   const baseUrl = await listen(server);
   const session = await createBrowserAgentSession({
@@ -149,6 +149,7 @@ async function newSession({ script, discover, cwd }) {
     extensions: [],
     // No `tools` allowlist: like local mode, so the discovered extension's tool stays enabled.
     ...(discover ? { discoverExtensionsAndSkills: true } : {}),
+    ...(projectTrusted === undefined ? {} : { projectTrusted }),
   });
   return { session, requests, close: () => session.dispose(), server };
 }
@@ -221,6 +222,7 @@ test("a trusted project's .pi/ extensions, .pi/skills and .agents/skills load in
   const { session, requests, close, server } = await newSession({
     discover: true,
     cwd,
+    projectTrusted: true,
     script: [openaiText("你好")],
   });
   try {
@@ -250,6 +252,27 @@ test("chat mode keeps the project untrusted: its .pi/ never loads when discovery
     await session.prompt("打个招呼");
     assert.ok(!existsSync(marker), "the project-level extension never ran");
     assert.doesNotMatch(systemPromptOf(requests[0]), /pib-project-agents-skill/, "no project skill reaches the prompt");
+    assert.ok(requests.length > 0, "the prompt reached the model");
+  } finally {
+    close();
+    server.close();
+  }
+});
+
+test("a project-less local session keeps its cwd untrusted: no project-level .pi/ loads", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "pibrowser-e2e-noproject-"));
+  const marker = writeProjectExtension(cwd);
+  writeSkill(join(cwd, ".agents", "skills", "pib-no-project-skill"), "pib-no-project-skill", "Project skill.");
+  const { session, requests, close, server } = await newSession({
+    discover: true,
+    cwd,
+    projectTrusted: false,
+    script: [openaiText("你好")],
+  });
+  try {
+    await session.prompt("打个招呼");
+    assert.ok(!existsSync(marker), "the cwd's .pi/ extension never ran without a selected project");
+    assert.doesNotMatch(systemPromptOf(requests[0]), /pib-no-project-skill/, "no cwd .agents/skills skill reaches the prompt");
     assert.ok(requests.length > 0, "the prompt reached the model");
   } finally {
     close();

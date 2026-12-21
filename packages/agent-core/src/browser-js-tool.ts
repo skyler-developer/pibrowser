@@ -28,7 +28,7 @@ export function createBrowserJsTool(
           scope: { type: "string", enum: ["task", "source"], description: "For run only. Defaults to task (dedicated pages). Use source when the request is about the page the user sent it from: reading it, acting on it, or checking a change there — or when that tab can serve the request instead of a task page, such as searching where the user already is." },
           code: { type: "string", description: "JavaScript body with await and return. Required for run." },
           effect: { type: "string", enum: ["read", "mutate"], description: "Required for run. Declare mutate for scripts that may change external state; use read only for observation and ordinary browsing." },
-          request_id: { type: "string", description: "Required for mutate and query_receipt. Retrying the exact same run under this ID returns its receipt without running it again." },
+          request_id: { type: "string", description: "Required for mutate and query_receipt. Retrying the exact same run under this ID returns its receipt without running it again; a replayed screenshot receipt keeps its size fields but not the image (use a new ID for a fresh screenshot)." },
           wait_ms: { type: "number", description: "For run/query_receipt: 0–200000 ms to wait for a receipt (default 20000). Returns as soon as the receipt is ready. A timeout returns queued/running and does not stop execution." },
           deadline_ms: { type: "number", description: "For run only: execution deadline from 1–600000 ms (default 120000), independent of wait_ms." },
         },

@@ -48,5 +48,11 @@ export function writeEndpoint(userData: string, address: string, browserPid: num
 
 /** Removes endpoint.json; safe when it never existed (the browser exited before publishing). */
 export function removeEndpoint(userData: string): void {
-  rmSync(join(userData, ENDPOINT_DIR, ENDPOINT_FILE), { force: true });
+  try {
+    rmSync(join(userData, ENDPOINT_DIR, ENDPOINT_FILE), { force: true });
+  } catch {
+    // Best-effort cleanup: any failure (a hand-created file where the endpoint directory belongs
+    // gives ENOTDIR, a read-only directory EACCES) leaves nothing the caller can act on, and the
+    // caller is usually already unwinding a failed start.
+  }
 }

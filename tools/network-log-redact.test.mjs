@@ -12,7 +12,7 @@ import { register } from "node:module";
 // agent-core/desktop sources use .js specifiers for their .ts files; plain Node needs the hook.
 register("./ts-resolve.mjs", import.meta.url);
 
-const { redactUrl, redactValue, redactText } = await import("../apps/desktop/src/main/redact.ts");
+const { isSensitive, redactUrl, redactValue, redactText } = await import("../apps/desktop/src/main/redact.ts");
 const { settleOrphanedJournal } = await import("../packages/agent-core/src/browser-repl.ts");
 
 test("redactUrl masks secret query values and strips authority userinfo", () => {
@@ -74,4 +74,25 @@ test("settleOrphanedJournal gives nonterminal entries an uncertain result and le
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("OAuth-style fields and session secrets are masked, ordinary *code fields are not", () => {
+  assert.equal(
+    redactUrl("https://example.com/cb?code=abc&session=s1&signature=sig&state=ok"),
+    "https://example.com/cb?code=***&session=***&signature=***&state=ok",
+  );
+  assert.equal(isSensitive("code"), false, "a JSON API body's code field is usually a status code");
+  assert.equal(isSensitive("auth_code"), true);
+  assert.equal(isSensitive("sig"), true);
+  assert.equal(isSensitive("zipcode"), false);
+  assert.equal(isSensitive("statusCode"), false);
+  assert.equal(isSensitive("credentials"), true);
+  assert.equal(isSensitive("otp"), true);
+  assert.deepEqual(redactValue({ code: 0, authCode: "a", credentials: { user: "u" }, zipcode: "100000" }), {
+    code: 0,
+    authCode: "***",
+    credentials: "***",
+    zipcode: "100000",
+  });
+  assert.equal(redactText("grant_type=authorization_code&code=abc&action=go"), "grant_type=authorization_code&code=***&action=go");
 });

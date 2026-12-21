@@ -4,7 +4,7 @@
 
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync, appendFileSync } from "node:fs";
 import { join } from "node:path";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { CONVERSATION_TITLE_MAX, type AgentEvent, type AgentMode, type ConversationDetail, type ConversationSummary, type ProjectRef, type PromptImage, type TaskMeta, type TaskOutcome } from "../shared/ipc";
 import { attachmentFor } from "./prompt-images";
 
@@ -47,7 +47,10 @@ export class TaskStore {
    * The caller has already validated the name as a non-empty string of at most 200 characters. */
   cliReceiptDirectory(task: string): string {
     const safe = task.replace(/[^\w.-]+/g, "-").replace(/^[.-]+|[.-]+$/g, "") || "task";
-    return join(this.userData, "cli-tasks", safe);
+    // Two distinct names can sanitise to the same segment ("a b" and "a/b"): when the name had to
+    // be rewritten, a short digest of the original keeps their receipt journals apart.
+    const unique = safe === task ? safe : `${safe}-${createHash("sha256").update(task).digest("hex").slice(0, 8)}`;
+    return join(this.userData, "cli-tasks", unique);
   }
 
   begin(input: { text: string; mode: AgentMode; providerId?: string; providerName?: string; modelId?: string; modelName?: string; projectId?: string; projectName?: string; projectPath?: string; sourceUrl?: string; images?: PromptImage[]; markup?: string; htmlContent?: string }): TaskMeta {
@@ -297,7 +300,7 @@ export class TaskStore {
     const now = new Date().toISOString();
     let firstId: string | null = null;
     for (const [index, task] of copies.entries()) {
-      const id = `${now.replace(/[:.]/g, "-")}-fork${index}-${process.pid.toString(36)}`;
+      const id = `${now.replace(/[:.]/g, "-")}-fork${index}-${randomUUID()}`;
       const meta: TaskMeta = {
         ...task,
         id,

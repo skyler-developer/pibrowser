@@ -10,8 +10,9 @@ import { isBlockedHost } from "./site-blocklist.js";
 export interface BrowserToolsHost {
   /** The adapter that owns the CDP connection to the shell. */
   adapter: BrowserAdapter;
-  /** Re-reads the tab registry from the shell (tab list plus which tab is active). */
-  refreshTabs(): Promise<void>;
+  /** Re-reads the tab registry from the shell (tab list plus which tab is active); the optional
+   * signal lets a stopped prompt end the wait. */
+  refreshTabs(signal?: AbortSignal): Promise<void>;
   /** User-declared off-limits domains; read on every call so settings changes apply immediately. */
   blockedSites(): readonly string[];
 }
@@ -108,11 +109,11 @@ export function createChatBrowserTool(host: BrowserToolsHost): ExtensionFactory 
         },
         ["action"],
       ),
-      async execute(_id, input: ChatBrowserInput) {
+      async execute(_id, input: ChatBrowserInput, signal?: AbortSignal) {
         if (!input.action) throw new Error("browser requires an action");
         switch (input.action) {
           case "list_tabs": {
-            await host.refreshTabs();
+            await host.refreshTabs(signal);
             const tabs = host.adapter.tabs();
             const active = host.adapter.activeTab()?.id;
             const output = tabs.map((t) => ({ ...t, active: t.id === active }));

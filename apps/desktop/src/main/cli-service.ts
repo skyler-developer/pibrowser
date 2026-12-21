@@ -53,14 +53,28 @@ export class CliService {
     this.runtimeDir = createRuntimeDir();
     const runtimeDir = this.runtimeDir;
     const socketPath = join(runtimeDir.dir, "runtime.sock");
-    const token = await new Promise<string>((resolve, reject) => {
-      const server = createServer((socket) => this.accept(socket));
-      this.server = server;
-      server.on("error", reject);
-      server.listen(socketPath, () => resolve(socketPath));
-    }).then((address) => writeEndpoint(this.options.userData, address, this.options.browserPid).token);
-    // Serve with the freshly written token so a concurrent CLI run never races a stale one.
-    this.token = token;
+    let server: Server | undefined;
+    try {
+      const token = await new Promise<string>((resolve, reject) => {
+        server = createServer((socket) => this.accept(socket));
+        this.server = server;
+        server.on("error", reject);
+        server.listen(socketPath, () => resolve(socketPath));
+      }).then((address) => writeEndpoint(this.options.userData, address, this.options.browserPid).token);
+      // Serve with the freshly written token so a concurrent CLI run never races a stale one.
+      this.token = token;
+    } catch (error) {
+      // A failed listen or endpoint write used to leave this.server set, so every retry returned
+      // early while no socket existed. Drop the half-started state so the next start() can retry.
+      // The server is closed through the local reference: control-flow analysis cannot see the
+      // assignment made inside the promise executor.
+      server?.close();
+      this.server = undefined;
+      runtimeDir.remove();
+      this.runtimeDir = undefined;
+      removeEndpoint(this.options.userData);
+      throw error;
+    }
   }
 
   private token = "";
@@ -145,7 +159,12 @@ export class CliService {
       }
     }
     try {
-      if ("task" in frame) validateTaskName(frame.task);
+      // Every command that names a task requires one; diagnose alone treats it as optional. The
+      // frame comes from a unix socket, so a missing task is refused here rather than reaching the
+      // bridge as undefined.
+      if (frame.command === "diagnose") {
+        if ("task" in frame) validateTaskName(frame.task);
+      } else validateTaskName(frame.task);
       if ("claims" in frame) validateClaims(frame.claims);
       if (frame.command === "nodejs") validateEffect(frame.effect, frame.requestId);
     } catch (error) {

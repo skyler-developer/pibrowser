@@ -141,3 +141,19 @@ test("a target that leaves the task stops forwarding its debugger events and re-
     browser.closeConnection();
   }
 });
+
+test("finishing a task gives its kept pages back to the user for the sidebar", () => {
+  const opened = [];
+  const tabs = {
+    tab: () => undefined,
+    clearPopupHooks: () => {},
+    setOpenedByTask: (id, value) => opened.push([id, value]),
+    releaseTaskTab: () => {},
+    retainResult: () => {},
+  };
+  const browser = new TaskBrowser(tabs, null, () => [], () => () => {});
+  const contents = { isDestroyed: () => false, isCrashed: () => false, getURL: () => "https://example.com/", getTitle: () => "Example", debugger: { sendCommand: async () => ({}) } };
+  browser.targets.set("T1", { id: "T1", tabId: "tab-1", contents, primary: "P1", removeDestroyedListener() {} });
+  browser.finish();
+  assert.deepEqual(opened, [["tab-1", false]]);
+});

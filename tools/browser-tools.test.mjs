@@ -157,3 +157,20 @@ test("The list_tabs action returns the tab registry as JSON text", async () => {
     { id: "tab-2", targetId: "B", url: "https://example.org/", title: "Example Org", active: true },
   ]);
 });
+
+test("list_tabs stops waiting for the tab list when the prompt is aborted", async () => {
+  const tools = new Map();
+  const host = {
+    adapter: { activeTab: () => undefined, pageFor: async () => null, tabs: () => [] },
+    refreshTabs: (signal) =>
+      new Promise((_resolve, reject) => {
+        signal?.addEventListener("abort", () => reject(new Error("The tab list request was cancelled.")), { once: true });
+      }),
+    blockedSites: () => [],
+  };
+  createChatBrowserTool(host)({ registerTool: (tool) => tools.set(tool.name, tool) });
+  const controller = new AbortController();
+  const pending = tools.get("browser").execute("call", { action: "list_tabs" }, controller.signal);
+  controller.abort();
+  await assert.rejects(pending, /cancelled/);
+});

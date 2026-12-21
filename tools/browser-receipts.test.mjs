@@ -162,3 +162,30 @@ test("the task-page print hook surfaces PRINT_BLOCKED instead of freezing the re
   assert.equal(issues[0].code, "PRINT_BLOCKED");
   assert.equal(issues[0].severity, "info");
 });
+
+test("the receipt journal keeps the receipt fields but never the screenshot bytes", async () => {
+  const taskDir = mkdtempSync(join(tmpdir(), "pibrowser-receipt-image-"));
+  const file = join(taskDir, "browser-receipts.jsonl");
+  const repl = new BrowserRepl({ taskDir });
+  try {
+    repl.append({
+      id: "shot",
+      fingerprint: fingerprint("return 1"),
+      at: new Date().toISOString(),
+      result: { status: "ok", value: "screenshot", image: { data: "A".repeat(4096), mimeType: "image/png" }, issues: [], outcome: {}, recovery: {} },
+    });
+    const text = readFileSync(file, "utf8");
+    const entry = JSON.parse(text.trim());
+    assert.equal(entry.result.status, "ok");
+    assert.equal(entry.result.value, "screenshot");
+    assert.equal("image" in entry.result, false, "the base64 screenshot is not persisted");
+    assert.ok(text.length < 2048, "the journal line stays small");
+    const replayed = await repl.query({ request_id: "shot", wait_ms: 0 });
+    assert.equal(replayed.status, "ok");
+    assert.equal("image" in replayed, false, "a replay from the journal omits the image too");
+  } finally {
+    await repl.finish();
+    unlinkSync(file);
+    rmdirSync(taskDir);
+  }
+});

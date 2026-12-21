@@ -138,6 +138,20 @@ function readBlockedSites(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((site): site is string => typeof site === "string") : [];
 }
 
+/** A hand-edited settings.json must not put a value outside the union past the disk boundary. */
+function isAgentMode(value: unknown): value is AgentMode {
+  return value === "chat" || value === "local";
+}
+
+function isTabLayout(value: unknown): value is TabLayout {
+  return value === "horizontal" || value === "vertical";
+}
+
+/** A boolean preference read from disk; anything but a real boolean falls back to the default. */
+function readBoolean(value: unknown, fallback: boolean): boolean {
+  return typeof value === "boolean" ? value : fallback;
+}
+
 /** Where this build keeps settings; passed in so this module stays testable. */
 export class SettingsStore {
   private readonly userData: string;
@@ -187,6 +201,12 @@ export class SettingsStore {
       modelByProvider,
       customProviders: Array.isArray(fileFields.customProviders) ? fileFields.customProviders : [],
       blockedSites: readBlockedSites(fileFields.blockedSites),
+      defaultMode: isAgentMode(fileFields.defaultMode) ? fileFields.defaultMode : DEFAULT_SETTINGS.defaultMode,
+      workspaceDir: typeof fileFields.workspaceDir === "string" && fileFields.workspaceDir.trim() && fileFields.workspaceDir.length <= 1024 ? fileFields.workspaceDir : DEFAULT_SETTINGS.workspaceDir,
+      warnBeforeQuit: readBoolean(fileFields.warnBeforeQuit, DEFAULT_SETTINGS.warnBeforeQuit),
+      alwaysShowFullUrls: readBoolean(fileFields.alwaysShowFullUrls, DEFAULT_SETTINGS.alwaysShowFullUrls),
+      showBookmarksBar: readBoolean(fileFields.showBookmarksBar, DEFAULT_SETTINGS.showBookmarksBar),
+      tabLayout: isTabLayout(fileFields.tabLayout) ? fileFields.tabLayout : DEFAULT_SETTINGS.tabLayout,
       searchEngine: fileFields.searchEngine === "duckduckgo" || fileFields.searchEngine === "bing" ? fileFields.searchEngine : DEFAULT_SETTINGS.searchEngine,
       panelWidth: typeof fileFields.panelWidth === "number" && Number.isFinite(fileFields.panelWidth) ? fileFields.panelWidth : DEFAULT_SETTINGS.panelWidth,
       theme: isThemePreference(fileFields.theme) ? fileFields.theme : DEFAULT_SETTINGS.theme,

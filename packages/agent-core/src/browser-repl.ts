@@ -82,6 +82,15 @@ const MAX_DEADLINE_MS = 600_000;
 const INVENTORY_CODE = "return await tabList();";
 const JOURNAL_FILE = "browser-receipts.jsonl";
 
+/** A journal entry's result without the screenshot: the receipt fields stay, the base64 image is not
+ * persisted (one screenshot would add megabytes to the journal per run). */
+function journalResult(result: ReplResult): ReplResult {
+  if (result.status !== "ok" || result.image === undefined) return result;
+  const rest = { ...result };
+  delete rest.image;
+  return rest;
+}
+
 function recoveredTransportResult(phase: "queued" | "running" = "running"): ReplResult {
   return {
     ...emptyBrowserEvidence(),
@@ -274,9 +283,11 @@ export class BrowserRepl {
   }
 
   private append(entry: JournalEntry): void {
-    // Flush before dispatch and before replying. The journal contains results, not raw scripts.
-    appendFileSync(this.file, JSON.stringify(entry) + "\n", { mode: 0o600, flush: true });
-    this.journal.set(entry.id, entry);
+    // Flush before dispatch and before replying. The journal contains results, not raw scripts, and
+    // never a screenshot's bytes: it is the on-disk receipt log and only ever grows.
+    const record = entry.result ? { ...entry, result: journalResult(entry.result) } : entry;
+    appendFileSync(this.file, JSON.stringify(record) + "\n", { mode: 0o600, flush: true });
+    this.journal.set(entry.id, record);
   }
 
   private scheduleIdle(): void {

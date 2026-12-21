@@ -4,7 +4,7 @@
 
 import assert from "node:assert/strict";
 import { connect } from "node:net";
-import { mkdtempSync, readFileSync, rmSync, statSync, existsSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { register } from "node:module";
@@ -298,4 +298,34 @@ test("finish without flags finishes the task; the discard flag no longer exists"
   await bridge.handle({ type: "request", command: "finish", id: 1, task: "t1" });
   await bridge.handle({ type: "request", command: "finish", id: 2, task: "t1" });
   assert.deepEqual(finished, ["t1", "t1"], "a plain finish goes through");
+});
+
+test("a task-naming command without a task is refused before the delegate", async (t) => {
+  const { service, handled } = await startedService(t);
+  const { address, token } = JSON.parse(readFileSync(service.endpointFile, "utf8"));
+  const c = client(address);
+  await c.connected;
+  c.send({ type: "hello", token });
+  await c.next();
+  c.send({ type: "request", command: "nodejs", id: 1, code: "return 1;", effect: "read" });
+  const response = await c.next();
+  assert.equal(response.error, "CLI_INVALID_ARGUMENT");
+  assert.match(response.message, /task name/);
+  assert.equal(handled.length, 0, "nothing reached the delegate");
+  c.end();
+});
+
+test("a start that fails leaves nothing half-started, so a retry can succeed", async (t) => {
+  const userData = tempUserData();
+  const blocker = join(userData, "LocalAgent");
+  writeFileSync(blocker, "not a directory");
+  const service = new CliService({ userData, browserPid: process.pid, delegate: { handle: async () => ({}) } });
+  t.after(() => {
+    service.stop();
+    rmSync(userData, { recursive: true, force: true });
+  });
+  await assert.rejects(() => service.start());
+  rmSync(blocker, { force: true });
+  await service.start();
+  assert.equal(readEndpoint(userData).transport, "unix_socket");
 });

@@ -218,6 +218,9 @@ export class TaskBrowser {
     for (const target of this.targets.values()) {
       target.removeDestroyedListener();
       this.tabs.clearPopupHooks(target.tabId);
+      // The task is over: a page kept in the rail is the user's own again, so it no longer closes
+      // the sidebar by being in front (PRD §10 第 69 项).
+      this.tabs.setOpenedByTask(target.tabId, false);
       this.tabs.releaseTaskTab(target.tabId);
       this.tabs.retainResult(target.tabId, this.conversation);
     }
@@ -869,6 +872,7 @@ export class TaskBrowser {
     // know its conversation yet, bindConversation stamps those pages once it lands.
     if (this.conversation) this.tabs.setTaskGroup(tab.id, this.conversation);
     if (this.released) {
+      this.tabs.setOpenedByTask(tab.id, false);
       this.tabs.releaseTaskTab(tab.id);
       throw new Error("Task browser has finished");
     }

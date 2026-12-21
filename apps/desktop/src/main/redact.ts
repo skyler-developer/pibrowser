@@ -3,16 +3,27 @@
 // bodies, plain text bodies and form bodies.
 
 /** Key names whose values are secrets wherever they appear (compared without punctuation). */
-const SENSITIVE_KEYS = ["password", "passwd", "token", "secret", "apikey", "accesskey", "privatekey", "authorization"];
-/** The same names as they appear in raw text, where punctuation and case have not been normalised. */
-const SECRET_KEY_PATTERN = ["password", "passwd", "token", "secret", "api[_-]?key", "access[_-]?key", "private[_-]?key", "authorization"].join("|");
+const SENSITIVE_KEYS = ["password", "passwd", "passcode", "token", "secret", "apikey", "accesskey", "privatekey", "authorization", "credential", "credentials", "assertion", "signature", "session", "sessionid", "otp"];
+/** Names that are secrets only as the whole key: suffix matching would also hide ordinary fields
+ * such as `zipcode`, `statusCode` or `design`. `code` is deliberately not here: a JSON API body's
+ * `code` field is commonly a status code, so it is masked only in URLs and plain text below. */
+const EXACT_SENSITIVE_KEYS = ["sig", "authcode", "oauthcode", "authorizationcode"];
+/** The same names as they appear in raw text, where punctuation and case have not been normalised;
+ * the ambiguous exact names also match after their common prefixes (`auth_code`, `oauth_code`). */
+const SECRET_KEY_PATTERN = ["password", "passwd", "passcode", "token", "secret", "api[_-]?key", "access[_-]?key", "private[_-]?key", "authorization", "credential", "assertion", "signature", "session(?:[_-]?id)?", "otp", "(?:auth|oauth|authorization)[_-]?code", "code", "sig"].join("|");
 export const MASK = "***";
 /** Single string values inside JSON bodies are cut here so that every line of a detail file stays short. */
 const MAX_VALUE_CHARS = 16 * 1024;
 
 export function isSensitive(key: string): boolean {
   const normalized = key.toLowerCase().replace(/[^a-z0-9]/g, "");
-  return SENSITIVE_KEYS.some((candidate) => normalized === candidate || normalized.endsWith(candidate));
+  return EXACT_SENSITIVE_KEYS.includes(normalized) || SENSITIVE_KEYS.some((candidate) => normalized === candidate || normalized.endsWith(candidate));
+}
+
+/** Query parameters and form fields: a bare `code` is an OAuth authorization code there, so it is
+ * masked in URLs and plain text even though JSON bodies keep their response status field. */
+function isSensitiveField(key: string): boolean {
+  return isSensitive(key) || key.toLowerCase().replace(/[^a-z0-9]/g, "") === "code";
 }
 
 /** Masks the values of secret-looking query parameters and strips authority userinfo
@@ -23,7 +34,7 @@ export function redactUrl(url: string): string {
     parsed.username = "";
     parsed.password = "";
     for (const key of [...parsed.searchParams.keys()]) {
-      if (isSensitive(key)) parsed.searchParams.set(key, MASK);
+      if (isSensitiveField(key)) parsed.searchParams.set(key, MASK);
     }
     return parsed.toString();
   } catch {

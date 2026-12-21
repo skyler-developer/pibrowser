@@ -27,7 +27,10 @@ function normalizeHost(raw: string): string {
 function normalizeDomain(raw: string): string {
   const trimmed = raw.trim().toLowerCase();
   if (!trimmed) return "";
-  const candidate = /^[a-z][a-z0-9+.-]*:\/\//.test(trimmed) ? trimmed : `https://${trimmed}`;
+  // A bare IPv6 literal (`::1`, `2001:db8::1`) is not a URL host until bracketed; `URL.hostname`
+  // keeps the brackets on an IPv6 host, so the entry is compared in that form.
+  const ipv6Literal = trimmed.includes(":") && !trimmed.startsWith("[") && /^[0-9a-f:]+$/i.test(trimmed);
+  const candidate = /^[a-z][a-z0-9+.-]*:\/\//.test(trimmed) ? trimmed : `https://${ipv6Literal ? `[${trimmed}]` : trimmed}`;
   try {
     return new URL(candidate).hostname.replace(/^www\./, "").replace(/\.$/, "");
   } catch {

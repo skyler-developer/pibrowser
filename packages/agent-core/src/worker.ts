@@ -123,11 +123,32 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
   const pendingTranslations = new Map<string, AbortController>();
 
   // The shell pushes the tab registry on every change; a tool that needs it can also ask for a fresh copy.
-  // Every caller waiting for that copy shares the response: one arrival settles all of them.
-  let tabsWaiters: (() => void)[] = [];
-  const requestTabs = () =>
-    new Promise<void>((resolve) => {
-      tabsWaiters.push(resolve);
+  // Every caller waiting for that copy shares the response: one arrival settles all of them. Each
+  // waiter has its own deadline and abort, so a stopped prompt or a silent shell cannot hang it.
+  interface TabsWaiter {
+    resolve(): void;
+    fail(message: string): void;
+  }
+  let tabsWaiters: TabsWaiter[] = [];
+  const TABS_WAIT_MS = 5_000;
+  const requestTabs = (signal?: AbortSignal) =>
+    new Promise<void>((resolve, reject) => {
+      if (signal?.aborted) return reject(new Error("The tab list request was cancelled."));
+      const waiter: TabsWaiter = {
+        resolve: () => { cleanup(); resolve(); },
+        fail: (message) => { cleanup(); reject(new Error(message)); },
+      };
+      const cleanup = () => {
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", aborted);
+        const index = tabsWaiters.indexOf(waiter);
+        if (index >= 0) tabsWaiters.splice(index, 1);
+      };
+      const aborted = () => waiter.fail("The tab list request was cancelled.");
+      const timer = setTimeout(() => waiter.fail("The browser window did not send its tab list."), TABS_WAIT_MS);
+      timer.unref();
+      signal?.addEventListener("abort", aborted, { once: true });
+      tabsWaiters.push(waiter);
       if (tabsWaiters.length === 1) send({ type: "tabs.request" });
     });
 
@@ -307,6 +328,9 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
         systemPrompt: withAgentDir(withLogSections(mode === "local" ? LOCAL_PROMPT : CHAT_PROMPT, networkDir, consoleDir), agentDir),
         extensions: extensions(mode, cwd, emit, () => conversation.promptId, goal),
         discoverExtensionsAndSkills: mode === "local",
+        // Only a selected project is trusted for project-level .pi/ and .agents/skills discovery
+        // (ADR 0032): a project-less local conversation's cwd is the shared deliverables directory.
+        projectTrusted: mode === "local" && projectPath !== undefined,
         ...(mode === "chat" ? { tools: CHAT_TOOLS } : {}),
         sessionManager,
         ...(projectRuleFiles && projectRuleFiles.length > 0 ? { projectContextFiles: projectRuleFiles } : {}),
@@ -413,7 +437,7 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
       adapter.setTabs(msg.tabs, msg.activeTabId);
       const waiters = tabsWaiters;
       tabsWaiters = [];
-      for (const resolve of waiters) resolve();
+      for (const waiter of waiters) waiter.resolve();
     } else if (msg.type === "settings") {
       settings = msg.settings;
       configVersion++;

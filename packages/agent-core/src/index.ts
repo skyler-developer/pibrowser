@@ -113,8 +113,13 @@ export interface BrowserAgentSessionOptions {
    * and the ~/.agents skills standard) plus the shared pi CLI agent dir (usually ~/.pi/agent). Local
    * mode turns this on so user extensions and skills work there; chat keeps it off so nothing outside
    * the app can widen the read-only contract. Extension-registered tools only take effect when `tools`
-   * is omitted. Project-level `.pi/` stays off (pi gates it behind project trust). */
+   * is omitted. Project-level `.pi/` loads only when `projectTrusted` is on. */
   discoverExtensionsAndSkills?: boolean;
+  /** Treat the session's cwd as a trusted project, so pi loads its `.pi/{extensions,skills}` and
+   * `.agents/skills` up to the git root (ADR 0032). Defaults to `discoverExtensionsAndSkills`; the
+   * worker passes it only when a project is selected, because a project-less local conversation's
+   * cwd is the shared deliverables directory. */
+  projectTrusted?: boolean;
   /** Project rule files (AGENTS.md/CLAUDE.md chain) rendered as pi's <project_context> prompt
    * section. Omitted for conversations without a selected project and for chat mode; pi's own
    * context-file discovery stays off in every case (ADR 0031). */
@@ -262,7 +267,7 @@ export async function createBrowserAgentSession(options: BrowserAgentSessionOpti
   // and skills and its .agents/skills load like the user-level ones. Chat mode keeps trust off along
   // with discovery, so nothing from a project directory reaches a read-only conversation.
   const discover = options.discoverExtensionsAndSkills ?? false;
-  const settingsManager = SettingsManager.inMemory(undefined, { projectTrusted: discover });
+  const settingsManager = SettingsManager.inMemory(undefined, { projectTrusted: options.projectTrusted ?? discover });
   // Context files stay discovered-off; a project conversation supplies its rule files through the
   // override instead, so nothing outside the selected project's directory chain reaches the prompt.
   const projectContextFiles = options.projectContextFiles ?? [];

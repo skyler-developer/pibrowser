@@ -1,6 +1,6 @@
 // Browser access layer. The agent core only sees this module; Playwright stays behind it.
 
-import { chromium, type Browser, type CDPSession, type ConnectOverCDPTransport, type FrameLocator, type Locator, type Page, type Request } from "playwright";
+import { chromium, type Browser, type BrowserContext, type CDPSession, type ConnectOverCDPTransport, type FrameLocator, type Locator, type Page, type Request } from "playwright";
 
 // Re-exported so the agent core can type its tools without importing Playwright itself.
 export type { ConnectOverCDPTransport, FrameLocator, Locator, Page, Request };
@@ -61,6 +61,13 @@ export class BrowserAdapter {
       throw error;
     }
     const adapter = new BrowserAdapter(browser);
+    /** These Playwright HTTP clients run in Node, outside the host's per-page request policy. */
+    const denyRequest = (context: BrowserContext) => {
+      const deny = () => { throw new Error("Use page.evaluate with fetch for task page requests"); };
+      for (const method of ["fetch", "get", "head", "post", "put", "patch", "delete", "storageState"]) {
+        Object.defineProperty(context.request, method, { value: deny });
+      }
+    };
     // Task scripts fail fast: a wrong selector must surface in seconds, not after
     // Playwright's 30s default, so the model's probe-correct-retry loop stays cheap. 10s leaves
     // room for slowly rendered dialogs (confirmation popups on heavy pages) that the model waits
@@ -76,16 +83,11 @@ export class BrowserAdapter {
       const opened = await newContext(...args);
       opened.setDefaultTimeout(10_000);
       opened.setDefaultNavigationTimeout(15_000);
+      if (transport) denyRequest(opened);
       return opened;
     };
     if (transport) {
-      // These Playwright HTTP clients run in Node, outside the host's per-page request policy.
-      const denyRequest = () => { throw new Error("Use page.evaluate with fetch for task page requests"); };
-      for (const context of browser.contexts()) {
-        for (const method of ["fetch", "get", "head", "post", "put", "patch", "delete", "storageState"]) {
-          Object.defineProperty(context.request, method, { value: denyRequest });
-        }
-      }
+      for (const context of browser.contexts()) denyRequest(context);
     } else {
       for (const context of browser.contexts()) context.on("page", (page) => { void adapter.keepFocusable(page).catch(() => {}); });
       await adapter.reindex();
@@ -139,16 +141,23 @@ export class BrowserAdapter {
   }
 
   private async reindexNow(): Promise<void> {
-    this.pagesByTargetId.clear();
+    const index = new Map<string, Page>();
     for (const context of this.browser.contexts()) {
       for (const page of context.pages()) {
         await this.keepFocusable(page);
         const session = await context.newCDPSession(page);
-        const { targetInfo } = await session.send("Target.getTargetInfo");
-        await session.detach();
-        this.pagesByTargetId.set(targetInfo.targetId, page);
+        try {
+          const { targetInfo } = await session.send("Target.getTargetInfo");
+          index.set(targetInfo.targetId, page);
+        } finally {
+          await session.detach().catch(() => {});
+        }
       }
     }
+    // Swap the rebuilt index in only after the whole pass succeeds: a page that closed mid-pass
+    // must not leave the adapter with an empty or half-built index.
+    this.pagesByTargetId.clear();
+    for (const [targetId, page] of index) this.pagesByTargetId.set(targetId, page);
   }
 
   /** The REPL thread owns its own CDP connection; these handles never cross a thread boundary. */

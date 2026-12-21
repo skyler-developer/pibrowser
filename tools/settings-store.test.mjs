@@ -195,3 +195,31 @@ test("hand-edited settings fields are narrowed at the disk boundary", async () =
 });
 
 // Cleanup helpers leave temp dirs behind; the OS reaps tmpdir, matching repo test conventions.
+
+test("hand-edited settings outside their allowed values fall back to defaults", async () => {
+  const { store, dir } = newStore();
+  const { DEFAULT_SETTINGS } = await import("../apps/desktop/src/main/settings.ts");
+  write(dir, "settings.json", {
+    defaultMode: "chat-local",
+    tabLayout: "sideways",
+    workspaceDir: 42,
+    showBookmarksBar: "yes",
+    warnBeforeQuit: 1,
+    alwaysShowFullUrls: null,
+  });
+  const loaded = store.load();
+  assert.equal(loaded.defaultMode, DEFAULT_SETTINGS.defaultMode);
+  assert.equal(loaded.tabLayout, DEFAULT_SETTINGS.tabLayout);
+  assert.equal(loaded.workspaceDir, DEFAULT_SETTINGS.workspaceDir);
+  assert.equal(loaded.showBookmarksBar, DEFAULT_SETTINGS.showBookmarksBar);
+  assert.equal(loaded.warnBeforeQuit, DEFAULT_SETTINGS.warnBeforeQuit);
+  assert.equal(loaded.alwaysShowFullUrls, DEFAULT_SETTINGS.alwaysShowFullUrls);
+  // Valid saved values still win over the defaults.
+  write(dir, "settings.json", { defaultMode: "chat", tabLayout: "vertical", workspaceDir: "/tmp/work", showBookmarksBar: false, warnBeforeQuit: true });
+  const saved = store.load();
+  assert.equal(saved.defaultMode, "chat");
+  assert.equal(saved.tabLayout, "vertical");
+  assert.equal(saved.workspaceDir, "/tmp/work");
+  assert.equal(saved.showBookmarksBar, false);
+  assert.equal(saved.warnBeforeQuit, true);
+});

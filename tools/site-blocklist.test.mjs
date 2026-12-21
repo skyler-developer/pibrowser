@@ -24,6 +24,7 @@ test("the shell navigation check and the tool check agree on hand-edited entries
   const targets = [
     { url: "https://example.com/page", host: "example.com" },
     { url: "http://[::1]/", host: "[::1]" },
+    { url: "http://[2001:db8::1]/x", host: "[2001:db8::1]" },
   ];
   const entries = [
     "example.com",
@@ -32,6 +33,9 @@ test("the shell navigation check and the tool check agree on hand-edited entries
     "https://www.example.com/path",
     "example.com:8443",
     "[::1]",
+    "::1",
+    "2001:db8::1",
+    "[2001:db8::1]",
     "[::1]:8443",
     "[::1]:99999",
     "[::1]:abc",
@@ -45,6 +49,9 @@ test("the shell navigation check and the tool check agree on hand-edited entries
   }
   assert.equal(blockedTaskHost("https://example.com/page", ["example.com:99999"]), "example.com", "an unparseable port still blocks the named host");
   assert.equal(blockedTaskHost("https://example.com/page", ["[::1]:abc"]), undefined, "a malformed IPv6 entry does not block IPv4 hosts");
+  assert.equal(isBlockedHost("[::1]", ["::1"]), true, "a bare IPv6 literal blocks its bracketed host");
+  assert.equal(isBlockedHost("[2001:db8::1]", ["2001:db8::1"]), true);
+  assert.equal(blockedTaskHost("http://[::1]:8080/", ["::1"]), "[::1]", "the shell check agrees for a bare literal on any port");
 });
 
 test("The blocklist extension withholds a tool call whose URL names a blocked host on any port", () => {
