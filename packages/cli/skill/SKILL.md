@@ -1,15 +1,16 @@
 ---
 name: pibrowser
 description: Drive PI 浏览器 (a real Chromium browser with the user's logins) from any agent that can run shell commands. Use it when the user asks to browse, read, fill, scrape or automate web pages with their existing sessions — the CLI takes whole Playwright JavaScript programs on stdin and returns JSON receipts.
-version: 0.1.7
+version: 0.1.8
 ---
 
 # PI 浏览器 CLI
 
 You run `pibrowser-cli`, installed by PI 浏览器 at `~/.local/bin/pibrowser-cli` when the
-External agent CLI switch is on (the browser must be running on this machine). JavaScript goes
-in on stdin; one JSON receipt comes out on stdout. The browser and its logins belong to the
-user — every run has exactly the permissions of the app's own local tasks.
+External agent CLI switch is on. JavaScript goes in on stdin; one JSON receipt comes out on
+stdout. The browser must be running on this machine: if it is not, `ensure-running` starts it
+and waits until its CLI endpoint is ready. The browser and its logins belong to the user —
+every run has exactly the permissions of the app's own local tasks.
 
 Use the installed launcher: `~/.local/bin` is often not on `PATH`. If its directory is on `PATH`,
 `pibrowser-cli` is equivalent.
@@ -33,6 +34,7 @@ worker or blank tab.
 
 | Command | Form |
 |---|---|
+| Start the browser | `"$pibrowser_cli" ensure-running [--timeout-ms MS]` |
 | List tabs | `"$pibrowser_cli" diagnose` |
 | Run JavaScript | `"$pibrowser_cli" nodejs --task NAME --effect read|mutate [--request-id ID] [--timeout-ms MS] < script.js` |
 | Finish a task | `"$pibrowser_cli" finish --task NAME` |
@@ -48,9 +50,12 @@ worker or blank tab.
    mutation with a new ID after an unclear outcome; check the receipt and visible page state
    first. A read run (`--effect read`) is not idempotent, and a failed one carries no
    "may have applied changes" warning.
-2. **One task, one name.** `--task NAME` names a REPL whose globals persist across calls.
-   Finish it (`finish`) when done to release its thread; its pages stay open as tabs in the
-   browser (they show up as claimable tabs for other tasks afterwards).
+2. **One task, one name.** `--task NAME` names one task: its pages, selected `page`, and
+   properties on `globalThis` survive between calls. Ordinary `var`/`let`/`const` declarations
+   are local to one call (each script runs as an async function body), so keep cross-call
+   values on `globalThis` or re-read the page. Finish it (`finish`) when done to release its
+   thread; its pages stay open as tabs in the browser (they show up as claimable tabs for
+   other tasks afterwards).
 3. **Read `tabList()` before touching other tabs.** Inside a script, `tabList()` lists every
    tab with whether `claimTab(tabId)` may lend it to you. The task's own pages do not appear in
    that list — they are yours already. Claimed tabs stay the user's: closing is give-back only,

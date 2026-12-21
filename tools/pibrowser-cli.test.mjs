@@ -14,6 +14,7 @@ import { Readable, Writable } from "node:stream";
 register("./ts-resolve.mjs", import.meta.url);
 
 const { cliMain, parseArgs } = await import("../packages/cli/src/index.ts");
+const { ENDPOINT_VERSION } = await import("../packages/agent-core/src/cli-protocol.ts");
 const { CliService } = await import("../apps/desktop/src/main/cli-service.ts");
 
 function streams() {
@@ -115,6 +116,88 @@ test("a live browser with the switch on but no endpoint yet reports the startup 
   const err = s.stderr.chunks.join("");
   assert.match(err, /CLI_ENDPOINT_MISSING/);
   assert.match(err, /not published its CLI endpoint yet/);
+});
+
+test("ensure-running reports an already live endpoint without starting the app", async () => {
+  const userData = mkdtempSync(join(tmpdir(), "pib-ensure-ready-"));
+  mkdirSync(join(userData, "LocalAgent"), { recursive: true });
+  writeFileSync(join(userData, "LocalAgent", "endpoint.json"), JSON.stringify({ address: join(userData, "sock"), token: "t", browserPid: process.pid, generation: "g", transport: "unix_socket", version: ENDPOINT_VERSION }) + "\n");
+  const s = streams();
+  const code = await cliMain(["ensure-running"], { userData, ...s });
+  assert.equal(code, 0);
+  assert.deepEqual(JSON.parse(s.stdout.chunks.join("")), { ready: true, started: false, browserPid: process.pid });
+  rmSync(userData, { recursive: true, force: true });
+});
+
+test("ensure-running starts the launcher's app and waits until the endpoint is live", async (t) => {
+  const userData = mkdtempSync(join(tmpdir(), "pib-ensure-start-"));
+  const appScript = join(userData, "fake-app.cjs");
+  writeFileSync(appScript, [
+    "const fs = require('node:fs');",
+    `const dir = ${JSON.stringify(join(userData, "LocalAgent"))};`,
+    "fs.mkdirSync(dir, { recursive: true });",
+    "setTimeout(() => {",
+    `  fs.writeFileSync(dir + '/endpoint.json', JSON.stringify({ address: dir + '/sock', token: 't', browserPid: ${process.pid}, generation: 'g', transport: 'unix_socket', version: ${ENDPOINT_VERSION} }) + '\\n');`,
+    "}, 80);",
+  ].join("\n") + "\n");
+  const saved = { exec: process.env.PI_BROWSER_APP_EXECUTABLE, path: process.env.PI_BROWSER_APP_PATH };
+  process.env.PI_BROWSER_APP_EXECUTABLE = process.execPath;
+  process.env.PI_BROWSER_APP_PATH = appScript;
+  t.after(() => {
+    if (saved.exec === undefined) delete process.env.PI_BROWSER_APP_EXECUTABLE; else process.env.PI_BROWSER_APP_EXECUTABLE = saved.exec;
+    if (saved.path === undefined) delete process.env.PI_BROWSER_APP_PATH; else process.env.PI_BROWSER_APP_PATH = saved.path;
+    rmSync(userData, { recursive: true, force: true });
+  });
+  const s = streams();
+  const code = await cliMain(["ensure-running", "--timeout-ms", "5000"], { userData, ...s });
+  assert.equal(code, 0, s.stderr.chunks?.join(""));
+  assert.deepEqual(JSON.parse(s.stdout.chunks.join("")), { ready: true, started: true, browserPid: process.pid });
+});
+
+test("ensure-running reports CLI_APP_NOT_INSTALLED without a launcher app target", async (t) => {
+  const userData = mkdtempSync(join(tmpdir(), "pib-ensure-missing-"));
+  const saved = { exec: process.env.PI_BROWSER_APP_EXECUTABLE, path: process.env.PI_BROWSER_APP_PATH };
+  delete process.env.PI_BROWSER_APP_EXECUTABLE;
+  delete process.env.PI_BROWSER_APP_PATH;
+  t.after(() => {
+    if (saved.exec !== undefined) process.env.PI_BROWSER_APP_EXECUTABLE = saved.exec;
+    if (saved.path !== undefined) process.env.PI_BROWSER_APP_PATH = saved.path;
+    rmSync(userData, { recursive: true, force: true });
+  });
+  const s = streams();
+  const code = await cliMain(["ensure-running"], { userData, ...s });
+  assert.equal(code, 2);
+  assert.match(s.stderr.chunks.join(""), /CLI_APP_NOT_INSTALLED/);
+});
+
+test("ensure-running times out with CLI_ENDPOINT_MISSING when the app never publishes", async (t) => {
+  const userData = mkdtempSync(join(tmpdir(), "pib-ensure-timeout-"));
+  const appScript = join(userData, "noop-app.cjs");
+  writeFileSync(appScript, "setTimeout(() => {}, 200);\n");
+  const saved = { exec: process.env.PI_BROWSER_APP_EXECUTABLE, path: process.env.PI_BROWSER_APP_PATH };
+  process.env.PI_BROWSER_APP_EXECUTABLE = process.execPath;
+  process.env.PI_BROWSER_APP_PATH = appScript;
+  t.after(() => {
+    if (saved.exec === undefined) delete process.env.PI_BROWSER_APP_EXECUTABLE; else process.env.PI_BROWSER_APP_EXECUTABLE = saved.exec;
+    if (saved.path === undefined) delete process.env.PI_BROWSER_APP_PATH; else process.env.PI_BROWSER_APP_PATH = saved.path;
+    rmSync(userData, { recursive: true, force: true });
+  });
+  const s = streams();
+  const code = await cliMain(["ensure-running", "--timeout-ms", "200"], { userData, ...s });
+  assert.equal(code, 2);
+  assert.match(s.stderr.chunks.join(""), /CLI_ENDPOINT_MISSING/);
+  assert.match(s.stderr.chunks.join(""), /did not publish its CLI endpoint/);
+});
+
+test("ensure-running keeps CLI_CONTROL_PLANE_OFF when the browser is running with the switch off", async () => {
+  const userData = mkdtempSync(join(tmpdir(), "pib-ensure-off-"));
+  mkdirSync(join(userData, "LocalAgent"), { recursive: true });
+  writeFileSync(join(userData, "LocalAgent", "control-plane.json"), JSON.stringify({ enabled: false, browserPid: process.pid }) + "\n");
+  const s = streams();
+  const code = await cliMain(["ensure-running"], { userData, ...s });
+  assert.equal(code, 2);
+  assert.match(s.stderr.chunks.join(""), /CLI_CONTROL_PLANE_OFF/);
+  rmSync(userData, { recursive: true, force: true });
 });
 
 test("nodejs without --task is a business refusal", async () => {

@@ -30,11 +30,12 @@ entry path to the same host; report it.
 
 | Error | What to do |
 |---|---|
-| `CLI_ENDPOINT_MISSING` | The browser is not running (start it), or it is running but has not published its endpoint yet (wait a moment, then retry or restart it). If `PI_BROWSER_USER_DATA` is set, confirm it matches the running browser's data folder |
+| `CLI_ENDPOINT_MISSING` | The browser is not running (run `ensure-running` or ask the user to start it), or it is running but has not published its endpoint yet (wait a moment, then retry or restart it). If `PI_BROWSER_USER_DATA` is set, confirm it matches the running browser's data folder |
+| `CLI_APP_NOT_INSTALLED` | `ensure-running` cannot find or start the PI 浏览器 application; reinstall PI 浏览器 or refresh the launcher from Settings |
 | `CLI_CONTROL_PLANE_OFF` | The browser is running with the External agent CLI switch off; ask the user to turn it on in Settings → AI and Agent → External agent CLI, then retry |
 | `CLI_ENDPOINT_STALE` | The browser restarted after this token; every task died with it. Diagnose fresh tabs and rebuild state from saved results |
 | `CLI_UNAUTHORIZED` | Same as stale: a new launch rotated the token |
 | `CLI_TRANSPORT_ERROR` | Mid-request drop or no answer within the client timeout: outcome unknown — treat like `uncertain`; check the receipt and `diagnose` before retrying, and restart PI 浏览器 if `diagnose` also times out |
 
-After a browser restart, globals are gone: re-open tasks with `nodejs`, re-claim tabs from a
+After a browser restart, the task's `globalThis` values are gone: re-open tasks with `nodejs`, re-claim tabs from a
 fresh `tabList()`, and never assume a mutation completed.

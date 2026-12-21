@@ -15,6 +15,8 @@ export interface CliLauncherOptions {
   executable: string;
   /** Absolute path of the bundled CLI entry (or the development bin). */
   entry: string;
+  /** Development app directory passed to Electron when `ensure-running` starts the browser. */
+  appPath?: string;
   /** Directory for the launcher; defaults to ~/.local/bin (PI_BROWSER_CLI_BIN_DIR overrides for tests). */
   binDir?: string;
 }
@@ -38,12 +40,17 @@ function shellQuote(value: string): string {
   return `'${value.replaceAll("'", "'\\''")}'`;
 }
 
-/** Shell script content of the launcher. */
-export function launcherScript(executable: string, entry: string): string {
+/** Shell script content of the launcher; it exports the app target so `pibrowser-cli ensure-running` can start it. */
+export function launcherScript(executable: string, entry: string, appPath?: string): string {
+  const env = [
+    "ELECTRON_RUN_AS_NODE=1",
+    `PI_BROWSER_APP_EXECUTABLE=${shellQuote(executable)}`,
+    ...(appPath !== undefined ? [`PI_BROWSER_APP_PATH=${shellQuote(appPath)}`] : []),
+  ].join(" ");
   return [
     "#!/bin/sh",
     CLI_MARKER,
-    `exec env ELECTRON_RUN_AS_NODE=1 ${shellQuote(executable)} ${shellQuote(entry)} "$@"`,
+    `exec env ${env} ${shellQuote(executable)} ${shellQuote(entry)} "$@"`,
     "",
   ].join("\n");
 }
@@ -65,7 +72,7 @@ export function installCliLauncher(options: CliLauncherOptions): { path: string;
   if (process.platform === "win32") throw new Error("The pibrowser-cli launcher is not implemented on Windows yet.");
   const binDir = options.binDir ?? cliBinDir();
   const path = cliLauncherPath(binDir);
-  const content = launcherScript(options.executable, options.entry);
+  const content = launcherScript(options.executable, options.entry, options.appPath);
   if (existsSync(path)) {
     const existing = readFileSync(path, "utf8");
     if (!existing.includes(CLI_MARKER)) throw new Error(`${path} exists and is not managed by PI 浏览器; move it away before installing the CLI launcher.`);

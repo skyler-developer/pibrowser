@@ -49,6 +49,7 @@ export type CliErrorName =
   | "CLI_ENDPOINT_MISSING"
   | "CLI_ENDPOINT_STALE"
   | "CLI_CONTROL_PLANE_OFF"
+  | "CLI_APP_NOT_INSTALLED"
   | "CLI_UNAUTHORIZED"
   | "CLI_INVALID_ARGUMENT"
   | "CLI_TRANSPORT_ERROR";
@@ -59,7 +60,7 @@ export const CLI_EXIT_BUSINESS = 1;
 export const CLI_EXIT_TRANSPORT = 2;
 
 export function exitCodeForError(error: CliErrorName): number {
-  return error === "CLI_ENDPOINT_MISSING" || error === "CLI_ENDPOINT_STALE" || error === "CLI_CONTROL_PLANE_OFF" || error === "CLI_UNAUTHORIZED" || error === "CLI_TRANSPORT_ERROR"
+  return error === "CLI_ENDPOINT_MISSING" || error === "CLI_ENDPOINT_STALE" || error === "CLI_CONTROL_PLANE_OFF" || error === "CLI_APP_NOT_INSTALLED" || error === "CLI_UNAUTHORIZED" || error === "CLI_TRANSPORT_ERROR"
     ? CLI_EXIT_TRANSPORT
     : CLI_EXIT_BUSINESS;
 }

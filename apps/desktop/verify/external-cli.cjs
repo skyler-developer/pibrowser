@@ -95,6 +95,8 @@ async function main() {
   // Async: the browser is this process, so a blocking child wait would stall its control plane.
   const viaLauncher = await execFileAsync(launcher, ["diagnose"], { encoding: "utf8", env: { ...process.env, PI_BROWSER_USER_DATA: profile } });
   assert.ok(Array.isArray(JSON.parse(viaLauncher.stdout).tabs), viaLauncher.stdout.slice(0, 200));
+  const ensured = await execFileAsync(launcher, ["ensure-running"], { encoding: "utf8", env: { ...process.env, PI_BROWSER_USER_DATA: profile } });
+  assert.deepEqual(JSON.parse(ensured.stdout), { ready: true, started: false, browserPid: process.pid });
 
   // 1. diagnose: the tab list over the real window (about:home is the new-tab page).
   const diagnose = await cliCommand(endpoint, { type: "request", command: "diagnose", id: 1 });
@@ -105,6 +107,11 @@ async function main() {
   const read = await cliCommand(endpoint, { type: "request", command: "nodejs", id: 2, task: "Verify", effect: "read", code: "return 40 + 2;" });
   assert.equal(read.status, "ok", JSON.stringify(read).slice(0, 300));
   assert.equal(read.value, 42, "receipt value keeps the JSON type of the script return");
+  // Same-task state: globalThis survives between calls; ordinary variables are per-call locals.
+  const seeded = await cliCommand(endpoint, { type: "request", command: "nodejs", id: 34, task: "Verify", effect: "read", code: "var localOnly = 1; globalThis.keptValue = { n: 2 }; return { localOnly, kept: globalThis.keptValue };" });
+  assert.deepEqual(seeded.value, { localOnly: 1, kept: { n: 2 } });
+  const carried = await cliCommand(endpoint, { type: "request", command: "nodejs", id: 35, task: "Verify", effect: "read", code: "return { local: typeof localOnly, kept: globalThis.keptValue };" });
+  assert.deepEqual(carried.value, { local: "undefined", kept: { n: 2 } }, "globalThis persists across calls; var stays local");
   await assert.rejects(
     () => cliCommand(endpoint, { type: "request", command: "nodejs", id: 31, task: "Verify", code: "return 1;" }),
     /Declare effect as read or mutate/,

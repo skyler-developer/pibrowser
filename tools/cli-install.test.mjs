@@ -26,6 +26,8 @@ test("installCliLauncher writes an executable managed launcher that forwards arg
   const content = readFileSync(result.path, "utf8");
   assert.ok(content.includes(CLI_MARKER));
   assert.ok(content.startsWith("#!/bin/sh\n"));
+  assert.match(content, /PI_BROWSER_APP_EXECUTABLE='[^']+node'/, "launcher exports the app executable for ensure-running");
+  assert.ok(!content.includes("PI_BROWSER_APP_PATH="), "packaged-style launcher has no app path");
   assert.ok((statSync(result.path).mode & 0o111) !== 0, "launcher is executable");
   const run = spawnSync(result.path, ["--help", "a b"], { encoding: "utf8" });
   assert.equal(run.status, 0, run.stderr);
@@ -41,9 +43,10 @@ test("installCliLauncher is idempotent and never overwrites a foreign file", (t)
   assert.equal(first.changed, true);
   const again = installCliLauncher({ executable: "/Applications/PI 浏览器.app/Contents/MacOS/PI 浏览器", entry: "/Resources/cli/pibrowser-cli.js", binDir });
   assert.equal(again.changed, false);
-  const moved = installCliLauncher({ executable: "/Applications/PI 浏览器.app/Contents/MacOS/PI 浏览器", entry: "/other/pibrowser-cli.js", binDir });
+  const moved = installCliLauncher({ executable: "/Applications/PI 浏览器.app/Contents/MacOS/PI 浏览器", entry: "/other/pibrowser-cli.js", appPath: "/repo/apps/desktop", binDir });
   assert.equal(moved.changed, true, "a changed entry path rewrites the launcher");
   assert.ok(readFileSync(moved.path, "utf8").includes("/other/pibrowser-cli.js"));
+  assert.ok(readFileSync(moved.path, "utf8").includes("PI_BROWSER_APP_PATH='/repo/apps/desktop'"));
 
   const otherDir = join(root, "other");
   mkdirSync(otherDir, { recursive: true });

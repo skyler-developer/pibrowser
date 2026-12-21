@@ -3,6 +3,8 @@
 // The CLI owns argument parsing, the endpoint discovery, the framing and the exit codes; every
 // browser task runs in the browser's own task runtime — identical permissions to panel tasks.
 
+import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
 import { connect } from "node:net";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
@@ -44,7 +46,7 @@ export interface CliOptions {
 }
 
 export interface ParsedCommand {
-  command: "diagnose" | "nodejs" | "claim" | "resume" | "receipt" | "finish" | "skill" | "help";
+  command: "diagnose" | "nodejs" | "claim" | "resume" | "receipt" | "finish" | "skill" | "help" | "ensure-running";
   task?: string;
   requestId?: string;
   claims: string[];
@@ -55,7 +57,7 @@ export interface ParsedCommand {
   skillAction?: "install" | "uninstall";
 }
 
-const COMMANDS: readonly ParsedCommand["command"][] = ["diagnose", "nodejs", "claim", "resume", "receipt", "finish", "skill", "help"];
+const COMMANDS: readonly ParsedCommand["command"][] = ["diagnose", "nodejs", "claim", "resume", "receipt", "finish", "skill", "help", "ensure-running"];
 
 /** Parses argv into one command. Throws a plain Error whose message is user-facing. */
 export function parseArgs(argv: string[]): ParsedCommand {
@@ -129,6 +131,8 @@ export function parseArgs(argv: string[]): ParsedCommand {
 }
 
 const DEFAULT_RECEIPT_WAIT_MS = 20_000;
+const DEFAULT_ENSURE_RUNNING_TIMEOUT_MS = 20_000;
+const ENSURE_POLL_INTERVAL_MS = 150;
 const CLIENT_RESPONSE_GRACE_MS = 15_000;
 const COMMAND_RESPONSE_TIMEOUT_MS = 30_000;
 const FINISH_RESPONSE_TIMEOUT_MS = 120_000;
@@ -243,7 +247,7 @@ export function loadEndpoint(userData: string, overrides: Pick<CliOptions, "addr
       if (running && state.enabled === true) {
         throw new EndpointError("CLI_ENDPOINT_MISSING", "PI 浏览器 is running but has not published its CLI endpoint yet. Wait a moment or restart PI 浏览器, then retry.");
       }
-      throw new EndpointError("CLI_ENDPOINT_MISSING", "PI 浏览器 is not running. Start it, then retry. If PI_BROWSER_USER_DATA is set, confirm it matches the running browser's data folder.");
+      throw new EndpointError("CLI_ENDPOINT_MISSING", "PI 浏览器 is not running. Start it (pibrowser-cli ensure-running starts it and waits), then retry. If PI_BROWSER_USER_DATA is set, confirm it matches the running browser's data folder.");
     }
     throw new EndpointError("CLI_ENDPOINT_STALE", "Endpoint metadata is unreadable. Restart PI 浏览器, then retry.");
   }
@@ -297,6 +301,9 @@ export async function cliMain(argv: string[], options: CliOptions): Promise<numb
     options.stdout.write(JSON.stringify({ removed }) + "\n");
     return CLI_EXIT_OK;
   }
+  if (parsed.command === "ensure-running") {
+    return ensureRunning(parsed, options);
+  }
   if (parsed.command === "nodejs" && !parsed.task) {
     options.stderr.write("pibrowser-cli: nodejs requires --task NAME.\n");
     return CLI_EXIT_BUSINESS;
@@ -331,6 +338,89 @@ export async function cliMain(argv: string[], options: CliOptions): Promise<numb
   });
 }
 
+/** Starts PI 浏览器 through the launcher's app target and waits until its CLI endpoint is live. */
+async function ensureRunning(parsed: ParsedCommand, options: CliOptions): Promise<number> {
+  const timeoutMs = parsed.timeoutMs ?? DEFAULT_ENSURE_RUNNING_TIMEOUT_MS;
+  const deadline = Date.now() + timeoutMs;
+  const fail = (error: EndpointError) => {
+    options.stderr.write(JSON.stringify({ error: error.code, message: error.message }) + "\n");
+    return exitCodeForError(error.code);
+  };
+  const ready = (endpoint: CliEndpoint, started: boolean) => {
+    options.stdout.write(JSON.stringify({ ready: true, started, browserPid: endpoint.browserPid }) + "\n");
+    return CLI_EXIT_OK;
+  };
+  // A stale endpoint file left by a dead browser counts as absent; only a live browser pid is ready.
+  const liveEndpoint = (): CliEndpoint | null => {
+    if (options.address && options.token) {
+      return { address: options.address, token: options.token, browserPid: 0, generation: "", transport: "unix_socket", version: ENDPOINT_VERSION };
+    }
+    let endpoint: CliEndpoint;
+    try {
+      endpoint = readEndpoint(options.userData);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+      throw new EndpointError("CLI_ENDPOINT_STALE", "Endpoint metadata is unreadable. Restart PI 浏览器, then retry.");
+    }
+    return processAlive(endpoint.browserPid) ? endpoint : null;
+  };
+  const controlOff = (message: string) => new EndpointError("CLI_CONTROL_PLANE_OFF", message);
+  try {
+    const existing = liveEndpoint();
+    if (existing) return ready(existing, false);
+    const state = readControlState(options.userData);
+    const stateAlive = state !== null && processAlive(state.browserPid);
+    if (stateAlive && state.enabled === false) {
+      throw controlOff("PI 浏览器 is running, but the external Agent CLI switch is off. Turn it on in Settings → AI and Agent → External agent CLI, then retry.");
+    }
+    if (!(stateAlive && state.enabled === true)) {
+      await launchApp();
+    }
+    while (Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, ENSURE_POLL_INTERVAL_MS));
+      const current = readControlState(options.userData);
+      if (current !== null && processAlive(current.browserPid) && current.enabled === false) {
+        throw controlOff("PI 浏览器 started, but the external Agent CLI switch is off. Turn it on in Settings → AI and Agent → External agent CLI, then retry.");
+      }
+      const endpoint = liveEndpoint();
+      if (endpoint) return ready(endpoint, true);
+    }
+    const seconds = Math.max(1, Math.round(timeoutMs / 1000));
+    throw new EndpointError("CLI_ENDPOINT_MISSING", `PI 浏览器 did not publish its CLI endpoint within ${seconds}s. Check that the app opened and the external Agent CLI switch is on, then retry.`);
+  } catch (error) {
+    if (error instanceof EndpointError) return fail(error);
+    throw error;
+  }
+}
+
+/** Launches the app the installed launcher points at; the launcher exports its executable and, in development, its app directory. */
+async function launchApp(): Promise<void> {
+  const executable = process.env.PI_BROWSER_APP_EXECUTABLE;
+  if (!executable) {
+    throw new EndpointError("CLI_APP_NOT_INSTALLED", "Cannot find the PI 浏览器 application to start it. Start PI 浏览器 manually, or run this command through the ~/.local/bin/pibrowser-cli launcher the app installs.");
+  }
+  if (!existsSync(executable)) {
+    throw new EndpointError("CLI_APP_NOT_INSTALLED", `PI 浏览器 executable not found at ${executable}. Reinstall PI 浏览器, or turn the external Agent CLI switch off and on to refresh the launcher.`);
+  }
+  const appPath = process.env.PI_BROWSER_APP_PATH;
+  if (appPath !== undefined && !existsSync(appPath)) {
+    throw new EndpointError("CLI_APP_NOT_INSTALLED", `PI 浏览器 app directory not found at ${appPath}. Turn the external Agent CLI switch off and on to refresh the launcher.`);
+  }
+  const env = { ...process.env };
+  delete env.ELECTRON_RUN_AS_NODE;
+  const args = appPath !== undefined ? [appPath] : [];
+  try {
+    const child = spawn(executable, args, { detached: true, stdio: "ignore", env });
+    await new Promise<void>((resolve, reject) => {
+      child.once("error", reject);
+      child.once("spawn", () => resolve());
+    });
+    child.unref();
+  } catch (error) {
+    throw new EndpointError("CLI_APP_NOT_INSTALLED", `Cannot start PI 浏览器: ${(error as Error).message}`);
+  }
+}
+
 /** Reads the whole stdin for nodejs; other commands never consume stdin. */
 async function readStdin(stdin: NodeJS.ReadableStream, command: ParsedCommand["command"]): Promise<string> {
   if (command !== "nodejs") return "";
@@ -362,6 +452,7 @@ function frameFor(parsed: ParsedCommand, code: string): CliFrame & { type: "requ
 }
 
 const USAGE = `usage: pibrowser-cli <command> [options]
+  ensure-running [--timeout-ms MS]
   diagnose [--task NAME]
   nodejs --task NAME --effect read|mutate [--request-id ID] [--claim tab:ID]... [--timeout-ms MS]   (script on stdin)
   claim --task NAME --claim tab:ID

@@ -373,8 +373,10 @@ export class ShellApp {
     const entry = app.isPackaged
       ? join(process.resourcesPath, "cli", "pibrowser-cli.js")
       : existsSync(bundled) ? bundled : resolve(mainDir, "../../../../packages/cli/bin/pibrowser-cli.mjs");
+    // Packaged: the app executable starts the browser directly. Development: Electron needs the app directory.
+    const appPath = app.isPackaged ? undefined : resolve(mainDir, "../..");
     try {
-      installCliLauncher({ executable: process.execPath, entry });
+      installCliLauncher({ executable: process.execPath, entry, ...(appPath !== undefined ? { appPath } : {}) });
     } catch (error) {
       console.error("[cli] launcher install failed:", error);
     }

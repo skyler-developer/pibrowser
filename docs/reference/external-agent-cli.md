@@ -18,15 +18,16 @@
 }
 ```
 
-- CLI 按固定路径读取该文件，Bearer token 鉴权；无文件 = 浏览器未运行，CLI 报错并指引启动 PI 浏览器。
+- CLI 按固定路径读取该文件，Bearer token 鉴权；无文件时按 `control-plane.json` 与 pid 存活区分未运行/开关关闭/未发布端点，`ensure-running` 可启动浏览器并等待端点就绪。
 - 帧协议：newline-delimited JSON（NDJSON）双向流，一请求一回帧。单帧（一行）上限 1,048,576 个 UTF-16 码元（ASCII 下为 1 MiB）；超限时服务端返回 `CLI_INVALID_ARGUMENT`（`Frame exceeds the maximum size.`）并关闭连接。
 
 ## 命令集
 
 | 命令 | 形态 | 语义 |
 |---|---|---|
+| `ensure-running` | `pibrowser-cli ensure-running [--timeout-ms MS]` | 未运行时通过启动器记录的应用目标启动 PI 浏览器并等待端点（默认 20 s），返回 `{ready, started, browserPid}`；已运行直接返回 `started: false`；开关关闭报 `CLI_CONTROL_PLANE_OFF`，找不到应用根 `CLI_APP_NOT_INSTALLED` |
 | `diagnose` | `pibrowser-cli diagnose [--task NAME]` | 直接读取宿主标签清单（id/url/title/是否可认领及原因）与已开任务名；不创建临时任务、REPL worker 或空白页；模型可读 JSON |
-| `nodejs` | `pibrowser-cli nodejs --task NAME --effect read\|mutate [--request-id ID] [--claim tab:ID]... [--timeout-ms MS] < script.js` | stdin 整段 Playwright JS，注入 REPL 运行时；`--effect` 必须显式声明只读或变更（见行为契约），变更必须带 `--request-id`（幂等） |
+| `nodejs` | `pibrowser-cli nodejs --task NAME --effect read\|mutate [--request-id ID] [--claim tab:ID]... [--timeout-ms MS] < script.js` | stdin 整段 Playwright JS，作为命名任务中的 async 函数体执行；`page`、注入值与 `globalThis` 属性跨调用保留，普通 `var`/`let`/`const` 仅限本次调用；`--effect` 必须显式声明只读或变更（见行为契约），变更必须带 `--request-id`（幂等） |
 | `claim` | `pibrowser-cli claim --task NAME --claim tab:ID` | 打开任务；实际认领在脚本内 `claimTab(tabId)`（与面板同路径） |
 | `resume` | `pibrowser-cli resume --task NAME` | 检查任务存活；不存在报错 |
 | `receipt` | `pibrowser-cli receipt --task NAME --request-id ID [--wait-ms MS]` | 轮询回执 |
@@ -53,7 +54,8 @@
 
 | CLI 错误码 | 含义 |
 |---|---|
-| `CLI_ENDPOINT_MISSING` | endpoint.json 不存在且无法判定为开关关闭：浏览器未运行（含 `control-plane.json` 记录的 browserPid 已退出），或浏览器已开启开关但尚未发布 endpoint。提示启动/等待或重启浏览器；若设置了 `PI_BROWSER_USER_DATA`，提示确认与运行中浏览器的数据目录一致 |
+| `CLI_ENDPOINT_MISSING` | endpoint.json 不存在且无法判定为开关关闭：浏览器未运行（含 `control-plane.json` 记录的 browserPid 已退出），或浏览器已开启开关但尚未发布 endpoint。提示用 `ensure-running` 启动或等待/重启浏览器；若设置了 `PI_BROWSER_USER_DATA`，提示确认与运行中浏览器的数据目录一致 |
+| `CLI_APP_NOT_INSTALLED` | `ensure-running` 找不到或无法启动 PI 浏览器应用（启动器未记录应用目标、可执行文件不存在、启动失败或等待超时前未能启动）；提示重装应用或刷新启动器 |
 | `CLI_CONTROL_PLANE_OFF` | endpoint.json 不存在且 `control-plane.json` 记录的 browserPid 存活、`enabled: false`：浏览器正在运行但「外部 Agent 命令行」开关关闭；提示在设置页开启后重试 |
 | `CLI_ENDPOINT_STALE` | endpoint.json 存在但不可用：读不出或 JSON 解析失败，或缺少 `address`/`token`、`version` 与当前协议版本不一致（例如升级后的旧格式）；提示重启 PI 浏览器。不校验 browserPid 存活——进程已死时表现为后续连接失败，报 `CLI_TRANSPORT_ERROR` |
 | `CLI_UNAUTHORIZED` | 控制面拒绝鉴权：hello 携带的 token 与当前运行实例不匹配（含浏览器重启后旧 token 失效，CLI 提示重新启动浏览器换取新 token），或未 hello 就发送请求 |
@@ -78,7 +80,7 @@
 ## 安装与启动器
 
 - `apps/desktop` 构建时由 `scripts/build-cli.mjs` 把 CLI 入口与 `skill/` 打成 `out/cli/pibrowser-cli.js` 与 `out/skill/`（打包后在 `Resources/cli/` 与 `Resources/skill/`）。
-- 开关打开时（启动及每次保存设置）主进程把 `~/.local/bin/pibrowser-cli` 写成一个可执行 shell 启动器：用 Electron 的 Node 模式（`ELECTRON_RUN_AS_NODE=1`）运行应用自带的 CLI 产物，因此不需要系统 Node，也不依赖 `~/.local/bin` 在 PATH 中。内容未变时不重写，带托管标记的文件不会被同名用户文件覆盖。
+- 开关打开时（启动及每次保存设置）主进程把 `~/.local/bin/pibrowser-cli` 写成一个可执行 shell 启动器：用 Electron 的 Node 模式（`ELECTRON_RUN_AS_NODE=1`）运行应用自带的 CLI 产物，因此不需要系统 Node，也不依赖 `~/.local/bin` 在 PATH 中；启动器同时导出 `PI_BROWSER_APP_EXECUTABLE`（开发态另导出 `PI_BROWSER_APP_PATH`），供 `ensure-running` 在浏览器未运行时拉起应用。内容未变时不重写，带托管标记的文件不会被同名用户文件覆盖。
 - 设置页「外部 Agent 命令行」开关下方显示启动器路径、是否已安装及验证命令（`"<路径>" --help`）。`PI_BROWSER_CLI_BIN_DIR` 可覆盖安装目录（测试用）。
 - 开关状态写入 `<userData>/LocalAgent/control-plane.json`（`enabled` / `browserPid`），浏览器退出时删除，供 CLI 区分「浏览器未运行」「开关关闭」与「已开启但未发布端点」。
 
@@ -98,5 +100,5 @@
 ## 验证
 
 - 单测：`pnpm test`（cli-service / cli-protocol / pibrowser-cli / cli-task / cli-skill / browser-error-hints 六组）。
-- 端到端：`pnpm verify:external-cli`（真实 Electron 壳 + socket + 六命令全链路，覆盖启动器安装与运行、隐藏任务页点击、popup、artifact 写入、动态 import、orphan rejection、同任务并发帧、Playwright 错误 Hint 与轻量 diagnose，无需模型与 Key）。
+- 端到端：`pnpm verify:external-cli`（真实 Electron 壳 + socket + 命令全链路，覆盖启动器安装与运行、ensure-running、隐藏任务页点击、popup、artifact 写入、动态 import、orphan rejection、同任务并发帧与跨调用变量生命周期、Playwright 错误 Hint 与轻量 diagnose，无需模型与 Key）。
 - CLI 任务回执目录：用户数据目录 `cli-tasks/<任务名>/browser-receipts.jsonl`（CLI 任务无任务记录，journal 按名存档）；任务名先清洗为单个路径段，需要改写时再附原名 8 位摘要，使 `a b` 与 `a/b` 这类清洗后同形的名字各有独立目录；journal 不写入截图 base64（回执字段保留）。

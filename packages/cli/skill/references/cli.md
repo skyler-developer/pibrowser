@@ -25,6 +25,14 @@ error for exit 1/2 (`{"error","message"}`).
 
 ## Commands
 
+### `ensure-running [--timeout-ms MS]`
+
+Starts PI 浏览器 when it is not running (through the app executable the launcher records) and
+waits up to `--timeout-ms` (default 20 s) until its CLI endpoint is live; JSON on stdout is
+`{ready: true, started, browserPid}`. Already running returns `started: false`. It never turns
+on the External agent CLI switch: a running browser with the switch off returns
+`CLI_CONTROL_PLANE_OFF`, and a missing app executable returns `CLI_APP_NOT_INSTALLED`.
+
 ### `diagnose`
 
 Lists the window's tabs (id, url, title, whether the task may claim them and why not) and the
@@ -35,7 +43,9 @@ task is unnecessary; use it to inspect the window or recover after a restart.
 
 ### `nodejs --task NAME --effect read|mutate [--request-id ID] [--timeout-ms MS]`
 
-Reads the whole script from stdin and runs it in the named task's REPL. Injected values are
+Reads the whole script from stdin and runs it as an async function body in the named task:
+`page`, the other injected values and properties set on `globalThis` survive between calls;
+plain `var`/`let`/`const` declarations are local to one call. Injected values are
 real Playwright objects, including `writeArtifact(name, data, encoding?)`, which creates the
 task's artifact directory and writes a deliverable file there (`artifactPath(name)` only returns
 the path; the name may add relative subdirectories, for example `data/books.csv`, with no
@@ -62,8 +72,8 @@ still in flight; poll again. Unknown id (task finished, browser restarted) is ex
 
 ### `finish --task NAME`
 
-Ends the task's REPL. Its tabs and receipts stay; globals are gone. After finish, the task
-name is free for a new task.
+Ends the task's REPL. Its tabs and receipts stay; its `globalThis` values are gone. After
+finish, the task name is free for a new task.
 
 ## Receipt fields
 
