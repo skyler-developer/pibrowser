@@ -12,13 +12,22 @@ import {
   type BrowserTargetSnapshot,
 } from "./browser-evidence.js";
 
+/** JSON value of a script's return, as carried in receipts. */
+export type ReplValue = null | boolean | number | string | ReplValue[] | { [key: string]: ReplValue };
+
+/** JSON form of a value that crossed the script boundary, without undefined object fields. */
+export function toReplValue(value: unknown): ReplValue | undefined {
+  const serialized = JSON.stringify(value);
+  return serialized === undefined ? undefined : (JSON.parse(serialized) as ReplValue);
+}
+
 export type ReplResult = BrowserEvidence & (
-  | { status: "ok"; value?: string; image?: { data: string; mimeType: "image/png" | "image/jpeg" } }
+  | { status: "ok"; value?: ReplValue; image?: { data: string; mimeType: "image/png" | "image/jpeg" } }
   | { status: "error" | "uncertain"; message: string }
 );
 
 export type ReplReceipt = BrowserEvidence & { request_id: string } & (
-  | { status: "ok"; value?: string; image?: { data: string; mimeType: "image/png" | "image/jpeg" } }
+  | { status: "ok"; value?: ReplValue; image?: { data: string; mimeType: "image/png" | "image/jpeg" } }
   | { status: "error" | "uncertain"; message: string }
   | { status: "queued" | "running" }
 );
@@ -260,7 +269,7 @@ export class BrowserRepl {
     if (transport) {
       const inventory = await transport.inventory(this.workerScope ?? "task");
       return inventory.status === "ok"
-        ? { ...emptyBrowserEvidence(), status: "ok", value: JSON.stringify({ tabs: inventory.tabs }) }
+        ? { ...emptyBrowserEvidence(), status: "ok", value: toReplValue({ tabs: inventory.tabs }) ?? { tabs: [] } }
         : { ...emptyBrowserEvidence(), status: "error", message: inventory.message };
     }
     const inventory = this.queue.then(() => this.execute(INVENTORY_CODE, this.workerScope ?? "task", DEFAULT_DEADLINE_MS, true));

@@ -148,10 +148,10 @@ async function verifyRepl(debuggingPort, page, tabs, files) {
     const [first, duplicate] = await Promise.all([task.run(request), task.run(request)]);
     assert.equal(first.status, "ok");
     assert.equal(first.request_id, "fixture-submit");
-    assert.equal(first.value, '{"count":1,"tab":"TAB-B"}');
+    assert.deepEqual(first.value, { count: 1, tab: "TAB-B" });
     assert.deepEqual(first.issues, []);
     assert.deepEqual(first, duplicate);
-    assert.equal((await read("return submissions;")).value, "1");
+    assert.equal((await read("return submissions;")).value, 1);
     const asyncRequest = { effect: "read", request_id: "async-wait", wait_ms: 10, deadline_ms: 5000, code: "await new Promise(resolve => setTimeout(resolve, 300)); return 'async-ok';" };
     const running = await task.run(asyncRequest);
     assert.equal(running.status, "running");
@@ -162,7 +162,7 @@ async function verifyRepl(debuggingPort, page, tabs, files) {
     const queried = await task.query({ request_id: "async-wait", wait_ms: 2000 });
     assert.equal(queried.status, "ok");
     assert.equal(queried.value, "async-ok");
-    assert.equal((await read("return submissions;")).value, "1", "query never replays code");
+    assert.equal((await read("return submissions;")).value, 1, "query never replays code");
     assert.equal((await read("return %")).status, "error");
     assert.equal((await read('throw new Error("expected")')).message, "expected");
     const screenshot = await tool.execute("screenshot", { effect: "read", code: 'usePage(pages().find(p => p.url().endsWith("tab-a.html"))); return await page.screenshot({ timeout: 2000 });' });
@@ -303,7 +303,7 @@ async function verifyReplIsolation(debuggingPort, agentTab, { allowed, blocked }
       return { status: account.status(), denied };
     ` });
     assert.equal(receipt.status, "ok", receipt.message);
-    assert.deepEqual(JSON.parse(receipt.value), { status: 200, denied: true });
+    assert.deepEqual(receipt.value, { status: 200, denied: true });
     const evidence = await rpc("routes.evidence");
     assert.ok(evidence.blocked.some(({ path }) => path === "/repl-fetch"));
     assert.ok(!evidence.hits.some(({ path }) => path === "/repl-fetch"));

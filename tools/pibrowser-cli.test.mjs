@@ -93,7 +93,7 @@ async function withService(t) {
     browserPid: process.pid,
     delegate: {
       async handle(command) {
-        if (command.command === "nodejs") return { status: "ok", value: `ran ${command.code.trim()} for ${command.task}` };
+        if (command.command === "nodejs") return { status: "ok", value: { ran: command.code.trim(), task: command.task, count: 1 } };
         return { echo: command.command, task: "task" in command ? command.task : null };
       },
     },
@@ -127,8 +127,7 @@ test("nodejs pipes stdin as the script frame and prints the receipt", async (t) 
   assert.equal(code, 0);
   const out = JSON.parse(stdout.chunks.join(""));
   assert.equal(out.status, "ok");
-  assert.match(out.value, /ran return "hello"/);
-  assert.match(out.value, /for Research/);
+  assert.deepEqual(out.value, { ran: 'return "hello";', task: "Research", count: 1 }, "structured receipt values pass through stdout unchanged");
 });
 
 test("an explicit --effect reaches the control plane and a declared mutation without an id is refused", async (t) => {

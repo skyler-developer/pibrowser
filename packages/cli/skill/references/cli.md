@@ -68,7 +68,7 @@ name is free for a new task.
 |---|---|
 | `request_id` | The id this receipt belongs to (yours, or generated) |
 | `status` | `ok`, `error`, `uncertain`, `queued`, `running` |
-| `value` | `ok`: the script's returned value (stringified) |
+| `value` | `ok`: the script's return value as JSON — objects, arrays, numbers, booleans and null keep their JSON types; results over 100,000 serialized characters are truncated text |
 | `message` | `error`/`uncertain`: what happened and the next action |
 | `issues` | Structured problems (see recovery) |
 | `outcome` | Page-level facts: url, opened/closed pages, roles |

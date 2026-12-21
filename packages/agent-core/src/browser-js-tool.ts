@@ -42,7 +42,7 @@ export function createBrowserJsTool(
         if (input.action === "list_tabs") {
           const inventory = await task.inventory();
           return {
-            content: [{ type: "text", text: inventory.status === "ok" ? (inventory.value ?? "{\"tabs\":[]}") : JSON.stringify({ tabs: [], error: inventory.message }) }],
+            content: [{ type: "text", text: JSON.stringify(inventory.status === "ok" ? (inventory.value ?? { tabs: [] }) : { tabs: [], error: inventory.message }) }],
             details: { status: inventory.status },
           };
         }

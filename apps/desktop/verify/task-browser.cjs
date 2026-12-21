@@ -430,8 +430,8 @@ async function main() {
   assert.equal(claimReceipt.value, "Fixture content", "a claimed tab is read where it is, without reopening it");
   const kept = readLog(claim, "browser-receipts.jsonl").find(({ id, result }) => result && id === "claim-kept").result;
   assert.equal(kept.status, "ok", kept.message);
-  const keptValue = JSON.parse(kept.value);
-  assert.equal(readLog(claim, "browser-receipts.jsonl").find(({ id, result }) => result && id === "claim-mix").result.value, "2", "a claimed tab and a task page can be used in one script");
+  const keptValue = kept.value;
+  assert.equal(readLog(claim, "browser-receipts.jsonl").find(({ id, result }) => result && id === "claim-mix").result.value, 2, "a claimed tab and a task page can be used in one script");
   assert.match(keptValue.role, /setPageRole applies to task pages only/);
   assert.match(keptValue.settle, /not a task page/);
   const twins = readLog(claim, "browser-receipts.jsonl").find(({ id, result }) => result && id === "claim-same-address").result;
@@ -455,8 +455,8 @@ async function main() {
     assert.equal(moved?.url, `${base}/user-moved-claim`, "the user's tab stays open where the user navigated it");
     assert.equal(moved.taskRole, undefined, "a tab the user took back carries no task role");
   assert.equal(readLog(claim, "browser-receipts.jsonl").find(({ id, result }) => result && id === "claim-revoked").result.value, `${base}/work`, "a tab the user navigates leaves the task");
-  assert.equal(readLog(claim, "browser-receipts.jsonl").find(({ id, result }) => result && id === "claim-close").result.value, "1", "closing a claimed tab hands it back instead of closing it");
-  assert.equal(readLog(claim, "browser-receipts.jsonl").find(({ id, result }) => result && id === "claim-close-unload").result.value, "1", "closing a claimed tab through beforeunload also hands it back");
+  assert.equal(readLog(claim, "browser-receipts.jsonl").find(({ id, result }) => result && id === "claim-close").result.value, 1, "closing a claimed tab hands it back instead of closing it");
+  assert.equal(readLog(claim, "browser-receipts.jsonl").find(({ id, result }) => result && id === "claim-close-unload").result.value, 1, "closing a claimed tab through beforeunload also hands it back");
   assert.ok((await list()).some(({ id, url }) => id === claimTarget.id && url === `${base}/user-moved-claim`), "the tab a run tried to close is still open");
   };
   assert.deepEqual((await list()).map(({ id }) => id), originalTabs);
@@ -489,7 +489,7 @@ async function main() {
     assert.equal(await outcome(repeated), "done");
     const result = readLog(repeated, "browser-receipts.jsonl").find(({ result }) => result)?.result;
     assert.equal(result.status, "ok", result.message);
-    assert.equal(result.value, '["INPUT"]');
+    assert.deepEqual(result.value, ["INPUT"]);
   }
   const task = await run("local-mode", "local");
   try { assert.equal(await outcome(task), "done-warnings"); } catch (error) {
@@ -503,7 +503,7 @@ async function main() {
   const receipts = readLog(task, "browser-receipts.jsonl");
   const applyResult = receipts.find(({ id, result }) => id === "apply-once" && result)?.result;
   assert.equal(applyResult.status, "ok", applyResult.message);
-  assert.equal(applyResult.value, '{"outcome":"dedicated-ok","count":1}');
+  assert.deepEqual(applyResult.value, { outcome: "dedicated-ok", count: 1 });
   assert.equal(receipts.filter(({ id }) => id === "apply-once").length, 3, "queued, running and final are appended in order");
   assert.deepEqual(receipts.filter(({ id }) => id === "apply-once").map((entry) => entry.result?.status ?? entry.phase), ["queued", "running", "ok"]);
   assert.ok(receipts.some(({ result }) => result?.value === "retained"));
@@ -512,14 +512,14 @@ async function main() {
   assert.ok(hits.includes("/ordinary") && !hits.includes("/deny-target") && !hits.includes("/task-sw.js"));
   const helpersTask = await run("helpers-mode", "local");
   assert.equal(await outcome(helpersTask), "done");
-  const helperRuns = readLog(helpersTask, "browser-receipts.jsonl").filter(({ id, result }) => id.startsWith("helpers-") && result?.value).map(({ result }) => JSON.parse(result.value));
+  const helperRuns = readLog(helpersTask, "browser-receipts.jsonl").filter(({ id, result }) => id.startsWith("helpers-") && result?.value).map(({ result }) => result.value);
   assert.deepEqual(helperRuns[0], { suffix: true, saved: 1 }, "writeHelper saves the module and helpers() sees it");
   assert.deepEqual(helperRuns[1], { v1: "v1 1", v2: "v2 1", bump: 42, listed: ["greet.mjs"] }, "loadHelper returns the latest write, globalThis survives turns, helpers() lists modules");
   assert.equal(readFileSync(join(profile, "tasks", helpersTask, "browser-helpers", "greet.mjs"), "utf8"), 'export const greet = (n) => "v2 " + n;\n', "the helper module lands in the task directory");
   const shotTask = await run("shot-mode", "local");
   assert.equal(await outcome(shotTask), "done");
   const shotReceipt = readLog(shotTask, "browser-receipts.jsonl").find(({ id, result }) => id === "shot-take" && result?.value);
-  const shot = JSON.parse(shotReceipt.result.value);
+  const shot = shotReceipt.result.value;
   assert.ok(shot.screenshot.width > 0 && shot.screenshot.height > 0, "the screenshot receipt reports the image size");
   assert.ok(shot.currentPage && shot.currentPage.devicePixelRatio >= 1 && shot.currentPage.viewport.width > 0, "the screenshot receipt reports devicePixelRatio and the viewport");
   assert.match(shot.note, /page\.mouse\.click\(x \/ devicePixelRatio, y \/ devicePixelRatio\)/);
@@ -748,7 +748,7 @@ async function main() {
   assert.equal(await outcome(pinned), "done");
   const pinnedReceipt = finalReceipt(pinned, "pinned-viewport");
   assert.equal(pinnedReceipt.status, "ok", pinnedReceipt.message);
-  const pinnedValue = JSON.parse(pinnedReceipt.value);
+  const pinnedValue = pinnedReceipt.value;
   assert.deepEqual({ width: pinnedValue.width, viewport: pinnedValue.viewport }, { width: 1440, viewport: { width: 1440, height: 1100 } }, "the viewport stays pinned while the task runs");
   const pinnedContents = await waitFor("retained pinned page", () => webContents.getAllWebContents().find((contents) => contents.getURL() === `${base}/pinned`));
   const pinnedTab = (await list()).find((tab) => tab.url === `${base}/pinned`);
@@ -819,7 +819,7 @@ async function main() {
       const taskOutcome = await outcome(repeated);
       const result = readLog(repeated, "browser-receipts.jsonl").find(({ result }) => result)?.result;
       assert.equal(result.status, "ok", result.message);
-      assert.deepEqual(JSON.parse(result.value), { url: `${oopifBase}/nested`, tags: ["INPUT"] });
+      assert.deepEqual(result.value, { url: `${oopifBase}/nested`, tags: ["INPUT"] });
       assert.equal(taskOutcome, "done", JSON.stringify(result.issues));
     }
     const aliasRuntime = nativeRuntime.filter(({ sessionId }) => typeof sessionId === "string");

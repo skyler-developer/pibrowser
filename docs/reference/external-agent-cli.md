@@ -41,7 +41,7 @@
 {
   "request_id": "open-1",
   "status": "ok | error | uncertain | queued | running",
-  "value": "…",            // ok：脚本 return 值
+  "value": …,              // ok：脚本 return 值，保留 JSON 结构（对象/数组/数字/布尔/null 不转字符串）；序列化后超过 100000 字符时为截断文本
   "message": "…",          // error/uncertain：原因与下一步提示
   "issues": [...],          // BrowserIssue（code/pageUrl/operation…）
   "outcome": "…",
@@ -59,7 +59,7 @@
 | `CLI_INVALID_ARGUMENT` | 参数缺失/非法、任务名不存在、request_id 未知、帧超限 |
 | `CLI_TRANSPORT_ERROR` | socket 连接中断、响应不可解析或客户端等待超时（执行结果未知，禁自动重放；先查 receipt / `diagnose`，`diagnose` 也超时再重启浏览器） |
 
-退出码：`0` 成功（含业务 error 回执）；`1` 业务拒绝（INVALID_ARGUMENT 等）；`2` 传输/凭据失败。回执不单设 `nextAction` 字段，下一步提示写在 `message` 里。
+退出码：`0` 成功（含业务 error 回执）；`1` 业务拒绝（INVALID_ARGUMENT 等）；`2` 传输/凭据失败。回执不单设 `nextAction` 字段，下一步提示写在 `message` 里。`value` 直接携带脚本 return 值的 JSON 结构（`return {a: 1}` 得到对象 `value.a`），只有超过 100000 字符的结果回退为截断文本。
 
 ## 行为契约
 

@@ -7,7 +7,7 @@ import { pathToFileURL } from "node:url";
 import { constants as vmConstants, runInContext } from "node:vm";
 import { parentPort, workerData } from "node:worker_threads";
 import { BrowserAdapter, loadBrowserExpect, type ConnectOverCDPTransport, type Page, type TabInfo } from "@pibrowser/browser-adapter";
-import type { ReplResult } from "./browser-repl.js";
+import type { ReplResult, ReplValue } from "./browser-repl.js";
 import {
   BrowserReceiptCollector,
   emptyBrowserEvidence,
@@ -199,7 +199,7 @@ function helpers(): { name: string; bytes: number; modifiedMs: number }[] {
 }
 
 type WorkerResult =
-  | { status: "ok"; value?: string; image?: { data: string; mimeType: "image/png" | "image/jpeg" } }
+  | { status: "ok"; value?: ReplValue; image?: { data: string; mimeType: "image/png" | "image/jpeg" } }
   | { status: "error"; message: string };
 
 /** Pixel dimensions of a PNG or JPEG buffer read from its header. */
@@ -413,19 +413,26 @@ async function evaluate({ code, requestId, tabs, activeTabId, source: original, 
       // The model maps a point seen in the image to CSS pixels with these numbers (image pixels are
       // CSS pixels times devicePixelRatio); without them coordinate clicks land off on Retina screens.
       const size = imageSize(value);
+      const currentPage = await pageMetrics();
       result = {
         status: "ok",
-        value: JSON.stringify({
+        value: {
           screenshot: { width: size.width, height: size.height },
-          currentPage: await pageMetrics(),
+          ...(currentPage ? { currentPage } : {}),
           note: "Image pixels are CSS pixels times devicePixelRatio: click a point seen at image (x, y) with page.mouse.click(x / devicePixelRatio, y / devicePixelRatio).",
-        }),
+        },
         image: { data: value.toString("base64"), mimeType: png ? "image/png" : "image/jpeg" },
       };
+    } else if (value === undefined) {
+      result = { status: "ok" };
     } else {
-      const text = typeof value === "string" ? value : JSON.stringify(value);
-      if (value !== undefined && text === undefined) throw new Error("Return a JSON value, a string, or a screenshot buffer.");
-      result = text === undefined ? { status: "ok" } : { status: "ok", value: text.length > 100_000 ? text.slice(0, 100_000) + "\n[Output truncated; return only the required fields.]" : text };
+      const serialized = JSON.stringify(value);
+      if (serialized === undefined) throw new Error("Return a JSON value, a string, or a screenshot buffer.");
+      // Receipts keep JSON structure: objects, arrays, numbers, booleans and null stay JSON values
+      // instead of being encoded into a string; oversized results fall back to truncated text.
+      result = serialized.length > 100_000
+        ? { status: "ok", value: serialized.slice(0, 100_000) + "\n[Output truncated; return only the required fields.]" }
+        : { status: "ok", value: JSON.parse(serialized) as ReplValue };
     }
   } catch (error) {
     const message = (error as Error | null)?.message ?? String(error);

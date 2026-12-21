@@ -1,7 +1,7 @@
 ---
 name: pibrowser
 description: Drive PI 浏览器 (a real Chromium browser with the user's logins) from any agent that can run shell commands. Use it when the user asks to browse, read, fill, scrape or automate web pages with their existing sessions — the CLI takes whole Playwright JavaScript programs on stdin and returns JSON receipts.
-version: 0.1.5
+version: 0.1.6
 ---
 
 # PI 浏览器 CLI
@@ -55,7 +55,9 @@ worker or blank tab.
    see references/recovery.md when a receipt says `AUTHENTICATION_REQUIRED`.
 5. **Read the receipt, not your assumptions.** A receipt with `status: "uncertain"` means the
    outcome is unknown; a transport error means it is unknown; both times you inspect the page
-   (`page.url()`, `tabList()`) before repeating anything.
+   (`page.url()`, `tabList()`) before repeating anything. Its `value` is your script's return
+   value as JSON: `return {count, last}` arrives as an object at `.value.count`, with no
+   `JSON.stringify` needed; results over 100,000 serialized characters come back as truncated text.
 
 Injected in every script: `page` (the task's implicit page — the first one is open when the
 first script runs), `context`, `pages()`, `usePage(page)`, `claimTab(tabId)`, `tabList()`,

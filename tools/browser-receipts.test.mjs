@@ -99,7 +99,7 @@ test("host inventory answers without joining a running script's serial queue", a
     const inventory = await repl.inventory();
     assert.equal(inventory.status, "ok");
     assert.equal(inventoryScope, "task");
-    assert.deepEqual(JSON.parse(inventory.value).tabs, [{ url: "https://example.com/", title: "Example", role: "user-original", original: true }]);
+    assert.deepEqual(inventory.value.tabs, [{ url: "https://example.com/", title: "Example", role: "user-original", original: true }]);
     await repl.finish();
   } finally {
     rmSync(taskDir, { recursive: true, force: true });

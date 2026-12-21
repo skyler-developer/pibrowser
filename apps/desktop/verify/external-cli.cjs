@@ -89,7 +89,7 @@ async function main() {
   // declares its effect explicitly; a frame without one is refused at the control plane.
   const read = await cliCommand(endpoint, { type: "request", command: "nodejs", id: 2, task: "Verify", effect: "read", code: "return 40 + 2;" });
   assert.equal(read.status, "ok", JSON.stringify(read).slice(0, 300));
-  assert.equal(read.value, "42");
+  assert.equal(read.value, 42, "receipt value keeps the JSON type of the script return");
   await assert.rejects(
     () => cliCommand(endpoint, { type: "request", command: "nodejs", id: 31, task: "Verify", code: "return 1;" }),
     /Declare effect as read or mutate/,
@@ -126,7 +126,7 @@ async function main() {
     return { viewport, info };
   ` });
   assert.equal(pageRun.status, "ok", JSON.stringify(pageRun).slice(0, 500));
-  const pageValue = JSON.parse(pageRun.value);
+  const pageValue = pageRun.value;
   assert.ok(pageValue.viewport.width > 0 && pageValue.viewport.height > 0, `hidden task viewport: ${JSON.stringify(pageValue)}`);
   assert.equal(pageValue.info, "popup-ok");
 
@@ -153,7 +153,7 @@ async function main() {
     };
   ` });
   assert.equal(artifacts.status, "ok", JSON.stringify(artifacts).slice(0, 500));
-  const artifactsValue = JSON.parse(artifacts.value);
+  const artifactsValue = artifacts.value;
   assert.deepEqual(
     { direct: artifactsValue.direct, dynamic: artifactsValue.dynamic, nestedMatchesPath: artifactsValue.nestedMatchesPath },
     { direct: "hello artifact", dynamic: "dynamic import ok", nestedMatchesPath: true },
@@ -186,7 +186,7 @@ async function main() {
     };
   ` });
   assert.equal(fetched.status, "ok", JSON.stringify(fetched).slice(0, 500));
-  const fetchedValue = JSON.parse(fetched.value);
+  const fetchedValue = fetched.value;
   assert.equal(fetchedValue.ok, true);
   assert.equal(fetchedValue.status, 200);
   assert.match(fetchedValue.text, /SEALED-7788/);
@@ -222,7 +222,7 @@ async function main() {
   const mutate = await cliCommand(endpoint, { type: "request", command: "nodejs", id: 3, task: "Verify", effect: "mutate", requestId: "mut-1", code: "return 'mutated';" });
   assert.equal(mutate.status, "ok");
   const replay = await cliCommand(endpoint, { type: "request", command: "nodejs", id: 4, task: "Verify", effect: "mutate", requestId: "mut-1", code: "return 'mutated';" });
-  assert.equal(replay.value, mutate.value);
+  assert.deepEqual(replay.value, mutate.value);
 
   // 4. resume: the task is open.
   const resume = await cliCommand(endpoint, { type: "request", command: "resume", id: 5, task: "Verify" });
