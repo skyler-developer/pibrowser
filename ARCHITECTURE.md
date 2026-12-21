@@ -132,6 +132,8 @@ packages/agent-core/     Agent core on the pi SDK. No Electron, no Playwright.
                          injected as pi's <project_context> prompt section (ADR 0031)
   src/browser-tools.ts   The single chat-mode browser tool: one tool whose `action` enum is the
                          read-and-browse whitelist itself (ADR 0024)
+  src/chat-read-guard.ts chat mode's read guard: pi's built-in read opens only the window's network
+                         and console log directories
   src/permission-gate.ts URL-allowlist policy on the browser tool's goto action (unused; kept as an example)
   src/browser-repl*.ts   per-task Playwright REPL thread, queued/running waits, deadline/Stop and persistent receipts
   src/browser-evidence.ts runtime navigation/network/page issues, outcome, recovery and page roles
@@ -175,7 +177,7 @@ packages/cli/           pibrowser-cli: the external Agent entry point (ADR 0028)
   src/index.ts           Argument parsing, endpoint discovery (MISSING/STALE friendly errors), the NDJSON
                          socket client and exit codes 0/1/2
   src/skill-install.ts   Skill package install/uninstall: copy + wholesale replace + .pibrowser-managed
-                         marker; refuses to remove a foreign same-name directory
+                         marker; refuses to replace or remove a same-name directory without the marker
   bin/pibrowser-cli.mjs  The executable entry (target install path `~/.local/bin/pibrowser-cli`; the app-side
                          installer is not implemented yet, run this file directly in development)
   skill/                 The skill package: SKILL.md + references/{cli,recovery}.md + agents/openai.yaml
@@ -442,10 +444,10 @@ Every receipt carries navigation/network/page `issues`, page `outcome` and `reco
 
 | Mode | Tools | System prompt |
 |---|---|---|
-| `chat` | single `browser` tool (`action` enum = read-and-browse whitelist, ADR 0024) + pi's built-in `read` (for the network logs, ADR 0008) | `CHAT_PROMPT` |
+| `chat` | single `browser` tool (`action` enum = read-and-browse whitelist, ADR 0024) + pi's built-in `read`, enforced to the window's network and console log directories (ADR 0008) | `CHAT_PROMPT` |
 | `local` (default) | `browser_js` + pi's built-in `bash` / `read` / `write` / `edit`, deliverables (`create_docx`/`create_xlsx`) and `codemode` | `LOCAL_PROMPT` |
 
-- A profile that never saved a default mode starts in `local` (`DEFAULT_AGENT_MODE`, ADR 0034); a saved `defaultMode`, `chat` or `local`, is kept across upgrades because the file cannot tell an explicit choice from the earlier default. Main applies it to each window's agent at window creation; the settings page's 默认模式 and the composer switch both update it.
+- A profile that never saved a default mode starts in `local` (`DEFAULT_AGENT_MODE`, ADR 0034); a saved `defaultMode`, `chat` or `local`, is kept across upgrades because the file cannot tell an explicit choice from the earlier default. Main applies it to each window's agent at window creation; saving a different 默认模式 in the settings page updates `defaultMode` and re-applies it to every window's agent (so the next new conversations there run in it). The composer switch updates that window's agent only — the default for its new conversations, and the sticky mode of the conversation on screen — and is not written to `settings.json`, so the next launch starts from the saved default.
 - The first prompt fixes the conversation's sticky mode; a later prompt may run in the other mode when the user switches it between tasks. The composer switch changes the default for new conversations **and** re-points the sticky mode of the conversation on screen, so the next prompt runs in the switched mode (ADR 0020 decision 2, revised 2026-12-15). Switching is refused while the conversation's task is running; queued prompts keep the mode they were sent with.
 - Each conversation has its own pi session keyed by its session file; the system prompt, tool set and cwd follow the prompt's mode, and a switched conversation reloads the same session file with the other mode's session directory, cwd and tools.
 - The local session's `cwd` is its selected project directory, or the deliverables directory (`~/Downloads/PI 浏览器`) when no project is associated. Project paths are canonicalized by main and fixed per session file (ADR 0016).

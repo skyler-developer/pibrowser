@@ -7,7 +7,7 @@ import type { TabManager } from "./tabs";
 
 type Json = Record<string, unknown>;
 interface Command { id: number; method: string; params?: Json; sessionId?: string }
-interface Target { id: string; tabId: string; contents: WebContents; primary: string; removeDestroyedListener(): void; /** CDP target id of the page that opened this popup, while that opener is in scope. */ openerId?: string; /** Set on a user tab the model claimed: it stays the user's and is only lent to the task. */ claimed?: boolean; /** Set on a popup adopted from the user's own tab: it keeps the user's site blocklist on task navigations (ADR 0021). */ inheritsBlocklist?: boolean; /** Source popups must not leak into a later task-scope inventory during connection handoff. */ sourcePopup?: boolean }
+interface Target { id: string; tabId: string; contents: WebContents; primary: string; removeDestroyedListener(): void; /** Removes the debugger's message listener this target's attachment registered; set only while attached. */ removeDebuggerListener?: () => void; /** CDP target id of the page that opened this popup, while that opener is in scope. */ openerId?: string; /** Set on a user tab the model claimed: it stays the user's and is only lent to the task. */ claimed?: boolean; /** Set on a popup adopted from the user's own tab: it keeps the user's site blocklist on task navigations (ADR 0021). */ inheritsBlocklist?: boolean; /** Source popups must not leak into a later task-scope inventory during connection handoff. */ sourcePopup?: boolean }
 /** A tab outside the task that `list_tabs` offers to claim, or names the reason it cannot be. */
 export interface ClaimableTab { tabId: string; url: string; title: string; claimable: boolean; reason?: string }
 export interface SourceTab { tabId: string; url: string; title: string; navigationVersion: number }
@@ -896,6 +896,11 @@ export class TaskBrowser {
 
   private detachTarget(target: Target): void {
     const attached = this.sessions.has(target.primary);
+    // The listener belongs to this target's ownership: once the target leaves the task (a claimed tab
+    // the user took back, a closed page, an adopted popup that returned to the user) its page events
+    // stop reaching the worker, and a later attachment of the same contents registers a clean one.
+    target.removeDebuggerListener?.();
+    target.removeDebuggerListener = undefined;
     const rawSessions = [...this.sessions].filter(([, session]) => session.target === target && session.raw).map(([id]) => id);
     for (const [id, session] of this.sessions) if (session.target === target) this.sessions.delete(id);
     if (!this.connection) return;
@@ -948,7 +953,13 @@ export class TaskBrowser {
       active.send({ method, params, sessionId: parent });
     };
     debug.on("message", event);
-    this.listeners.push(() => debug.removeListener("message", event));
+    const remove = () => {
+      debug.removeListener("message", event);
+      const index = this.listeners.indexOf(remove);
+      if (index >= 0) this.listeners.splice(index, 1);
+    };
+    target.removeDebuggerListener = remove;
+    this.listeners.push(remove);
     active.send({ method: "Target.attachedToTarget", params: { sessionId: target.primary, targetInfo: this.info(target), waitingForDebugger: false } });
   }
 

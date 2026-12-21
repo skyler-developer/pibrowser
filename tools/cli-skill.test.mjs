@@ -76,3 +76,14 @@ test("uninstall removes ours and is safe when absent; a foreign same-name direct
   assert.throws(() => uninstallSkill(root), /not ours, remove it manually/);
   assert.equal(existsSync(foreign), true, "the foreign directory survives");
 });
+
+test("install refuses to replace a same-named directory that is not ours", (t) => {
+  const source = skillSource(t);
+  const root = installRoot(t);
+  const foreign = join(root, SKILL_DIR);
+  mkdirSync(foreign, { recursive: true });
+  writeFileSync(join(foreign, "SKILL.md"), "mine");
+  assert.throws(() => installSkill({ source, root }), /not ours, move it away/);
+  assert.equal(readFileSync(join(foreign, "SKILL.md"), "utf8"), "mine", "the user's directory survives");
+  assert.equal(existsSync(join(foreign, MANAGED_MARKER)), false, "no marker is written over a foreign directory");
+});

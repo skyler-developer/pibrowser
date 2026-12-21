@@ -99,3 +99,45 @@ test("closing a raw or browser-level CDPSession through the root forgets the hos
     assert.match((await call({ id: 7, method: "Target.detachFromTarget", params: {} })).error.message, /needs a sessionId/);
   });
 });
+
+test("a target that leaves the task stops forwarding its debugger events and re-attaches once", async () => {
+  const browser = new TaskBrowser({ tab: () => undefined }, null, () => [], () => () => {});
+  const listeners = new Set();
+  const contents = {
+    isDestroyed: () => false,
+    isCrashed: () => false,
+    getURL: () => "https://example.com/",
+    getTitle: () => "Example",
+    debugger: {
+      sendCommand: async () => ({}),
+      on: (event, listener) => { if (event === "message") listeners.add(listener); },
+      removeListener: (event, listener) => { if (event === "message") listeners.delete(listener); },
+    },
+  };
+  const sent = [];
+  await browser.receive(1, "task", { id: 1, method: "Target.getTargetInfo" }, (message) => sent.push(message));
+  const active = browser.connection;
+  const target = { id: "T1", tabId: 1, contents, primary: "P1", removeDestroyedListener() {} };
+  browser.targets.set("T1", target);
+  const fire = () => { for (const listener of listeners) listener({}, "Network.requestWillBeSent", { requestId: "r1" }, undefined); };
+  try {
+    browser.attach(target, active);
+    assert.equal(listeners.size, 1);
+    const owned = sent.length;
+    fire();
+    assert.ok(sent.length > owned, "an owned target's page events reach the worker");
+
+    // The user takes a claimed tab back (dropClaimed) or an adopted popup closes: ownership ends here.
+    browser.detachTarget(target);
+    assert.equal(listeners.size, 0, "the listener is removed with the target");
+    const detached = sent.length;
+    fire();
+    assert.equal(sent.length, detached, "a page the task no longer owns sends nothing to the worker");
+
+    // A second claim of the same tab in one connection registers one listener, not a stacked pair.
+    browser.attach(target, active);
+    assert.equal(listeners.size, 1);
+  } finally {
+    browser.closeConnection();
+  }
+});

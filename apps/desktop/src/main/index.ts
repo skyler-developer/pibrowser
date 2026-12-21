@@ -2071,10 +2071,14 @@ export class ShellApp {
     ipcMain.handle(IPC.SETTINGS_SAVE, async (_e, next: unknown) => {
       // Persist first, commit after: a failed write leaves the previous settings fully in effect.
       const merged = this.computeSettingsUpdate(next);
+      const modeChanged = merged.defaultMode !== this.settings.defaultMode;
       this.settingsStore.save(merged);
       this.settings = merged;
       mkdirSync(this.settings.workspaceDir, { recursive: true });
       this.rebuildMenu();
+      // A changed default mode applies to every window's new conversations now (the settings page's
+      // defaults are for new tasks); a save that leaves it alone keeps each window's composer choice.
+      if (modeChanged) for (const shell of this.shells.values()) shell.agent.setMode(merged.defaultMode);
       // The settings page can change the tab layout, which moves every window's page area.
       for (const shell of this.shells.values()) {
         shell.tabs.layout();

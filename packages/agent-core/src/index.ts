@@ -28,6 +28,7 @@ import type { CustomProviderRuntime, ModelProviderSettings } from "./protocol.js
 export { createChatBrowserTool, CHAT_BROWSER_TOOL, COMPUTER_TOOL_NAMES, type BrowserToolsHost } from "./browser-tools.js";
 export { createPermissionGate, type NavigationPolicy } from "./permission-gate.js";
 export { createSiteBlocklist } from "./site-blocklist.js";
+export { createChatReadGuard } from "./chat-read-guard.js";
 export { createDeliverableTools, DELIVERABLE_TOOL_NAMES, resolveDeliverablePath } from "./deliverables.js";
 export { installBundledSkills } from "./bundled-skills.js";
 export { createGoalMode, goalPromptNote, GOAL_TOOL, type GoalEvent, type GoalOutcome, type GoalStatus } from "./goal.js";

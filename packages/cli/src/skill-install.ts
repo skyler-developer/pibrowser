@@ -31,6 +31,11 @@ export function installSkill(options: SkillInstallOptions): string {
   if (!existsSync(join(source, "SKILL.md"))) throw new Error(`No SKILL.md in ${source}; is the skill package present?`);
   const destination = join(root, SKILL_DIR);
   mkdirSync(root, { recursive: true });
+  // A same-named directory without the marker is the user's own skill: never replace it silently,
+  // matching the refusal uninstallSkill applies on its side.
+  if (existsSync(destination) && !existsSync(join(destination, MANAGED_MARKER))) {
+    throw new Error(`${destination} exists without the managed marker; it is not ours, move it away before installing.`);
+  }
   // Replace wholesale: an update must not leave stale files from an older skill behind.
   rmSync(destination, { recursive: true, force: true });
   cpSync(source, destination, { recursive: true });

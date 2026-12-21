@@ -15,6 +15,7 @@ import {
   LOCAL_PROMPT,
   createBrowserAgentSession,
   createChatBrowserTool,
+  createChatReadGuard,
   createSiteBlocklist,
   createDeliverableTools,
   createGoalMode,
@@ -134,7 +135,9 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
 
   function extensions(mode: AgentMode, cwd: string, emit: (e: AgentEvent) => void, promptId: () => number | null, goal: GoalMode | null) {
     const blocklist = createSiteBlocklist({ blockedSites: () => settings.blockedSites, onBlocked: ({ host }) => emit({ kind: "blocked", callId: "", host }) });
-    if (mode === "chat") return [createChatBrowserTool({ adapter, refreshTabs: requestTabs, blockedSites: () => settings.blockedSites }), blocklist];
+    // Chat's read tool opens the per-tab logs only: pi's built-in read has no path boundary, and
+    // the chat contract is read-only browsing, not local file access (ADR 0005, ADR 0024).
+    if (mode === "chat") return [createChatBrowserTool({ adapter, refreshTabs: requestTabs, blockedSites: () => settings.blockedSites }), blocklist, createChatReadGuard({ allowedDirs: () => [networkDir, consoleDir], cwd: () => cwd })];
     const goalMode = goal as GoalMode;
     return [
       createBrowserJsTool(() => {
