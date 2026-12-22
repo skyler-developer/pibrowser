@@ -716,7 +716,8 @@ async function verifyHistoryTab(window, js) {
       await js((theme) => window.piBrowser.settings.setTheme(theme), theme);
       await until(`internal pages adopt ${theme} theme`, () => js((theme) => matchMedia(`(prefers-color-scheme: ${theme})`).matches, theme));
       await js((id) => window.piBrowser.tabs.activate(id), history.id);
-      await until('history is shown for the capture', historyVisible);
+      await until(`history clear button is ready for the ${theme} capture`, () => js(() =>
+        Boolean(document.querySelector('.visits-page:not([hidden]) .visits-clear:enabled'))));
       assert(await js(() => document.querySelector('.visits-page:not([hidden]) .visits-clear').getBoundingClientRect().right <= innerWidth - 20), await js(() => JSON.stringify({ clear: document.querySelector('.visits-page:not([hidden]) .visits-clear').getBoundingClientRect(), header: document.querySelector('.visits-page:not([hidden]) .visits-header').getBoundingClientRect(), page: document.querySelector('.visits-page:not([hidden])').getBoundingClientRect(), innerWidth })));
       await writeWindowCapture(join(tmpdir(), `pibrowser-history-${theme}.png`), window);
     }
