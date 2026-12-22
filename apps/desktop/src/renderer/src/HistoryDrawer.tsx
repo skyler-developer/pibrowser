@@ -457,7 +457,8 @@ export function HistoryDrawer({ variant, currentPageUrl, closing, width, onResiz
     const dialogRect = dialog.getBoundingClientRect();
     const rect = trigger.getBoundingClientRect();
     const MENU_WIDTH = 120;
-    const MENU_HEIGHT = 144;
+    // 8px padding + four 32px rows + four 2px gaps + the 4.5px separator box (2px margins + .5px hairline).
+    const MENU_HEIGHT = 149;
     const left = Math.min(Math.max(4, rect.left - dialogRect.left), Math.max(4, dialogRect.width - MENU_WIDTH - 4));
     const below = rect.bottom - dialogRect.top + 4;
     const above = rect.top - dialogRect.top - 4 - MENU_HEIGHT;
@@ -880,6 +881,7 @@ export function HistoryDrawer({ variant, currentPageUrl, closing, width, onResiz
             <PanelIcon name="fork" />
             <span>{t("分叉", "Fork")}</span>
           </button>
+          <div className="history-menu-sep" role="separator" />
           <button
             type="button"
             role="menuitem"

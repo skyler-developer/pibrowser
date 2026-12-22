@@ -3200,14 +3200,23 @@ async function verifyShellUi(window, js) {
       const items = [...menu.querySelectorAll(".history-menu-item")];
       const danger = getComputedStyle(items[3]);
       const dark = matchMedia("(prefers-color-scheme: dark)").matches;
+      const sep = menu.querySelector(".history-menu-sep");
+      const sepStyle = sep ? getComputedStyle(sep) : null;
+      const sepRect = sep?.getBoundingClientRect();
+      const sepOk = Boolean(sep && sepStyle && sepRect) &&
+        sep.getAttribute("role") === "separator" &&
+        Math.round(sepRect.width) === 96 && Math.abs(sepRect.height - 0.5) < 0.01 &&
+        sepStyle.backgroundColor === (dark ? "rgba(255, 255, 255, 0.17)" : "rgba(0, 0, 0, 0.12)") &&
+        sep.previousElementSibling === items[2] && sep.nextElementSibling === items[3] &&
+        Math.abs(r.height - 148.5) < 0.5;
       return s.width === "120px" && s.borderRadius === "28px" && s.padding === "4px" && s.rowGap === "2px" &&
         s.backgroundColor === (dark ? "rgba(40, 40, 40, 0.66)" : "rgb(255, 255, 255)") &&
         s.backdropFilter === "blur(30px) saturate(1)" &&
         r.left >= col.left && r.right <= col.right && r.top >= col.top &&
         items.map((e) => e.textContent.trim()).join(",") === "置顶,重命名,分叉,删除" &&
         items.every((e) => Math.round(e.getBoundingClientRect().height) === 32 && getComputedStyle(e).fontSize === "13px" && Math.round(e.querySelector("svg").getBoundingClientRect().width) === 14) &&
-        danger.color === (dark ? "rgb(252, 165, 165)" : "rgb(185, 28, 28)") && document.activeElement === items[0];
-    }), "the row menu matches Tabbit's glass panel, item geometry, destructive red and keyboard focus");
+        danger.color === (dark ? "rgb(252, 165, 165)" : "rgb(185, 28, 28)") && sepOk && document.activeElement === items[0];
+    }), "the row menu matches Tabbit's glass panel, item geometry, hairline separator, destructive red and keyboard focus");
     await js(() => document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
     await until("Escape closes the row menu and returns focus to its trigger", () => js(() => !document.querySelector(".history-row-menu") && document.activeElement?.classList.contains("history-more")));
 

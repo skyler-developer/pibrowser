@@ -880,6 +880,10 @@ where typing goes, and the check mark alone marks the current model. */
 .history-menu-item.danger:hover, .history-menu-item.danger:focus { background: color-mix(in srgb, var(--danger) 16%, transparent); color: var(--danger); }
 .history .history-menu-item.danger:focus-visible, .history .history-menu-item.danger:active { background: color-mix(in srgb, var(--danger) 16%, transparent); color: var(--danger); }
 .history-menu-item:disabled { opacity: .4; cursor: default; }
+/* Hairline above the danger action (B-053, Tabbit 2.1.42.0 W-history-row-menu live CDP 2026-12-22:
+   0.5px tall, 96px wide inside the 112px rows, rgb(255 255 255 / 17%) over dark glass, 4px clear on
+   both sides — the 2px flex gap plus these 2px margins). */
+.history-menu-sep { flex: none; height: .5px; margin: 2px 8px; background: light-dark(rgb(0 0 0 / 12%), rgb(255 255 255 / 17%)); }
 .history-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; line-height: 20px; }
 /* Rename dialog, following Tabbit 2.1.39.0's 重命名会话 dialog (live CDP 2026-12-19/12-21): a
    420px glass panel over the panel-wide scrim (40% ink in light, 60% in dark), a 48px header with
