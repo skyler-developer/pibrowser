@@ -218,7 +218,7 @@ test("a stop requested while the task is starting is delivered once its id is kn
   assert.equal(tasks.list()[0].runs[0].outcome, "cancelled");
 });
 
-test("invalid input or an unreadable store cannot replace already saved tasks", (t) => {
+test("invalid input never replaces saved tasks; an unreadable store is moved aside", (t) => {
   const { open, file } = fixture(t);
   const tasks = open();
   tasks.save(null, schedule);
@@ -233,6 +233,28 @@ test("invalid input or an unreadable store cannot replace already saved tasks", 
   ]) assert.throws(() => tasks.save(id, draft), /Invalid schedule/);
   assert.equal(readFileSync(file, "utf8"), original);
   writeFileSync(file, "invalid JSON");
-  assert.throws(() => open().save(null, schedule));
-  assert.equal(readFileSync(file, "utf8"), "invalid JSON");
+  const recovered = open();
+  assert.deepEqual(recovered.list(), []);
+  assert.equal(readFileSync(file + ".corrupt", "utf8"), "invalid JSON", "the unreadable store is preserved, not overwritten");
+  recovered.save(null, schedule);
+  assert.equal(recovered.list().length, 1);
+  const edited = JSON.stringify({ version: 1, tasks: [{ id: "not-a-uuid" }] });
+  writeFileSync(file, edited);
+  const reset = open();
+  assert.deepEqual(reset.list(), []);
+  assert.equal(readFileSync(file + ".corrupt", "utf8"), edited, "a store failing the schema is moved aside too");
+});
+
+test("a run that cannot start keeps the shell's failure message on its record", async (t) => {
+  const { open } = fixture(t);
+  const tasks = open({ runner: () => async () => { throw new Error("agent process unavailable"); } });
+  tasks.start();
+  tasks.save(null, schedule);
+  tasks.runNow(tasks.list()[0].id);
+  await settle();
+  const [task] = tasks.list();
+  assert.equal(task.runs[0].outcome, "failed");
+  assert.equal(task.runs[0].error, "agent process unavailable");
+  assert.equal(task.runCount, 0);
+  assert.equal(open().list()[0].runs[0].error, "agent process unavailable");
 });

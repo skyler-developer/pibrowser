@@ -31,6 +31,8 @@ export interface ScheduledRun {
   scheduledAt: number | null;
   outcome: TaskOutcome | "running" | "interrupted";
   taskId?: string;
+  /** Why the run failed to start, when the shell reported a reason. */
+  error?: string;
 }
 
 export interface ScheduledTask extends ScheduleDraft {

@@ -64,7 +64,8 @@ apps/desktop/            Electron shell
     permission-prompt-view.ts  permission request bubble: the view under the omnibox chip, drawn from the pending request
     ui-text.ts           main-process user-visible text in the UI language: t(zh, en) over app.getLocale()
     task-store.ts        validated task records and separate conversation metadata; retention protects live tasks
-    scheduled-tasks.ts   profile-wide scheduler backed by Croner and an atomic JSON store; dispatches one local task at a time
+    scheduled-tasks.ts   profile-wide scheduler backed by Croner and an atomic JSON store; dispatches one local task at a time,
+                         keeps the shell's failure message on a run that cannot start, and moves an unreadable store aside as `.corrupt`
     prompt-references.ts trust-boundary validation of the page-reference payloads a prompt IPC carries
     prompt-images.ts     validation of the images a prompt IPC carries, and their task-directory file names
     replay-export-file.ts  the shell's half of the replay export: normalizes the proposed file name (path separators and control characters removed, 200 characters, `.html`) and refuses a document that is not text or exceeds 64 MB; Electron-free so tools/replay-export.test.mjs covers it

@@ -14,6 +14,8 @@ const MAX_SCHEDULES = 100;
 const MAX_RUNS = 20;
 const TICK_MS = 30_000;
 const MINUTE_MS = 60_000;
+/** A failed start keeps the shell's message for diagnosis, shortened to fit the run record. */
+const FAILURE_LIMIT = 300;
 
 const unique = (values: readonly unknown[]) => new Set(values).size === values.length;
 const frequencySchema = z.discriminatedUnion("kind", [
@@ -37,6 +39,7 @@ const runSchema = z.object({
   scheduledAt: timestamp.nullable(),
   outcome: z.enum(["running", "interrupted", "done", "done-warnings", "needs-handoff", "needs-review", "cancelled", "failed"]),
   taskId: z.string().optional(),
+  error: z.string().max(FAILURE_LIMIT).optional(),
 });
 const recordSchema = draftSchema.extend({
   id: z.uuid(),
@@ -66,6 +69,7 @@ interface ActiveRun {
   id: string;
   taskId?: string;
   outcome?: TaskOutcome;
+  error?: string;
   stopRequested?: boolean;
 }
 
@@ -265,8 +269,12 @@ export class ScheduledTasks {
       const taskId = await Promise.resolve().then(run);
       active.taskId = taskId;
       if (active.stopRequested) this.deps.cancel(taskId);
-    } catch {
+    } catch (error) {
       active.outcome = "failed";
+      const message = (error instanceof Error ? error.message : String(error)).trim();
+      if (message) active.error = message.slice(0, FAILURE_LIMIT);
+      // The run record carries the shortened message; the log keeps the complete error.
+      console.warn("[scheduled-tasks] could not start the scheduled task:", error);
     }
     this.wake();
   }
@@ -277,7 +285,7 @@ export class ScheduledTasks {
     const task = this.get(active.id);
     const [latest, ...rest] = task.runs;
     if (latest && (latest.taskId !== active.taskId || active.outcome)) {
-      this.replace({ ...task, runs: [{ ...latest, taskId: active.taskId, outcome: active.outcome ?? "running" }, ...rest] });
+      this.replace({ ...task, runs: [{ ...latest, taskId: active.taskId, outcome: active.outcome ?? "running", ...(active.error ? { error: active.error } : {}) }, ...rest] });
     }
     if (active.outcome) this.active = undefined;
   }
@@ -325,7 +333,17 @@ export class ScheduledTasks {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
       return this.records = [];
     }
-    const { tasks } = storeSchema.parse(JSON.parse(saved));
+    let tasks: StoredSchedule[];
+    try {
+      tasks = storeSchema.parse(JSON.parse(saved)).tasks;
+    } catch (error) {
+      // A truncated or hand-edited store is moved aside like settings.json so it neither blocks
+      // the scheduler nor gets overwritten by the next save; whatever a repair could still
+      // recover stays on disk. A store that cannot be moved keeps failing loudly.
+      try { renameSync(this.file, `${this.file}.corrupt`); } catch { throw error; }
+      console.warn("[scheduled-tasks] unreadable store moved to scheduled-tasks.json.corrupt:", error);
+      return this.records = [];
+    }
     const recovered = tasks.map((task) => {
       if (!task.runs.some(({ outcome }) => outcome === "running")) return task;
       const runs = task.runs.map((run): ScheduledRun => {

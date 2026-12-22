@@ -300,7 +300,7 @@ export function ScheduledTasksPage({ api, visible, temporary, navigationOpen, na
             <p className="schedule-run-title" dir="auto">{dialogTask?.name}</p>
             {dialogTask?.runs.length ? <ul className="schedule-runs">
               {dialogTask.runs.map((run) => <li key={run.startedAt + ":" + run.scheduledAt + ":" + (run.taskId ?? "")}>
-                <div><time dateTime={new Date(run.startedAt).toISOString()}>{dateTime.format(run.startedAt)}</time><span>{run.scheduledAt === null ? t("手动执行", "Manual run") : t("定时执行", "Scheduled run")}</span></div>
+                <div><time dateTime={new Date(run.startedAt).toISOString()}>{dateTime.format(run.startedAt)}</time><span>{run.scheduledAt === null ? t("手动执行", "Manual run") : t("定时执行", "Scheduled run")}</span>{run.error ? <span className="schedule-run-error" dir="auto">{run.error}</span> : null}</div>
                 <span>{outcomes[run.outcome]}</span>
                 {run.taskId && run.outcome !== "running" ? <button type="button" className="project-state-button" disabled={busy}
                   onClick={() => void perform(() => onOpenConversation(run.taskId!), t("无法打开此会话。它可能已从历史记录中移除。", "This chat could not be opened. It may have been removed from history.")).then((ok) => { if (ok) closeDialog(); })}>{t("查看会话", "View chat")}</button> : null}
