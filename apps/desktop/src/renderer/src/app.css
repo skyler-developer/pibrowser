@@ -23,10 +23,10 @@
   --warning: light-dark(#92400e, #fde68a);
   --danger: light-dark(#b91c1c, #fca5a5);
   --shadow-pop: 0 8px 24px light-dark(#18181b1f, #0006);
-  --tip-bg: light-dark(#1f1f23, #2f2f35);
-  --tip-fg: light-dark(#f4f4f5, #f4f4f5);
-  --tip-line: light-dark(#1f1f23, #4b4b54);
-  --tip-shadow: 0 6px 20px light-dark(#18181b40, #00000080);
+  --tip-bg: #1a1a1a;
+  --tip-fg: #fff;
+  --tip-line: rgb(255 255 255 / 15%);
+  --tip-shadow: 0 8px 24px rgb(0 0 0 / 8%), 0 -1px 10px rgb(0 0 0 / 2%);
   --motion-fast: 120ms;
   --motion-pop: 160ms;
   --motion-panel: 200ms;
@@ -868,41 +868,52 @@ body.browser-menu-view #root { background: transparent; }
 .tooltip {
   position: fixed;
   z-index: 1200;
+  display: flex;
+  align-items: center;
+  gap: 8px;
   width: max-content;
   max-width: min(280px, calc(100vw - 16px));
-  padding: 5px 10px;
-  border: 1px solid var(--tip-line);
-  border-radius: 8px;
+  min-height: 28px;
+  padding: 6px 9px;
+  border-radius: 10px;
   background: var(--tip-bg);
   color: var(--tip-fg);
   font-size: 12px;
-  font-weight: 400;
-  line-height: 18px;
+  font-weight: 500;
+  line-height: 16px;
   text-align: left;
   white-space: pre-line;
   overflow-wrap: anywhere;
-  box-shadow: var(--tip-shadow);
+  box-shadow: inset 0 0 0 1px var(--tip-line), var(--tip-shadow);
   pointer-events: none;
-  animation: tooltip-in var(--motion-fast) var(--ease-enter) both;
+  animation: tooltip-in 150ms var(--ease-enter) both;
 }
 
-.tooltip-bottom { --tip-from-y: -4px; }
-.tooltip-top { --tip-from-y: 4px; }
-.tooltip-right { --tip-from-x: -4px; }
-.tooltip-left { --tip-from-x: 4px; }
+.tooltip kbd {
+  flex: none;
+  font: inherit;
+  white-space: nowrap;
+}
+
+.tooltip-bottom { --tip-arrow-angle: 225deg; transform-origin: var(--tooltip-arrow) -5px; }
+.tooltip-top { --tip-arrow-angle: 45deg; transform-origin: var(--tooltip-arrow) calc(100% + 5px); }
+.tooltip-right { --tip-arrow-angle: 135deg; transform-origin: -5px var(--tooltip-arrow); }
+.tooltip-left { --tip-arrow-angle: -45deg; transform-origin: calc(100% + 5px) var(--tooltip-arrow); }
 
 @keyframes tooltip-in {
-  from { opacity: 0; transform: translate(var(--tip-from-x, 0px), var(--tip-from-y, 0px)); }
+  from { opacity: 0; transform: scale(0.95); }
   to { opacity: 1; transform: none; }
 }
 
 .tooltip-arrow {
   position: absolute;
-  width: 8px;
-  height: 8px;
-  border: 0 solid var(--tip-line);
+  width: 7px;
+  height: 7px;
+  border: solid var(--tip-line);
+  border-width: 0 1px 1px 0;
+  border-radius: 0 0 1px 0;
   background: var(--tip-bg);
-  transform: rotate(45deg);
+  transform: rotate(var(--tip-arrow-angle));
 }
 
 /* Measures a tooltip before it is handed to the native view; never seen. */
@@ -914,10 +925,12 @@ body.browser-menu-view #root { background: transparent; }
   animation: none;
 }
 
-.tooltip-bottom .tooltip-arrow { left: calc(var(--tooltip-arrow) - 1px); top: -5px; margin-left: -4px; border-width: 1px 0 0 1px; }
-.tooltip-top .tooltip-arrow { left: calc(var(--tooltip-arrow) - 1px); bottom: -5px; margin-left: -4px; border-width: 0 1px 1px 0; }
-.tooltip-right .tooltip-arrow { top: calc(var(--tooltip-arrow) - 1px); left: -5px; margin-top: -4px; border-width: 1px 0 0 1px; }
-.tooltip-left .tooltip-arrow { top: calc(var(--tooltip-arrow) - 1px); right: -5px; margin-top: -4px; border-width: 0 1px 1px 0; }
+.tooltip-bottom .tooltip-arrow, .tooltip-top .tooltip-arrow { left: calc(var(--tooltip-arrow) - 3.5px); }
+.tooltip-right .tooltip-arrow, .tooltip-left .tooltip-arrow { top: calc(var(--tooltip-arrow) - 3.5px); }
+.tooltip-bottom .tooltip-arrow { top: -3.5px; }
+.tooltip-top .tooltip-arrow { bottom: -3.5px; }
+.tooltip-right .tooltip-arrow { left: -3.5px; }
+.tooltip-left .tooltip-arrow { right: -3.5px; }
 
 @media (prefers-reduced-motion: reduce) {
   .tooltip { animation: none; }

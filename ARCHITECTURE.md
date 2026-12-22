@@ -298,10 +298,11 @@ Every tooltip for a shell element with a `title` is drawn the same way, in a fou
 (`--pibrowser-shell-tooltip`, `apps/desktop/src/main/shell-tooltip.ts`; renderer `ShellTooltipView.tsx`), so
 tooltips can reach into the page area and all look alike. `TooltipLayer.tsx` in the shell keeps the pointer
 and focus handling: it moves the `title` off the hovered or focused element (and points the element's
-`aria-describedby` at an invisible ruler), measures the text with the shared `.tooltip` styles, places the
-box inside the window (`tooltip-placement.ts`) and sends it over `shell.showTooltip`; the main process
-sizes the view around that box with no margin on the side facing the element, re-attaches it above the
-page views and relays the state. `shell.hideTooltip` removes it; until the view has loaded, or when no
+`aria-describedby` at an invisible ruler). It measures the label and optional `data-tooltip-shortcut`
+with the shared markup and `.tooltip` styles, places the box inside the window (`tooltip-placement.ts`)
+and sends it over `shell.showTooltip`. The main process sizes the view around that box and leaves a small
+margin for the arrow on the side facing the element. It re-attaches the view above the page views and
+relays the state. `shell.hideTooltip` removes it; until the view has loaded, or when no
 side holds the box, the native `title` tooltip stays. The view takes the pointer across its shadow
 margin too, so a press inside it (which the shell document never sees) is reported by the view, hides
 the tooltip and tells the shell over `shell.onTooltipConcealed`; the press itself is not replayed.

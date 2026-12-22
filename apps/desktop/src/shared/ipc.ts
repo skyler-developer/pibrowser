@@ -233,7 +233,7 @@ export interface StatusBubbleLimits {
 
 /** Space (CSS px) around the tooltip inside its native view, for the drop shadow. */
 export const SHELL_TOOLTIP_MARGIN = 28;
-/** Space on the side facing the described element: enough for the arrow, which reaches about 6 px out
+/** Space on the side facing the described element: enough for the arrow, which reaches about 5 px out
  * of the tooltip box, and less than the gap to that element, which the view must not cover or the
  * pointer would leave it. */
 export const SHELL_TOOLTIP_FACING_MARGIN = 7;
@@ -246,6 +246,7 @@ export interface ShellTooltipState {
   /** Changes for each element the tooltip describes, so the view's entrance animation plays afresh. */
   visit: number;
   text: string;
+  shortcut?: string;
   side: ShellTooltipSide;
   /** Where the arrow sits on the tooltip's long axis, from its left or top edge. */
   arrow: number;
@@ -273,11 +274,14 @@ export function parseShellTooltipState(input: unknown): ShellTooltipState | null
   const record = input as Record<string, unknown>;
   const numbers = [record.visit, record.arrow, record.left, record.top, record.width, record.height];
   if (typeof record.text !== "string" || !record.text.trim()) return null;
+  const { shortcut } = record;
+  if (shortcut !== undefined && (typeof shortcut !== "string" || !shortcut.trim())) return null;
   if (!SHELL_TOOLTIP_SIDES.includes(record.side as ShellTooltipSide)) return null;
   if (!numbers.every((value) => typeof value === "number" && Number.isFinite(value))) return null;
   if ((record.width as number) <= 0 || (record.height as number) <= 0) return null;
   return {
-    visit: record.visit as number, text: record.text, side: record.side as ShellTooltipSide, arrow: record.arrow as number,
+    visit: record.visit as number, text: record.text, ...(shortcut === undefined ? {} : { shortcut }),
+    side: record.side as ShellTooltipSide, arrow: record.arrow as number,
     left: record.left as number, top: record.top as number, width: record.width as number, height: record.height as number,
   };
 }

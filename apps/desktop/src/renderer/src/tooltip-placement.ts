@@ -20,11 +20,9 @@ export interface TooltipPlacement {
 }
 
 /** Space between the element and the tooltip box; the arrow tip reaches across it. */
-export const TOOLTIP_GAP = 8;
+export const TOOLTIP_GAP = 9;
 /** Space kept between the tooltip and the window edges. */
 const EDGE = 8;
-/** Sides in order of preference: below first, where the native tooltip appears. */
-const SIDES: readonly TooltipSide[] = ["bottom", "top", "right", "left"];
 /** The arrow never comes closer than this to either end of the tooltip. */
 const ARROW_INSET = 12;
 
@@ -45,6 +43,7 @@ export function placeTooltip(
   anchor: Rect,
   tip: { width: number; height: number },
   viewport: { width: number; height: number },
+  preferredSide: "top" | "bottom" = "bottom",
 ): TooltipPlacement | null {
   const centerX = anchor.left + anchor.width / 2;
   const centerY = anchor.top + anchor.height / 2;
@@ -54,7 +53,10 @@ export function placeTooltip(
     right: { left: anchor.left + anchor.width + TOOLTIP_GAP, top: centerY - tip.height / 2, ...tip },
     left: { left: anchor.left - TOOLTIP_GAP - tip.width, top: centerY - tip.height / 2, ...tip },
   };
-  for (const side of SIDES) {
+  const sides: readonly TooltipSide[] = preferredSide === "top"
+    ? ["top", "bottom", "right", "left"]
+    : ["bottom", "top", "right", "left"];
+  for (const side of sides) {
     const box = boxes[side];
     const horizontal = side === "bottom" || side === "top";
     const span = horizontal ? viewport.width : viewport.height;

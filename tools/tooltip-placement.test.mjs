@@ -26,6 +26,12 @@ test("a control at the bottom of the window gets the tooltip above it", () => {
   assert.equal(placed.top + 28, 650 - TOOLTIP_GAP);
 });
 
+test("a composer control prefers above and flips below if there is no room", () => {
+  const anchor = { left: 100, top: 300, width: 32, height: 32 };
+  assert.deepEqual(placeTooltip(anchor, tip, viewport, "top"), { side: "top", left: 56, top: 300 - TOOLTIP_GAP - tip.height, arrow: 60 });
+  assert.equal(placeTooltip({ ...anchor, top: 20 }, tip, viewport, "top").side, "bottom");
+});
+
 test("a control between the window's top and bottom edges gets the tooltip to its right", () => {
   const placed = placeTooltip({ left: 8, top: 40, width: 32, height: 620 }, tip, viewport);
   assert.deepEqual(placed, { side: "right", left: 8 + 32 + TOOLTIP_GAP, top: 350 - 14, arrow: 14 });
@@ -50,11 +56,13 @@ const valid = { visit: 3, text: "设置", side: "bottom", arrow: 20, left: 10, t
 
 test("a tooltip state passes as sent and loses nothing", () => {
   assert.deepEqual(parseShellTooltipState(valid), valid);
+  const withShortcut = { ...valid, shortcut: "⌥⌘E" };
+  assert.deepEqual(parseShellTooltipState(withShortcut), withShortcut);
   assert.equal(SHELL_TOOLTIP_MARGIN > 0, true);
 });
 
 test("a tooltip state with a missing, non-finite or empty field is refused", () => {
-  for (const broken of [null, "text", { ...valid, text: "  " }, { ...valid, side: "over" }, { ...valid, width: 0 }, { ...valid, height: -1 }, { ...valid, left: Number.NaN }, { ...valid, arrow: "4" }, { ...valid, visit: undefined }]) {
+  for (const broken of [null, "text", { ...valid, text: "  " }, { ...valid, shortcut: " " }, { ...valid, shortcut: 13 }, { ...valid, side: "over" }, { ...valid, width: 0 }, { ...valid, height: -1 }, { ...valid, left: Number.NaN }, { ...valid, arrow: "4" }, { ...valid, visit: undefined }]) {
     assert.equal(parseShellTooltipState(broken), null, JSON.stringify(broken));
   }
 });

@@ -98,7 +98,7 @@ async function main() {
     await writeFile(settingsFile, JSON.stringify({ workspaceDir, chromeImportPromptDismissed: true }));
     const { window, js } = await launchShell(profile);
     const only = process.env.PI_BROWSER_VERIFY_ONLY;
-    if (only && !["model", "downloads", "history", "shell", "newtab", "visual", "omnibox", "browser-menu", "projects"].includes(only)) throw new Error(`Unknown PI_BROWSER_VERIFY_ONLY: ${only}`);
+    if (only && !["model", "downloads", "history", "shell", "newtab", "visual", "omnibox", "browser-menu", "projects", "tooltip"].includes(only)) throw new Error(`Unknown PI_BROWSER_VERIFY_ONLY: ${only}`);
     if (only === "model") await verifyModelSwitcher(window, js, settingsFile);
     else if (only === "omnibox") await verifyOmniboxSuggestions(window, js);
     else if (only === "downloads") await verifyDownloadsTab(window, js, profile);
@@ -107,6 +107,7 @@ async function main() {
     else if (only === "newtab") await verifyNewTabWindow(window, js);
     else if (only === "projects") await verifyProjectSelection(window, js, profile);
     else if (only === "visual") await verifySurfaceColors(window, js);
+    else if (only === "tooltip") await verifyTooltips(window, js);
     else if (only === "shell") {
       await verifyModelSwitcher(window, js, settingsFile);
       await verifyShellUi(window, js);
@@ -123,6 +124,7 @@ async function main() {
       await verifyModelSwitcher(window, js, settingsFile);
       await verifySurfaceColors(window, js);
       await verifyProjectSelection(window, js, profile);
+      await verifyTooltips(window, js);
       await verifyShellUi(window, js);
       await verifyOmniboxSuggestions(window, js);
       await verifyThemeRestart(settingsFile);
@@ -140,6 +142,101 @@ async function main() {
 }
 
 const browserMenuView = (window) => window.contentView.children.find((view) => view.webContents?.getURL().includes("view=browser-menu"));
+
+async function verifyTooltips(window, js) {
+  const selector = ".agent-input .send";
+  const tooltipView = () => window.contentView.children.find((child) => child.webContents?.getURL().includes("view=shell-tooltip"));
+  const page = await js(() => window.piBrowser.tabs.create('data:text/html,<title>Tooltip test</title>'));
+  const originalTheme = nativeTheme.themeSource;
+  const previousDiag = diagState;
+  let openedPanel = false;
+  let initialWidth;
+  const move = (x, y) => window.webContents.sendInputEvent({ type: "mouseMove", x, y });
+  try {
+    await until("shell tooltip's native view loads", () => Boolean(tooltipView()));
+    const view = tooltipView();
+    await until("shell tooltip's renderer has mounted", () => view.webContents.executeJavaScript('document.body.classList.contains("shell-tooltip-view")'));
+    await until("tooltip test page is active", async () => (await js(() => window.piBrowser.tabs.list())).some((tab) => tab.id === page.id && tab.active));
+    openedPanel = await js(() => document.querySelector(".sidebar").hidden);
+    if (openedPanel) await js(() => window.piBrowser.shell.togglePanel(false));
+    await until("sidebar composer", () => js((selector) => document.querySelector(selector)?.offsetWidth > 0, selector));
+    await js(composerSet, COMPOSER, "验证提示框");
+    await until("send button is enabled", () => js((selector) => document.querySelector(selector)?.disabled === false, selector));
+    diagState = async () => `${await previousDiag()} tip=${JSON.stringify({ visible: view.getVisible(), ...(await js((selector) => {
+      const button = document.querySelector(selector);
+      return { hover: button?.matches(":hover"), title: button?.getAttribute("title"), ruler: document.querySelector(".tooltip-ruler")?.textContent };
+    }, selector)) })}`;
+    initialWidth = await js(() => document.querySelector(".sidebar").offsetWidth);
+    const readTip = () => view.webContents.executeJavaScript(`(() => {
+      const tip = document.querySelector(".tooltip");
+      const key = tip?.querySelector("kbd");
+      if (!key || getComputedStyle(tip).opacity !== "1") return null;
+      const label = tip.firstElementChild.getBoundingClientRect();
+      const arrow = tip.querySelector(".tooltip-arrow").getBoundingClientRect();
+      const r = tip.getBoundingClientRect();
+      const s = getComputedStyle(tip);
+      return { text: tip.firstElementChild.textContent, shortcut: key.textContent,
+        top: tip.classList.contains("tooltip-top"), size: [r.height, s.borderRadius, s.padding, s.fontSize, s.fontWeight, s.lineHeight],
+        colors: [s.backgroundColor, s.color], gap: key.getBoundingClientRect().left - label.right,
+        arrowX: arrow.left + arrow.width / 2, bottom: r.bottom };
+    })()`);
+    for (const [theme, width] of [["dark", 280], ["light", 360], ["dark", 560]]) {
+      nativeTheme.themeSource = theme;
+      await js((width) => window.piBrowser.shell.setPanelWidth(width), width);
+      await until(`tooltip layout at ${width}px in ${theme}`, () => js((width, theme) =>
+        document.querySelector(".sidebar").offsetWidth === width && matchMedia(`(prefers-color-scheme: ${theme})`).matches, width, theme));
+      window.focus();
+      app.focus({ steal: true });
+      window.webContents.focus();
+      await until("shell renderer is ready for hover", () => window.isFocused() && js(() => document.hasFocus()));
+      move(12, 12);
+      let point;
+      await until("send button is visible at its center", async () => {
+        point = await js((selector) => {
+          const button = document.querySelector(selector);
+          const r = button.getBoundingClientRect();
+          const x = Math.round(r.left + r.width / 2);
+          const y = Math.round(r.top + r.height / 2);
+          return button.contains(document.elementFromPoint(x, y)) ? { x, y, top: r.top } : null;
+        }, selector);
+        return Boolean(point);
+      });
+      const { x, y, top } = point;
+      move(x, y);
+      let result;
+      await until(`native tooltip appears above the button at ${width}px in ${theme}`, async () => {
+        if (!view.getVisible()) return false;
+        result = await readTip();
+        return Boolean(result);
+      });
+      assert.equal(result.text, "发送");
+      assert.equal(result.shortcut, "↵");
+      assert.equal(result.top, true);
+      assert.deepEqual(result.size, [28, "10px", "6px 9px", "12px", "500", "16px"]);
+      assert.deepEqual(result.colors, ["rgb(26, 26, 26)", "rgb(255, 255, 255)"]);
+      assert.equal(result.gap, 8);
+      const bounds = view.getBounds();
+      assert(Math.abs(bounds.x + result.arrowX - x) <= 1, "arrow points at the send button's center");
+      assert(Math.abs(top - bounds.y - result.bottom - 9) <= 1, "tooltip body sits nine pixels above the button");
+      move(12, 12);
+      await until("moving the pointer away hides the tooltip", async () => !view.getVisible() && await js((selector) =>
+        document.querySelector(selector).hasAttribute("title"), selector));
+    }
+    await js((selector) => document.querySelector(selector).focus(), selector);
+    await until("keyboard focus shows the send tooltip", async () => view.getVisible() && await js((selector) =>
+      document.activeElement.matches(selector) && document.activeElement.getAttribute("aria-describedby")?.includes("pi-browser-tooltip"), selector));
+    await js(() => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+    await until("Escape hides the keyboard tooltip", () => !view.getVisible());
+    assert(await js((selector) => document.activeElement.matches(selector), selector), "Escape leaves focus on the button");
+  } finally {
+    diagState = previousDiag;
+    if (initialWidth !== undefined) await js((width) => window.piBrowser.shell.setPanelWidth(width), initialWidth);
+    if (openedPanel) await js(() => window.piBrowser.shell.togglePanel(false));
+    await js((id) => window.piBrowser.tabs.close(id), page.id);
+    nativeTheme.themeSource = originalTheme;
+  }
+  console.log("tooltips: hover, keyboard, shortcuts, geometry and themes verified");
+}
 
 async function openBrowserMenu(window, js) {
   // An attached view's first file load can fail on this harness (the menu closes again at once);

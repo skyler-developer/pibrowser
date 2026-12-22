@@ -6,6 +6,11 @@
 import { useEffect, useState, type CSSProperties } from "react";
 import { SHELL_TOOLTIP_FACING_MARGIN, SHELL_TOOLTIP_MARGIN, type ShellTooltipState } from "../../shared/ipc";
 
+/** Shared with the ruler so the native view has room for the label and the shortcut. */
+export function TooltipContent({ text, shortcut }: Pick<ShellTooltipState, "text" | "shortcut">) {
+  return <><span>{text}</span>{shortcut ? <kbd aria-hidden="true">{shortcut}</kbd> : null}</>;
+}
+
 export function ShellTooltipView() {
   const bridge = window.piBrowserShellTooltip;
   const [state, setState] = useState<ShellTooltipState | null>(null);
@@ -39,7 +44,7 @@ export function ShellTooltipView() {
   } as CSSProperties;
   return (
     <div key={state.visit} role="tooltip" className={`tooltip tooltip-${state.side}`} style={style}>
-      {state.text}
+      <TooltipContent text={state.text} shortcut={state.shortcut} />
       <span className="tooltip-arrow" aria-hidden="true" />
     </div>
   );

@@ -1988,7 +1988,7 @@ export const AgentPanel = forwardRef<
                 <PanelIcon name="stop" />
               </button>
             ) : (
-              <button className="send" title="发送（Enter）" aria-label="发送" onClick={submit} disabled={(!draft && !attachments.length) || busy}>
+              <button className="send" title={t("发送", "Send")} data-tooltip-shortcut={draftIsUrl ? undefined : "↵"} aria-label={t("发送", "Send")} aria-keyshortcuts={draftIsUrl ? undefined : "Enter"} onClick={submit} disabled={(!draft && !attachments.length) || busy}>
                 <PanelIcon name="send" />
               </button>
             )}
