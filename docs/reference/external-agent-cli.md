@@ -102,6 +102,6 @@
 
 ## 验证
 
-- 单测：`pnpm test`（cli-service / cli-protocol / pibrowser-cli / cli-task / cli-skill / browser-error-hints 六组）。
+- 单测：`pnpm test`（cli-service / cli-protocol / pibrowser-cli / cli-task / cli-skill / cli-install / browser-error-hints 七组）。
 - 端到端：`pnpm verify:external-cli`（真实 Electron 壳 + socket + 命令全链路，覆盖启动器安装与运行、ensure-running、隐藏任务页点击、popup、artifact 写入、动态 import、orphan rejection、同任务并发帧与跨调用变量生命周期、Playwright 错误 Hint 与轻量 diagnose，无需模型与 Key）。
 - CLI 任务回执目录：用户数据目录 `cli-tasks/<任务名>/browser-receipts.jsonl`（CLI 任务无任务记录，journal 按名存档）；任务名先清洗为单个路径段，需要改写时再附原名 8 位摘要，使 `a b` 与 `a/b` 这类清洗后同形的名字各有独立目录；journal 不写入截图 base64（回执字段保留）。

@@ -1,6 +1,8 @@
 # ExecPlan：Agent 页内光标 + 动作标签（ego-lite 对齐）
 
-- 状态：进行中
+- 状态：待验收（归档 2026-12-23；阶段 A–F 已落码并随 c5daf52 入库，单测、`pnpm typecheck` / `lint` / `test` 与 `verify:task-browser` 已过，仅剩下列人工复核）
+- 剩余验收：① 浅色 / 深色网页与减少动态效果下的人工复核（§6 E、§8）；② 真实窗口补验无标签动作的动词回退、键盘动作落在聚焦元素旁、拖拽 / 滚动 / 触摸、任务页与认领页作用域、Stop 中断时隐藏、页面后开 `<dialog>` 的层叠顺序（§8 未覆盖项）
+- 解除条件：上述验收通过并回写本计划 §8 / §11 与 [UI 对齐矩阵](../../reference/ui-parity-matrix.md) 后，状态改为「已完成」
 - 创建：2026-12-22
 - 对应里程碑：M1 MVP（Agent 执行过程可视化，PRD §5.3 P0「执行过程可视化：步骤流、当前标签页高亮、失败原因」）
 
@@ -75,7 +77,7 @@
 
 ## 8. 进展（Progress）
 
-- 已完成：阶段 A–F 全部落码（2026-12-22）；未提交，等用户确认后 commit（提交前需子代理 CR）。
+- 已完成：阶段 A–F 全部落码（2026-12-22），随 c5daf52 入库（2026-12-22）；归档待验收（2026-12-23）。
 - 验证结果：
   - `node --test tools/agent-cursor.test.mjs` 8/8；`tools/task-browser-cdp.test.mjs` 4/4（该测试直接加载 `task-browser.ts`，因此 `TaskBrowser` 不能带 Electron 运行时导入，见 §10）；
   - `pnpm typecheck` 全绿；本任务触及的文件 `eslint` 全绿（工作区里 `ScheduledTaskForm.tsx` / `ScheduledTasksPage.tsx` 的两条报错属并行会话的定时任务 WIP）；

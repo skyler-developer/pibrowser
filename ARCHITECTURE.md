@@ -64,11 +64,12 @@ apps/desktop/            Electron shell
     permission-prompt-view.ts  permission request bubble: the view under the omnibox chip, drawn from the pending request
     ui-text.ts           main-process user-visible text in the UI language: t(zh, en) over app.getLocale()
     task-store.ts        validated task records and separate conversation metadata; retention protects live tasks
-    scheduled-tasks.ts   profile-wide scheduler backed by Croner and an atomic JSON store; dispatches one local task at a time,
-                         keeps the shell's failure message on a run that cannot start, and moves an unreadable store aside as `.corrupt`
+    scheduled-tasks.ts   profile-wide scheduler backed by Croner and an atomic JSON store (at most 100 schedules, newest 20
+                         runs each); dispatches one local task at a time, keeps the shell's failure message on a run that
+                         cannot start, and moves stores with invalid JSON or records aside as `.corrupt`
     prompt-references.ts trust-boundary validation of the page-reference payloads a prompt IPC carries
     prompt-images.ts     validation of the images a prompt IPC carries, and their task-directory file names
-    replay-export-file.ts  the shell's half of the replay export: normalizes the proposed file name (path separators and control characters removed, 200 characters, `.html`) and refuses a document that is not text or exceeds 64 MB; Electron-free so tools/replay-export.test.mjs covers it
+    replay-export-file.ts  the shell's half of the replay export: normalizes the proposed file name (path separators and control characters removed, stem capped at 200 UTF-8 bytes, `.html`) and refuses a document that is not text or exceeds 64 MB; Electron-free so tools/replay-export.test.mjs covers it
     raw.d.ts             type declaration for the Vite `?raw` import that embeds translate-page-script.js
     redact.ts            redaction helpers the network log stores through: secret-looking keys and URL userinfo never reach a log file
     project-store.ts     canonical local projects, recent order, pinned and removed records and default selection
@@ -79,12 +80,13 @@ apps/desktop/            Electron shell
     page-menu.ts         Chrome page context menu variants (matrix E1) plus the Translate item; Electron-free so
                          tools/page-menu.test.mjs checks every context and both UI languages
   src/preload/           Sandboxed preload exposing window.piBrowser.{tabs,omnibox,agent,history,browserHistory,
-                         bookmarks,downloads,permissions,auth,settings,projects,shell,plugins,chromeExtensions,
-                         chromeImport}; window.piBrowserUiLanguage carries the UI language to the renderer once
+                         bookmarks,downloads,permissions,auth,settings,projects,scheduledTasks,shell,plugins,
+                         chromeExtensions,chromeImport}; window.piBrowserUiLanguage carries the UI language to the renderer once
                          (synchronous `ui:language`); standalone globals (window.piBrowserBrowserMenu, window.piBrowserSiteInfo,
                          window.piBrowserOmniboxPopup, window.piBrowserStatusBubble, window.piBrowserShellTooltip,
-                         window.piBrowserTranslateBubble, window.piBrowserPermissionPopup) feed the browser menu, site-info panel, omnibox suggestions, the status
-                         bubble, the shell tooltip, the translation bubble and the permission bubble; extension-compat.ts aligns browser.*
+                         window.piBrowserTranslateBubble, window.piBrowserPermissionPopup, window.piBrowserAreaCapture) feed
+                         the browser menu, site-info panel, omnibox suggestions, the status bubble, the shell tooltip, the
+                         translation bubble, the permission bubble and the screenshot capture window; extension-compat.ts aligns browser.*
                          with the enhanced chrome.* APIs
   src/renderer/src/      React shell and UI composition
     main.tsx, App.tsx     app assembly, window snapshot, slot geometry and capability injection
@@ -139,16 +141,18 @@ apps/desktop/            Electron shell
                        main process, the pure URL-vs-search resolver shared by the address bar
                        and the new-tab composer (address.ts), the plugin registry list (plugins.ts),
                        the history column layout (history-column.ts), the UI-language helpers
-                       (ui-language.ts) and the hosted-conversation tab title (session-title.ts,
+                       (ui-language.ts), the scheduled-task draft, limits and preload API types
+                       (scheduled-tasks.ts), and the hosted-conversation tab title (session-title.ts,
                        80 code points, no ellipsis; applied by tab id while the new-tab surface is shown,
                        including during its initial blank navigation)
   verify/                Electron checks; shell-ui.cjs is the broad shell/panel surface check, extensions.cjs the
                          deterministic local MV3 lifecycle check and store-extensions.cjs the opt-in real-store
                          network check kept separate from it; chrome-import.cjs, external-cli.cjs,
-                         task-browser.cjs, page-menu.cjs, translate.cjs, plugins.cjs, tab-visual.cjs cover their
-                         named surfaces; permission-prompt.cjs covers the E4 chip and bubble (no default button,
-                         Escape keeps the request, a decision turns the chip into a confirmation, a stored block
-                         applies without a prompt) and external-url.cjs a URL handed over by another application;
+                         scheduled-tasks.cjs, task-browser.cjs, page-menu.cjs, translate.cjs, plugins.cjs,
+                         tab-visual.cjs cover their named surfaces; permission-prompt.cjs covers the E4 chip and
+                         bubble (no default button, Escape keeps the request, a decision turns the chip into a
+                         confirmation, a stored block applies without a prompt) and external-url.cjs a URL handed
+                         over by another application;
                          task-panel.cjs checks the sidebar closing behind a task-opened tab
                          (PRD §10 第 69 项; `TASK_PANEL_LAYOUT=vertical` / `TASK_PANEL_MODEL=real` switch the
                          layout and drive the agent with the configured model instead of the fixture server);
@@ -384,7 +388,7 @@ step or an unconfirmed outcome is named once on that step's own row, not in the 
 Consequences worth remembering:
 
 - A React element cannot sit above a page view. Whatever replaces the page is an internal-page tab
-  (`pibrowser://settings`, `downloads`, `history`, `extensions`, `projects`, `task-group`): `TabManager`
+  (`pibrowser://settings`, `downloads`, `history`, `extensions`, `projects`, `scheduled-tasks`, `task-group`): `TabManager`
   keeps that tab's native view hidden (`register` and `applyVisibility`) and the shell draws the page of
   the active tab; the new-tab composer hides the view of an `about:blank` tab the same way. No shell
   overlay covers the page area.
@@ -434,7 +438,7 @@ Run from the repository root with Node 24 (`.nvmrc`) and the pnpm version pinned
 |---|---|
 | `pnpm install` | Installs dependencies from the official registry, then downloads the Electron binary (warns if GitHub is unreachable; retry with `pnpm electron:install`) |
 | `pnpm dev` | Compiles workspace packages, then builds main/preload, starts the Vite dev server and launches Electron |
-| `pnpm build` | `tsc -b` for packages, `electron-vite build` for the shell |
+| `pnpm build` | `tsc -b` for packages, `electron-vite build` for the shell, then `scripts/build-cli.mjs` bundles the CLI and its skill package into `out/cli` and `out/skill` |
 | `pnpm dist:mac` | `pnpm build`, then electron-builder packages `apps/desktop/dist/PI-Browser-mac-arm64.dmg` and `.zip` (unversioned artifact name, arm64 only, ad-hoc signed) |
 | `pnpm dist:win` | Same build, then packages an NSIS installer and zip into `apps/desktop/dist/` (x64, unsigned); must run on Windows |
 | `pnpm typecheck` | Type-checks packages and both shell tsconfigs |
@@ -453,6 +457,7 @@ Run from the repository root with Node 24 (`.nvmrc`) and the pnpm version pinned
 | `pnpm verify:extensions:store` | Opt-in network check against the real Chrome Web Store (store markup, versions and remote rules can change; kept separate from the deterministic suite) |
 | `pnpm verify:ui` | Built shell in Electron with a disposable profile and local pages: tab visuals, shell surfaces and the panel (stubs the model catalog and never starts the agent) |
 | `pnpm verify:task-panel` | Built shell in Electron: the Agent sidebar closes while a task-opened tab is in front and returns on the user's own tab (PRD §10 第 69 项, including the manual toggle that pins it); `TASK_PANEL_LAYOUT=vertical` runs it with the vertical rail and `TASK_PANEL_MODEL=real` drives the real configured model instead of the local fixture server |
+| `pnpm verify:scheduled-tasks` | Built shell in Electron with a disposable profile and a local fake model: create, pause/resume, edit, run now, stop and delete schedules on the `pibrowser://scheduled-tasks` workbench page; a due schedule runs in the background while queuing the next one without taking the foreground tab; run history opens the run's conversation; temporary windows are refused |
 | `pnpm verify:external-url` | Built shell in Electron: a URL another application hands over (`open-url` before the first window exists, then `second-instance`) opens as the active tab of the main window; `mailto:` is ignored |
 | `pnpm --filter @pibrowser/desktop verify:permission` | Built shell in Electron with a disposable profile and loopback pages: the omnibox permission chip and the bubble in its own view under it (E4) — focus with no default button, Escape closes the bubble and keeps the request behind the chip, a decision turns the chip into a confirmation, and a block stored for the site applies to the next request without a prompt |
 | `pnpm test:evaluation` | `node --test` over the evaluation harness (`evaluation/harness/*.test.mjs`) |
@@ -568,7 +573,7 @@ Everything lives under Electron's `userData` (`~/Library/Application Support/PI 
 
 | Path | What | Cleared by |
 |---|---|---|
-| `settings.json` | selected provider/model, model memory per provider, custom providers, default mode, workspace dir (deliverables fallback), blocked sites, history drawer width (`historyColumnWidth`), quit warning, search engine, full-URL display, bookmarks bar, tab layout, theme, panel width, whether the first-launch Chrome import offer was answered, the last Chrome import | — |
+| `settings.json` | selected provider/model, model memory per provider, custom providers, default mode, workspace dir (deliverables fallback), blocked sites, history drawer width (`historyColumnWidth`), the external Agent CLI switch (`externalAgentCli`), quit warning, search engine, full-URL display, bookmarks bar, tab layout, theme, panel width, whether the first-launch Chrome import offer was answered, the last Chrome import | — |
 | `projects.json` | stable project ids, canonical paths, names, recent order, `addedAt`, `pinned`, `removed` and the default for new conversations (24 visible entries; up to 24 removed records stay parked in the file so re-picking the same folder revives its id, pin and local task count; retained task history re-registers a project evicted by the 24-entry cap on resume, while a removed project stays hidden when its history is continued and only re-picking its folder revives it) | 项目 chip 的 × 或侧栏「不关联项目」只清默认选中、不删除最近记录；「移除项目」在确认后隐藏记录，保留电脑上的文件与会话 |
 | `secrets.json` | API keys by provider id, encrypted with Electron `safeStorage` (OS keychain); saved keys never return to the renderer | 保存新 Key / 清除 Key / 删除自定义供应商 |
 | `Partitions/pibrowser-main` | the persistent browser profile (logins, storage, cache); temporary windows use in-memory `pibrowser-temp-*` partitions | 设置 → 清除浏览数据 |
@@ -650,7 +655,7 @@ Every tab records its console messages (`debug`, `info`, `warning`, `error`) thr
 
 ## Packaging
 
-`apps/desktop/electron-builder.yml` owns the desktop packaging: `appId` `com.pibrowser.desktop`, `productName` PI 浏览器, `files` limited to `out/**` plus production dependencies, `asarUnpack` for `**/*.wasm` (quickjs-wasi reads its `.wasm` from disk), and `build/icon.icns` / `build/icon.ico` as the platform icons. `dist` (that is, `apps/desktop/dist/`) is the output directory, so packaged artifacts never mix with `out/`. `artifactName` is fixed to `PI-Browser-${os}-${arch}.${ext}` without the version, so `releases/latest/download/...` links in the README stay stable across releases. Once the dmg and zip exist, `scripts/after-all-artifacts.mjs` removes the intermediate `dist/mac-arm64/` app bundle: Spotlight would otherwise index that copy into Launchpad next to the installed app of the same name.
+`apps/desktop/electron-builder.yml` owns the desktop packaging: `appId` `com.pibrowser.desktop`, `productName` PI 浏览器, `files` limited to `out/**` plus production dependencies (the CLI and skill bundles under `out/cli` and `out/skill` ship as `extraResources` at `cli/` and `skill/`), `asarUnpack` for `**/*.wasm` (quickjs-wasi reads its `.wasm` from disk) and `node_modules/@pibrowser/agent-core/skills/**` (bundled skills the worker installs), and `build/icon.icns` / `build/icon.ico` as the platform icons. `dist` (that is, `apps/desktop/dist/`) is the output directory, so packaged artifacts never mix with `out/`. `artifactName` is fixed to `PI-Browser-${os}-${arch}.${ext}` without the version, so `releases/latest/download/...` links in the README stay stable across releases. Once the dmg and zip exist, `scripts/after-all-artifacts.mjs` removes the intermediate `dist/mac-arm64/` app bundle: Spotlight would otherwise index that copy into Launchpad next to the installed app of the same name.
 
 `mac.protocols` declares `http` and `https` so Launch Services lists the app as a default browser candidate and delivers URLs from other applications (an IM client, "open with") to `open-url`; the declaration is macOS-only because on Windows it would register the scheme in the registry. The main process registers its `open-url` and `second-instance` listeners before the first `await` in `main()` (a cold launch delivers the URL before `ready`), queues URLs until `ShellApp` has started, and `ShellApp.openExternalUrl` opens each as the active tab of the focused main window, or in a new main window when none exists. Only `http:`/`https:` URLs are accepted.
 

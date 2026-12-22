@@ -92,7 +92,7 @@ flowchart TB
 | 扩展兼容层 | 加载 unpacked / 商店扩展，实现 `chrome.tabs/windows/cookies/storage` 等 API 子集 | `electron-chrome-extensions` + 自研补丁 |
 | 页面容器 | 每个标签页一个独立 `WebContentsView`；主进程开随机端口的远程调试，Agent 在 utility process 内用 `connectOverCDP` 控制（见 ADR 0003） | 远程调试端口 + Playwright `connectOverCDP`；`webContents.debugger` 仅用于取标签页的 target id |
 
-**壳 UI 几何约束（2026-11-29 落地，2026-11-30 随水平标签栏修订）**：页面是原生 `WebContentsView`，React 无法在其上方叠加元素，因此所有布局数字必须双端一致——`src/shared/ipc.ts` 的 `LAYOUT`（omnibox 顶栏高、水平标签栏高、垂直标签栏宽/折叠宽、侧栏宽）与主进程 `contentBounds` 使用同一组值，并叠加运行时状态（`tabLayout` / `railCollapsed` / `panelWidth` / `panelVisible` / `showBookmarksBar`）；渲染层通过 `--panel-w` / `--rail-w` / `--strip-top` / `--header-h` / `--page-top` / `--panel-top` 变量镜像。水平布局下面板从整个头部（标签栏 + omnibox + 书签栏）下方开始，垂直布局下书签栏只占页面区宽度、面板紧贴 omnibox 行。需要替换页面区域的 UI（设置、历史、下载、扩展、项目、任务组主页）是内部页标签：该标签的原生视图保持隐藏（`TabManager` 的 `register` / `applyVisibility`），由壳层按当前激活标签绘制页面；新标签页面板以同样方式隐藏 `about:blank` 视图。壳层不再有盖在页面区域上的覆盖层；侧栏拖拽柄必须位于侧栏内侧，拖拽时实时缩放页面视图（隐藏视图会造成黑屏）。
+**壳 UI 几何约束（2026-11-29 落地，2026-11-30 随水平标签栏修订）**：页面是原生 `WebContentsView`，React 无法在其上方叠加元素，因此所有布局数字必须双端一致——`src/shared/ipc.ts` 的 `LAYOUT`（omnibox 顶栏高、水平标签栏高、垂直标签栏宽/折叠宽、侧栏宽）与主进程 `contentBounds` 使用同一组值，并叠加运行时状态（`tabLayout` / `railCollapsed` / `panelWidth` / `panelVisible` / `showBookmarksBar`）；渲染层通过 `--panel-w` / `--rail-w` / `--strip-top` / `--header-h` / `--page-top` / `--panel-top` 变量镜像。水平布局下面板从整个头部（标签栏 + omnibox + 书签栏）下方开始，垂直布局下书签栏只占页面区宽度、面板紧贴 omnibox 行。需要替换页面区域的 UI（设置、历史、下载、扩展、项目、定时任务、任务组主页）是内部页标签：该标签的原生视图保持隐藏（`TabManager` 的 `register` / `applyVisibility`），由壳层按当前激活标签绘制页面；新标签页面板以同样方式隐藏 `about:blank` 视图。壳层不再有盖在页面区域上的覆盖层；侧栏拖拽柄必须位于侧栏内侧，拖拽时实时缩放页面视图（隐藏视图会造成黑屏）。
 
 ### 2.2 Agent 核心（`packages/agent-core`）
 

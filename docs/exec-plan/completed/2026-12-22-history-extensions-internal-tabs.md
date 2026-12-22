@@ -1,6 +1,8 @@
 # ExecPlan：历史记录与 Chrome 扩展管理改为独立标签页
 
-- 状态：进行中
+- 状态：待验收（归档 2026-12-23；阶段 A–D 已落码并随 6ad9e49 入库，两轮 CR 通过，`pnpm typecheck` / `lint` / `test` 与 `verify:ui` 相关段、`verify:extensions` 已过，仅剩下列验收）
+- 剩余验收：① `verify/store-extensions.cjs` 真实 Chrome 应用商店检查（前置条件：可访问 Chrome Web Store 网络）；② 扩展管理页 ⌘R 刷新路径的 verify 断言或人工确认（当前代码路径与历史页相同，无自动化断言）
+- 解除条件：上述验收通过并回写本计划 §8 与相关文档后，状态改为「已完成」
 - 创建：2026-12-22
 - 对应里程碑：M1 MVP（浏览器基础 UI 对齐 Chrome / Tabbit）
 
@@ -30,7 +32,7 @@
 
 ## 3. 背景（Context）
 
-- 2026-12-22 用户梳理同类功能后确认：设置、下载记录、我的项目、任务组主页已是标签页，历史记录是唯一仍是「覆盖层」的页面型功能；扩展管理在 Chrome（`chrome://extensions`）与 Tabbit（`tabbit://extensions`，[Tabbit 实测](../../exec-plan/completed/research/2026-11-29-ui-parity/tabbit-ui.md)）都是标签页，而 PRD §5.6 原文要求「提供扩展管理页」。
+- 2026-12-22 用户梳理同类功能后确认：设置、下载记录、我的项目、任务组主页已是标签页，历史记录是唯一仍是「覆盖层」的页面型功能；扩展管理在 Chrome（`chrome://extensions`）与 Tabbit（`tabbit://extensions`，本地实测见 `docs/exec-plan/completed/research/2026-11-29-ui-parity/tabbit-ui.md`，未随库分发）都是标签页，而 PRD §5.6 原文要求「提供扩展管理页」。
 - 现行实现入口：[源码地图 Shell UI](../../../ARCHITECTURE.md#shell-ui-chrome-aligned-tabbit-shaped-agent-panel)、[对齐矩阵](../../reference/ui-parity-matrix.md) H2 / H6 / S1、[Chrome 扩展说明](../../reference/chrome-extensions.md)。
 - 内部页机制：`shared/ipc.ts` 的 `INTERNAL_PAGES` / `internalPageForUrl`，`main/tabs.ts` 的 `openInternalPage`（复用已开标签）、`register`（原生视图保持隐藏）、`reloadTab` → `onReloadInternalPage`（⌘R 转成渲染端重载信号），渲染端按 `tabId` + `visible` 挂载一份。
 
@@ -68,7 +70,7 @@
 
 ## 8. 进展（Progress）
 
-- 已完成：范围与形态确认（2026-12-22）；阶段 A–D 全部落码；子代理 CR 两轮（第一轮 NEEDS CHANGES → 修复 → 第二轮 PASS WITH NITS，两条 NIT 已处理）；未提交，等用户确认后 commit。
+- 已完成：范围与形态确认（2026-12-22）；阶段 A–D 全部落码；子代理 CR 两轮（第一轮 NEEDS CHANGES → 修复 → 第二轮 PASS WITH NITS，两条 NIT 已处理）；随 6ad9e49 入库（2026-12-22）；归档待验收（2026-12-23）。
 - 验证结果：`pnpm typecheck` / `pnpm lint` / `pnpm test`（408）全绿；`verify:ui` 全量 29 段 PASS（CR 修复前）；CR 修复后复跑 history / browser-menu / downloads 三段与 permission-prompt 验证均 PASS；`verify:extensions` 两段 PASS。
 - 未覆盖：`verify/store-extensions.cjs`（需访问 Chrome 应用商店）未运行；扩展页 ⌘R 路径无 verify 断言（代码路径与历史页相同）。
 

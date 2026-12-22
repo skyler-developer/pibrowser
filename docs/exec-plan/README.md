@@ -46,6 +46,8 @@ exec-plan/
 
 - [外部 Agent 接入：CLI 与 Skill 分发](active/2026-12-15-external-agent-cli.md)：ADR 0028 已采纳；A–F 全部落地（协议、控制面、`packages/cli`、任务接线、Skill 包与设置开关），单测 250 全绿、`verify:external-cli` 端到端 PASS、真机外部 Agent 验收 10/10 pass；余项见计划 §12 待办遗留。
 - [Agent 能力沉淀：提示词引导 + 内置 skill-creator / extension-creator](active/2026-12-18-agent-capability-promotion.md)：定稿实现与测试已完成（内置技能、安装器、`LOCAL_PROMPT` 引导与文档回写），待 CR 与真实验收。
+- [旧数据兼容清理与设计债清理](active/2026-12-20-legacy-compat-and-design-debt.md)：第一至三批兼容代码删除与设计债重构、第二次审计清理已完成，验证全绿、两轮 CR 通过；后续批次（超大文件拆分、日志实现合并等）见计划非目标。
+- [壳层原生弹窗对 Agent 可见性](active/2026-12-20-native-prompts-agent-visibility.md)：ADR 0036 实施完成，两轮 CR 与提交完成；评测用例集复跑延后补跑（待评测实例空出）。
 - [界面语言跟随浏览器运行语言](active/2026-12-14-ui-language.md)：阶段 1 完成、阶段 2 基本完成（余 `AgentPanel.tsx` / `agent-entries.ts`），阶段 3（产品插件文案）、4（主进程剩余文案、矩阵与 PRD）待排期。
 - [任务标签页按会话分组（B-034）](active/2026-12-14-task-tab-group.md)：分组与组首页已落地（2026-12-15 任务组由 chip 胶囊改为普通样式的任务标签页），验证进行中。
 - [会话流展示对齐 Tabbit](active/2026-12-12-conversation-stream-tabbit-alignment.md)：ADR 0022 落地推进中；待办表第 1、4 行已完成，剩第 2（回合元信息行）、3（当前页条）行。
@@ -56,6 +58,11 @@ exec-plan/
 - [产品名与代码标识统一为 pibrowser](completed/2026-12-12-unified-pibrowser-identifier.md)：剩 `verify:ui` 焦点断言复跑、分区迁移真机确认与评测驱动真实模型跑一次。
 - [本机模式的标签页清单与认领](completed/2026-12-12-tab-inventory-and-claim.md)：剩真实模型验证提示词下的清单与认领判断。
 - [目标模式](completed/2026-12-17-goal-mode.md)：真实窗口人工验收（开关可见性、发送后复位、目标行/结果行、运行中停止）与开关前后评测对比。
+- [Agent 页内光标 + 动作标签](completed/2026-12-22-agent-cursor.md)：剩浅色 / 深色与减少动态效果人工复核，以及 §8 未自动化场景（动词回退、键盘落点、拖拽 / 滚动 / 触摸、任务页与认领页作用域、Stop 时隐藏）补验。
+- [历史记录与 Chrome 扩展管理改为独立标签页](completed/2026-12-22-history-extensions-internal-tabs.md)：剩 `verify/store-extensions.cjs` 真商店检查（需网络）与扩展管理页 ⌘R 路径确认。
+- [任务回放导出](completed/2026-12-22-replay-export.md)：剩人工导出核对（含图片与表格的真实会话）。
+- [本机定时任务](completed/2026-12-22-scheduled-tasks.md)：剩真实模型到期执行、启动失败原因的界面显示与 280 / 360 / 560px 走查。
+- [截图对话](completed/2026-12-22-screenshot-chat.md)：剩真机多宽度 / 深浅色走查与带标注截图经图片模型回传确认。
 - [从 Chrome 导入书签、历史与扩展](completed/2026-12-13-chrome-import.md)：真实导入（含扩展安装与钥匙串 Cookie 解密授权）尚未执行。
 - [Tabbit 富文本专项](completed/research/2026-12-08-tabbit-rich-text.md)：调研与已确认的实现追齐项已入库；剩候选追齐项（数学公式 katex、图片渲染、文件路径 chip、长用户消息折叠、流式分块渲染）待用户确认取舍。
 - [认领页的稳定身份识别](completed/2026-12-13-claim-target-identity.md)：真实模型 / 真机复验同地址认领与地址漂移场景。
