@@ -2028,7 +2028,7 @@ export const AgentPanel = forwardRef<
                   aria-pressed={goalMode}
                   aria-disabled={busy}
                   aria-label={t("目标模式", "Goal mode")}
-                  title={busy ? t("正在读取状态或切换项目，稍后再开启目标模式", "Reading state or switching project; goal mode can be switched afterwards") : goalMode ? t("目标模式已开启：这条任务会持续执行，直到 Agent 确认目标完成、报告受阻或达到轮次上限", "Goal mode is on: the task keeps running until the agent confirms the goal, reports it blocked, or runs out of turns") : t("目标模式：开启后，下一条任务持续执行到目标完成，而不是回答一次就结束", "Goal mode: the next task keeps running until its goal is met instead of ending after one reply")}
+                  title={busy ? t("正在读取状态或切换项目，稍后再开启目标模式", "Reading state or switching project; goal mode can be switched afterwards") : goalMode ? t("目标模式已开启。任务会自动续跑，完成、受阻、连续空转或达到轮次上限时结束。", "Goal mode is on. The task continues automatically until it completes, is blocked, stops making progress, or reaches the run limit.") : t("目标模式：开启后，下一条任务会在需要时自动续跑", "Goal mode: turn on automatic continuation for the next task")}
                   onClick={() => { if (!busy) setGoalMode((on) => !on); }}
                 >
                   <PanelIcon name="target" />

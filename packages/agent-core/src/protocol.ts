@@ -400,7 +400,7 @@ export type HostToAgent =
   | AgentCliFinish
   | { type: "task.browser.response"; id: number; connection: number; message: object }
   | { type: "task.browser.targets"; id: number; targets: BrowserTargetSnapshot[] }
-  | { type: "task.browser.sourceResult"; requestId: number; text: string }
+  | { type: "task.browser.sourceResult"; requestId: number; text: string; ok: boolean }
   | { type: "task.browser.inventoryResult"; requestId: number; result: BrowserInventoryResult };
 
 export type AgentEvent =

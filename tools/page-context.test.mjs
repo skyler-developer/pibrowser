@@ -180,6 +180,8 @@ test("the rendered block marks page content as data and numbers each reference",
   assert.match(block, /\[2\] Selected text from doc\.example \(https:\/\/doc\.example\/\):\n<selection>\nquoted\n<\/selection>/);
   assert.match(block, /\[3\] Unavailable page: X \(https:\/\/x\/\) — the tab was closed\./);
   assert.equal(renderReferences([]), "");
+  const followUp = renderReferences([{ kind: "selection", title: "Next", url: "https://doc.example/", text: "second quote" }], 4);
+  assert.match(followUp, /\[4\] Selected text from Next/);
 });
 
 test("bilibili subtitles render as the leading section with a timeline per language", () => {

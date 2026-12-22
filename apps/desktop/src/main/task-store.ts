@@ -80,8 +80,9 @@ const goal = {
   turns: z.int().nonnegative(),
   maxTurns: z.int().positive(),
   reason: z.string().optional(),
+  evidence: z.array(z.string()).optional(),
 };
-const settledGoal = z.enum(["complete", "blocked", "budget", "handoff", "unmarked"]);
+const settledGoal = z.enum(["complete", "blocked", "budget", "stalled", "handoff", "unmarked"]);
 const pageRole = z.enum(["scratch", "result", "login-handoff", "user-original"]);
 const issueSchema = z.strictObject({
   code: z.enum([

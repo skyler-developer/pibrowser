@@ -13,11 +13,11 @@ type BrowserInput = Partial<BrowserRun> & {
  * which pi may truncate, and continue arriving after a wait returned queued/running. */
 export function createBrowserJsTool(
   getTask: () => BrowserRepl,
-  readSource: (signal?: AbortSignal) => Promise<string>,
+  readSource: (signal?: AbortSignal) => Promise<{ text: string; ok: boolean }>,
   onReceipt: (receipt: ReplReceipt) => void = () => {},
 ): ExtensionFactory {
   return (pi) => {
-    const tool: ToolDefinition<ToolDefinition["parameters"], { request_id?: string; status?: ReplReceipt["status"] }> = {
+    const tool: ToolDefinition<ToolDefinition["parameters"], { request_id?: string; status?: ReplReceipt["status"]; sourceRead?: boolean }> = {
       name: BROWSER_JS_TOOL,
       label: "Browser JavaScript",
       description: "Read the original tab or list tabs without opening a page, or run Playwright JavaScript in this task's scoped browser REPL. Injected: browser, context, page (undefined when no page exists), pages(), usePage(page), claimTab(tabId) (task scope), artifactPath(name), writeArtifact(name, data) (name may include relative subdirectories), fetchPage(url, {as, savePath, maxBytes, page?}), assert, expect, reportIssue(code), setPageRole(role, optionalPage), settleToOriginal(optionalPage), agentLabel(text) (names the next pointer or keyboard action for the user). Await every action and return a concise result or screenshot buffer. run wait_ms only limits waiting; deadline_ms limits execution. query_receipt waits without running code again.",
@@ -35,7 +35,10 @@ export function createBrowserJsTool(
       },
       async execute(_id, raw, signal) {
         const input = raw as unknown as BrowserInput;
-        if (input.action === "read_source") return { content: [{ type: "text", text: await readSource(signal) }], details: {} };
+        if (input.action === "read_source") {
+          const { text, ok } = await readSource(signal);
+          return { content: [{ type: "text", text }], details: { sourceRead: ok } };
+        }
         if (input.action !== undefined && !["run", "list_tabs", "finish", "query_receipt"].includes(input.action)) throw new Error("Unknown browser_js action.");
         const task = getTask();
         task.setReceiptHandler(onReceipt);

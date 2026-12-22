@@ -121,10 +121,10 @@ export async function resolveReferences(adapter: BrowserAdapter, references: rea
 }
 
 /** The block appended to the user's message. Page content is marked as data, not as instructions. */
-export function renderReferences(resolved: readonly ResolvedReference[]): string {
+export function renderReferences(resolved: readonly ResolvedReference[], first = 1): string {
   if (!resolved.length) return "";
   const blocks = resolved.map((reference, index) => {
-    const head = `[${index + 1}] `;
+    const head = `[${first + index}] `;
     if (reference.kind === "page") return `${head}Page: ${reference.title}\nURL: ${reference.url}${reference.recipe ? `\nSection: ${reference.recipe}` : ""}\n<page>\n${reference.markdown}\n</page>`;
     if (reference.kind === "selection") return `${head}Selected text from ${reference.title} (${reference.url}):\n<selection>\n${reference.text}\n</selection>`;
     return `${head}Unavailable page: ${reference.title} (${reference.url}) — ${reference.reason}.`;

@@ -102,6 +102,8 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
     deltas: Record<"text" | "thinking", { buffer: string; timer: NodeJS.Timeout | null }>;
     /** Goal mode (ADR 0029), local conversations only; null in chat mode. */
     goal: GoalMode | null;
+    /** The next inline reference number in the current goal, including steered messages. */
+    goalReferenceNumber: number;
   }
   const conversations = new Map<string, Conversation>();
   const sessionStarts = new Map<string, number>();
@@ -112,7 +114,8 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
   const replays = new Map<number, BrowserRepl>();
   const localTaskDirs = new Map<number, string>();
   const sourceTabs = new Map<number, { url: string; title: string }>();
-  const pendingSourceReads = new Map<number, (text: string) => void>();
+  type OriginalPageResult = { text: string; ok: boolean };
+  const pendingSourceReads = new Map<number, (result: OriginalPageResult) => void>();
   const pendingInventories = new Map<number, (result: BrowserInventoryResult) => void>();
   let nextSourceRead = 1;
   let nextInventory = 1;
@@ -179,33 +182,34 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
         return repl;
       }, async (signal) => {
         const id = promptId();
-        if (id === null || cancelled.has(id)) return "No original web page is available for this task.";
+        if (id === null || cancelled.has(id)) return { text: "No original web page is available for this task.", ok: false };
         const taskSignal = cancelSignals.get(id)?.signal;
         const readSignal = taskSignal && signal ? AbortSignal.any([taskSignal, signal]) : taskSignal ?? signal;
         return readOriginal(id, readSignal);
       }, (receipt) => {
         emit({ kind: "browser-receipt", requestId: receipt.request_id, status: receipt.status, issues: receipt.issues, outcome: receipt.outcome, recovery: receipt.recovery });
+        goalMode.recordBrowserReceipt(receipt);
         // A page that needs the user (login, blocked site) pauses the goal: the model cannot get past it alone.
         if (receipt.issues.some((issue) => issue.code === "AUTHENTICATION_REQUIRED" || issue.code === "SITE_ACCESS_BLOCKED")) goalMode.handoff("A page needs the user to sign in or the site is blocked.");
       }),
-      createDeliverableTools({ workspaceDir: cwd, onFile: (path) => emit({ kind: "file", path }) }),
+      createDeliverableTools({ workspaceDir: cwd, onFile: (path) => { goalMode.recordFile(path); emit({ kind: "file", path }); } }),
       goalMode.extension,
       createCodemodeExtension({ mode: "on" }),
     ];
   }
 
-  function readOriginal(id: number, signal?: AbortSignal): Promise<string> {
-    if (signal?.aborted) return Promise.resolve("Original page read cancelled.");
+  function readOriginal(id: number, signal?: AbortSignal): Promise<OriginalPageResult> {
+    if (signal?.aborted) return Promise.resolve({ text: "Original page read cancelled.", ok: false });
     return new Promise((resolve) => {
       const requestId = nextSourceRead++;
-      const finish = (text: string) => {
+      const finish = (result: OriginalPageResult) => {
         clearTimeout(timer);
         signal?.removeEventListener("abort", abort);
         pendingSourceReads.delete(requestId);
-        resolve(text);
+        resolve(result);
       };
-      const abort = () => finish("Original page read cancelled.");
-      const timer = setTimeout(() => finish("Original page read timed out."), 10_000);
+      const abort = () => finish({ text: "Original page read cancelled.", ok: false });
+      const timer = setTimeout(() => finish({ text: "Original page read timed out.", ok: false }), 10_000);
       pendingSourceReads.set(requestId, finish);
       signal?.addEventListener("abort", abort, { once: true });
       send({ type: "task.browser.readSource", id, requestId });
@@ -318,6 +322,7 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
       providerOverride,
       deltas: { text: { buffer: "", timer: null }, thinking: { buffer: "", timer: null } },
       goal: null,
+      goalReferenceNumber: 1,
     } as Conversation;
     const emit = (e: AgentEvent) => event(e, conversation.promptId);
     const emitContextUsage = (compactedTokens?: number) => {
@@ -335,7 +340,7 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
         : null;
       emit({ kind: "context-usage", usage });
     };
-    const goal = mode === "local" ? createGoalMode({ onEvent: emit }) : null;
+    const goal = mode === "local" ? createGoalMode({ cwd, onEvent: emit }) : null;
     conversation.goal = goal;
     const openSession = async () => {
       // Project rule files ride along only for local-mode conversations with a selected project;
@@ -464,7 +469,7 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
     } else if (msg.type === "task.browser.targets") {
       replays.get(msg.id)?.updateTargets(msg.targets);
     } else if (msg.type === "task.browser.sourceResult") {
-      pendingSourceReads.get(msg.requestId)?.(msg.text);
+      pendingSourceReads.get(msg.requestId)?.({ text: msg.text, ok: msg.ok });
     } else if (msg.type === "task.browser.inventoryResult") {
       pendingInventories.get(msg.requestId)?.(msg.result);
     } else if (msg.type === "tabs") {
@@ -573,9 +578,10 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
           // so a conversation without a goal never offers it.
           if (msg.goal && msg.mode === "local") {
             goal = conversation.goal;
+            conversation.goalReferenceNumber = 1;
             baseTools = conversation.session.getActiveToolNames();
             conversation.session.setActiveToolsByName([...baseTools, GOAL_TOOL]);
-            goal?.start(msg.text, msg.goal.maxTurns);
+            goal?.start(msg.text, msg.goal.maxTurns, msg.taskDir);
           }
           const goalText = goal && msg.goal ? goalPromptNote(msg.goal.maxTurns) : "";
           // Referenced pages are read here and inlined, so the model has their content without a tool call.
@@ -585,6 +591,10 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
             terminal = { kind: "cancelled", id: msg.id, sessionFile: conversation.sessionFile };
           } else {
             const { referenceBlock, sourceBlock } = contextBlocks(msg.sourcePage, references);
+            if (goal) {
+              recordGoalReferences(goal, references, 1);
+              conversation.goalReferenceNumber += references.length;
+            }
             // The citation row rides its own logged event, ahead of the reply it annotates.
             event({ kind: "sources", sources: referenceSources(references) }, msg.id);
             const localBlock = msg.mode === "local" ? renderLocalReferences(msg.references ?? []) : "";
@@ -671,12 +681,18 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
           reject("任务已结束，无法追加到当前轮次。");
           return;
         }
-        const { referenceBlock, sourceBlock } = contextBlocks(request.sourcePage, references);
+        const goal = conversation.goal?.active() ? conversation.goal : null;
+        const firstReference = goal ? conversation.goalReferenceNumber : 1;
+        // Reserve indices before the await so concurrent steers cannot reuse them. A refused
+        // steer may leave a gap, and only an accepted steer supplies usable evidence.
+        if (goal) conversation.goalReferenceNumber += references.length;
+        const { referenceBlock, sourceBlock } = contextBlocks(request.sourcePage, references, firstReference);
         const localBlock = conversation.mode === "local" ? renderLocalReferences(request.references ?? []) : "";
         const fullText = [request.text, sourceBlock, referenceBlock, localBlock].filter(Boolean).join("\n\n");
         const images = request.images?.map((image) => ({ type: "image" as const, data: image.data, mimeType: image.mimeType }));
         const result = await conversation.session.steer(fullText, images?.length ? images : undefined);
         if (result !== "queued") throw new Error("这条消息没有加入当前轮次");
+        if (goal && conversation.promptId === request.promptId) recordGoalReferences(goal, references, firstReference);
         // The citation row joins the log only once pi accepted the message.
         if (references.length) event({ kind: "sources", sources: referenceSources(references) }, request.promptId);
         // Logged so the mid-turn user row replays from the task record like it rendered live.
@@ -742,12 +758,18 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
 
 /** Page-context blocks appended to one user message: the source tab's metadata and the resolved
  * referenced pages. Shared by prompts and steered follow-ups so both carry the same context. */
-function contextBlocks(sourcePage: AgentPrompt["sourcePage"], references: readonly ResolvedReference[]): { referenceBlock: string; sourceBlock: string } {
-  const referenceBlock = renderReferences(references);
+function contextBlocks(sourcePage: AgentPrompt["sourcePage"], references: readonly ResolvedReference[], firstReference?: number): { referenceBlock: string; sourceBlock: string } {
+  const referenceBlock = renderReferences(references, firstReference);
   const sourceBlock = sourcePage
     ? `Original tab for this turn (metadata): ${JSON.stringify({ title: sourcePage.title, url: sourcePage.url })}. The user's wording like 当前页面 or 'this page' names this tab, never a page the task opened; when this tab can serve the request instead of a task page, do it in this tab.`
     : "";
   return { referenceBlock, sourceBlock };
+}
+
+function recordGoalReferences(goal: GoalMode, references: readonly ResolvedReference[], firstReference: number): void {
+  references.forEach((reference, index) => {
+    if (reference.kind !== "unavailable") goal.recordReference(firstReference + index);
+  });
 }
 
 /** Display caps for one execution node: the panel shows the command and the tool's own output in

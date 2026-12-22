@@ -150,11 +150,19 @@ export function goalLabel(event: GoalEvent): string {
     case "active":
       return t(`目标模式 · 第 ${turns}/${maxTurns} 轮`, `Goal mode · run ${turns}/${maxTurns}`);
     case "complete":
+      if (event.evidence?.length === 1 && event.evidence[0] === "self") {
+        return t(`目标已完成（${turns} 轮，模型自检）${reason ? `：${reason}` : ""}`, `Goal complete (${turns} runs, model self-check)${reason ? `: ${reason}` : ""}`);
+      }
       return reason ? t(`目标已完成（${turns} 轮）：${reason}`, `Goal complete (${turns} runs): ${reason}`) : t(`目标已完成（${turns} 轮）`, `Goal complete (${turns} runs)`);
     case "blocked":
       return reason ? t(`目标受阻，已停止（${turns} 轮）：${reason}`, `Goal blocked, stopped (${turns} runs): ${reason}`) : t(`目标受阻，已停止（${turns} 轮）`, `Goal blocked, stopped (${turns} runs)`);
     case "budget":
       return t(`目标未完成：已达 ${maxTurns} 轮上限`, `Goal not met: the ${maxTurns}-run limit was reached`);
+    case "stalled":
+      return t(
+        `目标未完成：连续两轮没有新进展，已停止${reason ? `（${reason}）` : ""}`,
+        `Goal not met: stopped after two runs without progress${reason ? ` (${reason})` : ""}`,
+      );
     case "handoff":
       return t("目标已暂停：有一步需要你亲手完成，做完后可再次发送继续", "Goal paused: a step needs you; send again to continue");
     case "unmarked":

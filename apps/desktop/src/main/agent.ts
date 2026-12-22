@@ -774,11 +774,11 @@ export class AgentProcess {
     } else if (msg.type === "task.browser.readSource") {
       const port = this.port;
       const browser = this.taskBrowsers.get(msg.id);
-      const reply = (text: string) => {
-        if (port === this.port) port?.postMessage({ type: "task.browser.sourceResult", requestId: msg.requestId, text });
+      const reply = (text: string, ok: boolean) => {
+        if (port === this.port) port?.postMessage({ type: "task.browser.sourceResult", requestId: msg.requestId, text, ok });
       };
-      if (browser) void browser.readSource().then(reply, (error: Error) => reply(error.message));
-      else reply("No active local browser task.");
+      if (browser) void browser.readSource().then((text) => reply(text, true), (error: Error) => reply(error.message, false));
+      else reply("No active local browser task.", false);
     } else if (msg.type === "task.browser.inventory") {
       let result: BrowserInventoryResult;
       try {
