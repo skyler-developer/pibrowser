@@ -253,9 +253,18 @@ export class ShellApp {
       setCookie: (cookie) => setImportedCookie(cookie),
       settings: () => this.settings,
       saveSettings: (next) => {
-        this.settingsStore.save(next);
-        this.settings = next;
-        this.publishSettingsChange();
+        // Settings writes run one at a time; the import owns only its two fields, so a save it
+        // passed over keeps whatever another writer stored while the import was running.
+        void this.settingsUpdates.run(async () => {
+          const merged: AppSettings = {
+            ...this.settings,
+            chromeImportPromptDismissed: next.chromeImportPromptDismissed,
+            ...(next.lastChromeImport ? { lastChromeImport: next.lastChromeImport } : {}),
+          };
+          this.settingsStore.save(merged);
+          this.settings = merged;
+          this.publishSettingsChange();
+        }).catch((error) => console.warn("[settings] failed to save the Chrome import state:", error));
       },
     });
     this.zoom = new ZoomStore(userData);
@@ -468,7 +477,12 @@ export class ShellApp {
       const kinds: PermissionKind[] = permission === "media"
         ? details.mediaType === "video" ? ["camera"] : details.mediaType === "audio" ? ["microphone"] : ["camera", "microphone"]
         : permissionKindsOf(permission, []);
-      const origin = details.securityOrigin || requestingOrigin || originOf(webContents.getURL());
+      const requestingUrl = details.requestingUrl || webContents.getURL();
+      const reported = details.securityOrigin || requestingOrigin || originOf(requestingUrl);
+      // requestPermission keys a local file as "file://" from its request URL. A check that reports
+      // the local file's origin as "null" reads the same decision only with the same normalization;
+      // an opaque embedded frame (about:srcdoc, sandboxed iframe) has a non-file URL and stays "null".
+      const origin = reported === "null" && requestingUrl.startsWith("file:") ? "file://" : reported;
       return decisionKeys(kinds, permission).every((key) => this.permissionDecisions.get(`${origin}|${key}`) === "allow-always");
     });
   }
@@ -967,6 +981,11 @@ export class ShellApp {
       this.hideOmniboxPopup(shellRecord);
       // The shell tracked the tooltip; its replacement starts without one.
       shellRecord.tooltip?.hide();
+      // The prompt that would answer them lived in the gone renderer: drop them instead of leaving
+      // the page's permission request waiting for a decision that can no longer arrive.
+      for (const [id, pending] of this.pendingPermissions) {
+        if (pending.win === win) this.dropPermission(id, "ignored");
+      }
     });
     win.webContents.on("did-start-navigation", ({ isMainFrame }) => {
       if (isMainFrame) {
@@ -1191,13 +1210,16 @@ export class ShellApp {
   }
 
   private toggleBookmarksBar(): void {
-    this.settings.showBookmarksBar = !this.settings.showBookmarksBar;
-    this.settingsStore.save(this.settings);
-    this.rebuildMenu();
-    for (const shell of this.shells.values()) {
-      shell.tabs.layout();
-      shell.win.webContents.send(IPC.SHELL_LAYOUT_CHANGED, this.layoutState(shell));
-    }
+    void this.settingsUpdates.run(async () => {
+      const next = { ...this.settings, showBookmarksBar: !this.settings.showBookmarksBar };
+      this.settingsStore.save(next);
+      this.settings = next;
+      this.rebuildMenu();
+      for (const shell of this.shells.values()) {
+        shell.tabs.layout();
+        shell.win.webContents.send(IPC.SHELL_LAYOUT_CHANGED, this.layoutState(shell));
+      }
+    }).catch((error) => console.warn("[settings] failed to save the bookmarks bar switch:", error));
   }
 
   /** Site info must be stacked above the tab's native view, not merely above the shell DOM. */
@@ -2290,6 +2312,8 @@ export class ShellApp {
       }
       this.settings.panelWidth = clamped;
       if (this.panelWidthSaveTimer) clearTimeout(this.panelWidthSaveTimer);
+      // The timer saves whatever this.settings holds when it fires, so a queued settings write
+      // that snapshots the object in between still carries this width.
       this.panelWidthSaveTimer = setTimeout(() => this.settingsStore.save(this.settings), 300);
       // The preference is shared, but each window clamps it to its own bounds.
       for (const shell of this.shells.values()) {
@@ -2423,12 +2447,14 @@ export class ShellApp {
     }));
     ipcMain.handle(IPC.SETTINGS_SET_THEME, (_e, theme: unknown) => {
       if (!isThemePreference(theme)) throw new Error("Invalid theme preference");
-      if (theme === this.settings.theme) return;
-      const next = { ...this.settings, theme };
-      this.settingsStore.save(next);
-      this.settings = next;
-      nativeTheme.themeSource = theme;
-      for (const { win } of this.shells.values()) win.webContents.send(IPC.SETTINGS_THEME_CHANGED, theme);
+      return this.settingsUpdates.run(async () => {
+        if (theme === this.settings.theme) return;
+        const next = { ...this.settings, theme };
+        this.settingsStore.save(next);
+        this.settings = next;
+        nativeTheme.themeSource = theme;
+        for (const { win } of this.shells.values()) win.webContents.send(IPC.SETTINGS_THEME_CHANGED, theme);
+      });
     });
     ipcMain.handle(IPC.SETTINGS_SET_KEY, (_e, providerId: unknown, key: unknown) => this.settingsUpdates.run(async () => {
       if (typeof providerId !== "string" || !providerId || providerId.length > 64) throw new Error("无效的供应商 ID");
@@ -2581,9 +2607,12 @@ export class ShellApp {
           warnBeforeQuit: this.settings.warnBeforeQuit,
           pluginItems,
           onWarnBeforeQuitToggle: (value) => {
-            this.settings.warnBeforeQuit = value;
-            this.settingsStore.save(this.settings);
-            this.rebuildMenu();
+            void this.settingsUpdates.run(async () => {
+              const next = { ...this.settings, warnBeforeQuit: value };
+              this.settingsStore.save(next);
+              this.settings = next;
+              this.rebuildMenu();
+            }).catch((error) => console.warn("[settings] failed to save the quit guard preference:", error));
           },
           // Cmd-T opens next to the active tab; the strip's "+" button still appends, as in Chrome.
           onNewTab: () => this.forEachShell((s) => this.newTabNextToActive(s)),
@@ -2593,13 +2622,16 @@ export class ShellApp {
           onToggleRail: () => this.forEachShell((s) => this.setRailCollapsed(s, !s.railCollapsed)),
           verticalTabs: this.settings.tabLayout === "vertical",
           onToggleVerticalTabs: () => {
-            this.settings.tabLayout = this.settings.tabLayout === "vertical" ? "horizontal" : "vertical";
-            this.settingsStore.save(this.settings);
-            this.rebuildMenu();
-            for (const shell of this.shells.values()) {
-              shell.tabs.layout();
-              shell.win.webContents.send(IPC.SHELL_LAYOUT_CHANGED, this.layoutState(shell));
-            }
+            void this.settingsUpdates.run(async () => {
+              const next: AppSettings = { ...this.settings, tabLayout: this.settings.tabLayout === "vertical" ? "horizontal" : "vertical" };
+              this.settingsStore.save(next);
+              this.settings = next;
+              this.rebuildMenu();
+              for (const shell of this.shells.values()) {
+                shell.tabs.layout();
+                shell.win.webContents.send(IPC.SHELL_LAYOUT_CHANGED, this.layoutState(shell));
+              }
+            }).catch((error) => console.warn("[settings] failed to save the tab layout switch:", error));
           },
           onCloseTab: () => this.forEachShell((s) => s.tabs.closeActive()),
           onCloseWindow: () => this.forEachShell((s) => s.win.close()),
@@ -2620,10 +2652,13 @@ export class ShellApp {
           }),
           showFullUrls: this.settings.alwaysShowFullUrls,
           onToggleShowFullUrls: () => {
-            this.settings.alwaysShowFullUrls = !this.settings.alwaysShowFullUrls;
-            this.settingsStore.save(this.settings);
-            this.rebuildMenu();
-            for (const shell of this.shells.values()) shell.win.webContents.send(IPC.SHELL_LAYOUT_CHANGED, this.layoutState(shell));
+            void this.settingsUpdates.run(async () => {
+              const next = { ...this.settings, alwaysShowFullUrls: !this.settings.alwaysShowFullUrls };
+              this.settingsStore.save(next);
+              this.settings = next;
+              this.rebuildMenu();
+              for (const shell of this.shells.values()) shell.win.webContents.send(IPC.SHELL_LAYOUT_CHANGED, this.layoutState(shell));
+            }).catch((error) => console.warn("[settings] failed to save the full URL switch:", error));
           },
           showBookmarksBar: this.settings.showBookmarksBar,
           onToggleBookmarksBar: () => this.toggleBookmarksBar(),

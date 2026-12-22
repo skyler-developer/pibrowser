@@ -1364,6 +1364,9 @@ body.panel-dragging { cursor: col-resize; user-select: none; }
   position: absolute;
   top: 8px;
   right: 8px;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
 }
 
 .permission-error { margin: 0; color: var(--danger); font-size: 12px; }

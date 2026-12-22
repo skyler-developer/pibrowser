@@ -209,11 +209,31 @@ test("a fork before the oldest visible task can resume pi context with zero copi
     id: forkId, title: "原会话", mode: "local", project: { id: "project-a", name: "A", path: "/projects/a" },
     sessionFile: "branch.jsonl", turns: [],
   });
+  const listed = store.listConversations().find((item) => item.id === forkId);
+  assert.equal(listed?.turnCount, 0, "the context-only branch is listed instead of staying invisible");
+  assert.equal(listed?.title, "原会话");
+  assert.equal(listed?.mode, "local");
+  assert.equal(listed?.sessionFile, "branch.jsonl");
+  assert.equal(listed?.projectId, "project-a");
   const next = store.begin({ text: "重试", mode: "local", projectId: "project-a", projectName: "A", projectPath: "/projects/a" });
   store.attachSession(next.id, "branch.jsonl", "pi-pruned-reply");
   assert.equal(store.readConversation(forkId).turns[0].id, next.id);
+  assert.equal(store.listConversations().find((item) => item.id === forkId)?.turnCount, 1, "the branch lists its first turn once saved");
+  assert.equal(store.listConversations().filter((item) => item.id === forkId).length, 1, "the branch is not listed twice");
   assert.deepEqual(store.deleteConversation(forkId), { sessionFile: "branch.jsonl" });
   assert.equal(store.readConversation(forkId), null);
+});
+
+test("a conversation whose turns all aged out of retention stays out of the history list", (t) => {
+  const userData = mkdtempSync(join(tmpdir(), "pibrowser-aged-out-"));
+  t.after(() => rmSync(userData, { recursive: true, force: true }));
+  const store = new TaskStore(userData);
+  const task = store.begin({ text: "旧会话", mode: "local" });
+  store.attachSession(task.id, "aged.jsonl");
+  store.finish(task.id, "done");
+  // Retention removes a task directory; a conversation record with a session file survives it.
+  rmSync(store.receiptDirectory(task.id), { recursive: true, force: true });
+  assert.equal(store.listConversations().length, 0, "an unmarked record with no turns is not listed");
 });
 
 for (const name of ["attachment-1.png", "task.jsonl"]) {

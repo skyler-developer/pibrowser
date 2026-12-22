@@ -71,6 +71,8 @@ const conversationSchema = z.strictObject({
   sessionFile: z.string().min(1).optional(),
   mode: modeSchema,
   project: projectSchema.optional(),
+  /** A fork cut before the oldest retained turn: it holds only pi context until its first task is saved. */
+  branch: z.literal(true).optional(),
 });
 type StoredConversation = z.output<typeof conversationSchema>;
 
@@ -328,7 +330,8 @@ export class TaskStore {
   /** Most recently active conversations first; renaming moves a row without changing its turn time. */
   listConversations(): ConversationSummary[] {
     const summaries: { summary: ConversationSummary; orderAt: string }[] = [];
-    for (const [id, tasks] of this.groupTasks()) {
+    const groups = this.groupTasks();
+    for (const [id, tasks] of groups) {
       const conversation = this.readConversationRecord(id);
       if (!conversation) continue;
       const [latest] = tasks;
@@ -346,6 +349,20 @@ export class TaskStore {
           ...(sources.length ? { sourceUrls: sources } : {}),
         },
         orderAt: conversation.renamedAt && conversation.renamedAt > updatedAt ? conversation.renamedAt : updatedAt,
+      });
+    }
+    // A branch cut before a conversation's oldest retained turn holds only pi context: it has a
+    // session file to resume, so it is listed by its creation time instead of staying invisible. A
+    // record whose turns aged out of retention carries no branch mark and stays out of the list.
+    for (const conversation of this.conversationRecords()) {
+      if (groups.has(conversation.id) || !conversation.sessionFile || !conversation.branch) continue;
+      const { id, title, starred, sessionFile, project, createdAt, mode } = conversation;
+      summaries.push({
+        summary: {
+          id, title, starred, sessionFile, updatedAt: createdAt, turnCount: 0, mode,
+          ...(project ? { projectId: project.id, projectName: project.name, projectPath: project.path } : {}),
+        },
+        orderAt: createdAt,
       });
     }
     return summaries.sort((a, b) => b.orderAt.localeCompare(a.orderAt)).map(({ summary }) => summary);
@@ -464,6 +481,7 @@ export class TaskStore {
       this.writeConversation({
         id, createdAt: copiedAt, nextSequence: Math.max(count, 1), title: source.title, starred: false,
         sessionFile: forkedFile, mode, project: source.project,
+        ...(count === 0 ? { branch: true as const } : {}),
       });
     } catch (error) {
       for (const dir of created) {
@@ -496,16 +514,22 @@ export class TaskStore {
   private sessions(): Map<string, string> {
     if (this.sessionIds) return this.sessionIds;
     const sessions = new Map<string, string>();
-    const root = join(this.userData, "conversations");
-    if (existsSync(root)) {
-      for (const name of readdirSync(root)) {
-        if (!name.endsWith(".json")) continue;
-        const conversation = this.readConversationRecord(name.slice(0, -5));
-        if (conversation?.sessionFile) sessions.set(conversation.sessionFile, conversation.id);
-      }
+    for (const conversation of this.conversationRecords()) {
+      if (conversation.sessionFile) sessions.set(conversation.sessionFile, conversation.id);
     }
     this.sessionIds = sessions;
     return sessions;
+  }
+
+  /** Every readable conversation record on disk; the session lookup and the history list share it. */
+  private conversationRecords(): StoredConversation[] {
+    const root = join(this.userData, "conversations");
+    if (!existsSync(root)) return [];
+    return readdirSync(root).flatMap((name) => {
+      if (!name.endsWith(".json")) return [];
+      const conversation = this.readConversationRecord(name.slice(0, -5));
+      return conversation ? [conversation] : [];
+    });
   }
 
   private findSession(sessionFile: string): StoredConversation | null {

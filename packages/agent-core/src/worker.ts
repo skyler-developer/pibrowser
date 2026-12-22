@@ -603,7 +603,9 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
           }
         }
         const wasCancelled = cancelled.delete(msg.id);
-        if (wasCancelled) terminal = { kind: "cancelled", id: msg.id, sessionFile: conversation?.sessionFile ?? "" };
+        // A Stop pressed after the model already finished, while the browser was closing, must not
+        // turn the completed answer into a cancelled task: its text, completion and goal outcome stay.
+        if (wasCancelled && terminal.kind !== "done") terminal = { kind: "cancelled", id: msg.id, sessionFile: conversation?.sessionFile ?? "" };
         if (terminal.kind !== "error" && !announced) terminal.sessionFile = "";
         const endLeaf = conversation && sessionBoundary(conversation.sessionManager);
         const sessionEndId = announced && endLeaf && endLeaf !== startLeaf ? endLeaf : undefined;
