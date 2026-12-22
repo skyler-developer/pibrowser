@@ -1,6 +1,6 @@
 # 评测取证与对标方法论（PI 浏览器 vs 参考产品）
 
-- 版本：v3.3（2026-12-22，文档修订号，与用例集版本号各自独立）
+- 版本：v3.4（2026-12-23，文档修订号，与用例集版本号各自独立）
 - 用途：对 PI 浏览器与参考产品（对标浏览器）做能力、速度、轮次对比评测时，**先定义证据从哪来、可信到什么程度，再跑数字**。本文沉淀 2026-12-09/10 全量对比实测（28 用例）中验证过与踩过坑的取证方式。
 - 不适用：不需要跨产品对比的单侧自测（PI 浏览器本身只读原生日志即可）；参考产品不开放本机运行或流量不可见时，相关指标降级为「不可比」。
 
@@ -137,6 +137,12 @@ open -na "<App>.app" --args --remote-debugging-port=9333 \
 69. **Wikipedia 仍为 DNS 污染环境故障（2026-12-22）**：`en.wikipedia.org` 直连/代理均被污染（解析到 `199.59.148.20` / `2001::1`），DoH 得到的真实 IP 也超时。c2 首跑 425.8s 超时后重跑 174.2s 通过、c24 两轮均 `waitForFunction` 420s 超时（Tabbit 走可访问镜像通过）；c18 也显著拉长。报告须给出全 20 例与本地 16 例子集（排除 c2/c5/c18/c24）两套汇总，并明确 pinned 基线待网络恢复后重建。
 70. **B 线墙钟 `seconds` 含子 Agent 思考间隙（2026-12-22）**：外部 Agent CLI 对比里 `seconds` 是子 Agent 墙钟，包含读 Skill、思考与写/改脚本的时间；不能直接拿三侧墙钟差归因 CLI 性能。报告须并列 `commands[].durationMs` 累计与业务轮次：本轮 PIB c86–c90 墙钟 24–37s 但 CLI 累计约 0.5–0.6s，ego c51 32.6s 但 CLI 累计 0.74s，三侧单步 CLI 执行多数 <1.7s（仅 c2 失败步 25–30s）。
 71. **B 线三侧记录 schema 存在偏差（2026-12-22）**：三侧 jsonl 顶层字段、`commandCount == len(commands)`、`contaminated: null` 齐全，但 PIB 38 条协议命令（`diagnose`/`finish`）缺 `urlBefore/urlAfter/script/stdin`；Tabbit 用 `stdin/script` 键而非 `script`，只读/handoff 命令 requestId 为空；ego 无协议命令层、用 `stdoutSummary` 摘要文本替代 `stdout/stderr/stdin`，无 `receipt` 对象与可选 `operations`，18 个 `finish({keep:[]})` 与 c51 handoff 收尾轮不计入 `businessRoundCount`。复核时按原始 jsonl 标注差异，不改写证据；下轮子 Agent 记录模板应要求每条命令带齐字段或显式 null。
+72. **CLI endpoint 误连用户日常实例（2026-12-23）**：B 线 pibrowser-cli 整批返回 `CLI_INVALID_ARGUMENT: safeStorage.decryptStringAsync is temporarily unavailable`。根因三重叠加：bash 工具每次调用是独立 shell（`export PI_BROWSER_USER_DATA` 不跨调用持久，仅首条命令生效）；CLI endpoint 发现顺序在 env 缺失时回退默认 `~/Library/Application Support/PI 浏览器`，连到用户日常安装版 app；`diagnose` 输出与评测实例几乎无法区分（日常 app 同样开着 externalAgentCli）。防线：所有 CLI 命令逐条内联 env 前缀，且用 `endpoint.json` 的 browserPid 核对连接目标。附带产品观察（记 B 线 P1）：安装版日常实例的 async decrypt 失败被 delegate catch 统一包装为 `CLI_INVALID_ARGUMENT` 透传，错误分类不当且对调用方不可自愈；根因待查。
+73. **主 Agent 给子 Agent 的用例文本必须原样复制（2026-12-23）**：本轮凭记忆给子 Agent 复述 12 个用例，其中 c1/c2/c27 页面类型写错、c28/c29/c42/c53/c61/c75/c76/c77/c87 页面名与任务内容全错，导致 0400 轮 10 例 `SETUP_PAGE_404`，rep:2 从 cli-cases.json 逐字复制后重跑恢复。规则：用例文本只允许从 cli-cases.json/cases.json 原样复制，禁止凭上下文记忆改写。
+74. **子 Agent ok 初判口径需在提示词显式约定（2026-12-23）**：c51 类「登录墙交还」用例三侧 CLI 都正确触发 handoff（PIB handoff、Tabbit finish 不丢弃、ego `task.handOff()`），但不同子 Agent 的 `ok` 初判口径不一（有的按「任务未完成」记 false，有的按「正确交还」记 true）。B 线报告须并列严格口径与「handoff 视为达成」两个数字；提示词中显式约定 handoff 用例的成功标准。
+75. **Tabbit 默认模型漂移（2026-12-23）**：Tabbit `Preferences.tabbit.local_agent.model` 被日常使用改为 minimax-m4，与评测对齐的 deepseek-flash 不一致。开跑前每日核对默认模型；wire 抽取时按请求体验证模型（本轮 311/311 POST 均为 deepseek-flash 已核验）。
+76. **wire function_call 统计必须按 `output_item.added` 事件过滤（2026-12-23）**：全文匹配 `"type":"function_call"` 会把 `response.completed` 汇总输出与重复出现的工具定义计入，得到约 3 倍计数（实测 832 vs 真值 284）；必须按 SSE `response.output_item.added` 事件且 `item.type=="function_call"` 过滤，与驱动 toolCalls 逐例对齐验证。
+77. **wire 用例分割标记须唯一（2026-12-23）**：按 prompt 前 24 字符做逐例分割标记会碰撞：c2/c24 前缀同为「打开 https://en.wikipedia.org/w」，c3 prompt 不足 24 字符产生空标记匹配所有请求。分割标记须取 prompt 内唯一中段子串，或用驱动的起止索引手工复核边界。
 
 ## 6. 机制化工具（2026-12-11 落地，驱动的内置能力）
 
@@ -241,3 +247,4 @@ node evaluation/harness/ledger.mjs show
 
 - 2026-12-21 v3.2：新增坑 62–65（c86 checker 对「解释中提及被排除项」误伤并修复；`findPiBrowserSession` 只匹配首个 user 消息修复坑 63；驱动跑次须带 `PI_BROWSER_USER_DATA`；用例集 v3.3 滚动执行与规则张力）。`run-pibrowser.mjs`/`run-tabbit.mjs` 新增 c82–c86 CHECKS，`lib.mjs` 修会话匹配并补单测。来源：cases v3.3 夜间全量（双侧原判 19/20，c86 经离线复核改判后均 20/20）+ cli-cases v1.5 三侧 CLI（均 19/20，唯一未过为 c51 handoff）。属评测器改动，下一轮产品侧跑次前先重建基线（本轮末尾已跑 pinned 13 例 ×3，台账 L-018）。
 - 2026-12-22 v3.3：新增坑 66–71（v3.4 再滚动与规则张力；驱动必须后台化且两侧串行、`--out` 追加写；Tabbit 200KB wire 截断的时间窗归属；Wikipedia DNS 污染环境故障与全量/本地子集两套口径；B 线墙钟含子 Agent 思考间隙；B 线三侧记录 schema 偏差）。`run-pibrowser.mjs` 新增 c87–c91 CHECKS（本地 `run-tabbit.mjs` 同步），与 cases v3.4/cli-cases v1.6 滚动同步。来源：cases v3.4 夜间全量（PIB 19/20：c24 环境；Tabbit 20/20，c24 走镜像）+ cli-cases v1.6 三侧 CLI（均 18/20：c2 环境、c51 handoff，本地能力 18/18）。本轮无产品 P0/P1 落码，未改产品代码，也未新增 `ledger.tsv`/`cli-ledger.tsv` 行（Wikipedia 不可达使 pinned 含 c2/c24 不稳定，待网络恢复后、下一轮产品改动前先重建基线）。属评测器改动，与产品优化分开提交。
+- 2026-12-23 v3.4：新增坑 72–77（CLI endpoint 误连用户日常实例：env 不跨 bash 调用持久 + 默认回退 + diagnose 无法区分实例，须逐命令内联 env 并用 endpoint.json browserPid 核对；主 Agent 给子 Agent 的用例文本必须原样复制；子 Agent ok 初判口径需显式约定；Tabbit 默认模型漂移每日核对；wire function_call 按 output_item.added 过滤；wire 用例分割标记须唯一）。`run-pibrowser.mjs` 新增 c92–c96 CHECKS（本地 `run-tabbit.mjs` 同步），与 cases v3.5/cli-cases v1.7 滚动同步。来源：cases v3.5 夜间全量（PIB 20/20，c92 修正判定口径后补跑；Tabbit 20/20；Wikipedia 三例 DNS 污染双侧一致）+ cli-cases v1.7 三侧 CLI（PIB 17/20 严格口径 + c57 effect 语义、c51 handoff、c2 网络；Tabbit 19/20；ego 18/20）。本轮无产品 P0/P1 落码，未新增 `ledger.tsv`/`cli-ledger.tsv` 行（沿用 v3.3 先例：B 线 P1 项待下一轮统一落码并做 CLI 台账前后对比；Wikipedia 污染使 pinned 仍不稳定，待网络恢复后、下一轮产品改动前先重建基线）。属评测器改动，与产品优化分开提交。

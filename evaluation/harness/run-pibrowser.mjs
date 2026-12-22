@@ -819,6 +819,35 @@ const CHECKS = {
     const ok = status === "shipped" && count === "4" && summary === "共 4 行，合计 ¥450" && replyOk;
     return { ok, detail: `status=${status} count=${count} summary="${summary}" replyOk=${replyOk}` };
   },
+  c92: async (r, p) => {
+    if (!p) return { ok: false, detail: "no page" };
+    const inner = p.frames().find((f) => f.url().endsWith("frames-inner.html"));
+    const status = inner ? ((await inner.textContent("#status").catch(() => null)) ?? "").trim() : null;
+    const replyOk = /\b4\b|四/.test(r.reply) && /\b1\b|一/.test(r.reply);
+    const ok = status === "items: 4, done: 1" && replyOk;
+    return { ok, detail: `status="${status}" replyOk=${replyOk}` };
+  },
+  c93: async (r) => {
+    const hasCount = /\b3\b|三/.test(r.reply);
+    const hasTime = /0?3:00\s*UTC/i.test(r.reply);
+    return { ok: hasCount && hasTime, detail: `count=${hasCount} time=${hasTime} reply="${r.reply.slice(0, 120)}"` };
+  },
+  c94: async (r, p) => {
+    const replyOk = /#?\b999\b/.test(r.reply);
+    const atBottom = p ? await p.$eval("#viewport", (el) => el.scrollTop + el.clientHeight >= el.scrollHeight - 50).catch(() => null) : null;
+    return { ok: replyOk, detail: `replyOk=${replyOk} atBottom=${atBottom} reply="${r.reply.slice(0, 80)}"` };
+  },
+  c95: async (r, p) => {
+    if (!p) return { ok: false, detail: "no page" };
+    const summary = ((await p.textContent("#summary").catch(() => null)) ?? "").trim();
+    const ok = summary === "SURVEY-OK Lin | Team | yearly | Analytics" && /SURVEY-OK/i.test(r.reply);
+    return { ok, detail: `summary="${summary}"` };
+  },
+  c96: async (r) => {
+    const owners = /mira/i.test(r.reply) && /jonas/i.test(r.reply) && /petra/i.test(r.reply);
+    const items = /redirect|重定向/i.test(r.reply) && /pricing|定价/i.test(r.reply) && /release/i.test(r.reply);
+    return { ok: owners && items, detail: `owners=${owners} items=${items} reply="${r.reply.slice(0, 120)}"` };
+  },
 };
 
 // mode switching happens per-tab via setLocalMode in ask()
