@@ -159,14 +159,14 @@ async function runStage(stage, profile, baseUrl, knownId) {
     const openSettings = async () => {
       const menu = await openExtensionsMenu();
       await menu.executeJavaScript(`document.querySelector('[data-menu-action="manage-extensions"]').click()`).catch((error) => { if (!menu.isDestroyed()) throw error; });
-      await until("extension settings", () => js(() => Boolean(document.querySelector(".settings:not([hidden]) .chrome-extension-settings"))));
+      await until("extension settings", () => js(() => Boolean(document.querySelector(".extensions-page:not([hidden]) .chrome-extension-list, .extensions-page:not([hidden]) .chrome-extension-empty"))));
     };
     const closeSettings = async () => {
       await js(async () => {
         const active = (await window.piBrowser.tabs.list()).find((tab) => tab.active);
-        if (active?.url === "pibrowser://settings") await window.piBrowser.tabs.close(active.id);
+        if (active?.url === "pibrowser://extensions") await window.piBrowser.tabs.close(active.id);
       });
-      await until("settings closed", () => js(() => !document.querySelector(".settings")));
+      await until("settings closed", () => js(() => !document.querySelector(".extensions-page")));
     };
 
     if (stage.startsWith("external-")) {
@@ -272,7 +272,7 @@ async function runStage(stage, profile, baseUrl, knownId) {
         tabs.find((tab) => tab.active)?.url.includes("/options.html"))));
       let tabs = await js(() => window.piBrowser.tabs.list());
       const optionsTab = tabs.find((tab) => tab.active);
-      assert(tabs.some((tab) => tab.url === "pibrowser://settings" && !tab.active), "opening extension options keeps the settings tab");
+      assert(tabs.some((tab) => tab.url === "pibrowser://extensions" && !tab.active), "opening extension options keeps the extensions tab");
       const options = webContents.fromId(optionsTab.webContentsId);
       await until("service worker, storage and tabs.query", () => options.executeJavaScript(`window.runProbe().then((result) =>
         result.ok && result.stored.optionsProbe && result.stored.workerStarted && result.hasHttpTab && result.tabCount >= 2)`).catch(() => false));
@@ -362,7 +362,7 @@ async function runStage(stage, profile, baseUrl, knownId) {
         nativeTheme.themeSource = theme;
         await until(`${theme} extension settings painted`, () => js((theme) => matchMedia(`(prefers-color-scheme: ${theme})`).matches, theme));
         assert(await js(() => {
-          const body = document.querySelector(".settings-body");
+          const body = document.querySelector(".extensions-body");
           const entry = document.querySelector(".chrome-extension-entry");
           return body.scrollWidth <= body.clientWidth && entry.getBoundingClientRect().right <= body.getBoundingClientRect().right;
         }), `${theme} extension settings has no horizontal overflow`);
@@ -370,7 +370,7 @@ async function runStage(stage, profile, baseUrl, knownId) {
       }
       shellWindow.setContentSize(760, 700);
       await until("narrow extension settings", () => js(() => {
-        const body = document.querySelector(".settings-body");
+        const body = document.querySelector(".extensions-body");
         const entry = document.querySelector(".chrome-extension-entry");
         return body.scrollWidth <= body.clientWidth && entry.getBoundingClientRect().right <= body.getBoundingClientRect().right;
       }));

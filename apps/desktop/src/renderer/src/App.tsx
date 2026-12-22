@@ -1,6 +1,6 @@
 import { t } from "./ui-text";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { clampPanelWidth, LAYOUT, maxPanelWidth } from "../../shared/ipc";
+import { clampPanelWidth, INTERNAL_PAGES, LAYOUT, maxPanelWidth, type InternalPage } from "../../shared/ipc";
 import { safeDecodeURIComponent } from "../../shared/address";
 import { useSyncExternalStore, type CSSProperties } from "react";
 import { conversations } from "./conversations";
@@ -17,6 +17,7 @@ import { DownloadsPage, useActiveDownloadCount } from "./Downloads";
 import { FindBar } from "./FindBar";
 import { HistoryDrawer } from "./HistoryDrawer";
 import { HistoryPage } from "./HistoryPage";
+import { ExtensionsPage } from "./ChromeExtensions";
 import { ImportPrompt } from "./ImportPrompt";
 import { PermissionPrompt } from "./PermissionPrompt";
 import type { SettingsSectionRequest } from "./SettingsPage";
@@ -29,8 +30,26 @@ import { createProductUiRegistry, ProductUiSlot } from "./product-plugin-host/Pr
 import type { ProductUiPlugin } from "@pibrowser/plugin-sdk";
 import { bindProductTabs } from "./product-plugin-host/tabs";
 
-/** Page-area overlays hide the native page views while they are open. */
-type Overlay = "none" | "taskHistory" | "browserHistory";
+/** Popovers the shell draws itself; the page views stay visible underneath. Pages that replace the
+ * page area are internal-page tabs instead. */
+type Overlay = "none" | "taskHistory";
+/** Shell-drawn pages with a search field of their own: ⌘F and the menu's Find focus it instead of
+ * opening the find bar. */
+const INTERNAL_PAGE_SEARCH: Partial<Record<InternalPage, string>> = {
+  settings: ".settings-search-field input",
+  downloads: ".downloads-search input",
+  history: ".visits-search input",
+};
+/** Each internal page's tab: the active one, else the tracked one while it still shows that page. */
+function retainedInternalTabIds(next: TabSummary[], current: Partial<Record<InternalPage, string>>): Partial<Record<InternalPage, string>> {
+  const result: Partial<Record<InternalPage, string>> = {};
+  for (const page of Object.keys(INTERNAL_PAGES) as InternalPage[]) {
+    const id = next.find((tab) => tab.active && tab.internalPage === page)?.id
+      ?? next.find((tab) => tab.id === current[page] && tab.internalPage === page)?.id;
+    if (id) result[page] = id;
+  }
+  return result;
+}
 const PANEL_RESIZER_WIDTH = 9;
 const HISTORY_EXIT_MS = 160;
 function ToolbarIcon({ kind }: { kind: "chat" | "close" | "menu" }) {
@@ -61,7 +80,7 @@ export function App({ productPlugins }: { productPlugins: readonly ProductUiPlug
       return next;
     });
   };
-  const [{ tabs, settingsTabId, downloadsTabId }, setTabState] = useState<{ tabs: TabSummary[]; settingsTabId?: string; downloadsTabId?: string }>({ tabs: [] });
+  const [{ tabs, internalTabIds }, setTabState] = useState<{ tabs: TabSummary[]; internalTabIds: Partial<Record<InternalPage, string>> }>({ tabs: [], internalTabIds: {} });
   const [overlay, setOverlay] = useState<Overlay>("none");
   const [tabLayout, setTabLayout] = useState<TabLayout>("horizontal");
   const [railCollapsed, setRailCollapsed] = useState(false);
@@ -98,8 +117,6 @@ export function App({ productPlugins }: { productPlugins: readonly ProductUiPlug
   const overlayRef = useRef<Overlay>("none");
   const returnFocus = useRef<HTMLElement | null>(null);
   const restoreFocus = useRef(false);
-  const visibilityRequest = useRef(0);
-  const pageVisibility = useRef<Promise<void>>(Promise.resolve());
   const drag = useRef<{ startX: number; startWidth: number; width: number; frame: number | null } | null>(null);
   const historyExitTimer = useRef<number | null>(null);
   const panelVisibleRef = useRef(panelVisible);
@@ -113,7 +130,7 @@ export function App({ productPlugins }: { productPlugins: readonly ProductUiPlug
     cancelHistoryExit();
     const focused = trigger ?? document.activeElement;
     // Capture at the action, before the child has focused itself.
-    if (focused instanceof HTMLElement && focused !== document.body && !focused.closest('.settings, .page-overlay, .history')) {
+    if (focused instanceof HTMLElement && focused !== document.body && !focused.closest('.settings, .history')) {
       returnFocus.current = focused;
     } else if (overlayRef.current === "none") {
       returnFocus.current = null;
@@ -151,18 +168,33 @@ export function App({ productPlugins }: { productPlugins: readonly ProductUiPlug
     setFindOpen(false);
     void window.piBrowser.downloads.openTab().catch(() => setPluginError(t("无法打开下载记录，请重试", "Downloads could not be opened. Try again")));
   }, [closeOverlay]);
+  const openHistory = useCallback(() => {
+    closeOverlay(false);
+    setFindOpen(false);
+    void window.piBrowser.browserHistory.openTab().catch(() => setPluginError(t("无法打开历史记录，请重试", "History could not be opened. Try again")));
+  }, [closeOverlay]);
+  const openExtensions = useCallback(() => {
+    closeOverlay(false);
+    setFindOpen(false);
+    void window.piBrowser.chromeExtensions.openTab().catch(() => setPluginError(t("无法打开扩展管理页，请重试", "Extensions could not be opened. Try again")));
+  }, [closeOverlay]);
   const active = tabs.find((tab) => tab.active);
-  const settingsActive = active?.internalPage === "settings";
-  const downloadsActive = active?.internalPage === "downloads";
+  const activePage = active?.internalPage;
+  const settingsActive = activePage === "settings";
+  const downloadsActive = activePage === "downloads";
+  const historyActive = activePage === "history";
+  const extensionsActive = activePage === "extensions";
   // The task-group home carries its conversation id in the URL path (encoded session file); it is
   // a full internal page like Settings and Downloads, so the Agent panel stays hidden on it.
   // Fail-soft decode: a malformed id segment (e.g. a stray `%`) must not blank the whole shell.
-  const taskGroupId = active?.internalPage === "task-group" ? safeDecodeURIComponent(active.url.split("/").pop() ?? "") ?? undefined : undefined;
-  const projectsActive = active?.internalPage === "projects";
-  const internalActive = settingsActive || downloadsActive || taskGroupId !== undefined || projectsActive;
-  const pageHidden = overlay === "browserHistory";
-  const settingsVisible = settingsActive && !pageHidden;
-  const downloadsVisible = downloadsActive && !pageHidden;
+  const taskGroupId = activePage === "task-group" ? safeDecodeURIComponent(active?.url.split("/").pop() ?? "") ?? undefined : undefined;
+  const projectsActive = activePage === "projects";
+  const internalActive = settingsActive || downloadsActive || historyActive || extensionsActive || taskGroupId !== undefined || projectsActive;
+  const internalSearch = activePage ? INTERNAL_PAGE_SEARCH[activePage] : undefined;
+  const settingsTabId = internalTabIds.settings;
+  const downloadsTabId = internalTabIds.downloads;
+  const historyTabId = internalTabIds.history;
+  const extensionsTabId = internalTabIds.extensions;
   const sidebarVisible = panelVisible && !internalActive;
   // The width actually drawn: the main process animates it between 0 and the panel width, so the
   // sidebar and the page area move together instead of the panel popping in or out.
@@ -197,11 +229,8 @@ export function App({ productPlugins }: { productPlugins: readonly ProductUiPlug
     let useInitial = true;
     const setTabs = (next: TabSummary[]) => setTabState((current) => ({
       tabs: next,
-      // Keep the surface mounted when switching to a website, but only mount one copy of its form.
-      settingsTabId: next.find((tab) => tab.active && tab.internalPage === "settings")?.id ??
-        next.find((tab) => tab.id === current.settingsTabId && tab.internalPage === "settings")?.id,
-      downloadsTabId: next.find((tab) => tab.active && tab.internalPage === "downloads")?.id ??
-        next.find((tab) => tab.id === current.downloadsTabId && tab.internalPage === "downloads")?.id,
+      // Keep a page's surface mounted when switching to a website, but only mount one copy of its form.
+      internalTabIds: retainedInternalTabIds(next, current.internalTabIds),
     }));
     const off = window.piBrowser.tabs.onChanged((next) => { useInitial = false; setTabs(next); });
     void window.piBrowser.tabs.list().then((initial) => { if (useInitial) setTabs(initial); }).catch(() => undefined);
@@ -310,41 +339,27 @@ export function App({ productPlugins }: { productPlugins: readonly ProductUiPlug
   }, [sidebarWidth, railWidth, stripTop, pageTop, band, vertical]);
 
   useEffect(() => {
-    // Switching shell pages must not send an intermediate show/hide.
-    visibilityRequest.current++;
-    pageVisibility.current = window.piBrowser.shell.setPageHidden(pageHidden);
-  }, [pageHidden]);
-
-  useEffect(() => {
     let cancelled = false;
     let frame = 0;
-    const generation = visibilityRequest.current;
     const focusSurface = () => {
       frame = requestAnimationFrame(() => {
-        if (cancelled || generation !== visibilityRequest.current || overlayRef.current !== overlay || document.querySelector(".permission-pop")) return;
-        if (overlay === "browserHistory") {
-          const surface = document.querySelector<HTMLElement>(".page-overlay");
-          // The visibility round-trip can resolve after the user has already focused a field.
-          // Only choose the initial target while focus is still outside this surface.
-          if (surface?.contains(document.activeElement)) return;
-          const target = surface?.querySelector<HTMLElement>(".page-overlay-search");
-          (target ?? surface)?.focus({ preventScroll: true });
-        } else if (overlay === "none" && restoreFocus.current) {
+        if (cancelled || overlayRef.current !== overlay || document.querySelector(".permission-pop")) return;
+        if (overlay === "none" && restoreFocus.current) {
           restoreFocus.current = false;
           const target = returnFocus.current;
           if (target?.isConnected && !target.closest("[inert]") && !target.matches(":disabled")) target.focus({ preventScroll: true });
           // The session surface's sidebar toggle only exists while the sidebar is closed, so the
           // recorded trigger is gone by now; the toggle that replaced it takes the focus back.
           else if (isNewTab && document.querySelector<HTMLButtonElement>(".sidebar-toggle")) document.querySelector<HTMLButtonElement>(".sidebar-toggle")?.focus({ preventScroll: true });
-          else if (settingsActive || downloadsActive) document.querySelector<HTMLInputElement>(settingsActive ? ".settings-search-field input" : ".downloads-search input")?.focus({ preventScroll: true });
+          else if (internalSearch) document.querySelector<HTMLInputElement>(internalSearch)?.focus({ preventScroll: true });
           else if (panelVisibleRef.current || isNewTab) panel.current?.focusComposer();
           else (browserMenuTrigger.current ?? chatTrigger.current)?.focus({ preventScroll: true });
         }
       });
     };
-    void pageVisibility.current.then(focusSurface, () => { /* Never focus a page still covered by a native view. */ });
+    focusSurface();
     return () => { cancelled = true; cancelAnimationFrame(frame); };
-  }, [overlay, isNewTab, settingsActive, downloadsActive]);
+  }, [overlay, isNewTab, internalSearch]);
 
   useEffect(() => {
     const onEscape = (event: KeyboardEvent) => {
@@ -354,27 +369,23 @@ export function App({ productPlugins }: { productPlugins: readonly ProductUiPlug
         void window.piBrowser.shell.dismissBrowserMenu(true).catch(() => undefined);
         return;
       }
-      // Child popovers and HistoryDrawer get first refusal through normal bubbling.
-      if (overlayRef.current === "browserHistory") {
-        event.preventDefault();
-        closeOverlay();
-      }
     };
     window.addEventListener("keydown", onEscape);
     return () => window.removeEventListener("keydown", onEscape);
-  }, [closeOverlay]);
+  }, []);
 
   const openFind = useCallback(() => {
     const existing = document.querySelector<HTMLInputElement>(".findbar input");
     if (existing) { existing.focus(); existing.select(); return; }
     if (overlayRef.current !== "none") return;
-    if (settingsActive || downloadsActive) {
-      document.querySelector<HTMLInputElement>(settingsActive ? ".settings-search-field input" : ".downloads-search input")?.focus();
+    if (internalActive) {
+      // A shell-drawn page has no find bar; one with a search field takes the focus there.
+      if (internalSearch) document.querySelector<HTMLInputElement>(internalSearch)?.focus();
       return;
     }
     findTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setFindOpen(true);
-  }, [settingsActive, downloadsActive]);
+  }, [internalActive, internalSearch]);
 
   const toggleBrowserMenu = async (trigger: HTMLButtonElement, focusLast = false) => {
     if (browserMenuPending.current) {
@@ -384,7 +395,7 @@ export function App({ productPlugins }: { productPlugins: readonly ProductUiPlug
     trigger.focus({ preventScroll: true });
     const { right, bottom } = trigger.getBoundingClientRect();
     const canFindInPage = overlayRef.current === "none" &&
-      (settingsActive || downloadsActive || (!internalActive && !isNewTab && !active?.navigationError));
+      (Boolean(internalSearch) || (!internalActive && !isNewTab && !active?.navigationError));
     browserMenuPending.current = true;
     setBrowserMenuOpen(true);
     try {
@@ -393,8 +404,8 @@ export function App({ productPlugins }: { productPlugins: readonly ProductUiPlug
       trigger.focus({ preventScroll: true });
       switch (action) {
         case "settings": openSettings(); break;
-        case "manage-extensions": openSettings("plugins"); break;
-        case "history": openOverlay("browserHistory", trigger); break;
+        case "manage-extensions": openExtensions(); break;
+        case "history": openHistory(); break;
         case "downloads": openDownloads(); break;
         case "find": openFind(); break;
       }
@@ -419,7 +430,7 @@ export function App({ productPlugins }: { productPlugins: readonly ProductUiPlug
   // Menu-driven actions (⌘D / ⌘F / ⌘Y / ⌘⇧J and the Bookmarks bar toggle).
   useEffect(() => {
     const offSettings = window.piBrowser.shell.onOpenSettings(() => openSettings());
-    const offHistory = window.piBrowser.shell.onOpenHistory(() => openOverlay("browserHistory"));
+    const offHistory = window.piBrowser.shell.onOpenHistory(openHistory);
     const offDownloads = window.piBrowser.shell.onOpenDownloads(openDownloads);
     const offFind = window.piBrowser.shell.onOpenFind(openFind);
     return () => {
@@ -428,7 +439,7 @@ export function App({ productPlugins }: { productPlugins: readonly ProductUiPlug
       offDownloads();
       offFind();
     };
-  }, [openOverlay, openSettings, openDownloads, openFind]);
+  }, [openOverlay, openSettings, openDownloads, openHistory, openFind]);
 
   // ⌘D: toggle a bookmark for the current page. The star button does the same.
   const toggleBookmark = () => {
@@ -642,7 +653,7 @@ export function App({ productPlugins }: { productPlugins: readonly ProductUiPlug
           }}
         />
       ) : null}
-      {active?.navigationError && !pageHidden ? (
+      {active?.navigationError ? (
         <main className="navigation-error" aria-labelledby="navigation-error-title" aria-busy={active.loading}>
           <div className="navigation-error-content">
             <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -666,16 +677,17 @@ export function App({ productPlugins }: { productPlugins: readonly ProductUiPlug
         </main>
       ) : null}
       {settingsTabId ? (
-        <SettingsPage key={settingsTabId} tabId={settingsTabId} visible={settingsVisible}
+        <SettingsPage key={settingsTabId} tabId={settingsTabId} visible={settingsActive} onOpenExtensions={openExtensions}
         sectionRequest={sectionRequest?.tabId === settingsTabId ? { sequence: sectionRequest.sequence, section: sectionRequest.section } : undefined}
           productPluginOptions={productPlugins.flatMap((plugin) => plugin.optional ? [{
             id: plugin.id, ...plugin.optional, enabled: enabledProductPlugins.has(plugin.id), toggle: () => toggleProductPlugin(plugin),
           }] : [])} />
       ) : null}
-      {overlay === "browserHistory" ? <HistoryPage railWidth={railWidth} onClose={() => closeOverlay()} /> : null}
-      {downloadsTabId ? <DownloadsPage key={downloadsTabId} tabId={downloadsTabId} visible={downloadsVisible} /> : null}
-      {taskGroupId && !pageHidden ? <TaskGroupPage groupId={taskGroupId} tabs={tabs} /> : null}
-      {projectsActive && !pageHidden ? <ProjectManagerPage /> : null}
+      {historyTabId ? <HistoryPage key={historyTabId} tabId={historyTabId} visible={historyActive} /> : null}
+      {downloadsTabId ? <DownloadsPage key={downloadsTabId} tabId={downloadsTabId} visible={downloadsActive} /> : null}
+      {extensionsTabId ? <ExtensionsPage key={extensionsTabId} tabId={extensionsTabId} visible={extensionsActive} /> : null}
+      {taskGroupId ? <TaskGroupPage groupId={taskGroupId} tabs={tabs} /> : null}
+      {projectsActive ? <ProjectManagerPage /> : null}
       <TooltipLayer />
       <ProjectTrustDialog scope={newTabSurface || internalActive ? "full" : "panel"} />
       <PermissionPrompt />

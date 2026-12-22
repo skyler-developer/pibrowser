@@ -22,8 +22,6 @@ export class TranslateBubble {
   private state: TranslateState | null = null;
   /** The card's size, as its renderer measured it. */
   private size = { width: 0, height: 0 };
-  /** A shell page covers the page area (browser history, downloads). */
-  private overlayHidden = false;
 
   constructor(private readonly options: {
     win: BrowserWindow;
@@ -85,13 +83,6 @@ export class TranslateBubble {
     this.applyBounds();
   }
 
-  /** Shell pages cover the page area; the bubble goes with them and does not come back until a real
-   * state is published for the tab that shows then. */
-  setOverlayHidden(hidden: boolean): void {
-    this.overlayHidden = hidden;
-    this.applyBounds();
-  }
-
   destroy(): void {
     const view = this.view;
     this.view = null;
@@ -107,7 +98,7 @@ export class TranslateBubble {
   private applyBounds(): void {
     const view = this.view;
     if (!view || this.size.height === 0) return;
-    const visible = this.state !== null && !this.overlayHidden;
+    const visible = this.state !== null;
     if (!visible) {
       if (view.getVisible()) {
         view.setVisible(false);

@@ -109,7 +109,7 @@ export function PermissionPrompt() {
       if (document.activeElement !== document.body && document.activeElement !== document.documentElement) return;
       if (target?.isConnected && target !== document.body && target !== document.documentElement && !target.closest("[inert]") && !target.matches(":disabled")) target.focus({ preventScroll: true });
       else {
-        const surface = document.querySelector<HTMLElement>(".settings:not([hidden]) .settings-head button, .page-overlay-search, .page-overlay-head button, .history-head button");
+        const surface = document.querySelector<HTMLElement>(".settings:not([hidden]) .settings-head button, .visits-page:not([hidden]) .visits-search input, .downloads-page:not([hidden]) .downloads-search input, .extensions-page:not([hidden]) .extensions-header button, .history-head button");
         (surface ?? document.querySelector<HTMLElement>(".browser-menu-trigger"))?.focus({ preventScroll: true });
       }
     });

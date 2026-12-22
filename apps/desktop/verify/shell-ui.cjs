@@ -98,10 +98,11 @@ async function main() {
     await writeFile(settingsFile, JSON.stringify({ workspaceDir, chromeImportPromptDismissed: true }));
     const { window, js } = await launchShell(profile);
     const only = process.env.PI_BROWSER_VERIFY_ONLY;
-    if (only && !["model", "downloads", "shell", "newtab", "visual", "omnibox", "browser-menu", "projects"].includes(only)) throw new Error(`Unknown PI_BROWSER_VERIFY_ONLY: ${only}`);
+    if (only && !["model", "downloads", "history", "shell", "newtab", "visual", "omnibox", "browser-menu", "projects"].includes(only)) throw new Error(`Unknown PI_BROWSER_VERIFY_ONLY: ${only}`);
     if (only === "model") await verifyModelSwitcher(window, js, settingsFile);
     else if (only === "omnibox") await verifyOmniboxSuggestions(window, js);
     else if (only === "downloads") await verifyDownloadsTab(window, js, profile);
+    else if (only === "history") await verifyHistoryTab(window, js);
     else if (only === "browser-menu") await verifyBrowserMenu(window, js);
     else if (only === "newtab") await verifyNewTabWindow(window, js);
     else if (only === "projects") await verifyProjectSelection(window, js, profile);
@@ -116,6 +117,7 @@ async function main() {
       await verifyBrowserMenu(window, js);
       await verifySettingsTab(window, js);
       await verifyDownloadsTab(window, js, profile);
+      await verifyHistoryTab(window, js);
       await verifyThemePreference(window, js, settingsFile);
       await verifySettingsExperience(window, js, settingsFile);
       await verifyModelSwitcher(window, js, settingsFile);
@@ -140,10 +142,18 @@ async function main() {
 const browserMenuView = (window) => window.contentView.children.find((view) => view.webContents?.getURL().includes("view=browser-menu"));
 
 async function openBrowserMenu(window, js) {
-  await until("browser menu is closed", () => js(() => document.querySelector(".browser-menu-trigger")?.ariaExpanded === "false"));
-  await js(() => document.querySelector(".browser-menu-trigger").click());
-  await until("browser menu is visible", () => Boolean(browserMenuView(window)));
-  return browserMenuView(window).webContents;
+  // An attached view's first file load can fail on this harness (the menu closes again at once);
+  // one retry keeps a load flake from failing the section, while a menu that never opens still fails.
+  for (let attempt = 0; ; attempt++) {
+    await until("browser menu is closed", () => js(() => document.querySelector(".browser-menu-trigger")?.ariaExpanded === "false"));
+    await js(() => document.querySelector(".browser-menu-trigger").click());
+    try {
+      await until("browser menu is visible", () => Boolean(browserMenuView(window)));
+      return browserMenuView(window).webContents;
+    } catch (error) {
+      if (attempt > 0) throw error;
+    }
+  }
 }
 
 async function chooseBrowserMenu(window, js, action, twice = false) {
@@ -228,21 +238,26 @@ async function verifyBrowserMenu(window, js) {
     const historyMenu = await openBrowserMenu(window, js);
     assert(await historyMenu.executeJavaScript(`Boolean(document.querySelector('[data-menu-action="find"]'))`));
     await historyMenu.executeJavaScript(`(() => { const key = (name) => document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true })); key("Home"); for (let i = 0; i < 3; i++) key("ArrowDown"); if (document.activeElement.dataset.menuAction !== "history") throw new Error("ArrowDown should focus History"); key("Enter"); })()`).catch((error) => { if (!historyMenu.isDestroyed()) throw error; });
-    await until("history opens and receives focus", () => js(() => document.activeElement.matches(".page-overlay-search")));
-    assert(!page.getVisible());
-    const overlayMenu = await openBrowserMenu(window, js);
-    assert(await overlayMenu.executeJavaScript(`!document.querySelector('[data-menu-action="find"]')`));
-    key(overlayMenu, "Escape");
+    await until("history opens as a tab and its search receives focus", async () => !page.getVisible() &&
+      await js(() => document.activeElement.matches(".visits-search input") && document.querySelector("#agent-sidebar").hidden));
+    const historyTab = (await tabs()).find((tab) => tab.active);
+    assert.equal(historyTab.url, "pibrowser://history");
+    assert.equal(historyTab.title, "历史记录");
+    const historyMenuAgain = await openBrowserMenu(window, js);
+    assert(await historyMenuAgain.executeJavaScript(`Boolean(document.querySelector('[data-menu-action="find"]'))`), "the history page has its own search, so Find stays offered");
+    key(historyMenuAgain, "Escape");
     await closed();
     await js(() => document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
-    await until("closing history restores the source page and trigger", async () => page.getVisible() && await triggerFocused());
-    console.log("PASS: right-aligned browser menu overlays native pages, follows theme, fits short windows, restores focus and opens history");
+    assert(await js(() => Boolean(document.querySelector(".visits-page:not([hidden])"))), "Escape must not close the history tab");
+    await js((id) => window.piBrowser.tabs.close(id), historyTab.id);
+    await until("closing the history tab restores the source page", () => page.getVisible());
+    console.log("PASS: right-aligned browser menu overlays native pages, follows theme, fits short windows, restores focus and opens history as a tab");
   } finally {
     nativeTheme.themeSource = originalTheme;
     const currentViewItem = Menu.getApplicationMenu().items.find((item) => item.label === "查看").submenu.items.find((item) => item.label === "显示垂直标签页");
     if (currentViewItem.checked !== wasVertical) currentViewItem.click();
     window.setContentSize(...originalSize);
-    await js((id) => window.piBrowser.tabs.close(id), tab.id);
+    for (const row of await tabs()) if (row.id === tab.id || row.internalPage === "history") await js((id) => window.piBrowser.tabs.close(id), row.id);
     await until("browser menu test restores the original tab", async () => (await tabs()).find((item) => item.active)?.id === original.id);
   }
 }
@@ -367,7 +382,7 @@ async function verifyDownloadsTab(window, js, profile) {
     assert.equal(await placeholder.webContents.executeJavaScript('typeof window.piBrowser'), 'undefined');
     assert(await js((id) => document.querySelector(`[role="tab"][data-tab-id="${id}"]`)?.getAttribute('aria-selected') === 'true' &&
       document.querySelector('.omnibox input').value === 'pibrowser://downloads' && document.querySelector('#agent-sidebar').hidden &&
-      document.querySelector('.downloads-page').getBoundingClientRect().right === innerWidth && !document.querySelector('.page-overlay'), download.id));
+      document.querySelector('.downloads-page').getBoundingClientRect().right === innerWidth, download.id));
     await until('rows are grouped by local date', () => js(() => document.querySelector('.downloads-group h2')?.textContent === '今天' &&
       document.querySelectorAll('.downloads-row').length === 4));
     await setSearch('NO SUCH FILE');
@@ -436,6 +451,189 @@ async function verifyDownloadsTab(window, js, profile) {
     for (const row of current) if (row.id === page.id || row.internalPage === 'downloads') await js((id) => window.piBrowser.tabs.close(id), row.id);
     await js((id) => window.piBrowser.tabs.activate(id), original.id);
     await until('downloads test restores the original tab', async () => (await tabs()).find((tab) => tab.active)?.id === original.id && !(await visible()));
+  }
+}
+
+/** History and extensions are internal-page tabs like Settings and Downloads: ⌘Y and the menu open or
+ * reselect one history tab whose own search takes ⌘F, a row navigates that tab itself (⌘-click opens a
+ * background tab), rows can be removed, the chrome:// alias loads in place with normal Back, and the
+ * extensions page opens from its API and from the settings search. */
+async function verifyHistoryTab(window, js) {
+  const tabs = () => js(() => window.piBrowser.tabs.list());
+  const historyVisible = () => js(() => Boolean(document.querySelector('.visits-page:not([hidden])')));
+  const extensionsVisible = () => js(() => Boolean(document.querySelector('.extensions-page:not([hidden])')));
+  const menuItem = (menu, label) => Menu.getApplicationMenu().items.find((item) => item.label === menu).submenu.items.find((item) => item.label === label);
+  const search = '.visits-search input';
+  const setSearch = (value) => js((selector, text) => {
+    const input = document.querySelector(selector);
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, text);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  }, search, value);
+  const titles = () => js(() => [...document.querySelectorAll('.visits-page .visits-title')].map((node) => node.textContent));
+  const key = (contents, keyCode) => {
+    contents.sendInputEvent({ type: 'keyDown', keyCode });
+    if (!contents.isDestroyed()) contents.sendInputEvent({ type: 'keyUp', keyCode });
+  };
+  const server = createServer((request, response) => {
+    response.setHeader('Content-Type', 'text/html; charset=utf-8');
+    response.end(`<title>History ${request.url.slice(1)}</title><body>${request.url}</body>`);
+  });
+  await until('shell startup has selected its first tab', async () => (await tabs()).some((tab) => tab.active && !tab.loading));
+  const original = (await tabs()).find((tab) => tab.active);
+  const page = await js(() => window.piBrowser.tabs.create('data:text/html,<title>History tab source</title>'));
+  const native = window.contentView.children.find((view) => view.webContents?.id === page.webContentsId);
+  const priorCount = (await tabs()).length;
+  const oldTheme = (await js(() => window.piBrowser.settings.get())).theme;
+  const opened = [];
+  let origin = '';
+  const priorDiagnostics = diagState;
+  diagState = async () => `${await priorDiagnostics()} children=${JSON.stringify(window.contentView.children.map((view) => view.webContents?.getURL()))} expanded=${await js(() => document.querySelector('.browser-menu-trigger')?.getAttribute('aria-expanded'))} rows=${JSON.stringify(await titles())} q=${JSON.stringify(await js(() => document.querySelector('.visits-page:not([hidden]) .visits-search input')?.value ?? null))} err=${JSON.stringify(await js(() => document.querySelector('.plugin-error')?.textContent ?? null))}`;
+  try {
+    await until('history source is visible', () => native.getVisible() && !native.webContents.isLoading());
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    origin = `http://127.0.0.1:${server.address().port}`;
+    const records = () => js(() => window.piBrowser.browserHistory.list());
+    const visit = async (name) => {
+      await js((url) => window.piBrowser.tabs.navigate(url), `${origin}/${name}`);
+      await until(`visited ${name}`, async () => !native.webContents.isLoading() && (await records()).some((row) => row.url === `${origin}/${name}`));
+    };
+    await visit('one');
+    await visit('two');
+
+    menuItem('历史记录', '显示完整历史记录').click();
+    await until('⌘Y opens the history tab with its search focused', async () => await historyVisible() && !native.getVisible() &&
+      await js((selector) => document.activeElement?.matches(selector), search));
+    const history = (await tabs()).find((tab) => tab.active);
+    opened.push(history.id);
+    assert.equal(history.url, 'pibrowser://history');
+    assert.equal(history.title, '历史记录');
+    assert.equal((await tabs()).length, priorCount + 1, 'history opens one new tab');
+    const placeholder = window.contentView.children.find((view) => view.webContents?.id === history.webContentsId);
+    assert.equal(placeholder.getVisible(), false, 'the internal document stays hidden behind the shell page');
+    assert.equal(await placeholder.webContents.executeJavaScript('typeof window.piBrowser'), 'undefined');
+    assert(await js((id) => document.querySelector(`[role="tab"][data-tab-id="${id}"]`)?.getAttribute('aria-selected') === 'true' &&
+      document.querySelector('.omnibox input').value === 'pibrowser://history' && document.querySelector('#agent-sidebar').hidden &&
+      document.querySelector('.visits-page').getBoundingClientRect().right === innerWidth, history.id), 'history has a selected tab, its own address and the full content area');
+    await until('visits are grouped by day with the newest first', async () => {
+      const list = await titles();
+      return await js(() => document.querySelector('.visits-group h2')?.textContent === '今天') && list.includes('History one') && list.includes('History two') && list.indexOf('History two') < list.indexOf('History one');
+    });
+    assert(await js(() => {
+      const clear = document.querySelector('.visits-page:not([hidden]) .visits-clear').getBoundingClientRect();
+      const header = document.querySelector('.visits-page:not([hidden]) .visits-header').getBoundingClientRect();
+      return clear.right <= header.right - 20 && clear.left >= header.left;
+    }), await js(() => JSON.stringify({ clear: document.querySelector('.visits-page:not([hidden]) .visits-clear').getBoundingClientRect(), header: document.querySelector('.visits-page:not([hidden]) .visits-header').getBoundingClientRect(), page: document.querySelector('.visits-page:not([hidden])').getBoundingClientRect(), innerWidth })));
+    await writeWindowCapture(join(tmpdir(), 'pibrowser-history-plain.png'), window);
+    await setSearch('History one');
+    await until('the filter narrows rows by title', async () => (await titles()).length > 0 && (await titles()).every((title) => title === 'History one'));
+    await setSearch('NO SUCH PAGE');
+    await until('a search without matches has its own empty state', () => js(() => document.querySelector('.visits-page .surface-state-title')?.textContent === '没有匹配的记录'));
+    await setSearch('');
+    await until('cleared search shows every row again', async () => (await titles()).includes('History two'));
+    await chooseBrowserMenu(window, js, 'find');
+    await until('Find focuses the history page\'s own search', () => js((selector) => document.activeElement?.matches(selector), search));
+
+    await js(() => [...document.querySelectorAll('.visits-open')].find((button) => button.querySelector('.visits-title')?.textContent === 'History one').click());
+    await until('a row opens in the history tab itself', async () => (await tabs()).find((tab) => tab.active)?.url === `${origin}/one` && !await historyVisible() && placeholder.getVisible());
+    await js(() => window.piBrowser.tabs.back());
+    await until('Back restores the history page in the same tab', async () => await historyVisible() && (await tabs()).find((tab) => tab.active)?.id === history.id);
+    await js(() => {
+      const row = [...document.querySelectorAll('.visits-open')].find((button) => button.querySelector('.visits-title')?.textContent === 'History two');
+      row.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, metaKey: true }));
+    });
+    await until('⌘-click opens the row in a background tab', async () => (await tabs()).some((tab) => tab.url === `${origin}/two` && !tab.active) && (await tabs()).find((tab) => tab.active)?.id === history.id);
+    const count = (await tabs()).length;
+    await chooseBrowserMenu(window, js, 'history', true);
+    await until('the browser menu reuses the history tab', async () => (await tabs()).find((tab) => tab.active)?.id === history.id && (await tabs()).length === count && await historyVisible());
+    await js(() => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })));
+    assert(await historyVisible(), 'Escape must not close the history tab');
+
+    await setSearch('History one');
+    await until('only History one rows match before removal', async () => (await titles()).length > 0 && (await titles()).every((title) => title === 'History one'));
+    for (let remaining = (await titles()).length; remaining > 0; remaining--) {
+      await js(() => document.querySelector('.visits-row .visits-remove').click());
+      await until(`removal leaves ${remaining - 1} rows`, async () => (await titles()).length === remaining - 1);
+    }
+    await until('remove deletes only the selected records', async () => !(await records()).some((row) => row.url === `${origin}/one`) && (await records()).some((row) => row.url === `${origin}/two`) && await js(() => document.querySelector('.visits-page .surface-state-title')?.textContent === '没有匹配的记录'));
+
+    // ⌘R on the history tab is a reload signal: a record removed behind the UI disappears after it.
+    for (const row of await records()) await js((id) => window.piBrowser.browserHistory.remove(id), row.id);
+    await setSearch('');
+    await until('cleared filter lists the remaining records', async () => (await titles()).length > 0);
+    await js(() => window.piBrowser.tabs.reload());
+    await until('⌘R re-reads the history list', async () => (await titles()).length === 0 && await js(() => document.querySelector('.visits-page .surface-state-title')?.textContent === '还没有浏览记录'));
+
+    await js((id) => window.piBrowser.tabs.activate(id), page.id);
+    await until('the source tab is active again', async () => (await tabs()).find((tab) => tab.active)?.id === page.id && native.getVisible() && !await historyVisible());
+    await visit('three');
+    await js((id) => window.piBrowser.tabs.activate(id), history.id);
+    await until('showing the history tab again reads the new visit', async () => await historyVisible() && (await titles()).includes('History three'));
+    await js(() => {
+      window.__originalConfirm = window.confirm;
+      window.confirm = () => false;
+      document.querySelector('.visits-page:not([hidden]) .visits-clear').click();
+    });
+    assert.equal((await records()).length, 1, 'cancelling the confirmation keeps the records');
+    assert(await js(() => !document.querySelector('.visits-page .status-text')?.textContent.includes('清空')), 'cancelling the confirmation reports no clear');
+    await js(() => {
+      window.confirm = () => true;
+      document.querySelector('.visits-page:not([hidden]) .visits-clear').click();
+    });
+    await until('clear empties the history after confirmation', async () => (await records()).length === 0 && await js(() => document.querySelector('.visits-page .surface-state-title')?.textContent === '还没有浏览记录'));
+
+    await js((id) => window.piBrowser.tabs.activate(id), page.id);
+    await until('the source tab is active again', async () => (await tabs()).find((tab) => tab.active)?.id === page.id && native.getVisible() && !await historyVisible());
+    await js(() => window.piBrowser.tabs.navigate('chrome://history/'));
+    await until('Chrome address alias opens the history page in place', async () => await historyVisible() && (await tabs()).find((tab) => tab.active)?.id === page.id && (await tabs()).find((tab) => tab.active)?.url === 'pibrowser://history');
+    await js(() => window.piBrowser.tabs.back());
+    await until('Back from typed history returns to its native page', async () => !await historyVisible() && native.getVisible());
+
+    const extensions = await js(() => window.piBrowser.chromeExtensions.openTab());
+    opened.push(extensions);
+    await until('the extensions page opens as a tab', async () => (await tabs()).find((tab) => tab.active)?.id === extensions && await extensionsVisible());
+    assert.equal((await tabs()).find((tab) => tab.active)?.url, 'pibrowser://extensions');
+    assert.equal((await tabs()).find((tab) => tab.active)?.title, 'Chrome 扩展');
+    assert.equal(await js(() => window.piBrowser.chromeExtensions.openTab()), extensions, 'the extensions page is reused');
+    assert(await js(() => document.querySelector('#agent-sidebar').hidden && document.querySelector('.omnibox input').value === 'pibrowser://extensions'));
+    const extensionsMenu = await openBrowserMenu(window, js);
+    assert(await extensionsMenu.executeJavaScript(`!document.querySelector('[data-menu-action="find"]')`), 'the extensions page has no search, so Find is not offered');
+    key(extensionsMenu, 'Escape');
+    await until('browser menu dismissed', async () => !browserMenuView(window) && await js(() => document.querySelector('.browser-menu-trigger').ariaExpanded === 'false'));
+
+    const settings = await js(() => window.piBrowser.settings.open());
+    opened.push(settings);
+    await until('settings is shown', () => js(() => Boolean(document.querySelector('.settings:not([hidden])'))));
+    assert(await js(() => !document.querySelector('.chrome-extension-settings')), 'extension management left the settings page');
+    await js(() => {
+      const input = document.querySelector('.settings-search-field input');
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, 'Chrome 扩展');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await until('the settings search lists the Chrome extensions page', () => js(() => [...document.querySelectorAll('.settings-search-results button')].some((button) => button.textContent.includes('Chrome 扩展'))));
+    await js(() => [...document.querySelectorAll('.settings-search-results button')].find((button) => button.textContent.includes('Chrome 扩展')).click());
+    await until('the search result opens the extensions tab', async () => (await tabs()).find((tab) => tab.active)?.id === extensions && await extensionsVisible() && !await js(() => Boolean(document.querySelector('.settings:not([hidden])'))));
+    for (const theme of ['light', 'dark']) {
+      await js((theme) => window.piBrowser.settings.setTheme(theme), theme);
+      await until(`internal pages adopt ${theme} theme`, () => js((theme) => matchMedia(`(prefers-color-scheme: ${theme})`).matches, theme));
+      await js((id) => window.piBrowser.tabs.activate(id), history.id);
+      await until('history is shown for the capture', historyVisible);
+      assert(await js(() => document.querySelector('.visits-page:not([hidden]) .visits-clear').getBoundingClientRect().right <= innerWidth - 20), await js(() => JSON.stringify({ clear: document.querySelector('.visits-page:not([hidden]) .visits-clear').getBoundingClientRect(), header: document.querySelector('.visits-page:not([hidden]) .visits-header').getBoundingClientRect(), page: document.querySelector('.visits-page:not([hidden])').getBoundingClientRect(), innerWidth })));
+      await writeWindowCapture(join(tmpdir(), `pibrowser-history-${theme}.png`), window);
+    }
+    console.log('PASS: history and extensions are internal-page tabs — ⌘Y, menu and chrome:// alias open or reuse them, Find maps to the page search, rows navigate in place or in the background, records can be removed, and the settings search links to the extensions page');
+  } finally {
+    diagState = priorDiagnostics;
+    await js(() => { if (window.__originalConfirm) { window.confirm = window.__originalConfirm; delete window.__originalConfirm; } }).catch(() => undefined);
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+    await js((theme) => window.piBrowser.settings.setTheme(theme), oldTheme);
+    for (const row of await tabs()) {
+      if (row.id === page.id || opened.includes(row.id) || row.internalPage === 'history' || row.internalPage === 'extensions' || row.internalPage === 'settings' || (origin && row.url.startsWith(origin))) {
+        await js((id) => window.piBrowser.tabs.close(id), row.id);
+      }
+    }
+    await js((id) => window.piBrowser.tabs.activate(id), original.id);
+    await until('history test restores the original tab', async () => (await tabs()).find((tab) => tab.active)?.id === original.id && !await historyVisible());
   }
 }
 

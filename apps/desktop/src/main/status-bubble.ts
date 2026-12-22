@@ -34,8 +34,6 @@ export class StatusBubble {
   private style: StatusBubbleStyle = "standard";
   /** The view has text to show and has not faded out. */
   private showing = false;
-  /** A shell page covers the page area (browser history, downloads). */
-  private overlayHidden = false;
   /** The pointer's last position over the page in window coordinates, null once it left the page. */
   private pointer: { x: number; y: number } | null = null;
   private expandTimer: ReturnType<typeof setInterval> | null = null;
@@ -127,14 +125,6 @@ export class StatusBubble {
     this.pointer = null;
     this.offset = 0;
     this.setStyle("standard");
-    this.applyBounds();
-  }
-
-  /** Shell pages cover the page area; the bubble goes with them and forgets its link, so it cannot
-   * reappear with a stale one when the page area is uncovered. */
-  setOverlayHidden(hidden: boolean): void {
-    this.overlayHidden = hidden;
-    if (hidden) this.hide();
     this.applyBounds();
   }
 
@@ -242,7 +232,7 @@ export class StatusBubble {
     const view = this.view;
     if (!view || this.size.height === 0) return;
     // Fully sunk means out of the page area: the view covers nothing then.
-    const visible = this.showing && !this.overlayHidden && this.offset < this.size.height - 2;
+    const visible = this.showing && this.offset < this.size.height - 2;
     if (!visible) {
       view.setVisible(false);
       return;

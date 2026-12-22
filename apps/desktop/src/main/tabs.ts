@@ -168,7 +168,6 @@ export class TabManager {
   private activeId: string | null = null;
   private seq = 0;
   private readonly listeners = new Set<() => void>();
-  private hidden = false;
   /** Hosts the user muted (Chrome's Mute Site is site-wide). */
   private readonly mutedSites = new Set<string>();
   private readonly closed: ClosedTab[] = [];
@@ -1167,18 +1166,12 @@ export class TabManager {
     this.options.onLayout?.();
   }
 
-  /** Shows or hides the page area for window-level overlays. */
-  setHidden(hidden: boolean): void {
-    this.hidden = hidden;
-    this.applyVisibility();
-  }
-
   /** True when the tab's native view paints the page area right now — active and committed, no
-   * navigation error, neither an internal page nor the new-tab surface, and no window overlay:
-   * only such a view may hold the keyboard. */
+   * navigation error, neither an internal page nor the new-tab surface: only such a view may hold
+   * the keyboard. */
   pageViewPaints(id: string): boolean {
     const tab = this.tabs.get(id);
-    if (!tab || this.activeId !== id || this.hidden || tab.navigationError) return false;
+    if (!tab || this.activeId !== id || tab.navigationError) return false;
     const url = tab.view.webContents.getURL();
     return internalPageForUrl(url) === undefined && (tab.fromPage || !isNewTabPage(url));
   }
@@ -1196,13 +1189,13 @@ export class TabManager {
 
   /** Internal pages and the new-tab page are drawn by the shell; their native views stay hidden.
    * A page-opened popup on about:blank is content the opener wrote, not the new-tab page.
-   * When the shell owns the whole page area (new tab, internal page, navigation error or a window
-   * overlay) no page view may paint there: child views always sit above the shell renderer, so a
-   * task-controlled view left visible would cover the surface the shell draws. */
+   * When the shell owns the whole page area (new tab, internal page or navigation error) no page
+   * view may paint there: child views always sit above the shell renderer, so a task-controlled
+   * view left visible would cover the surface the shell draws. */
   private applyVisibility(): void {
     const active = this.activeId ? this.tabs.get(this.activeId) : undefined;
     const activeUrl = active?.view.webContents.getURL() ?? "";
-    const shellDrawn = this.hidden || !active || Boolean(active.navigationError) || Boolean(internalPageForUrl(activeUrl)) || (!active.fromPage && isNewTabPage(activeUrl));
+    const shellDrawn = !active || Boolean(active.navigationError) || Boolean(internalPageForUrl(activeUrl)) || (!active.fromPage && isNewTabPage(activeUrl));
     for (const [tabId, tab] of this.tabs) {
       const url = tab.view.webContents?.getURL() ?? "";
       const visible = !shellDrawn && tabId === this.activeId && !tab.navigationError && !internalPageForUrl(url) && (tab.fromPage || !isNewTabPage(url));
@@ -1345,6 +1338,8 @@ const SETTINGS_FAVICON = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="h
 const INTERNAL_FAVICONS: Record<InternalPage, string> = {
   settings: SETTINGS_FAVICON,
   downloads: `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#707984" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-4-4 4 4 4-4M4 16v4h16v-4"/></svg>')}`,
+  history: `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#707984" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg>')}`,
+  extensions: `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#707984" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4.5a2 2 0 0 1 4 0V6h3.5A1.5 1.5 0 0 1 18 7.5V11h-1.5a2 2 0 0 0 0 4H18v3.5a1.5 1.5 0 0 1-1.5 1.5H13v-1.5a2 2 0 0 0-4 0V20H5.5A1.5 1.5 0 0 1 4 18.5V15h1.5a2 2 0 0 0 0-4H4V7.5A1.5 1.5 0 0 1 5.5 6H9V4.5Z"/></svg>')}`,
   "task-group": `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" fill="#b28f67"/></svg>')}`,
   projects: `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#707984" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>')}`,
 };

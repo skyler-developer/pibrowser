@@ -36,6 +36,8 @@ export type {
 export const INTERNAL_PAGES = {
   settings: { url: "pibrowser://settings", title: "设置" },
   downloads: { url: "pibrowser://downloads", title: "下载记录" },
+  history: { url: "pibrowser://history", title: "历史记录" },
+  extensions: { url: "pibrowser://extensions", title: "Chrome 扩展" },
   "task-group": { url: "pibrowser://task-group", title: "任务组" },
   projects: { url: "pibrowser://projects", title: "我的项目" },
 } as const;
@@ -46,6 +48,8 @@ export type InternalPage = keyof typeof INTERNAL_PAGES;
 export function internalPageForUrl(url: string): InternalPage | undefined {
   if (/^piBrowser:\/\/settings\/?$/i.test(url)) return "settings";
   if (/^(?:pibrowser|chrome):\/\/downloads\/?$/i.test(url)) return "downloads";
+  if (/^(?:pibrowser|chrome):\/\/history\/?$/i.test(url)) return "history";
+  if (/^(?:pibrowser|chrome):\/\/extensions\/?$/i.test(url)) return "extensions";
   // The task group home carries the conversation id as its path segment (encoded session file).
   if (/^(?:pibrowser|chrome):\/\/task-group(?:\/|\?|$)/i.test(url)) return "task-group";
   if (/^(?:pibrowser|chrome):\/\/projects\/?$/i.test(url)) return "projects";
@@ -339,9 +343,13 @@ export interface HistoryVisit {
 }
 
 export interface BrowserHistoryApi {
+  /** Opens the history tab or focuses the existing one; resolves its tab id. */
+  openTab(): Promise<string>;
   list(): Promise<HistoryVisit[]>;
   remove(id: number): Promise<void>;
   clear(): Promise<void>;
+  /** ⌘R on the history tab with the given id: the list is read again. */
+  onReload(listener: (tabId: string) => void): () => void;
 }
 
 /** A saved page. `parentId` is the folder it lives in, or null for the bookmarks bar itself. */
@@ -806,6 +814,8 @@ export interface ChromeExtensionsView {
 }
 
 export interface ChromeExtensionsApi {
+  /** Opens the extensions tab or focuses the existing one; resolves its tab id. */
+  openTab(): Promise<string>;
   view(): Promise<ChromeExtensionsView>;
   installUnpacked(): Promise<ChromeExtensionsView | null>;
   setEnabled(id: string, enabled: boolean): Promise<ChromeExtensionsView>;
@@ -813,6 +823,8 @@ export interface ChromeExtensionsApi {
   openOptions(id: string): Promise<void>;
   openStore(): Promise<void>;
   onChanged(listener: (view: ChromeExtensionsView) => void): () => void;
+  /** ⌘R on the extensions tab with the given id: the view is read again. */
+  onReload(listener: (tabId: string) => void): () => void;
 }
 
 /** One Chrome profile the import can read; `id` is the profile directory name (Default, Profile 1, …). */
@@ -957,8 +969,6 @@ export interface BrowserMenuPopupApi {
 }
 
 export interface ShellApi {
-  /** Hides or shows the page views for the browser history overlay. */
-  setPageHidden(hidden: boolean): Promise<void>;
   /** Shows the hosted conversation's title as the new-tab tab's display title (Tabbit parity:
    * a session is a tab). Targets the tab by id; null restores its plain new-tab title. */
   setTabTitle(tabId: string, title: string | null): Promise<void>;
@@ -1012,7 +1022,7 @@ export interface ShellApi {
   onOmniboxPopupDismiss(listener: () => void): () => void;
   /** ⌘,: open the settings tab. */
   onOpenSettings(listener: () => void): () => void;
-  /** ⌘Y: open the browser history page. */
+  /** ⌘Y: open the history tab. */
   onOpenHistory(listener: () => void): () => void;
   /** ⌘⇧J: open the downloads tab. */
   onOpenDownloads(listener: () => void): () => void;
@@ -1100,6 +1110,8 @@ export const IPC = {
   PROJECTS_RELOAD: "projects:reload",
   PROJECTS_CHANGED: "projects:changed",
   CHROME_EXTENSIONS_VIEW: "chrome-extensions:view",
+  CHROME_EXTENSIONS_OPEN_TAB: "chrome-extensions:open-tab",
+  CHROME_EXTENSIONS_RELOAD: "chrome-extensions:reload",
   CHROME_EXTENSIONS_INSTALL: "chrome-extensions:install",
   CHROME_EXTENSIONS_ENABLE: "chrome-extensions:enable",
   CHROME_EXTENSIONS_UNINSTALL: "chrome-extensions:uninstall",
@@ -1111,7 +1123,6 @@ export const IPC = {
   CHROME_IMPORT_PREVIEW: "chrome-import:preview",
   CHROME_IMPORT_RUN: "chrome-import:run",
   CHROME_IMPORT_DISMISS_PROMPT: "chrome-import:dismiss-prompt",
-  SHELL_SET_PAGE_HIDDEN: "shell:set-page-hidden",
   SHELL_SET_TAB_TITLE: "shell:set-tab-title",
   SHELL_NEW_TEMP_WINDOW: "shell:new-temp-window",
   SHELL_POPUP_BROWSER_MENU: "shell:popup-browser-menu",
@@ -1172,6 +1183,8 @@ export const IPC = {
   BROWSER_HISTORY_LIST: "browser-history:list",
   BROWSER_HISTORY_REMOVE: "browser-history:remove",
   BROWSER_HISTORY_CLEAR: "browser-history:clear",
+  BROWSER_HISTORY_OPEN_TAB: "browser-history:open-tab",
+  BROWSER_HISTORY_RELOAD: "browser-history:reload",
   BOOKMARKS_LIST: "bookmarks:list",
   BOOKMARKS_ADD: "bookmarks:add",
   BOOKMARKS_REMOVE: "bookmarks:remove",

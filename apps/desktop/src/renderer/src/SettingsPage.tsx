@@ -7,15 +7,18 @@ import { ModelSettings, type ModelSettingsDraft } from "./ModelSettings";
 import { SettingRow } from "./SettingRow";
 import { SettingsSelect } from "./SettingsSelect";
 import { PluginSettings } from "./installed-plugin-ui/PluginUi";
-import { ChromeExtensionSettings } from "./ChromeExtensions";
 import { ChromeImportSettings } from "./ChromeImportSettings";
 
 type Section = "ai" | "appearance" | "privacy" | "import" | "shortcuts" | "plugins";
 /** Another part of the shell asks the page to open on one section; `sequence` tells a new request from one already handled. */
-export type SettingsSectionRequest = { sequence: number; section: "plugins" | "import" };
+export type SettingsSectionRequest = { sequence: number; section: "import" };
 type SaveState = "saved" | "dirty" | "saving" | "error";
 type Notice = { scope: "directory" | "privacy"; tone: "success" | "error"; text: string };
-type SearchItem = { target: string; section: Section; title: string; detail: string; keywords: string };
+/** A result either scrolls to a setting in a section or leaves the page through `open`. */
+type SearchItem = { title: string; detail: string; keywords: string } & (
+  | { target: string; section: Section; open?: undefined }
+  | { target?: undefined; section?: undefined; open: () => void; label: string }
+);
 
 const SECTIONS: Array<{ id: Section; label: string; description: string; icon: string }> = [
   { id: "ai", label: t("AI 与 Agent", "AI and agent"), description: t("配置模型、API Key 和 Agent 的默认行为。", "Configure models, API keys and the agent's defaults."), icon: "sparkles" },
@@ -60,8 +63,7 @@ const SEARCH_ITEMS: SearchItem[] = [
   { target: "settings-blocked-sites", section: "privacy", title: t("AI 不可访问的网站", "Sites the AI cannot access"), detail: t("按域名禁止 Agent 打开或读取网站", "Block the agent from opening or reading sites by domain"), keywords: "blocked 域名 网站 权限 隐私 安全" },
   { target: "settings-clear-data", section: "privacy", title: t("清除浏览数据", "Clear browsing data"), detail: t("清除网站登录状态、存储与缓存", "Clear site logins, storage and cache"), keywords: "cookie cache 登录 缓存 删除 清除" },
   { target: "settings-chrome-import-profile", section: "import", title: t("从 Chrome 导入", "Import from Chrome"), detail: t("导入书签、历史记录、扩展和登录状态", "Import bookmarks, history, extensions and logins"), keywords: "chrome import 导入 书签 历史 扩展 迁移 bookmarks history" },
-  { target: "settings-plugins", section: "plugins", title: t("插件管理", "Manage plugins"), detail: t("内置可选插件与本地开发者插件", "Optional built-in plugins and local developer plugins"), keywords: "plugin extension 插件 扩展" },
-  { target: "settings-chrome-extensions", section: "plugins", title: t("Chrome 扩展", "Chrome extensions"), detail: t("安装、启用、停用或移除 Chrome 扩展", "Install, enable, disable or remove Chrome extensions"), keywords: "chrome extension 扩展 商店 广告 翻译" },
+  { target: "settings-plugins", section: "plugins", title: t("插件管理", "Manage plugins"), detail: t("内置可选插件与本地开发者插件", "Optional built-in plugins and local developer plugins"), keywords: "plugin 插件" },
 ];
 
 function editableSettings(view: AppSettingsView): ModelSettingsDraft {
@@ -134,12 +136,14 @@ function NoticeText({ notice, scope }: { notice: Notice | null; scope: Notice["s
 
 // The settings tab is drawn by the shell. Preferences apply immediately; text fields commit on
 // blur/Enter or when the user leaves the tab.
-export function SettingsPage({ tabId, visible, productPluginOptions, sectionRequest }: {
+export function SettingsPage({ tabId, visible, productPluginOptions, sectionRequest, onOpenExtensions }: {
   tabId: string;
   visible: boolean;
   /** Undefined when no other surface asked for a section; then the page opens on the first one. */
   sectionRequest?: SettingsSectionRequest;
   productPluginOptions: readonly { id: string; label: string; description: string; enabled: boolean; toggle: () => void }[];
+  /** Opens the extensions tab; the search result for Chrome extensions leaves this page. */
+  onOpenExtensions: () => void;
 }) {
   const [navigation, setNavigation] = useState<{ section: Section; handledRequest: number }>(() => ({
     section: sectionRequest ? sectionRequest.section : "ai", handledRequest: sectionRequest?.sequence ?? 0,
@@ -407,6 +411,13 @@ export function SettingsPage({ tabId, visible, productPluginOptions, sectionRequ
 
   const searchItems = useMemo(() => [
     ...SEARCH_ITEMS,
+    {
+      open: onOpenExtensions,
+      label: t("扩展管理页", "Extensions page"),
+      title: t("Chrome 扩展", "Chrome extensions"),
+      detail: t("安装、启用、停用或移除 Chrome 扩展", "Install, enable, disable or remove Chrome extensions"),
+      keywords: "chrome extension 扩展 商店 广告 翻译", // not-ui-text: search keywords in both languages
+    },
     ...SHORTCUTS.map(([keys, title], index): SearchItem => ({
       target: `settings-shortcut-${index}`,
       section: "shortcuts",
@@ -414,7 +425,7 @@ export function SettingsPage({ tabId, visible, productPluginOptions, sectionRequ
       detail: keys,
       keywords: `${keys} 快捷键 keyboard shortcut`, // not-ui-text: search keywords in both languages
     })),
-  ], []);
+  ], [onOpenExtensions]);
   const normalizedQuery = query.trim().toLocaleLowerCase();
   const results = normalizedQuery ? searchItems.filter((item) =>
     `${item.title} ${item.detail} ${item.keywords}`.toLocaleLowerCase().includes(normalizedQuery),
@@ -427,8 +438,13 @@ export function SettingsPage({ tabId, visible, productPluginOptions, sectionRequ
   };
 
   const goToSetting = (item: SearchItem) => {
-    setSection(item.section);
     setQuery("");
+    setHighlight("");
+    if (item.open) {
+      item.open();
+      return;
+    }
+    setSection(item.section);
     setHighlight(item.target);
     requestAnimationFrame(() => requestAnimationFrame(() => {
       const target = document.getElementById(item.target);
@@ -500,7 +516,7 @@ export function SettingsPage({ tabId, visible, productPluginOptions, sectionRequ
                 {results.length ? results.map((item, index) => (
                   <button
                     id={`settings-result-${index}`}
-                    key={`${item.section}-${item.target}`}
+                    key={item.target ?? item.title}
                     role="option"
                     aria-selected={activeResult === index}
                     className={activeResult === index ? "active" : ""}
@@ -509,7 +525,7 @@ export function SettingsPage({ tabId, visible, productPluginOptions, sectionRequ
                     onClick={() => goToSetting(item)}
                   >
                     <strong>{item.title}</strong>
-                    <span>{SECTIONS.find((entry) => entry.id === item.section)?.label} · {item.detail}</span>
+                    <span>{item.open ? item.label : `${SECTIONS.find((entry) => entry.id === item.section)?.label} · ${item.detail}`}</span>
                   </button>
                 )) : <p className="settings-search-empty">{t(`未找到与“${query}”匹配的设置`, `No settings match “${query}”`)}</p>}
               </div>
@@ -678,7 +694,6 @@ export function SettingsPage({ tabId, visible, productPluginOptions, sectionRequ
 
             {section === "plugins" ? (
               <div className="settings-plugin-list" id="settings-plugins" tabIndex={-1}>
-                <ChromeExtensionSettings />
                 {productPluginOptions.length > 0 ? (
                   <section className="settings-group" aria-labelledby="settings-plugins-heading">
                     <div className="settings-group-heading"><h4 id="settings-plugins-heading">{t("内置可选插件", "Optional built-in plugins")}</h4><p>{t("开关仅影响当前窗口，不改变标签和任务数据。", "Switches affect only this window; tabs and task data are not changed.")}</p></div>

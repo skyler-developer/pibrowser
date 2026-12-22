@@ -87,7 +87,10 @@ export function ChromeExtensionActions({ tabId, x, y, onActivate }: { tabId: num
   });
 }
 
-export function ChromeExtensionSettings() {
+/** The extensions tab (pibrowser://extensions): install, enable, open options and remove Chrome
+ * extensions. Like the downloads tab it stays mounted while its tab is in the background; the view
+ * arrives through `onChanged` and is read again on mount and on ⌘R. */
+export function ExtensionsPage({ tabId, visible }: { tabId: string; visible: boolean }) {
   const [view, setView] = useState<ChromeExtensionsView | null>(null);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
@@ -98,12 +101,17 @@ export function ChromeExtensionSettings() {
     const update = (next: ChromeExtensionsView) => {
       if (active) setView((current) => latestView(current, next));
     };
-    const off = window.piBrowser.chromeExtensions.onChanged(update);
-    void window.piBrowser.chromeExtensions.view().then(update).catch((reason) => {
+    const read = () => window.piBrowser.chromeExtensions.view().then((next) => {
+      update(next);
+      if (active) setError("");
+    }).catch((reason) => {
       if (active) setError(messageOf(reason));
     });
-    return () => { active = false; off(); };
-  }, []);
+    const off = window.piBrowser.chromeExtensions.onChanged(update);
+    const offReload = window.piBrowser.chromeExtensions.onReload((id) => { if (id === tabId) void read(); });
+    void read();
+    return () => { active = false; off(); offReload(); };
+  }, [tabId]);
 
   const apply = async (label: string, action: () => Promise<ChromeExtensionsView | null>) => {
     const id = ++request.current;
@@ -119,79 +127,88 @@ export function ChromeExtensionSettings() {
     }
   };
 
-  if (!view) {
-    return <section className="settings-group"><div className="settings-group-heading"><h4>{t("Chrome 扩展", "Chrome extensions")}</h4>
-      {error ? <p className="settings-notice error" role="alert">{t("读取扩展失败：", "Failed to read extensions: ")}{error}</p> : <p>{t("正在读取扩展…", "Reading extensions…")}</p>}
-    </div></section>;
-  }
-  if (!view.managementAvailable) {
-    return <section className="settings-group"><div className="settings-group-heading"><h4>{t("Chrome 扩展", "Chrome extensions")}</h4><p>{t("临时窗口不加载主浏览器的扩展。", "Temporary windows do not load the main browser's extensions.")}</p></div></section>;
-  }
-
+  const manage = view?.managementAvailable === true;
   return (
-    <section className="settings-group chrome-extension-settings" aria-labelledby="settings-chrome-extensions">
-      <div className="settings-group-heading">
-        <h4 id="settings-chrome-extensions">{t("Chrome 扩展", "Chrome extensions")}</h4>
-        <p>{t("优先支持 Manifest V3。扩展可访问其权限范围内的网站数据，请只安装信任的扩展。", "Manifest V3 is preferred. Extensions can access site data within their permissions; install only extensions you trust.")}</p>
-      </div>
-      <div className="settings-plugin-actions chrome-extension-install-actions">
-        <button className="settings-button primary" type="button" disabled={Boolean(busy)} onClick={() => void apply(t("打开应用商店", "Open web store"), async () => {
-          await window.piBrowser.chromeExtensions.openStore();
-          return null;
-        })}>{busy === t("打开应用商店", "Open web store") ? t("正在打开…", "Opening…") : t("打开 Chrome 应用商店", "Open the Chrome Web Store")}</button>
-        <button className="settings-button" type="button" disabled={Boolean(busy)} onClick={() => void apply(t("安装扩展", "Install extension"), window.piBrowser.chromeExtensions.installUnpacked)}>
-          {busy === t("安装扩展", "Install extension") ? t("正在安装…", "Installing…") : t("加载本地扩展…", "Load unpacked extension…")}
-        </button>
-      </div>
-      {error ? <p className="settings-notice error" role="alert">{error}</p> : null}
-      {view.entries.length === 0 ? (
-        <div className="chrome-extension-empty">
-          <strong>{t("尚未安装 Chrome 扩展", "No Chrome extensions installed")}</strong>
-          <p>{t("可从应用商店安装，或选择包含 manifest.json 的本地扩展目录。", "Install from the web store, or choose a local extension folder that contains manifest.json.")}</p>
-        </div>
-      ) : (
-        <div className="chrome-extension-list">
-          {view.entries.map((extension) => (
-            <article className="chrome-extension-entry" key={extension.id} data-extension-id={extension.id}>
-              <div className="chrome-extension-icon" aria-hidden="true">
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M9 4.5a2 2 0 0 1 4 0V6h3.5A1.5 1.5 0 0 1 18 7.5V11h-1.5a2 2 0 0 0 0 4H18v3.5a1.5 1.5 0 0 1-1.5 1.5H13v-1.5a2 2 0 0 0-4 0V20H5.5A1.5 1.5 0 0 1 4 18.5V15h1.5a2 2 0 0 0 0-4H4V7.5A1.5 1.5 0 0 1 5.5 6H9V4.5Z" />
-                </svg>
+    <main className="extensions-page" hidden={!visible} aria-labelledby="extensions-title">
+      <header className="extensions-header">
+        <h1 id="extensions-title">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M9 4.5a2 2 0 0 1 4 0V6h3.5A1.5 1.5 0 0 1 18 7.5V11h-1.5a2 2 0 0 0 0 4H18v3.5a1.5 1.5 0 0 1-1.5 1.5H13v-1.5a2 2 0 0 0-4 0V20H5.5A1.5 1.5 0 0 1 4 18.5V15h1.5a2 2 0 0 0 0-4H4V7.5A1.5 1.5 0 0 1 5.5 6H9V4.5Z" />
+          </svg>
+          {t("Chrome 扩展", "Chrome extensions")}
+        </h1>
+        {manage ? (
+          <div className="settings-plugin-actions chrome-extension-install-actions">
+            <button className="settings-button primary" type="button" disabled={Boolean(busy)} onClick={() => void apply(t("打开应用商店", "Open web store"), async () => {
+              await window.piBrowser.chromeExtensions.openStore();
+              return null;
+            })}>{busy === t("打开应用商店", "Open web store") ? t("正在打开…", "Opening…") : t("打开 Chrome 应用商店", "Open the Chrome Web Store")}</button>
+            <button className="settings-button" type="button" disabled={Boolean(busy)} onClick={() => void apply(t("安装扩展", "Install extension"), window.piBrowser.chromeExtensions.installUnpacked)}>
+              {busy === t("安装扩展", "Install extension") ? t("正在安装…", "Installing…") : t("加载本地扩展…", "Load unpacked extension…")}
+            </button>
+          </div>
+        ) : null}
+      </header>
+      <div className="extensions-body">
+        {!view ? (
+          error ? <p className="settings-notice error" role="alert">{t("读取扩展失败：", "Failed to read extensions: ")}{error}</p> : <p className="extensions-note">{t("正在读取扩展…", "Reading extensions…")}</p>
+        ) : !manage ? (
+          <p className="extensions-note">{t("临时窗口不加载主浏览器的扩展。", "Temporary windows do not load the main browser's extensions.")}</p>
+        ) : (
+          <>
+            <p className="extensions-note">{t("优先支持 Manifest V3。扩展可访问其权限范围内的网站数据，请只安装信任的扩展。", "Manifest V3 is preferred. Extensions can access site data within their permissions; install only extensions you trust.")}</p>
+            {error ? <p className="settings-notice error" role="alert">{error}</p> : null}
+            {view.entries.length === 0 ? (
+              <div className="chrome-extension-empty">
+                <strong>{t("尚未安装 Chrome 扩展", "No Chrome extensions installed")}</strong>
+                <p>{t("可从应用商店安装，或选择包含 manifest.json 的本地扩展目录。", "Install from the web store, or choose a local extension folder that contains manifest.json.")}</p>
               </div>
-              <div className="chrome-extension-copy">
-                <div className="chrome-extension-title-line">
-                  <strong>{extension.name}</strong>
-                  <span>{extension.version} · MV{extension.manifestVersion || "?"}</span>
-                </div>
-                <p>{extension.description || extension.id}</p>
-                <div className="chrome-extension-meta">
-                  <span>{extension.source === "store" ? t("Chrome 应用商店", "Chrome Web Store") : t("本地扩展", "Unpacked extension")}</span>
-                  <span>{extension.enabled ? t("已启用", "Enabled") : t("已停用", "Disabled")}</span>
-                  {extension.permissions.length ? (
-                    <details>
-                      <summary>{extension.permissions.length} {t("项权限", "permissions")}</summary>
-                      <ul>{extension.permissions.map((permission) => <li key={permission}>{permission}</li>)}</ul>
-                    </details>
-                  ) : <span>{t("无特殊权限", "No special permissions")}</span>}
-                </div>
-                {extension.error ? <p className="chrome-extension-error" role="alert">{t("扩展错误：", "Extension error: ")}{extension.error}</p> : null}
-                <div className="chrome-extension-entry-actions">
-                  <button className="settings-button" type="button" disabled={Boolean(busy) || !extension.enabled || !extension.hasOptions}
-                    onClick={() => void apply(t("打开扩展选项", "Open extension options"), async () => { await window.piBrowser.chromeExtensions.openOptions(extension.id); return null; })}>{t("选项", "Options")}</button>
-                  <button className="settings-button danger" type="button" disabled={Boolean(busy)}
-                    onClick={() => void apply(t("移除扩展", "Remove extension"), () => window.piBrowser.chromeExtensions.uninstall(extension.id))}>
-                    {busy === t("移除扩展", "Remove extension") ? t("正在移除…", "Removing…") : t("移除", "Remove")}
-                  </button>
-                </div>
+            ) : (
+              <div className="chrome-extension-list">
+                {view.entries.map((extension) => (
+                  <article className="chrome-extension-entry" key={extension.id} data-extension-id={extension.id}>
+                    <div className="chrome-extension-icon" aria-hidden="true">
+                      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="M9 4.5a2 2 0 0 1 4 0V6h3.5A1.5 1.5 0 0 1 18 7.5V11h-1.5a2 2 0 0 0 0 4H18v3.5a1.5 1.5 0 0 1-1.5 1.5H13v-1.5a2 2 0 0 0-4 0V20H5.5A1.5 1.5 0 0 1 4 18.5V15h1.5a2 2 0 0 0 0-4H4V7.5A1.5 1.5 0 0 1 5.5 6H9V4.5Z" />
+                      </svg>
+                    </div>
+                    <div className="chrome-extension-copy">
+                      <div className="chrome-extension-title-line">
+                        <strong>{extension.name}</strong>
+                        <span>{extension.version} · MV{extension.manifestVersion || "?"}</span>
+                      </div>
+                      <p>{extension.description || extension.id}</p>
+                      <div className="chrome-extension-meta">
+                        <span>{extension.source === "store" ? t("Chrome 应用商店", "Chrome Web Store") : t("本地扩展", "Unpacked extension")}</span>
+                        <span>{extension.enabled ? t("已启用", "Enabled") : t("已停用", "Disabled")}</span>
+                        {extension.permissions.length ? (
+                          <details>
+                            <summary>{extension.permissions.length} {t("项权限", "permissions")}</summary>
+                            <ul>{extension.permissions.map((permission) => <li key={permission}>{permission}</li>)}</ul>
+                          </details>
+                        ) : <span>{t("无特殊权限", "No special permissions")}</span>}
+                      </div>
+                      {extension.error ? <p className="chrome-extension-error" role="alert">{t("扩展错误：", "Extension error: ")}{extension.error}</p> : null}
+                      <div className="chrome-extension-entry-actions">
+                        <button className="settings-button" type="button" disabled={Boolean(busy) || !extension.enabled || !extension.hasOptions}
+                          onClick={() => void apply(t("打开扩展选项", "Open extension options"), async () => { await window.piBrowser.chromeExtensions.openOptions(extension.id); return null; })}>{t("选项", "Options")}</button>
+                        <button className="settings-button danger" type="button" disabled={Boolean(busy)}
+                          onClick={() => void apply(t("移除扩展", "Remove extension"), () => window.piBrowser.chromeExtensions.uninstall(extension.id))}>
+                          {busy === t("移除扩展", "Remove extension") ? t("正在移除…", "Removing…") : t("移除", "Remove")}
+                        </button>
+                      </div>
+                    </div>
+                    <input className="settings-switch" type="checkbox" role="switch" checked={extension.enabled} disabled={Boolean(busy)}
+                      aria-label={t(`${extension.enabled ? "停用" : "启用"} ${extension.name}`, `${extension.enabled ? "Disable" : "Enable"} ${extension.name}`)}
+                      onChange={(event) => void apply(extension.enabled ? t("停用扩展", "Disable extension") : t("启用扩展", "Enable extension"), () => window.piBrowser.chromeExtensions.setEnabled(extension.id, event.target.checked))} />
+                  </article>
+                ))}
               </div>
-              <input className="settings-switch" type="checkbox" role="switch" checked={extension.enabled} disabled={Boolean(busy)}
-                aria-label={t(`${extension.enabled ? "停用" : "启用"} ${extension.name}`, `${extension.enabled ? "Disable" : "Enable"} ${extension.name}`)}
-                onChange={(event) => void apply(extension.enabled ? t("停用扩展", "Disable extension") : t("启用扩展", "Enable extension"), () => window.piBrowser.chromeExtensions.setEnabled(extension.id, event.target.checked))} />
-            </article>
-          ))}
-        </div>
-      )}
-    </section>
+            )}
+          </>
+        )}
+      </div>
+    </main>
   );
 }
 

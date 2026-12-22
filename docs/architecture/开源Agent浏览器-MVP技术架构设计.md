@@ -1,7 +1,7 @@
 # PI 浏览器 MVP 技术架构设计
 
 - 项目名：**PI 浏览器**（仓库与代码标识 `pibrowser`，ADR 0023；文档文件名保留旧代号供既有链接使用）
-- 版本：v0.29（2026-12-20：§7.1 命令面同步 ADR 0028 的 2026-12-20 修订，`nodejs` 必填 `--effect`、删 `finish --discard`；v0.28：安全默认值改为本机默认（ADR 0034）；§2.3 工具层按 ADR 0024 与现行交付物工具更正；§4.3 更正 Chrome 数据导入已实现；§10 会话分区引用改为 PRD §10 第 21 项；v0.27：§7.1 CLI 更新为已落地的 pibrowser-cli 接口（ADR 0028）；§10 同步 ADR 0030 的本机拦截取消；v0.26：§6.3 同步 ADR 0030，本机模式 bash 命令不再有类别门；v0.25：项目名与代码标识统一为 PI 浏览器 / `pibrowser`，ADR 0023；v0.24：文档瘦身，§11 排期下沉、§12.1 验证记录下沉、§12.2 改为指向源码地图）
+- 版本：v0.30（2026-12-22：§2.1 壳 UI 几何约束改写为内部页标签机制，删除 `shell.setPageHidden` 覆盖层表述；v0.29：§7.1 命令面同步 ADR 0028 的 2026-12-20 修订，`nodejs` 必填 `--effect`、删 `finish --discard`；v0.28：安全默认值改为本机默认（ADR 0034）；§2.3 工具层按 ADR 0024 与现行交付物工具更正；§4.3 更正 Chrome 数据导入已实现；§10 会话分区引用改为 PRD §10 第 21 项；v0.27：§7.1 CLI 更新为已落地的 pibrowser-cli 接口（ADR 0028）；§10 同步 ADR 0030 的本机拦截取消；v0.26：§6.3 同步 ADR 0030，本机模式 bash 命令不再有类别门；v0.25：项目名与代码标识统一为 PI 浏览器 / `pibrowser`，ADR 0023；v0.24：文档瘦身，§11 排期下沉、§12.1 验证记录下沉、§12.2 改为指向源码地图）
 - 对应 PRD：见 [PRD](../product/开源Agent浏览器-需求文档-v0.1.md) 文首版本（本文不逐次同步修订号）
 - 目标：维护系统设计与演进方向。当前源码、运行时契约与验证命令见 [源码地图](../../ARCHITECTURE.md)；产品范围见 [PRD](../product/开源Agent浏览器-需求文档-v0.1.md)，取舍见 [ADR 索引](../adr/README.md)。图示和接口中的未落地方案不视为现行能力。
 
@@ -88,11 +88,11 @@ flowchart TB
 | 模块 | 职责 | 关键技术 |
 |---|---|---|
 | 主进程 | 窗口/标签生命周期、扩展宿主、本地 HTTP 服务、权限仲裁、密钥管理 | Electron `BrowserWindow` / `WebContentsView` |
-| 渲染进程 | 浏览器 UI：水平标签栏（默认，可在「显示」菜单切回垂直图标栏）、omnibox 顶栏（后退/前进/刷新 · 站点信息 · 地址输入 · 收藏星 · 缩放 · Chat 开关）、可拖宽可隐藏的 AI 侧边栏、书签栏带、页内查找/历史/下载/设置/新标签页覆盖层、设置页左侧分组导航 | React + TypeScript |
+| 渲染进程 | 浏览器 UI：水平标签栏（默认，可在「显示」菜单切回垂直图标栏）、omnibox 顶栏（后退/前进/刷新 · 站点信息 · 地址输入 · 收藏星 · 缩放 · Chat 开关）、可拖宽可隐藏的 AI 侧边栏、书签栏带、页内查找、设置 / 历史 / 下载 / 扩展 / 项目等内部页标签、新标签页面板、设置页左侧分组导航 | React + TypeScript |
 | 扩展兼容层 | 加载 unpacked / 商店扩展，实现 `chrome.tabs/windows/cookies/storage` 等 API 子集 | `electron-chrome-extensions` + 自研补丁 |
 | 页面容器 | 每个标签页一个独立 `WebContentsView`；主进程开随机端口的远程调试，Agent 在 utility process 内用 `connectOverCDP` 控制（见 ADR 0003） | 远程调试端口 + Playwright `connectOverCDP`；`webContents.debugger` 仅用于取标签页的 target id |
 
-**壳 UI 几何约束（2026-11-29 落地，2026-11-30 随水平标签栏修订）**：页面是原生 `WebContentsView`，React 无法在其上方叠加元素，因此所有布局数字必须双端一致——`src/shared/ipc.ts` 的 `LAYOUT`（omnibox 顶栏高、水平标签栏高、垂直标签栏宽/折叠宽、侧栏宽）与主进程 `contentBounds` 使用同一组值，并叠加运行时状态（`tabLayout` / `railCollapsed` / `panelWidth` / `panelVisible` / `showBookmarksBar`）；渲染层通过 `--panel-w` / `--rail-w` / `--strip-top` / `--header-h` / `--page-top` / `--panel-top` 变量镜像。水平布局下面板从整个头部（标签栏 + omnibox + 书签栏）下方开始，垂直布局下书签栏只占页面区宽度、面板紧贴 omnibox 行。需要覆盖页面区域的 UI（设置、历史页、下载页、页内查找、新标签页）通过 `shell.setPageHidden` 隐藏视图或替换 `about:blank` 视图实现；侧栏拖拽柄必须位于侧栏内侧，拖拽时实时缩放页面视图（隐藏视图会造成黑屏）。
+**壳 UI 几何约束（2026-11-29 落地，2026-11-30 随水平标签栏修订）**：页面是原生 `WebContentsView`，React 无法在其上方叠加元素，因此所有布局数字必须双端一致——`src/shared/ipc.ts` 的 `LAYOUT`（omnibox 顶栏高、水平标签栏高、垂直标签栏宽/折叠宽、侧栏宽）与主进程 `contentBounds` 使用同一组值，并叠加运行时状态（`tabLayout` / `railCollapsed` / `panelWidth` / `panelVisible` / `showBookmarksBar`）；渲染层通过 `--panel-w` / `--rail-w` / `--strip-top` / `--header-h` / `--page-top` / `--panel-top` 变量镜像。水平布局下面板从整个头部（标签栏 + omnibox + 书签栏）下方开始，垂直布局下书签栏只占页面区宽度、面板紧贴 omnibox 行。需要替换页面区域的 UI（设置、历史、下载、扩展、项目、任务组主页）是内部页标签：该标签的原生视图保持隐藏（`TabManager` 的 `register` / `applyVisibility`），由壳层按当前激活标签绘制页面；新标签页面板以同样方式隐藏 `about:blank` 视图。壳层不再有盖在页面区域上的覆盖层；侧栏拖拽柄必须位于侧栏内侧，拖拽时实时缩放页面视图（隐藏视图会造成黑屏）。
 
 ### 2.2 Agent 核心（`packages/agent-core`）
 
@@ -485,3 +485,4 @@ M0 / 能力深化时期的 8 项验证记录已下沉到 [日常可用 ExecPlan 
 | 2026-12-18 | v0.27 | §7.1 由占位协议（agent-browser task create/status/replay）更新为已落地的 `pibrowser-cli` 接口（ADR 0028）；§10「本机模式保留终点动作类别门」同步 ADR 0030/0018 修订：bash 不做执行层拦截，浏览器终点按模型行为契约交还用户。 |
 | 2026-12-20 | v0.28 | §1 安全默认值改为未保存配置默认本机（ADR 0034）；§2.3 对话浏览器工具按 ADR 0024 改为单一 `browser` 工具加 pi `read`，交付物工具改为 `create_docx`/`create_xlsx` 与 pi `write`；§4.3 更正 Chrome 数据导入已实现；§10 会话分区引用由 PRD §10 第 22 项改为第 21 项。 |
 | 2026-12-20 | v0.29 | §7.1 命令面同步 ADR 0028 的 2026-12-20 修订：`nodejs` 帧必须显式声明 `--effect`（省略即拒），`finish --discard` 已删除。 |
+| 2026-12-22 | v0.30 | §2.1 渲染进程职责与壳 UI 几何约束改写：历史记录与 Chrome 扩展管理改为内部页标签（与设置 / 下载同机制），删除 `shell.setPageHidden` 覆盖层表述；见 PRD §10 第 73 项。 |

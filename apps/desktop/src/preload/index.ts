@@ -87,9 +87,11 @@ const history: HistoryApi = {
 };
 
 const browserHistory: BrowserHistoryApi = {
+  openTab: () => ipcRenderer.invoke(IPC.BROWSER_HISTORY_OPEN_TAB),
   list: () => ipcRenderer.invoke(IPC.BROWSER_HISTORY_LIST),
   remove: (id) => ipcRenderer.invoke(IPC.BROWSER_HISTORY_REMOVE, id),
   clear: () => ipcRenderer.invoke(IPC.BROWSER_HISTORY_CLEAR),
+  onReload: (listener) => on(IPC.BROWSER_HISTORY_RELOAD, listener),
 };
 
 const bookmarks: BookmarksApi = {
@@ -164,7 +166,6 @@ const projects: ProjectsApi = {
 };
 
 const shell: ShellApi = {
-  setPageHidden: (hidden) => ipcRenderer.invoke(IPC.SHELL_SET_PAGE_HIDDEN, hidden),
   showTooltip: (state) => ipcRenderer.invoke(IPC.SHELL_TOOLTIP_SHOW, state),
   hideTooltip: () => ipcRenderer.send(IPC.SHELL_TOOLTIP_HIDE),
   onTooltipConcealed: (listener) => on(IPC.SHELL_TOOLTIP_CONCEALED, listener),
@@ -222,6 +223,7 @@ const plugins: PluginsApi = {
 };
 
 const chromeExtensions: ChromeExtensionsApi = {
+  openTab: () => ipcRenderer.invoke(IPC.CHROME_EXTENSIONS_OPEN_TAB),
   view: () => ipcRenderer.invoke(IPC.CHROME_EXTENSIONS_VIEW),
   installUnpacked: () => ipcRenderer.invoke(IPC.CHROME_EXTENSIONS_INSTALL),
   setEnabled: (id, enabled) => ipcRenderer.invoke(IPC.CHROME_EXTENSIONS_ENABLE, id, enabled),
@@ -229,6 +231,7 @@ const chromeExtensions: ChromeExtensionsApi = {
   openOptions: (id) => ipcRenderer.invoke(IPC.CHROME_EXTENSIONS_OPTIONS, id),
   openStore: () => ipcRenderer.invoke(IPC.CHROME_EXTENSIONS_OPEN_STORE),
   onChanged: (listener) => on(IPC.CHROME_EXTENSIONS_CHANGED, listener),
+  onReload: (listener) => on(IPC.CHROME_EXTENSIONS_RELOAD, listener),
 };
 
 // Every renderer window shows UI text, so each one learns the UI language first.

@@ -24,6 +24,7 @@ import {
   type ChromeImportOptions,
   type ConversationDetail,
   type HistoryForkBoundary,
+  type InternalPage,
   type LayoutState,
   type ModelProviderSettings,
   type OmniboxPopupRow,
@@ -87,6 +88,14 @@ const APP_NAME = "PI 浏览器";
 const IS_MAC = process.platform === "darwin";
 const BROWSER_MENU_WIDTH = 288;
 const BROWSER_MENU_SHADOW = 12;
+/** ⌘R on a shell-drawn internal page re-reads its data instead of reloading the empty document. */
+const INTERNAL_PAGE_RELOAD: Partial<Record<InternalPage, string>> = {
+  settings: IPC.SETTINGS_RELOAD,
+  projects: IPC.PROJECTS_RELOAD,
+  downloads: IPC.DOWNLOADS_RELOAD,
+  history: IPC.BROWSER_HISTORY_RELOAD,
+  extensions: IPC.CHROME_EXTENSIONS_RELOAD,
+};
 type BrowserMenuResult = BrowserMenuPageAction | "restore-focus" | null;
 /** Sidebar show/hide transition: one eased width sweep, re-laid out at roughly display rate. */
 const PANEL_TOGGLE_MS = 220;
@@ -207,7 +216,6 @@ export class ShellApp {
   private chromeExtensionsReady: Promise<void> | null = null;
   private settings!: AppSettings;
   private readonly settingsUpdates = new SerializedQueue();
-  private pageHidden = false;
   /** Prevents the quit dialog from re-triggering once the user already confirmed. */
   private quitConfirmed = false;
   /** Sessions that already have download/permission handlers attached. */
@@ -867,7 +875,10 @@ export class ShellApp {
       zoomLevel: (host) => this.zoom.get(host),
       onZoomChange: (host, level) => this.zoom.set(host, level),
       onFindResult: (result) => win.webContents.send(IPC.TABS_FIND_RESULT, result),
-      onReloadInternalPage: (page, tabId) => sendToShell(page === "settings" ? IPC.SETTINGS_RELOAD : page === "projects" ? IPC.PROJECTS_RELOAD : IPC.DOWNLOADS_RELOAD, tabId),
+      onReloadInternalPage: (page, tabId) => {
+        const channel = INTERNAL_PAGE_RELOAD[page];
+        if (channel) sendToShell(channel, tabId);
+      },
       networkLog,
       consoleLog,
       onPageInteract: () => {
@@ -886,7 +897,12 @@ export class ShellApp {
       taskHostEvent: (webContentsId, event) => this.notifyTaskHostEvent(webContentsId, event),
       onTargetUrl: (url) => shellRecord.statusBubble?.setUrl(url),
       onMainFrameNavigated: (tabId) => {
-        if (tabId === tabs.activeTabId()) shellRecord.browserMenu?.close();
+        if (tabId === tabs.activeTabId()) {
+          shellRecord.browserMenu?.close();
+          // The link under the pointer belonged to the previous document; an internal page loaded
+          // into the same tab is drawn by the shell, which the native bubble would otherwise cover.
+          shellRecord.statusBubble?.hide();
+        }
         shellRecord.translate?.navigated(tabId);
         this.cancelPermissions(tabId, "navigated");
       },
@@ -1056,10 +1072,6 @@ export class ShellApp {
     const initialUrls = options.initialUrls?.length ? options.initialUrls : [HOME_URL];
     for (let index = 0; index < initialUrls.length; index++) {
       await tabs.create(initialUrls[index] ?? HOME_URL, { activate: index === initialUrls.length - 1 });
-    }
-    if (this.pageHidden) {
-      tabs.setHidden(true);
-      shellRecord.statusBubble?.setOverlayHidden(true);
     }
     return shellRecord;
   }
@@ -2029,6 +2041,8 @@ export class ShellApp {
       const owner = pluginWindow(event);
       return (await this.readyExtensionHost()).view(!owner.temporary);
     });
+    ipcMain.handle(IPC.CHROME_EXTENSIONS_OPEN_TAB, perWindow((s) => s.tabs.openInternalPage("extensions")));
+    ipcMain.handle(IPC.CHROME_EXTENSIONS_RELOAD, perWindow((s, tabId) => s.win.webContents.send(IPC.CHROME_EXTENSIONS_RELOAD, tabId)));
     ipcMain.handle(IPC.CHROME_EXTENSIONS_INSTALL, async (event) => {
       const owner = extensionWindow(event);
       const selected = await dialog.showOpenDialog(owner.win, {
@@ -2137,6 +2151,8 @@ export class ShellApp {
     ipcMain.handle(IPC.BROWSER_HISTORY_LIST, () => this.history.list());
     ipcMain.handle(IPC.BROWSER_HISTORY_REMOVE, (_e, id: number) => this.history.remove(Number(id)));
     ipcMain.handle(IPC.BROWSER_HISTORY_CLEAR, () => this.history.clear());
+    ipcMain.handle(IPC.BROWSER_HISTORY_OPEN_TAB, perWindow((s) => s.tabs.openInternalPage("history")));
+    ipcMain.handle(IPC.BROWSER_HISTORY_RELOAD, perWindow((s, tabId) => s.win.webContents.send(IPC.BROWSER_HISTORY_RELOAD, tabId)));
     ipcMain.handle(IPC.BOOKMARKS_LIST, () => this.bookmarks.list());
     ipcMain.handle(IPC.BOOKMARKS_ADD, (_e, title: string, url: string, favicon: string | null) =>
       this.bookmarks.add(String(title), String(url), favicon ? String(favicon) : null),
@@ -2240,16 +2256,6 @@ export class ShellApp {
       pending.answer(credentials as string[] | null);
       this.notifyTaskHostEvent(pending.webContentsId, { kind: "http-auth", state: "resolved", detail: credentials === null ? "cancelled" : "submitted" });
     });
-    ipcMain.handle(IPC.SHELL_SET_PAGE_HIDDEN, perWindow((s, hidden) => {
-      if (hidden) {
-        s.tooltip?.hide();
-        s.siteInfo?.close();
-        this.hideOmniboxPopup(s);
-      }
-      s.tabs.setHidden(Boolean(hidden));
-      s.statusBubble?.setOverlayHidden(Boolean(hidden));
-      s.translateBubble?.setOverlayHidden(Boolean(hidden));
-    }));
     ipcMain.handle(IPC.SHELL_TOOLTIP_SHOW, perWindow((s, input) => {
       const state = parseShellTooltipState(input);
       if (!state) console.error("shell tooltip: invalid state from the shell renderer");
@@ -2654,11 +2660,6 @@ export class ShellApp {
         }
         fn(focused);
       }
-    }
-
-    /** Whether a window-level overlay is covering the page area. */
-    setPageHidden(hidden: boolean): void {
-      this.pageHidden = hidden;
     }
   }
 

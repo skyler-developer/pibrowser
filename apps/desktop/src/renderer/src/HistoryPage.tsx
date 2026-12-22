@@ -2,9 +2,20 @@ import { t } from "./ui-text";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { HistoryVisit } from "../../shared/ipc";
 
-// Browser history page (matrix H2, ⌘Y): date-grouped visits with a filter box, per-row delete and
-// clear-all. Covers the page area while open.
-export function HistoryPage({ railWidth, onClose }: { railWidth: number; onClose(): void }) {
+type IconName = "history" | "search";
+const ICON_PATHS: Record<IconName, string[]> = {
+  history: ["M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8", "M3 3v5h5", "M12 7v5l4 2"],
+  search: ["m15 15 5 5", "M16.5 10.5a6 6 0 1 1-12 0 6 6 0 0 1 12 0Z"],
+};
+
+function HistoryIcon({ name }: { name: IconName }) {
+  return <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{ICON_PATHS[name].map((d) => <path key={d} d={d} />)}</svg>;
+}
+
+// History tab (pibrowser://history, matrix H2, ⌘Y): date-grouped visits with a filter box, per-row
+// delete and clear-all. Like the downloads tab it stays mounted while its tab is in the background;
+// the list is read again whenever the tab is shown or reloaded.
+export function HistoryPage({ tabId, visible }: { tabId: string; visible: boolean }) {
   const [visits, setVisits] = useState<HistoryVisit[]>([]);
   const [query, setQuery] = useState("");
 
@@ -20,7 +31,10 @@ export function HistoryPage({ railWidth, onClose }: { railWidth: number; onClose
     const tracker = request.current;
     const current = ++tracker.version;
     return window.piBrowser.browserHistory.list().then((rows) => {
-      if (current === tracker.version) setVisits(rows);
+      if (current === tracker.version) {
+        setVisits(rows);
+        setLoadError("");
+      }
     }).catch(() => {
       if (current === tracker.version) setLoadError(t("历史记录加载失败。已显示的记录和搜索条件已保留。", "History could not be loaded. The shown records and search text are kept."));
     }).finally(() => {
@@ -34,11 +48,16 @@ export function HistoryPage({ railWidth, onClose }: { railWidth: number; onClose
     return loadVisits();
   }, [loadVisits]);
 
+  // A refresh on show keeps the rows on screen; only the mount and an explicit reload show the loading state.
   useEffect(() => {
     const tracker = request.current;
-    void loadVisits();
+    if (visible) void loadVisits();
     return () => { tracker.version++; };
-  }, [loadVisits]);
+  }, [loadVisits, visible]);
+  useEffect(() => window.piBrowser.browserHistory.onReload((id) => { if (id === tabId) void reload(); }), [tabId, reload]);
+  useEffect(() => {
+    if (visible && !document.querySelector(".permission-pop")) search.current?.focus({ preventScroll: true });
+  }, [visible]);
 
   const runAction = async (label: string, action: () => Promise<void>, refresh = false) => {
     if (pending.current) return;
@@ -65,59 +84,56 @@ export function HistoryPage({ railWidth, onClose }: { railWidth: number; onClose
   const groups = useMemo(() => groupByDay(visits, query), [visits, query]);
 
   return (
-    <div className="page-overlay" style={{ left: railWidth }} role="dialog" aria-label={t("历史记录", "History")} tabIndex={-1}>
-      <div className="page-overlay-head">
-        <h2>{t("历史记录", "History")}</h2>
-        <input ref={search} className="page-overlay-search" aria-label={t("搜索历史记录", "Search history")} value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t("搜索历史记录", "Search history")} spellCheck={false} />
-        <button
-          className="nav"
-          title={t("清空历史记录", "Clear history")}
-          aria-label={t("清空历史记录", "Clear history")}
-          disabled={busy || loading || visits.length === 0}
+    <main className="visits-page" hidden={!visible} aria-labelledby="visits-title">
+      <header className="visits-header">
+        <h1 id="visits-title"><HistoryIcon name="history" />{t("历史记录", "History")}</h1>
+        <label className="visits-search">
+          <HistoryIcon name="search" />
+          <input ref={search} type="search" aria-label={t("搜索历史记录", "Search history")} placeholder={t("搜索历史记录", "Search history")} value={query} onChange={(event) => setQuery(event.target.value)} spellCheck={false} />
+        </label>
+        {visits.length > 0 ? <button type="button" className="visits-clear" disabled={busy || loading} title={t("清空历史记录", "Clear history")} aria-label={t("清空历史记录", "Clear history")}
           onClick={() => {
-            if (window.confirm(t("清空全部浏览历史记录？", "Clear all history?"))) {
-              void runAction(t("清空历史记录", "Clear history"), () => window.piBrowser.browserHistory.clear(), true);
-            }
-          }}
-        >
-          {t("清空", "Clear")}</button>
-        <button className="nav" onClick={onClose} aria-label={t("关闭历史记录", "Close history")} title={t("关闭历史记录（Esc）", "Close history (Esc)")}><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg></button>
+            if (!window.confirm(t("清空全部浏览历史记录？", "Clear all history?"))) return;
+            void runAction(t("清空历史记录", "Clear history"), () => window.piBrowser.browserHistory.clear(), true);
+          }}>{t("清空历史记录", "Clear history")}</button> : null}
+      </header>
+      <div className="visits-scroll">
+        <div className="visits-list">
+          <div className="status-text" role="status" aria-live="polite">{actionStatus}</div>
+          {loading ? <div className="surface-state" role="status"><p className="surface-state-title">{t("正在加载历史记录…", "Loading history…")}</p></div> : null}
+          {loadError ? <div className="surface-state" role="alert"><p className="surface-state-title">{t("历史记录加载失败", "History could not be loaded")}</p><p>{loadError}</p><button className="surface-state-action" onClick={() => void reload()} disabled={loading || busy}>{t("重新加载历史记录", "Reload history")}</button></div> : null}
+          {!loading && !loadError && groups.length === 0 ? (
+            <div className="surface-state" role="status">
+              <p className="surface-state-title">{visits.length === 0 ? t("还没有浏览记录", "No browsing history yet") : t("没有匹配的记录", "No matching records")}</p>
+              <p>{visits.length === 0 ? t("访问网页后，记录会显示在这里。", "Pages you visit appear here.") : t("试试其他标题或网址关键词。", "Try other title or address keywords.")}</p>
+              {query ? <button className="surface-state-action" onClick={() => { setQuery(""); search.current?.focus(); }}>{t("清除搜索条件", "Clear search")}</button> : null}
+            </div>
+          ) : null}
+          {groups.map(([day, rows]) => (
+            <section key={day} className="visits-group">
+              <h2>{day}</h2>
+              {rows.map((row) => (
+                <div key={row.id} className="visits-row">
+                  <button className="visits-open" onClick={(event) => void runAction(t("打开历史记录", "Open history"), () => window.piBrowser.tabs.navigate(row.url, event.metaKey || event.ctrlKey ? "new-tab" : undefined).then(() => undefined))} disabled={busy} title={`${row.title || row.url}\n${row.url}`}>
+                    <span className="visits-title">{row.title || row.url}</span>
+                    <span className="visits-url">{row.url}</span>
+                  </button>
+                  <button
+                    className="visits-remove"
+                    aria-label={t("移除记录", "Remove entry")}
+                    title={t(`删除记录：${row.title || row.url}`, `Delete record: ${row.title || row.url}`)}
+                    disabled={busy || loading}
+                    onClick={() => void runAction(t("删除记录", "Delete record"), () => window.piBrowser.browserHistory.remove(row.id), true)}
+                  >
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
+                  </button>
+                </div>
+              ))}
+            </section>
+          ))}
+        </div>
       </div>
-      <div className="page-overlay-body">
-        <div className="status-text" role="status" aria-live="polite">{actionStatus}</div>
-        {loading ? <div className="surface-state" role="status"><p className="surface-state-title">{t("正在加载历史记录…", "Loading history…")}</p></div> : null}
-        {loadError ? <div className="surface-state" role="alert"><p className="surface-state-title">{t("历史记录加载失败", "History could not be loaded")}</p><p>{loadError}</p><button className="surface-state-action" onClick={() => void reload()} disabled={loading || busy}>{t("重新加载历史记录", "Reload history")}</button></div> : null}
-        {!loading && !loadError && groups.length === 0 ? (
-          <div className="surface-state" role="status">
-            <p className="surface-state-title">{visits.length === 0 ? t("还没有浏览记录", "No browsing history yet") : t("没有匹配的记录", "No matching records")}</p>
-            <p>{visits.length === 0 ? t("访问网页后，记录会显示在这里。", "Pages you visit appear here.") : t("试试其他标题或网址关键词。", "Try other title or address keywords.")}</p>
-            {query ? <button className="surface-state-action" onClick={() => { setQuery(""); search.current?.focus(); }}>{t("清除搜索条件", "Clear search")}</button> : null}
-          </div>
-        ) : null}
-        {groups.map(([day, rows]) => (
-          <section key={day} className="history-group">
-            <h3>{day}</h3>
-            {rows.map((row) => (
-              <div key={row.id} className="history-row">
-                <button className="history-open" onClick={(event) => void runAction(t("打开历史记录", "Open history"), () => window.piBrowser.tabs.navigate(row.url, event.metaKey || event.ctrlKey ? "new-tab" : undefined).then(() => undefined))} disabled={busy} title={`${row.title || row.url}\n${row.url}`}>
-                  <span className="history-title">{row.title || row.url}</span>
-                  <span className="history-url">{row.url}</span>
-                </button>
-                <button
-                  className="history-remove"
-                  aria-label={t("移除记录", "Remove entry")}
-                  title={t(`删除记录：${row.title || row.url}`, `Delete record: ${row.title || row.url}`)}
-                  disabled={busy || loading}
-                  onClick={() => void runAction(t("删除记录", "Delete record"), () => window.piBrowser.browserHistory.remove(row.id), true)}
-                >
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
-                </button>
-              </div>
-            ))}
-          </section>
-        ))}
-      </div>
-    </div>
+    </main>
   );
 }
 

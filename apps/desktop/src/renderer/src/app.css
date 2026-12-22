@@ -596,73 +596,22 @@ body:has(.browser-menu-trigger[aria-expanded="true"]) :is(.topbar, .top-tabs-slo
   color: var(--muted);
 }
 
-/* ---- browser history overlay (H2) ---- */
-.page-overlay {
-  position: absolute;
-  top: var(--page-top, 44px);
-  right: var(--panel-w, 360px);
-  bottom: 0;
-  display: flex;
-  flex-direction: column;
-  background: var(--panel);
-  container-type: inline-size;
-}
-
-.page-overlay-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 10px 16px;
-  border-bottom: 1px solid var(--line);
-}
-
-.page-overlay-head h2 {
-  margin: 0;
-  font-size: 16px;
-}
-
-.page-overlay-search {
-  flex: 1;
-  max-width: 280px;
-  height: 28px;
-  padding: 0 10px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--panel);
-  color: var(--fg);
-  font: inherit;
-  outline: none;
-}
-
-.page-overlay-head .nav:first-of-type {
-  margin-left: auto;
-}
-
-.page-overlay-body {
-  flex: 1;
-  overflow-y: auto;
-  padding: 12px 16px;
-}
-
-.history-group h3 {
-  margin: 12px 0 6px;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--muted);
-}
-
-.history-row {
+/* ---- history tab (H2): rows and groups; the page box and header are shared with the downloads tab ---- */
+.visits-group + .visits-group { margin-top: 24px; }
+.visits-group h2 { margin: 0 0 10px; color: var(--muted); font-size: 13px; font-weight: 600; line-height: 20px; }
+.visits-row {
   display: flex;
   align-items: center;
   gap: 4px;
+  min-height: 48px;
+  padding-right: 4px;
   border-radius: 8px;
 }
 
-.history-row:hover {
-  background: light-dark(#f0f0f2, #26262a);
-}
+.visits-row:hover,
+.visits-row:focus-within { background: var(--hover); }
 
-.history-open {
+.visits-open {
   flex: 1;
   display: flex;
   flex-direction: column;
@@ -674,30 +623,29 @@ body:has(.browser-menu-trigger[aria-expanded="true"]) :is(.topbar, .top-tabs-slo
   border-radius: 8px;
 }
 
-.history-title {
+.visits-title {
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.history-url {
+.visits-url {
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 11px;
+  font-size: 12px;
+  line-height: 18px;
   color: var(--muted);
 }
 
-.history-remove {
+.visits-remove {
   width: 24px;
   height: 24px;
   border-radius: 6px;
   color: var(--muted);
 }
-
-.history-row:focus-within { background: var(--hover); }
 
 /* ---- browser menu and its toolbar trigger ---- */
 .browser-menu-trigger { position: relative; margin-left: 4px; }
@@ -764,9 +712,10 @@ body.browser-menu-view #root { background: transparent; }
   line-height: 16px;
 }
 
-/* ---- downloads tab (H6) ---- */
-.downloads-page {
-  --downloads-column: 640px;
+/* ---- downloads tab (H6), history tab (H2) and extensions tab: the same page box, title row,
+ * search pill, action button and centred column ---- */
+.downloads-page, .visits-page, .extensions-page {
+  --page-column: 640px;
   position: absolute;
   inset: var(--page-top) 0 0 var(--rail-w);
   display: flex;
@@ -774,16 +723,16 @@ body.browser-menu-view #root { background: transparent; }
   background: var(--bg);
   container-type: inline-size;
 }
-.downloads-page[hidden] { display: none; }
-.downloads-header {
+.downloads-page[hidden], .visits-page[hidden], .extensions-page[hidden] { display: none; }
+.downloads-header, .visits-header {
   display: grid;
-  grid-template-columns: minmax(144px, 1fr) minmax(0, var(--downloads-column)) minmax(144px, 1fr);
+  grid-template-columns: minmax(144px, 1fr) minmax(0, var(--page-column)) minmax(144px, 1fr);
   align-items: center;
   gap: 12px;
   min-height: 64px;
   padding: 12px 20px;
 }
-.downloads-header h1 {
+.downloads-header h1, .visits-header h1, .extensions-header h1 {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -793,8 +742,8 @@ body.browser-menu-view #root { background: transparent; }
   line-height: 28px;
   white-space: nowrap;
 }
-.downloads-header h1 svg { width: 22px; height: 22px; }
-.downloads-search {
+.downloads-header h1 svg, .visits-header h1 svg, .extensions-header h1 svg { width: 22px; height: 22px; }
+.downloads-search, .visits-search {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -806,8 +755,8 @@ body.browser-menu-view #root { background: transparent; }
   color: var(--muted);
   cursor: text;
 }
-.downloads-search svg { flex: none; }
-.downloads-search input {
+.downloads-search svg, .visits-search svg { flex: none; }
+.downloads-search input, .visits-search input {
   width: 100%;
   min-width: 0;
   padding: 0;
@@ -817,12 +766,13 @@ body.browser-menu-view #root { background: transparent; }
   color: var(--fg);
   font: inherit;
 }
-.downloads-search input::placeholder { color: var(--muted); opacity: 1; }
-.downloads-search:focus-within, .downloads-page button:focus-visible {
+.downloads-search input::placeholder, .visits-search input::placeholder { color: var(--muted); opacity: 1; }
+.downloads-search:focus-within, .visits-search:focus-within,
+.downloads-page button:focus-visible, .visits-page button:focus-visible, .extensions-page button:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
-.downloads-clear {
+.downloads-clear, .visits-clear {
   justify-self: end;
   height: 34px;
   padding: 0 12px;
@@ -831,8 +781,8 @@ body.browser-menu-view #root { background: transparent; }
   color: var(--accent-ink);
   white-space: nowrap;
 }
-.downloads-scroll { min-height: 0; flex: 1; overflow: auto; }
-.downloads-list { width: min(var(--downloads-column), calc(100% - 40px)); margin: 0 auto; padding: 0 0 32px; }
+.downloads-scroll, .visits-scroll { min-height: 0; flex: 1; overflow: auto; }
+.downloads-list, .visits-list { width: min(var(--page-column), calc(100% - 40px)); margin: 0 auto; padding: 0 0 32px; }
 .downloads-folder { display: flex; justify-content: center; margin: 0 0 8px; }
 .downloads-link {
   display: inline-flex;
@@ -867,7 +817,7 @@ body.browser-menu-view #root { background: transparent; }
 .downloads-file progress { width: 100%; height: 6px; accent-color: var(--accent); }
 .downloads-row-actions { display: flex; align-items: center; gap: 4px; }
 .downloads-row-action { display: grid; place-items: center; min-width: 32px; height: 32px; padding: 0 6px; border-radius: 50px; color: var(--muted); }
-.downloads-clear:hover, .downloads-link:hover, .downloads-row-action:hover { background: var(--hover); }
+.downloads-clear:hover, .visits-clear:hover, .downloads-link:hover, .downloads-row-action:hover { background: var(--hover); }
 .downloads-page button[aria-disabled="true"] { color: var(--muted); cursor: wait; }
 .downloads-notice { margin: 0 0 12px; color: var(--muted); overflow-wrap: anywhere; }
 .downloads-notice.error { color: var(--danger); }
@@ -875,11 +825,28 @@ body.browser-menu-view #root { background: transparent; }
 .downloads-empty svg { width: 32px; height: 32px; margin: 12px 0 8px; color: var(--muted); }
 
 @container (max-width: 580px) {
-  .downloads-header { grid-template-columns: minmax(0, 1fr) auto; padding: 12px 16px; }
-  .downloads-search { grid-area: 2 / 1 / 3 / -1; }
-  .downloads-clear { grid-area: 1 / 2; }
-  .downloads-list { width: calc(100% - 32px); }
+  .downloads-header, .visits-header { grid-template-columns: minmax(0, 1fr) auto; padding: 12px 16px; }
+  .downloads-search, .visits-search { grid-area: 2 / 1 / 3 / -1; }
+  .downloads-clear, .visits-clear { grid-area: 1 / 2; }
+  .downloads-list, .visits-list { width: calc(100% - 32px); }
   .downloads-row { padding-inline: 12px 8px; gap: 8px; }
+}
+
+/* ---- extensions tab: the title row carries the install actions; entries keep the settings card look ---- */
+.extensions-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  min-height: 64px;
+  padding: 12px 20px;
+}
+.extensions-header .chrome-extension-install-actions { margin-left: auto; }
+.extensions-body { flex: 1; min-height: 0; overflow: auto; width: min(var(--page-column), calc(100% - 40px)); margin: 0 auto; padding: 0 0 32px; }
+.extensions-note { margin: 0 0 12px; color: var(--muted); font-size: 13px; line-height: 20px; }
+@container (max-width: 580px) {
+  .extensions-header { padding: 12px 16px; }
+  .extensions-body { width: calc(100% - 32px); }
 }
 
 /* ---- HTTP auth form: a strip over the omnibox row (the permission prompt uses the chip and bubble below) ---- */
@@ -1206,7 +1173,7 @@ body.panel-dragging { cursor: col-resize; user-select: none; }
 .suggest-row, .suggest-remove, .suggest-switch, .zoom-panel button, .settings-nav button, .row button,
 .settings-button, .settings-icon-button, .settings-search-results button, .settings-switch,
 .settings-select-trigger, .settings-select-option,
-.history-row, .history-remove, .surface-state-action {
+.visits-row, .visits-remove, .surface-state-action {
   transition: background-color var(--motion-fast) ease-out, color var(--motion-fast) ease-out,
     border-color var(--motion-fast) ease-out;
 }
@@ -1220,7 +1187,7 @@ body.panel-dragging { cursor: col-resize; user-select: none; }
 }
 
 .close svg { width: 14px; height: 14px; }
-.suggest-remove, .history-remove {
+.suggest-remove, .visits-remove {
   display: grid;
   place-items: center;
   min-width: 24px;
@@ -1231,7 +1198,7 @@ body.panel-dragging { cursor: col-resize; user-select: none; }
 .bookmark:focus-visible { outline-offset: -2px; }
 
 .nav:not(:disabled):not([aria-disabled="true"]):hover, .settings-nav button:not(.on):hover,
-.suggest-remove:hover, .history-remove:hover, .chat-toggle:hover, .suggest-switch:hover {
+.suggest-remove:hover, .visits-remove:hover, .chat-toggle:hover, .suggest-switch:hover {
   background: var(--hover);
   color: var(--fg);
 }
@@ -1915,16 +1882,7 @@ body.panel-dragging { cursor: col-resize; user-select: none; }
 .shortcut-table td { padding: 10px 0 10px 12px; text-align: right; white-space: nowrap; }
 .shortcut-table kbd { display: inline-block; padding: 3px 7px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface-inset); color: var(--fg); font-family: ui-monospace, monospace; font-size: 11px; line-height: 16px; }
 
-.page-overlay-head { min-height: 56px; gap: 12px; padding: 12px 24px; }
-.page-overlay-head h2 { font-size: 20px; line-height: 28px; font-weight: 600; }
-.page-overlay-body { min-width: 0; min-height: 0; overscroll-behavior: contain; padding: 16px 24px 24px; animation: panel-content-in var(--motion-panel) var(--ease-enter) both; }
-.page-overlay-search { min-width: 0; height: 34px; border-color: var(--control-line); border-radius: 8px; background: var(--panel); }
-.page-overlay-search:focus-visible { outline: 2px solid var(--accent-ink); }
-.page-overlay-search { flex: 1 1 100px; }
-.page-overlay-head .nav { margin-left: auto; }
-.page-overlay-body .nav { width: auto; min-width: 28px; padding: 0 6px; white-space: nowrap; }
-.history-row { min-height: 48px; padding-right: 4px; }
-.history-url, .hint { font-size: 12px; line-height: 18px; color: var(--muted); }
+.hint { font-size: 12px; line-height: 18px; color: var(--muted); }
 .surface-state { display: grid; gap: 8px; justify-items: start; width: min(100%, 520px); padding: 20px 0; color: var(--muted); }
 .surface-state p { margin: 0; line-height: 21px; }
 .surface-state-title { font-size: 16px; font-weight: 600; color: var(--fg); }
@@ -1965,10 +1923,6 @@ body.panel-dragging { cursor: col-resize; user-select: none; }
   .settings-confirm-actions { justify-content: flex-end; }
   .shortcut-table th { padding-right: 8px; }
   .shortcut-table td { padding-left: 8px; white-space: normal; }
-  .page-overlay-head { padding: 8px 12px; }
-  .page-overlay-body { padding: 12px; }
-  .page-overlay-head { flex-wrap: wrap; gap: 8px; }
-  .page-overlay-head h2 { font-size: 16px; }
 }
 
 @keyframes pop-in {

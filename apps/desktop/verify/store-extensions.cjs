@@ -146,8 +146,8 @@ async function runStage(stage, profile, baseUrl) {
       nativeTheme.themeSource = "dark";
       const manageExtensions = await openExtensionsMenu();
       await clickMenuItem(manageExtensions, '[data-menu-action="manage-extensions"]');
-      await until("Chrome extensions settings", () => js(() => Boolean(document.querySelector(".settings:not([hidden]) .chrome-extension-install-actions .primary"))));
-      await js(() => document.querySelector(".settings:not([hidden]) .chrome-extension-install-actions .primary").click());
+      await until("Chrome extensions settings", () => js(() => Boolean(document.querySelector(".extensions-page:not([hidden]) .chrome-extension-install-actions .primary"))));
+      await js(() => document.querySelector(".extensions-page:not([hidden]) .chrome-extension-install-actions .primary").click());
       let store;
       await until("Chrome Web Store opens from settings", async () => {
         const tabs = await js(() => window.piBrowser.tabs.list());
