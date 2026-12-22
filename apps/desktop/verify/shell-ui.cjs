@@ -3212,7 +3212,7 @@ async function verifyShellUi(window, js) {
         const sidebar = document.querySelector(".sidebar").getBoundingClientRect();
         const r = layer.getBoundingClientRect();
         return {
-          size: [Math.round(dialog.getBoundingClientRect().width)], radius: getComputedStyle(dialog).borderRadius,
+          size: [Math.round(dialog.getBoundingClientRect().width)], height: Math.round(dialog.getBoundingClientRect().height), radius: getComputedStyle(dialog).borderRadius,
           head: [Math.round(head.getBoundingClientRect().height)], headBorder: getComputedStyle(head).boxShadow,
           title: [getComputedStyle(title).fontSize, getComputedStyle(title).fontWeight],
           input: [getComputedStyle(input).fontSize, getComputedStyle(input).lineHeight],
@@ -3221,6 +3221,7 @@ async function verifyShellUi(window, js) {
       });
     })();
     assert.equal(renameGeometry.size[0], 420, `the rename dialog keeps Tabbit's 420px width: ${JSON.stringify(renameGeometry)}`);
+    assert.equal(renameGeometry.height, 168, `the rename dialog keeps Tabbit's 168px height (B-067): ${JSON.stringify(renameGeometry)}`);
     assert.equal(renameGeometry.radius, "48px", `the rename dialog keeps Tabbit's 48px radius: ${JSON.stringify(renameGeometry)}`);
     assert.equal(renameGeometry.head[0], 48, `the rename header keeps Tabbit's 48px height: ${JSON.stringify(renameGeometry)}`);
     assert.match(renameGeometry.headBorder, /inset/, `the rename header carries a hairline bottom border: ${JSON.stringify(renameGeometry)}`);

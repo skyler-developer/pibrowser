@@ -604,8 +604,67 @@ async function verify() {
       await ui.evaluate(() => document.activeElement?.classList.contains("model-trigger")),
       "Tab close returns focus to the regen trigger",
     );
+    // Keyboard opens land on the first item, arrows move between items, and the popover keeps
+    // Tabbit's 120px glass panel with 112×32 rows (B-065).
+    const regenTrigger = ui.locator(".entry.agent:not(.error) .model-trigger").last();
+    await regenTrigger.focus();
+    await ui.keyboard.press("Enter");
+    await ui.locator(".regen-menu").waitFor();
+    assert.deepEqual(
+      await ui.evaluate(() => {
+        const menu = document.querySelector(".regen-menu");
+        const items = [...menu.querySelectorAll('[role="menuitem"]')];
+        const style = getComputedStyle(menu);
+        const box = menu.getBoundingClientRect();
+        const row = items[0].getBoundingClientRect();
+        const log = menu.closest(".agent-log").getBoundingClientRect();
+        return {
+          focused: document.activeElement === items[0],
+          width: Math.round(box.width),
+          radius: style.borderRadius,
+          pad: style.padding,
+          gap: style.rowGap,
+          row: [Math.round(row.width), Math.round(row.height)],
+          labels: items.map((item) => item.textContent.trim()),
+          inLog: box.top >= log.top - 0.5 && box.bottom <= log.bottom + 0.5,
+        };
+      }),
+      { focused: true, width: 120, radius: "28px", pad: "4px", gap: "2px", row: [112, 32], labels: ["重新回答", "切换模型"], inLog: true },
+      "keyboard opens the regen popover on its first item with Tabbit's 120px panel and 112×32 rows inside the message log",
+    );
+    await ui.keyboard.press("ArrowDown");
+    assert.equal(await ui.evaluate(() => document.activeElement?.textContent?.trim()), "切换模型", "ArrowDown moves to the next regen menu item");
+    await ui.keyboard.press("Escape");
+    await ui.waitForFunction(() => !document.querySelector(".regen-menu"));
+    // 切换模型 swaps the popover to the model list (B-065, Tabbit's 可用模型 dialog); Esc closes it
+    // back to the trigger before the regeneration click below reopens the main view. A 280px panel
+    // covers the narrow case: the 304px list clamps to the remaining width instead of clipping.
+    await ui.evaluate(() => window.piBrowser.shell.setPanelWidth(280));
+    await ui.waitForFunction(() => document.querySelector(".sidebar").clientWidth === 280);
+    await regenTrigger.click();
+    await ui.locator(".regen-menu").getByRole("menuitem", { name: "切换模型", exact: true }).click();
+    await ui.locator(".regen-menu.models").getByRole("menuitem").first().waitFor();
+    assert.equal(
+      await ui.locator(".regen-menu.models").evaluate((menu) => {
+        const panel = document.querySelector(".agent-panel").getBoundingClientRect();
+        const log = menu.closest(".agent-log").getBoundingClientRect();
+        const box = menu.getBoundingClientRect();
+        return box.left >= panel.left - 0.5 && box.right <= panel.right + 0.5 && box.top >= log.top - 0.5 && box.bottom <= log.bottom + 0.5;
+      }),
+      true,
+      "the model list stays inside the 280px panel and the visible message log",
+    );
+    await ui.keyboard.press("Escape");
+    await ui.waitForFunction(() => !document.querySelector(".regen-menu"));
+    await ui.evaluate(() => window.piBrowser.shell.setPanelWidth(360));
+    await ui.waitForFunction(() => document.querySelector(".sidebar").clientWidth === 360);
+    assert.equal(
+      await ui.evaluate(() => document.activeElement?.classList.contains("model-trigger")),
+      true,
+      "Esc in the model list closes the popover and returns focus to the trigger",
+    );
     await ui.locator(".entry.agent:not(.error) .model-trigger").last().click();
-    await ui.getByRole("menuitem", { name: "用当前模型重新回答", exact: true }).click();
+    await ui.getByRole("menuitem", { name: "重新回答", exact: true }).click();
     await ui.waitForFunction((prior) => {
       const result = document.querySelector(".agent-log .entry.result");
       const replies = [...document.querySelectorAll(".agent-log .entry.agent")];
@@ -628,7 +687,7 @@ async function verify() {
     assert.ok(singleSource, "the reply fork is a single-turn conversation");
     const singleRequests = requests.length;
     await ui.locator(".entry.agent:not(.error) .model-trigger").last().click();
-    await ui.getByRole("menuitem", { name: "用当前模型重新回答", exact: true }).click();
+    await ui.getByRole("menuitem", { name: "重新回答", exact: true }).click();
     await ui.waitForFunction((expected) => {
       const result = document.querySelector(".agent-log .entry.result");
       const replies = [...document.querySelectorAll(".agent-log .entry.agent")];
@@ -810,6 +869,27 @@ async function verify() {
     await capture("10-new-tab-conversation-dark");
     await ui.emulateMedia({ colorScheme: "light" });
     await capture("11-new-tab-conversation-light");
+    // Renaming the session open on the new-tab surface (B-067) retitles its history row and the
+    // tab strip entry without reopening the conversation, the way Tabbit syncs its title.
+    await ui.locator(".sidebar-toggle").click();
+    await ui.locator(".history-column").waitFor();
+    await ui.locator(".history-column .history-tabs").getByRole("button", { name: "对话", exact: true }).click();
+    const columnMore = ui.locator(".history-column").getByRole("button", { name: "更多操作 New tab full-page question", exact: true }).first();
+    await columnMore.waitFor();
+    await columnMore.click();
+    await ui.locator(".history-row-menu").waitFor();
+    await ui.locator(".history-row-menu").getByRole("menuitem", { name: "重命名", exact: true }).click();
+    const columnDialog = ui.locator(".history-rename-dialog");
+    await columnDialog.waitFor();
+    const columnField = columnDialog.locator(".history-rename-field input");
+    assert.equal(await columnField.inputValue(), "New tab full-page question");
+    await columnField.fill("Renamed full-page question");
+    await columnDialog.getByRole("button", { name: "保存", exact: true }).click();
+    await columnDialog.waitFor({ state: "detached" });
+    await ui.waitForFunction(() => document.querySelector(".strip-tab.active .title")?.textContent?.trim() === "Renamed full-page question");
+    assert.equal(await ui.locator(".history-column").getByRole("button", { name: "更多操作 Renamed full-page question", exact: true }).count() > 0, true, "the history row takes the new name");
+    await ui.getByRole("button", { name: "收起侧边栏", exact: true }).click();
+    await ui.locator(".history-column").waitFor({ state: "detached" });
     await composer.fill("Keep running until window closes");
     await sendButton.click();
     await Promise.race([closeRequest.promise, delay(5_000, false, { ref: false }).then(() => assert.fail("mock model did not receive the closing window's request"))]);

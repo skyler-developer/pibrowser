@@ -220,6 +220,12 @@ export const AgentPanel = forwardRef<
   const [groupOverrides, setGroupOverrides] = useState<ReadonlyMap<number, boolean>>(new Map());
   const [atBottom, setAtBottom] = useState(true);
   const [regenMenuKey, setRegenMenuKey] = useState<number | null>(null);
+  /** The regeneration popover shows two items first; 切换模型 swaps it to the model list. */
+  const [regenMenuView, setRegenMenuView] = useState<"main" | "models">("main");
+  /** Flipped upward when the popover would run off the bottom of the message log, and capped to
+   * the room on its opening side so a long model list never disappears below the log's fold. */
+  const [regenMenuUp, setRegenMenuUp] = useState(false);
+  const [regenMenuMaxH, setRegenMenuMaxH] = useState<number | null>(null);
   /** The open regeneration menu and its trigger: Esc and outside-pointer close hand focus back. */
   const regenMenuRef = useRef<HTMLDivElement>(null);
   const regenTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -571,6 +577,8 @@ export const AgentPanel = forwardRef<
     // A regeneration menu belongs to the conversation on screen: another one coming on screen
     // closes it, like every other view-local state in resetViewState.
     setRegenMenuKey(null);
+    setRegenMenuUp(false);
+    setRegenMenuMaxH(null);
   }, [activeId]);
 
   // The regeneration menu closes on any pointer outside itself and its trigger, the way Tabbit's
@@ -581,6 +589,8 @@ export const AgentPanel = forwardRef<
       const target = event.target as Node | null;
       if (target && (regenMenuRef.current?.contains(target) || regenTriggerRef.current?.contains(target))) return;
       setRegenMenuKey(null);
+      setRegenMenuUp(false);
+      setRegenMenuMaxH(null);
     };
     document.addEventListener("pointerdown", onPointerDown, true);
     return () => document.removeEventListener("pointerdown", onPointerDown, true);
@@ -589,8 +599,36 @@ export const AgentPanel = forwardRef<
   /** Closes the regeneration menu and, for keyboard close, hands focus back to its trigger. */
   const closeRegenMenu = (restoreFocus: boolean) => {
     setRegenMenuKey(null);
+    setRegenMenuView("main");
+    setRegenMenuUp(false);
+    setRegenMenuMaxH(null);
     if (restoreFocus) regenTriggerRef.current?.focus({ preventScroll: true });
   };
+
+  /** 切换模型 swaps the popover to the model list, the way Tabbit's item opens its 可用模型 list. */
+  const openRegenModels = () => setRegenMenuView("models");
+
+  /** Opens and view swaps both land on the first enabled item, the way Tabbit's listbox opens on an
+   * option; a layout effect runs after the commit, so the old view's buttons never take the focus.
+   * It also lays the popover out against the message log: measurements use the footer rect and
+   * the menu's content height only, never its currently rendered position, so re-measuring after
+   * the view swap (or after an earlier flip) lands on the same side. */
+  useLayoutEffect(() => {
+    const menu = regenMenuRef.current;
+    if (!menu || regenMenuKey === null) return;
+    menu.querySelector<HTMLButtonElement>('[role="menuitem"]:not(:disabled)')?.focus({ preventScroll: true });
+    const log = menu.closest(".agent-log");
+    const anchor = menu.parentElement;
+    if (!log || !anchor) return;
+    const bounds = log.getBoundingClientRect();
+    const footer = anchor.getBoundingClientRect();
+    const below = bounds.bottom - footer.bottom - 4 - 8;
+    const above = footer.top - bounds.top - 4 - 8;
+    const needed = menu.scrollHeight;
+    const up = below < needed && above > below;
+    setRegenMenuUp(up);
+    setRegenMenuMaxH(Math.max(64, Math.min(220, up ? above : below)));
+  }, [regenMenuKey, regenMenuView]);
 
   /** Menu keys for the regeneration menu: Esc/Tab close and return focus to the trigger (the row
    * menu does the same), arrows move between items the way the history row menu does. */
@@ -612,7 +650,8 @@ export const AgentPanel = forwardRef<
       : event.key === "End" ? items.length - 1
       : event.key === "ArrowDown" ? (current < 0 ? 0 : (current + 1) % items.length)
       : (current < 0 ? items.length - 1 : (current - 1 + items.length) % items.length);
-    items[index]?.focus({ preventScroll: true });
+    // Plain focus scrolls the long model list's own overflow, so the moved-to row stays visible.
+    items[index]?.focus();
   };
 
   // The active tab can change a render before the conversation switches. Use its own binding.
@@ -1116,6 +1155,7 @@ export const AgentPanel = forwardRef<
       if (prompt.sessionStartId !== null && !forked?.sessionFile) throw new Error("找不到会话记录。");
       conversationId = forked ? conversations.loadFromHistory(forked) : conversations.startDraft(active.project);
       switchDraft(conversationId, "正在重新回答…");
+      setFocusSeq((seq) => seq + 1);
       const promptMode = prompt.mode ?? mode;
       const { references, htmlContent, sourceDetached } = prompt;
       const markup = images.length ? turn.markup : undefined;
@@ -1247,11 +1287,10 @@ export const AgentPanel = forwardRef<
                   onClick={(event) => {
                     if (!canRegenerateTurn) return;
                     regenTriggerRef.current = event.currentTarget;
-                    if (regenMenuKey === entry.key) setRegenMenuKey(null);
+                    if (regenMenuKey === entry.key) closeRegenMenu(false);
                     else {
                       setRegenMenuKey(entry.key);
-                      // A keyboard open lands in the menu, the way Tabbit's listbox opens on an option.
-                      if (event.detail === 0) requestAnimationFrame(() => regenMenuRef.current?.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus({ preventScroll: true }));
+                      setRegenMenuView("main");
                     }
                   }}
                 >
@@ -1264,29 +1303,33 @@ export const AgentPanel = forwardRef<
                   </button>
                 ) : null}
                 {entry.at ? <time className="message-time" dateTime={new Date(entry.at).toISOString()}>{formatClock(entry.at)}</time> : null}
-              </div>
-            ) : null}
-            {turn && canRegenerateTurn && regenMenuKey === entry.key ? (
-              <div ref={regenMenuRef} className="regen-menu" role="menu" aria-label="重新回答或选择模型" tabIndex={-1} onKeyDown={onRegenMenuKeyDown}>
-                <span className="regen-model">当前模型：{model}</span>
-                <button type="button" role="menuitem" tabIndex={-1} className="regen-option" onClick={() => { setRegenMenuKey(null); void regenerateFromReply(turn); }}>
-                  用当前模型重新回答
-                </button>
-                {regenOptions.map((option) => (
-                  <button
-                    key={`${option.providerId}\n${option.modelId}`}
-                    type="button"
-                    role="menuitem"
-                    tabIndex={-1}
-                    className="regen-option"
-                    onClick={() => { setRegenMenuKey(null); void regenerateFromReply(turn, { providerId: option.providerId, modelId: option.modelId }); }}
-                  >
-                    {option.label}
-                  </button>
-                ))}
-                <button type="button" role="menuitem" tabIndex={-1} className="regen-option cancel" onClick={() => closeRegenMenu(false)}>
-                  取消
-                </button>
+                {turn && canRegenerateTurn && regenMenuKey === entry.key ? (
+                  <div ref={regenMenuRef} className={`regen-menu${regenMenuView === "models" ? " models" : ""}${regenMenuUp ? " up" : ""}`} style={regenMenuMaxH === null ? undefined : { maxHeight: regenMenuMaxH }} role="menu" aria-label="重新回答或切换模型" tabIndex={-1} onKeyDown={onRegenMenuKeyDown}>
+                    {regenMenuView === "main" ? (
+                      <>
+                        <button type="button" role="menuitem" tabIndex={-1} className="regen-option" onClick={() => { closeRegenMenu(true); void regenerateFromReply(turn); }}>
+                          重新回答
+                        </button>
+                        <button type="button" role="menuitem" tabIndex={-1} className="regen-option" disabled={regenOptions.length === 0} title={regenOptions.length === 0 ? "没有可切换的模型，请先在设置中添加模型" : undefined} onClick={openRegenModels}>
+                          切换模型
+                        </button>
+                      </>
+                    ) : (
+                      regenOptions.map((option) => (
+                        <button
+                          key={`${option.providerId}\n${option.modelId}`}
+                          type="button"
+                          role="menuitem"
+                          tabIndex={-1}
+                          className="regen-option"
+                          onClick={() => { closeRegenMenu(true); void regenerateFromReply(turn, { providerId: option.providerId, modelId: option.modelId }); }}
+                        >
+                          {option.label}
+                        </button>
+                      ))
+                    )}
+                  </div>
+                ) : null}
               </div>
             ) : null}
           </div>

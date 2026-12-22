@@ -374,7 +374,7 @@
 .source-chip:hover, .source-chip:focus-visible { border-color: color-mix(in srgb, var(--fg) 20%, transparent); color: var(--agent-accent); }
 .source-chip:focus-visible { outline: 2px solid var(--agent-accent); outline-offset: 1px; }
 
-.message-footer { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-height: 32px; margin-top: 6px; color: var(--muted); }
+.message-footer { position: relative; display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-height: 32px; margin-top: 6px; color: var(--muted); }
 .message-action { display: grid; place-items: center; flex: none; width: 24px; height: 24px; padding: 0; border-radius: 999px; }
 .message-action:hover { background: var(--agent-hover); color: var(--fg); }
 .message-action.on { background: var(--agent-accent-soft); color: var(--agent-accent); }
@@ -382,13 +382,20 @@
 .message-action.model-trigger { display: inline-flex; width: auto; height: 32px; gap: 1px; padding: 0 3px; border-radius: 8px; }
 .message-action.model-trigger[aria-disabled="true"] { cursor: default; opacity: .6; }
 .message-action.model-trigger[aria-disabled="true"]:hover { background: none; color: inherit; }
-.regen-model { padding: 4px 10px 2px; color: var(--muted); font-size: 11px; line-height: 16px; }
-
-/* Regeneration model picker: an inline list under the reply's footer, not a floating layer. */
-.regen-menu { display: flex; flex-direction: column; gap: 2px; margin: 2px 0 4px; padding: 4px; border: 1px solid var(--agent-line); border-radius: 10px; background: var(--agent-surface); max-height: 220px; overflow: auto; overscroll-behavior: contain; }
-.regen-option { display: flex; align-items: center; gap: 6px; min-height: 26px; padding: 0 10px; border: 0; border-radius: 6px; background: none; color: var(--fg); font-size: 12px; line-height: 18px; text-align: left; }
-.regen-option:hover, .regen-option:focus-visible { background: var(--agent-hover); }
-.regen-option.cancel { color: var(--muted); }
+/* Regeneration popover (B-065, Tabbit 2.1.42.0 S-regen-menu live CDP 2026-12-22): a 120px glass
+   layer 4px under the footer, left edge on the model trigger (24px copy button + 6px gap; the
+   footer's ~160px of controls never wrap at the 280px minimum panel width), with two 112×32 rows
+   重新回答 / 切换模型; 切换模型 swaps the same layer to the model list (Tabbit opens its 304px
+   可用模型 list there), capped at the remaining footer width so it never clips in a narrow panel,
+   and picking one re-answers with that model. `.up` flips the layer above the footer when it
+   would run past the bottom of the scrolling message log. */
+.regen-menu { position: absolute; top: calc(100% + 4px); left: 30px; z-index: 5; display: flex; flex-direction: column; gap: 2px; width: 120px; max-width: calc(100% - 30px); padding: 4px; border: 0; border-radius: 28px; background: light-dark(#ffffff, rgb(40 40 40 / 66%)); color: light-dark(#000000, #ffffff); box-shadow: inset 0 0 0 .5px light-dark(rgb(0 0 0 / 8%), rgb(255 255 255 / 20%)), 0 4px 12px light-dark(rgb(0 0 0 / 10%), rgb(0 0 0 / 30%)), 0 -1px 2px light-dark(rgb(0 0 0 / 4%), rgb(0 0 0 / 30%)); backdrop-filter: blur(30px) saturate(100%); outline: none; max-height: 220px; overflow: auto; overscroll-behavior: contain; animation: mode-menu-enter var(--motion-fast) ease-out both; }
+.regen-menu.models { width: 304px; }
+.regen-menu.up { top: auto; bottom: calc(100% + 4px); }
+.regen-option { flex: none; display: block; width: 100%; height: 32px; padding: 0 8px; border: 0; border-radius: 12px; background: transparent; color: inherit; font-size: 13px; line-height: 32px; font-weight: 400; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.regen-option:hover, .regen-option:focus { background: var(--agent-hover); color: inherit; }
+.regen-option:focus-visible { background: var(--agent-hover); color: inherit; outline: none; }
+.regen-option:disabled { opacity: .4; cursor: default; }
 
 /* Selection quote chip (Tabbit 2.1.39 live CDP): a transparent, accent-coloured inline mention,
  * capped at 160px including its glyph. The Lexical wrapper needs the cap too: without it the
@@ -883,7 +890,7 @@ where typing goes, and the check mark alone marks the current model. */
 .history-rename-close:hover { background: light-dark(rgb(0 0 0 / 5%), rgb(255 255 255 / 8%)); color: var(--fg); }
 .history-rename-close .panel-icon { width: 16px; height: 16px; }
 .history-rename-close:focus-visible, .history-rename-button:focus-visible { outline: 2px solid var(--agent-accent); outline-offset: 1px; }
-.history-rename-field { padding: 0 20px; }
+.history-rename-field { padding: 12px 20px 0; }
 .history-rename-field input { box-sizing: border-box; width: 100%; height: 36px; padding: 0 12px; border: 1px solid var(--agent-control-line); border-radius: 12px; background: light-dark(rgb(0 0 0 / 3%), rgb(255 255 255 / 3%)); color: var(--fg); font-size: 14px; line-height: 20px; text-overflow: ellipsis; }
 .history-rename-field input:focus { border-color: var(--agent-accent); outline: none; }
 .history-rename-actions { display: flex; justify-content: flex-end; gap: 10px; padding: 20px; }
