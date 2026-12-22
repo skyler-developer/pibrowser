@@ -66,7 +66,7 @@
 
 ## 后果
 
-- 正面：Agent 不再被无声挂起；所有「需要用户」状态对 Agent 可见、可报告、可恢复；安全默认不弱化（证书默认仍拒绝，仅显式用户动作放行）；与 Tabbit 的 `issuesDelta` 范式对齐，复用既有 `issues` 通道，新增概念只有 `WAITING_FOR_USER`/`NAVIGATION_BLOCKED`/`PRINT_BLOCKED` 三个 issue code。
+- 正面：Agent 不再被无声挂起；所有「需要用户」状态对 Agent 可见、可报告、可恢复；安全默认不弱化（证书默认仍拒绝，仅显式用户动作放行）；与 Tabbit 的 `issuesDelta` 范式对齐，复用既有 `issues` 通道，新增概念只有 `WAITING_FOR_USER`/`USER_ACTION`/`NAVIGATION_BLOCKED`/`PRINT_BLOCKED` 四个 issue code。
 - 代价与已知风险：需要打通「主进程提示事件 → task-page-cdp 桥 → 回执收集器」的注入链路（B 类是主要工作量）；认领页 beforeunload 自动放行有数据丢失风险，靠认领语义覆盖；HSTS 站点 Chromium 不允许证书例外，`callback(true)` 对其无效；实现按固定可绕过错误码集合展示「仍要访问」，但 `certificate-error` 事件无法区分目标是否启用 HSTS，故 HSTS 站点上按钮仍可能出现而重载依旧失败（复审记录为已知限制，后续可按 Chromium 可绕过判定收窄）；原生弹窗移除后，对应用户习惯从模态变为非模态（与其他浏览器一致，属预期变化）。
 - 实测遗留：dev 构建中证书对话框挂起期间主进程热循环（100% CPU、DevTools 无响应）是本次探针的附带发现，移除该对话框后此路径自然消失；若后续在其他场景复现类似热循环需单独排查 CDP 桥。
 - 验证：`apps/desktop/verify/shell-ui.cjs` 证书用例改写（默认拒绝、无对话框、IPC 授权、host 记忆）；`tools/browser-receipts.test.mjs` 断言 host 事件到 issue 的映射与 print hook；`tools/browser-error-hints.test.mjs` 断言证书提示；同日实测探针（隔离 profile + 外部 CLI 驱动任务 REPL）复跑全部场景：证书快速失败带 `NAVIGATION_FAILED`、HTTP 认证与权限带 `WAITING_FOR_USER`、mailto 带 `NAVIGATION_BLOCKED`、print no-op 且页面保持响应带 `PRINT_BLOCKED`、JS alert 既有路径不变；提交前用评测用例集复跑确认无回退。

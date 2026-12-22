@@ -42,6 +42,8 @@ apps/desktop/            Electron shell
                          interrupted or still-running call never settles a newer frame of the same task
     cli-endpoint.ts      endpoint.json contract (userData path, socket, token); the CLI reads the same file
     cli-validate.ts      shell-side input validation copy for the CLI control plane (desktop never imports agent-core values)
+    cli-install.ts       the `~/.local/bin/pibrowser-cli` launcher written while the external Agent CLI is on, and
+                         the app target `ensure-running` starts; a file without the marker is never overwritten
     serialized-queue.ts  the shared mutation serialization (a failure-safe promise chain) the stores and hosts run their writes through
     settings.ts          current settings schema, workspace preparation, secrets.json (safeStorage) and the dev .env loader
     keychain.ts          OS-keychain adapter SettingsStore uses to encrypt provider keys
@@ -129,7 +131,10 @@ apps/desktop/            Electron shell
                          deterministic local MV3 lifecycle check and store-extensions.cjs the opt-in real-store
                          network check kept separate from it; chrome-import.cjs, external-cli.cjs,
                          task-browser.cjs, page-menu.cjs, translate.cjs, plugins.cjs, tab-visual.cjs cover their
-                         named surfaces; task-panel.cjs checks the sidebar closing behind a task-opened tab
+                         named surfaces; permission-prompt.cjs covers the E4 chip and bubble (no default button,
+                         Escape keeps the request, a decision turns the chip into a confirmation, a stored block
+                         applies without a prompt) and external-url.cjs a URL handed over by another application;
+                         task-panel.cjs checks the sidebar closing behind a task-opened tab
                          (PRD §10 第 69 项; `TASK_PANEL_LAYOUT=vertical` / `TASK_PANEL_MODEL=real` switch the
                          layout and drive the agent with the configured model instead of the fixture server);
                          composer.cjs drives the Lexical composer for the scripts and
@@ -184,8 +189,10 @@ packages/agent-core/     Agent core on the pi SDK. No Electron, no Playwright.
 
 packages/cli/           pibrowser-cli: the external Agent entry point (ADR 0028). JS in on stdin, JSON receipts
                          out on stdout, over the desktop's token-gated unix socket.
-  src/index.ts           Argument parsing, endpoint discovery (MISSING / CONTROL_PLANE_OFF / STALE friendly errors),
-                         the NDJSON socket client and exit codes 0/1/2
+  src/index.ts           Argument parsing (including `ensure-running`, which starts the app through the launcher and
+                         waits for the endpoint, failing with CLI_APP_NOT_INSTALLED when there is none), endpoint
+                         discovery (MISSING / CONTROL_PLANE_OFF / STALE friendly errors), the NDJSON socket client
+                         and exit codes 0/1/2
   src/skill-install.ts   Skill package install/uninstall: copy + wholesale replace + .pibrowser-managed
                          marker; refuses to replace or remove a same-name directory without the marker
   src/bin.ts             Process entry (argv/stdio -> cliMain); bundled by apps/desktop/scripts/build-cli.mjs
@@ -431,6 +438,7 @@ Run from the repository root with Node 24 (`.nvmrc`) and the pnpm version pinned
 | `pnpm verify:ui` | Built shell in Electron with a disposable profile and local pages: tab visuals, shell surfaces and the panel (stubs the model catalog and never starts the agent) |
 | `pnpm verify:task-panel` | Built shell in Electron: the Agent sidebar closes while a task-opened tab is in front and returns on the user's own tab (PRD §10 第 69 项, including the manual toggle that pins it); `TASK_PANEL_LAYOUT=vertical` runs it with the vertical rail and `TASK_PANEL_MODEL=real` drives the real configured model instead of the local fixture server |
 | `pnpm verify:external-url` | Built shell in Electron: a URL another application hands over (`open-url` before the first window exists, then `second-instance`) opens as the active tab of the main window; `mailto:` is ignored |
+| `pnpm --filter @pibrowser/desktop verify:permission` | Built shell in Electron with a disposable profile and loopback pages: the omnibox permission chip and the bubble in its own view under it (E4) — focus with no default button, Escape closes the bubble and keeps the request behind the chip, a decision turns the chip into a confirmation, and a block stored for the site applies to the next request without a prompt |
 | `pnpm test:evaluation` | `node --test` over the evaluation harness (`evaluation/harness/*.test.mjs`) |
 | `pnpm verify:bench [--repeat N] [--only a,b] [--json file]` | Historical capability suite against a running shell; the task prompts address the local REPL surfaces (browser_js, codemode). Requires `DEEPSEEK_API_KEY` in `.env` and a prior `pnpm --filter @pibrowser/desktop vendor`; the `<debugPort>` argument is optional (the port is auto-read from the debug-port file). |
 | `pnpm --filter @pibrowser/desktop verify:images` | After `pnpm build`: pasted images in the composer through the real agent process to a local fake model — inline image chips (thumbnail + file name, hover preview, removal), image-only send, the wire request, the user bubble, history replay, the text-only-model guard and the 280/360/560px sidebars (opens a window briefly; `shell-ui.cjs` stubs the catalog and never starts the agent, so real-agent checks go here) |
