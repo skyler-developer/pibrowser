@@ -172,6 +172,7 @@ async function main() {
     await chooseGroupAction("Expand Group");
     await until("horizontal group expands all members inline", async () => await groupCount(3) &&
       await js((grouped) => document.querySelectorAll(`${grouped} .grouped-members .grouped-tab`).length === 3, grouped));
+    await verifyCrowdedGroup(window, js, chooseGroupAction, openTabMenu, chooseNativeMenu, ids);
     await openTabMenu(ids[2]);
     await chooseNativeMenu("Remove from Group");
     await until("removing a middle member moves it outside the contiguous group", async () => {
@@ -286,6 +287,59 @@ async function main() {
     dialog.showOpenDialog = originalDialog;
     for (const window of BrowserWindow.getAllWindows()) window.destroy();
     await removeProfile(profile);
+  }
+}
+
+async function verifyCrowdedGroup(window, js, chooseGroupAction, openTabMenu, chooseNativeMenu, original) {
+  const [width, height] = window.getContentSize();
+  window.setContentSize(800, 540);
+  try {
+    const added = await js(async () => {
+      const ids = [];
+      for (let index = 0; index < 22; index += 1) {
+        ids.push((await window.piBrowser.tabs.create()).id);
+      }
+      return ids;
+    });
+    await until("crowded group fixture tabs are ready", () => js(() => document.querySelectorAll(".grouped-tab").length === 25));
+    for (const [index, id] of added.slice(0, -1).entries()) {
+      await openTabMenu(id);
+      await chooseNativeMenu("研究");
+      await until("tab joins the group", () => js((count) => document.querySelectorAll(".grouped-members .grouped-tab").length === count, index + 4));
+    }
+    await until("expanded group owns the whole width of its members", () => js(() => {
+      const list = document.querySelector(".grouped-list");
+      const group = document.querySelector(".grouped-section");
+      const following = group.nextElementSibling;
+      const end = group.querySelector(".grouped-tab:last-child").getBoundingClientRect().right;
+      return Math.abs(group.getBoundingClientRect().right - end) <= 1 && following.getBoundingClientRect().left >= end - 1 &&
+        list.scrollWidth > list.clientWidth && document.documentElement.scrollWidth === innerWidth;
+    }));
+    const plus = await js(() => {
+      const { x, y, width, height } = document.querySelector(".grouped-new-tab").getBoundingClientRect();
+      return { x: Math.round(x + width / 2), y: Math.round(y + height / 2) };
+    });
+    window.webContents.sendInputEvent({ type: "mouseDown", button: "left", clickCount: 1, ...plus });
+    window.webContents.sendInputEvent({ type: "mouseUp", button: "left", clickCount: 1, ...plus });
+    await until("the new-tab button opens a tab while the group overflows", () => js(() => document.querySelectorAll(".grouped-tab").length === 26));
+    await chooseGroupAction("Collapse Group");
+    await until("the group is collapsed", () => js(() => !document.querySelector(".grouped-members")));
+    await js((id) => window.piBrowser.tabs.activate(id), added.at(-2));
+    await until("selecting a hidden member expands the group and reveals the tab", () => js((id) => {
+      const tab = document.querySelector(".grouped-members .grouped-tab[data-active]");
+      if (tab?.dataset.tabId !== id) return false;
+      const list = document.querySelector(".grouped-list").getBoundingClientRect();
+      const active = tab.getBoundingClientRect();
+      return active.left >= list.left - 1 && active.right <= list.right + 1;
+    }, added.at(-2)));
+    console.log("PASS: a crowded group stays contiguous and expands when selecting a hidden member");
+  } finally {
+    await js(async (ids) => {
+      await window.piBrowser.tabs.activate(ids[0]);
+      for (const tab of await window.piBrowser.tabs.list()) if (!ids.includes(tab.id)) await window.piBrowser.tabs.close(tab.id);
+    }, original);
+    window.setContentSize(width, height);
+    await until("crowded group fixture tabs close", () => js(() => document.querySelectorAll(".grouped-tab").length === 3));
   }
 }
 

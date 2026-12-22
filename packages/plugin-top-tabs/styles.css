@@ -26,6 +26,7 @@
   gap: 0;
   overflow-x: auto;
   overflow-y: hidden;
+  overscroll-behavior-x: contain;
   scrollbar-width: none;
 }
 
@@ -43,7 +44,7 @@
      basis) is what makes the list's intrinsic width the sum of its tabs. */
   flex: 0 1 auto;
   width: 240px;
-  min-width: 48px;
+  min-width: 32px;
   container-type: inline-size;
   height: 34px;
   padding: 0 8px;
@@ -58,14 +59,17 @@
   background: var(--tab-hover);
 }
 
-.strip-tab.active {
+.strip-tab.active,
+.strip-task[aria-current="true"] {
   z-index: 1;
   background: var(--tab-bg);
   color: var(--tab-fg);
 }
 
+.strip-tab.active, .strip-task { min-width: 48px; }
+
 .strip-tab:not(.active):not(:hover):not(.dragging)::after,
-.strip-task:not(:hover)::after {
+.strip-task:not([aria-current="true"]):not(:hover)::after {
   content: "";
   position: absolute;
   top: 9px;
@@ -159,32 +163,38 @@
 
 .strip-tab .close {
   flex: none;
-  opacity: 0;
   border-radius: 50%;
-  pointer-events: none;
 }
 
-.strip-tab:hover .close,
-.strip-tab:focus-within .close,
-.strip-tab.active .close {
-  opacity: 1;
-  pointer-events: auto;
-}
-
-@container (max-width: 54px) {
+/* Compact background tabs keep just the favicon. The selected tab has room for both the
+   favicon and a 24px close target. A close button already focused during a resize stays visible. */
+@container (width < 46px) {
   .strip-tab .title, .strip-tab .audio { display: none; }
   .strip-tab:not(.active) .favicon, .strip-tab:not(.active) .spinner { margin-inline: auto; }
-  .strip-tab .close { margin-left: auto; }
-  .strip-tab.active .favicon, .strip-tab.active .spinner { display: none; }
+  .strip-tab.active .close { position: absolute; right: 2px; }
+  .strip-tab.active :is(.favicon, .spinner) { margin-inline-start: -2px; }
+  .strip-tab:not(.active) .close:not(:focus) { display: none; }
+  .strip-tab:not(.active) .close:focus { position: absolute; inset-inline: 4px; margin-inline: auto; background: var(--tab-bg); }
+}
+
+@container (46px <= width < 80px) {
+  .strip-tab .audio { display: none; }
+}
+
+@container (width >= 46px) {
+  .strip-tab:not(.active):not(:hover):not(:focus-within) .close {
+    opacity: 0;
+    pointer-events: none;
+  }
 }
 
 /* A task tab keeps its dot and chevron when its name no longer fits: the dot (16px with its
    margins), two gaps (12px) and the chevron (24px) need 52px of content width (the query measures
    the content box), so below 68px the name goes and the chevron leaves the flow, like a tab trades
    its title for its close button. In flow the chevron would spill over the next tab. */
-@container (max-width: 68px) {
+@container (width < 68px) {
   .strip-task .name { display: none; }
-  .strip-task .chevron { position: absolute; top: 7px; right: 2px; min-width: 20px; min-height: 20px; }
+  .strip-task .chevron { position: absolute; right: 2px; }
 }
 
 .strip-tab .close:hover {

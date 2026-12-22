@@ -98,7 +98,7 @@ async function main() {
     await writeFile(settingsFile, JSON.stringify({ workspaceDir, chromeImportPromptDismissed: true }));
     const { window, js } = await launchShell(profile);
     const only = process.env.PI_BROWSER_VERIFY_ONLY;
-    if (only && !["model", "downloads", "history", "shell", "newtab", "visual", "omnibox", "browser-menu", "projects", "tooltip"].includes(only)) throw new Error(`Unknown PI_BROWSER_VERIFY_ONLY: ${only}`);
+    if (only && !["model", "downloads", "history", "shell", "newtab", "visual", "omnibox", "browser-menu", "projects", "tooltip", "tabs"].includes(only)) throw new Error(`Unknown PI_BROWSER_VERIFY_ONLY: ${only}`);
     if (only === "model") await verifyModelSwitcher(window, js, settingsFile);
     else if (only === "omnibox") await verifyOmniboxSuggestions(window, js);
     else if (only === "downloads") await verifyDownloadsTab(window, js, profile);
@@ -108,12 +108,17 @@ async function main() {
     else if (only === "projects") await verifyProjectSelection(window, js, profile);
     else if (only === "visual") await verifySurfaceColors(window, js);
     else if (only === "tooltip") await verifyTooltips(window, js);
+    else if (only === "tabs") {
+      await verifyBundledTopTabs(window, js);
+      await verifyBundledVerticalTabs(js);
+      await verifyTabInteractions(window, js);
+    }
     else if (only === "shell") {
       await verifyModelSwitcher(window, js, settingsFile);
       await verifyShellUi(window, js);
     }
     else {
-      await verifyBundledTopTabs(js);
+      await verifyBundledTopTabs(window, js);
       await verifyBundledVerticalTabs(js);
       await verifyBrowserMenu(window, js);
       await verifySettingsTab(window, js);
@@ -144,7 +149,7 @@ async function main() {
 const browserMenuView = (window) => window.contentView.children.find((view) => view.webContents?.getURL().includes("view=browser-menu"));
 
 async function verifyTooltips(window, js) {
-  const selector = ".agent-input .send";
+  const selector = ".session-screenshot";
   const tooltipView = () => window.contentView.children.find((child) => child.webContents?.getURL().includes("view=shell-tooltip"));
   const page = await js(() => window.piBrowser.tabs.create('data:text/html,<title>Tooltip test</title>'));
   const originalTheme = nativeTheme.themeSource;
@@ -159,9 +164,7 @@ async function verifyTooltips(window, js) {
     await until("tooltip test page is active", async () => (await js(() => window.piBrowser.tabs.list())).some((tab) => tab.id === page.id && tab.active));
     openedPanel = await js(() => document.querySelector(".sidebar").hidden);
     if (openedPanel) await js(() => window.piBrowser.shell.togglePanel(false));
-    await until("sidebar composer", () => js((selector) => document.querySelector(selector)?.offsetWidth > 0, selector));
-    await js(composerSet, COMPOSER, "验证提示框");
-    await until("send button is enabled", () => js((selector) => document.querySelector(selector)?.disabled === false, selector));
+    await until("screenshot tooltip trigger", () => js((selector) => document.querySelector(selector)?.offsetWidth > 0, selector));
     diagState = async () => `${await previousDiag()} tip=${JSON.stringify({ visible: view.getVisible(), ...(await js((selector) => {
       const button = document.querySelector(selector);
       return { hover: button?.matches(":hover"), title: button?.getAttribute("title"), ruler: document.querySelector(".tooltip-ruler")?.textContent };
@@ -191,7 +194,7 @@ async function verifyTooltips(window, js) {
       await until("shell renderer is ready for hover", () => window.isFocused() && js(() => document.hasFocus()));
       move(12, 12);
       let point;
-      await until("send button is visible at its center", async () => {
+      await until("screenshot button is visible at its center", async () => {
         point = await js((selector) => {
           const button = document.querySelector(selector);
           const r = button.getBoundingClientRect();
@@ -209,21 +212,21 @@ async function verifyTooltips(window, js) {
         result = await readTip();
         return Boolean(result);
       });
-      assert.equal(result.text, "发送");
-      assert.equal(result.shortcut, "↵");
+      assert.equal(result.text, "截图对话");
+      assert.equal(result.shortcut, process.platform === "darwin" ? "⌥⌘E" : "Ctrl+Alt+E");
       assert.equal(result.top, true);
       assert.deepEqual(result.size, [28, "10px", "6px 9px", "12px", "500", "16px"]);
       assert.deepEqual(result.colors, ["rgb(26, 26, 26)", "rgb(255, 255, 255)"]);
       assert.equal(result.gap, 8);
       const bounds = view.getBounds();
-      assert(Math.abs(bounds.x + result.arrowX - x) <= 1, "arrow points at the send button's center");
+      assert(Math.abs(bounds.x + result.arrowX - x) <= 1, "arrow points at the screenshot button's center");
       assert(Math.abs(top - bounds.y - result.bottom - 9) <= 1, "tooltip body sits nine pixels above the button");
       move(12, 12);
       await until("moving the pointer away hides the tooltip", async () => !view.getVisible() && await js((selector) =>
         document.querySelector(selector).hasAttribute("title"), selector));
     }
     await js((selector) => document.querySelector(selector).focus(), selector);
-    await until("keyboard focus shows the send tooltip", async () => view.getVisible() && await js((selector) =>
+    await until("keyboard focus shows the screenshot tooltip", async () => view.getVisible() && await js((selector) =>
       document.activeElement.matches(selector) && document.activeElement.getAttribute("aria-describedby")?.includes("pi-browser-tooltip"), selector));
     await js(() => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
     await until("Escape hides the keyboard tooltip", () => !view.getVisible());
@@ -2433,6 +2436,41 @@ async function verifyNewTabSuggestions(window, js) {
     assert.deepEqual(await rows(), [], "results from the old draft are never shown for the new draft");
     assert.equal(await js(() => document.querySelectorAll(".composer-action").length), 2, "failed completions preserve both original actions");
 
+    // Build a File with a real native path in the disposable profile, without touching the system clipboard.
+    if (process.platform !== "win32") {
+      const path = join(app.getPath("userData"), "local notes ");
+      await writeFile(path, "not sent to the suggestion provider");
+      await type("");
+      await js(() => {
+        const picker = document.createElement("input");
+        picker.type = "file";
+        picker.id = "verify-native-paste";
+        document.body.appendChild(picker);
+      });
+      debuggerClient.attach("1.3");
+      try {
+        const { root } = await debuggerClient.sendCommand("DOM.getDocument");
+        const { nodeId } = await debuggerClient.sendCommand("DOM.querySelector", { nodeId: root.nodeId, selector: "#verify-native-paste" });
+        await debuggerClient.sendCommand("DOM.setFileInputFiles", { nodeId, files: [path] });
+      } finally {
+        debuggerClient.detach();
+      }
+      assert.equal(await js((field) => {
+        const picker = document.querySelector("#verify-native-paste");
+        const data = new DataTransfer();
+        data.items.add(picker.files[0]);
+        picker.remove();
+        document.querySelector(field).focus();
+        const event = new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true });
+        document.querySelector(field).dispatchEvent(event);
+        return event.defaultPrevented;
+      }, field), true);
+      await until("the entire native path is pasted", () => js((field, path) => window.__piBrowserComposerText(field) === path, field, path));
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      assert.equal(requests.includes(path.trim()), false, "a pasted path ending in a space stays out of Bing suggestions");
+      assert.equal(await js(() => Boolean(document.querySelector(".composer-actions"))), false);
+    }
+
     await type(draft);
     await until("suggestions appear again", async () => (await rows()).length === 2);
     await js((field) => {
@@ -3001,7 +3039,7 @@ async function verifyRestoredTheme(profile) {
   console.log("PASS: saved theme restored at startup");
 }
 
-async function verifyBundledTopTabs(js) {
+async function verifyBundledTopTabs(window, js) {
   const slot = '[data-product-region="window.topTabs"][data-product-plugin="pibrowser.top-tabs"]';
   await until("bundled top tabs ready on a clean profile", () => js((slot) => Boolean(document.querySelector(`${slot} .strip-tab.active`)), slot).catch(() => false));
   assert.deepEqual((await js(() => window.piBrowser.plugins.view())).installed, [], "built-in tabs need no external installation");
@@ -3059,35 +3097,108 @@ async function verifyBundledTopTabs(js) {
   await until("top tabs plugin closes the selected target", async () => await count(1) && (await activeTab()) === original);
   await clickNew();
   await until("two shell tabs for the remaining checks", () => count(2));
-  // B-042: a crowded strip scrolls inside its own row; the new-tab button and the shell document
-  // stay inside the window, and activating a far tab reveals it.
-  await js(async () => {
-    for (let index = 0; index < 30; index += 1) await window.piBrowser.tabs.create();
-  });
-  await until("a crowded strip keeps its new-tab button inside the window", () => js((slot) => {
-    const list = document.querySelector(`${slot} .tabstrip-list`);
-    const button = document.querySelector(`${slot} .tab-new`);
-    const listRect = list.getBoundingClientRect();
-    const rect = button.getBoundingClientRect();
-    return document.querySelectorAll(`${slot} .strip-tab`).length === 32 && list.scrollWidth > list.clientWidth &&
-      rect.width > 0 && rect.left >= listRect.right - 1 && rect.right <= innerWidth &&
-      document.documentElement.scrollWidth === innerWidth;
-  }, slot));
-  await js(async () => {
-    const tabs = await window.piBrowser.tabs.list();
-    await window.piBrowser.tabs.activate(tabs[tabs.length - 1].id);
-  });
-  await until("the active tab scrolls into the strip viewport", () => js((slot) => {
-    const list = document.querySelector(`${slot} .tabstrip-list`).getBoundingClientRect();
-    const active = document.querySelector(`${slot} .strip-tab.active`).getBoundingClientRect();
-    return active.width > 0 && active.left >= list.left - 1 && active.right <= list.right + 1;
-  }, slot));
-  await js(async () => {
-    const tabs = await window.piBrowser.tabs.list();
-    const keep = new Set(tabs.slice(0, 2).map(({ id }) => id));
-    for (const tab of tabs) if (!keep.has(tab.id)) await window.piBrowser.tabs.close(tab.id);
-  });
+  await verifyCrowdedTabs(window, js, dragTab);
   await until("crowded test tabs close", () => count(2));
+}
+
+async function verifyCrowdedTabs(window, js, dragTab) {
+  const [initialWidth, initialHeight] = window.getContentSize();
+  const [first, second] = await js(() => window.piBrowser.tabs.list());
+  const menu = (label) => Menu.getApplicationMenu().items.find((item) => item.label === "查看").submenu.items.find((item) => item.label === label);
+  const viewport = (list, selected, create) => js((list, selected, create) => {
+    const scroll = document.querySelector(list);
+    const tab = document.querySelector(selected);
+    const button = document.querySelector(create);
+    if (!scroll || !tab || !button) return false;
+    const bounds = scroll.getBoundingClientRect();
+    const active = tab.getBoundingClientRect();
+    const plus = button.getBoundingClientRect();
+    const close = tab.querySelector(".close")?.getBoundingClientRect();
+    return (scroll.scrollWidth > scroll.clientWidth || scroll.scrollHeight > scroll.clientHeight) &&
+      active.left >= bounds.left - 1 && active.right <= bounds.right + 1 && active.top >= bounds.top - 1 && active.bottom <= bounds.bottom + 1 &&
+      plus.right <= innerWidth && plus.bottom <= innerHeight && button.contains(document.elementFromPoint(plus.x + plus.width / 2, plus.y + plus.height / 2)) &&
+      (!close || (close.width >= 24 && close.left >= active.left && close.right <= active.right)) &&
+      document.documentElement.scrollWidth === innerWidth && scrollX === 0 && scrollY === 0;
+  }, list, selected, create);
+  const topFits = () => viewport(".tabstrip-list", ".strip-tab.active", ".tab-new");
+  const railFits = () => viewport(".rail-scroll", ".rail-tab.active", ".rail .new");
+  try {
+    window.setContentSize(1280, 720);
+    const last = await js(async () => {
+      let tab;
+      for (let index = 2; index < 64; index += 1) tab = await window.piBrowser.tabs.create();
+      return tab.id;
+    });
+    await until("crowded horizontal strip at 1280px", async () => await js(() => document.querySelectorAll(".strip-tab").length === 64) && await topFits());
+    window.setContentSize(800, 540);
+    await until("shrinking the window reveals the same active tab", async () => await js(() => innerWidth === 800) && await topFits());
+    await js((id) => window.piBrowser.tabs.togglePin(id), last);
+    await until("pinning the last tab reveals it at the start of the strip", async () => await js((id) => document.querySelector(".strip-tab.active.pinned")?.dataset.tabId === id, last) && await topFits());
+    await js((id) => window.piBrowser.tabs.togglePin(id), last);
+
+    // Start at the first tab so the numeric shortcut has to cross the viewport.
+    await js((id) => window.piBrowser.tabs.activate(id), first.id);
+    await until("the first tab is selected before the keyboard checks", () => js((id) => document.querySelector(".strip-tab.active")?.dataset.tabId === id, first.id));
+    await js(() => document.querySelector(".omnibox input").dispatchEvent(new KeyboardEvent("keydown", { key: "9", metaKey: true, bubbles: true, cancelable: true })));
+    await until("Cmd-9 selects and reveals the rightmost tab", async () =>
+      await js(() => document.querySelector(".strip-tab:last-child")?.classList.contains("active")) && await topFits());
+    const rightmost = await js(() => document.querySelector(".strip-tab:last-child").dataset.tabId);
+    const wheel = await js(() => {
+      const list = document.querySelector(".tabstrip-list");
+      const { x, y, width, height } = list.getBoundingClientRect();
+      return { x: Math.round(x + width / 2), y: Math.round(y + height / 2), start: list.scrollLeft };
+    });
+    // Use Chromium's input route so a frontmost macOS window is not required for scrolling.
+    const debuggerApi = window.webContents.debugger;
+    debuggerApi.attach();
+    try {
+      await debuggerApi.sendCommand("Input.dispatchMouseEvent", { type: "mouseWheel", x: wheel.x, y: wheel.y, deltaX: -180, deltaY: 0 });
+    } finally {
+      debuggerApi.detach();
+    }
+    await until("the horizontal wheel scrolls the tab list without moving the shell or changing selection", () => js((start) => {
+      const list = document.querySelector(".tabstrip-list");
+      return list.scrollLeft < start && list.lastElementChild.matches(".active") && scrollX === 0;
+    }, wheel.start));
+    await js(() => document.querySelector(".strip-tab.active").dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", ctrlKey: true, bubbles: true, cancelable: true })));
+    await until("Ctrl-Tab wraps to the first tab and reveals it", async () =>
+      await js(() => document.querySelector(".strip-tab:first-child")?.classList.contains("active")) && await topFits());
+    await js((id) => window.piBrowser.tabs.activate(id), rightmost);
+    await until("the compact tab to close is visible", async () =>
+      await js((id) => document.querySelector(".strip-tab.active")?.dataset.tabId === id, rightmost) && await topFits());
+    const previous = await js(() => document.querySelector(".strip-tab.active").previousElementSibling.dataset.tabId);
+    assert(await dragTab(rightmost, previous, false), "a crowded strip accepts a drop before the preceding tab");
+    await until("the moved active tab is ordered and visible", async () =>
+      await js((id) => document.querySelector(".strip-tab.active").nextElementSibling?.dataset.tabId === id, previous) && await topFits());
+
+    // Hit the actual close control of a compact tab and verify the replacement is visible.
+    const close = await js(() => {
+      const { x, y, width, height } = document.querySelector(".strip-tab.active .close").getBoundingClientRect();
+      return { x: Math.round(x + width / 2), y: Math.round(y + height / 2) };
+    });
+    window.webContents.sendInputEvent({ type: "mouseDown", button: "left", clickCount: 1, ...close });
+    window.webContents.sendInputEvent({ type: "mouseUp", button: "left", clickCount: 1, ...close });
+    await until("compact close selects a visible neighbour", async () =>
+      await js((id) => document.querySelectorAll(".strip-tab").length === 63 && document.querySelector(".strip-tab.active")?.dataset.tabId === id, previous) && await topFits());
+
+    menu("显示垂直标签页").click();
+    await js(() => window.piBrowser.tabs.list().then((tabs) => window.piBrowser.tabs.activate(tabs.at(-1).id)));
+    await until("crowded vertical rail reveals its last tab", railFits);
+    window.setContentSize(800, 390);
+    await until("shorter window keeps the active row in view", async () => await js(() => innerHeight === 390) && await railFits());
+    menu("折叠标签栏").click();
+    await until("collapsed crowded rail keeps the active icon and the new-tab button visible", async () => await js(() => Boolean(document.querySelector(".rail[data-collapsed]"))) && await railFits());
+    menu("折叠标签栏").click();
+    await until("expanded crowded rail", async () => await js(() => Boolean(document.querySelector(".rail:not([data-collapsed])"))) && await railFits());
+    console.log("PASS: 64 tabs stay usable in a narrow horizontal strip and a short, collapsible vertical rail");
+  } finally {
+    if (menu("显示垂直标签页").checked) menu("显示垂直标签页").click();
+    window.setContentSize(initialWidth, initialHeight);
+    await js(async (ids) => {
+      for (const tab of await window.piBrowser.tabs.list()) if (!ids.includes(tab.id)) await window.piBrowser.tabs.close(tab.id);
+      await window.piBrowser.tabs.activate(ids[1]);
+    }, [first.id, second.id]);
+  }
 }
 
 const verticalTabsSlot = '[data-product-region="window.verticalTabs"][data-product-plugin="pibrowser.vertical-tabs"]';
@@ -3199,12 +3310,12 @@ async function verifyShellUi(window, js) {
   assert(await js(() => {
     const nav = [...document.querySelectorAll(".history-nav .history-nav-item")].map((button) => button.textContent.trim());
     const filters = [...document.querySelectorAll(".history-tabs .history-tab")].map((button) => [button.textContent.trim(), button.getAttribute("aria-pressed")]);
-    return JSON.stringify(nav) === JSON.stringify(["对话", "项目"]) &&
+    return JSON.stringify(nav) === JSON.stringify(["对话", "定时任务", "项目"]) &&
       JSON.stringify(filters) === JSON.stringify([["本机", "true"], ["对话", "false"]]);
-  }), "the history column puts 对话/项目 on top, keeps only 本机/对话 filters and opens on 本机");
-  await click(".history-nav-item:nth-child(2)");
+  }), "the history column puts 对话/定时任务/项目 on top, keeps only 本机/对话 filters and opens on 本机");
+  await click(".history-nav-item:last-child");
   await until("the projects view opens with its folder action", () => js(() =>
-    document.querySelector(".history-nav-item:nth-child(2)")?.getAttribute("aria-current") === "page" &&
+    document.querySelector(".history-nav-item:last-child")?.getAttribute("aria-current") === "page" &&
     Boolean(document.querySelector(".project-view .project-action")) && !document.querySelector(".history-filters")));
   await click(".history-nav-item:nth-child(1)");
   await until("the chats view returns with its mode filters", () => js(() =>
@@ -3295,7 +3406,7 @@ async function verifyShellUi(window, js) {
       const r = menu.getBoundingClientRect();
       const col = document.querySelector(".history-column").getBoundingClientRect();
       const items = [...menu.querySelectorAll(".history-menu-item")];
-      const danger = getComputedStyle(items[3]);
+      const danger = getComputedStyle(items[4]);
       const dark = matchMedia("(prefers-color-scheme: dark)").matches;
       const sep = menu.querySelector(".history-menu-sep");
       const sepStyle = sep ? getComputedStyle(sep) : null;
@@ -3304,13 +3415,13 @@ async function verifyShellUi(window, js) {
         sep.getAttribute("role") === "separator" &&
         Math.round(sepRect.width) === 96 && Math.abs(sepRect.height - 0.5) < 0.01 &&
         sepStyle.backgroundColor === (dark ? "rgba(255, 255, 255, 0.17)" : "rgba(0, 0, 0, 0.12)") &&
-        sep.previousElementSibling === items[2] && sep.nextElementSibling === items[3] &&
-        Math.abs(r.height - 148.5) < 0.5;
+        sep.previousElementSibling === items[3] && sep.nextElementSibling === items[4] &&
+        Math.abs(r.height - 182.5) < 0.5;
       return s.width === "120px" && s.borderRadius === "28px" && s.padding === "4px" && s.rowGap === "2px" &&
         s.backgroundColor === (dark ? "rgba(40, 40, 40, 0.66)" : "rgb(255, 255, 255)") &&
         s.backdropFilter === "blur(30px) saturate(1)" &&
         r.left >= col.left && r.right <= col.right && r.top >= col.top &&
-        items.map((e) => e.textContent.trim()).join(",") === "置顶,重命名,分叉,删除" &&
+        items.map((e) => e.textContent.trim()).join(",") === "置顶,重命名,分叉,导出回放,删除" &&
         items.every((e) => Math.round(e.getBoundingClientRect().height) === 32 && getComputedStyle(e).fontSize === "13px" && Math.round(e.querySelector("svg").getBoundingClientRect().width) === 14) &&
         danger.color === (dark ? "rgb(252, 165, 165)" : "rgb(185, 28, 28)") && sepOk && document.activeElement === items[0];
     }), "the row menu matches Tabbit's glass panel, item geometry, hairline separator, destructive red and keyboard focus");

@@ -151,6 +151,7 @@ const eventSchema = z.discriminatedUnion("kind", [
   loggedEvent("file", { path: z.string() }),
   loggedEvent("goal", { ...goal, status: z.enum(["active", ...settledGoal.options]) }),
   loggedEvent("usage", { input: z.number(), output: z.number(), cacheRead: z.number(), cacheWrite: z.number() }),
+  loggedEvent("context-usage", { usage: z.strictObject({ tokens: z.number().nonnegative(), contextWindow: z.number().positive() }).nullable() }),
   loggedEvent("model", { providerId: z.string(), providerName: z.string(), modelId: z.string(), modelName: z.string() }),
   loggedEvent("session", { sessionFile: z.string(), mode: modeSchema, sessionStartId: sessionEntryId.nullable().optional() }),
   loggedEvent("done", {
@@ -203,6 +204,7 @@ function sortTime(task: StoredTask): string {
 }
 
 interface TaskInput extends Pick<TaskMeta, "text" | "mode" | "providerId" | "providerName" | "modelId" | "modelName" | "projectId" | "projectName" | "projectPath" | "sourceUrl" | "sourceDetached" | "markup" | "htmlContent" | "references"> {
+  title?: string;
   images?: PromptImage[];
 }
 
@@ -272,7 +274,7 @@ export class TaskStore {
       };
       this.writeMeta(meta);
       this.writeConversation({
-        id, createdAt: startedAt, nextSequence: 1, title: input.text, starred: false,
+        id, createdAt: startedAt, nextSequence: 1, title: input.title ?? input.text, starred: false,
         mode: input.mode, project: taskProject(meta),
       });
       return meta;
@@ -325,6 +327,10 @@ export class TaskStore {
       this.writeMeta({ ...meta, outcome, endedAt: new Date().toISOString(), sessionEndId: extra.sessionEndId });
     }
     this.prune({ settledId: id });
+  }
+
+  outcome(id: string): TaskOutcome | undefined {
+    return this.readMeta(id)?.outcome;
   }
 
   /** Most recently active conversations first; renaming moves a row without changing its turn time. */

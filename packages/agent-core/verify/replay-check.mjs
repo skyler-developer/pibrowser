@@ -87,9 +87,16 @@ async function verify() {
     const delta = callTool
       ? { role: "assistant", tool_calls: [{ index: 0, id: "mock-tool", type: "function", function: { name: "list_tabs", arguments: "{}" } }] }
       : { role: "assistant", content: `Mock reply ${requests.length}` };
+    const promptTokens = question === "Third question" ? 47_000 : 11_000;
+    const usage = {
+      prompt_tokens: promptTokens,
+      completion_tokens: 1_000,
+      total_tokens: promptTokens + 1_000,
+      prompt_tokens_details: { cached_tokens: question === "Third question" ? 12_000 : 0 },
+    };
     res.writeHead(200, { "Content-Type": "text/event-stream" });
     res.write(`data: ${JSON.stringify({ ...chunk, choices: [{ index: 0, delta }] })}\n\n`);
-    res.end(`data: ${JSON.stringify({ ...chunk, choices: [{ index: 0, delta: {}, finish_reason: callTool ? "tool_calls" : "stop" }], usage: { prompt_tokens: 12, completion_tokens: 4, total_tokens: 16 } })}\n\ndata: [DONE]\n\n`);
+    res.end(`data: ${JSON.stringify({ ...chunk, choices: [{ index: 0, delta: {}, finish_reason: callTool ? "tool_calls" : "stop" }], usage })}\n\ndata: [DONE]\n\n`);
   });
 
   let child;
@@ -107,7 +114,7 @@ async function verify() {
         name: "History Mock",
         baseUrl: `http://127.0.0.1:${server.address().port}/v1`,
         api: "openai-completions",
-        models: [{ id: "history-fixture", name: "History Fixture" }],
+        models: [{ id: "history-fixture", name: "History Fixture", contextWindow: 96_000 }],
       }],
       workspaceDir: join(profile, "workspace"),
     }));
@@ -121,7 +128,11 @@ async function verify() {
       const startedAt = `2026-01-01T00:00:0${i}.000Z`;
       writeFileSync(join(conversationsDir, id + ".json"), JSON.stringify({ id, createdAt: startedAt, nextSequence: 1, title: "Standalone failure", mode: "chat", starred: false }));
       writeFileSync(join(dir, "task.json"), JSON.stringify({ id, conversationId: id, sequence: 0, startedAt, endedAt: startedAt, text: "Standalone failure", mode: "chat", outcome: "failed" }));
-      writeFileSync(join(dir, "task.jsonl"), JSON.stringify({ at: startedAt, kind: "error", id: i, message: "No session was saved" }) + "\n");
+      const events = [
+        { at: startedAt, kind: "usage", input: 12, output: 4, cacheRead: 0, cacheWrite: 0 },
+        { at: startedAt, kind: "error", id: i, message: "No session was saved" },
+      ];
+      writeFileSync(join(dir, "task.jsonl"), events.map((event) => JSON.stringify(event)).join("\n") + "\n");
     }
 
     const env = { ...process.env, PI_BROWSER_HISTORY_TEST_PROFILE: profile, DEEPSEEK_API_KEY: "test-key" };
@@ -370,11 +381,33 @@ async function verify() {
     }
     await ui.emulateMedia({ colorScheme: null });
 
+    const tokenMeter = ui.locator(".bar-pill.static");
+    const tokenFill = tokenMeter.locator(".token-meter-fill");
     await send("First question", "done");
+    assert.match(await tokenMeter.getAttribute("aria-label"), /12\.5%.*22\.0k in \/ 2\.0k out/s);
+    assert.equal(await tokenFill.evaluate((fill) => fill.style.transform), "scaleY(0.125)");
     await send("Trigger a model error", "failed");
     await send("Third question", "done");
+    const filledTokenLabel = await tokenMeter.getAttribute("aria-label");
+    assert.match(filledTokenLabel, /50\.0%.*57\.0k in \/ 3\.0k out/s, "cached tokens count towards the context level");
+    assert.equal(await tokenFill.evaluate((fill) => fill.style.transform), "scaleY(0.5)");
+    for (const [width, colorScheme, color] of [[280, "dark", "rgb(255, 255, 255)"], [360, "dark", "rgb(255, 255, 255)"], [560, "light", "rgb(0, 0, 0)"]]) {
+      await ui.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+      await ui.evaluate((next) => window.piBrowser.shell.setPanelWidth(next), width);
+      await ui.waitForFunction((expected) => document.querySelector(".sidebar").clientWidth === expected, width);
+      assert.equal(await ui.locator(".session-bar").evaluate((bar) => bar.scrollWidth <= bar.clientWidth), true);
+      assert.deepEqual(await tokenFill.evaluate((fill) => {
+        const box = fill.getBoundingClientRect();
+        const circle = fill.parentElement;
+        const bottom = circle.getBoundingClientRect().top + circle.clientTop + circle.clientHeight;
+        return { color: getComputedStyle(fill).backgroundColor, ratio: box.height / circle.clientHeight, bottomAligned: box.bottom === bottom };
+      }), { color, ratio: 0.5, bottomAligned: true }, `half-full meter at ${width}px in ${colorScheme} mode`);
+    }
+    await tokenMeter.focus();
+    await ui.waitForFunction((label) => document.querySelector(".tooltip-ruler").textContent === label, filledTokenLabel);
+    await tokenMeter.press("Escape");
     await ui.evaluate(() => window.piBrowser.shell.setPanelWidth(360));
-    await ui.emulateMedia({ colorScheme: "dark" });
+    await ui.emulateMedia({ colorScheme: "dark", reducedMotion: null });
     await capture("05-conversation-dark-360");
     await ui.locator(".agent-log .tool-group-head").first().click();
     await ui.locator(".agent-log .tool-stage-head").first().click();
@@ -489,7 +522,7 @@ async function verify() {
     await firstMore().click();
     await rowMenu.waitFor();
     assert.equal(await firstMore().getAttribute("aria-expanded"), "true");
-    assert.deepEqual(await rowMenu.getByRole("menuitem").allTextContents(), ["置顶", "重命名", "分叉", "删除"]);
+    assert.deepEqual(await rowMenu.getByRole("menuitem").allTextContents(), ["置顶", "重命名", "分叉", "导出回放", "删除"]);
     await ui.keyboard.press("Escape");
     await rowMenu.waitFor({ state: "detached" });
     assert.equal(await firstMore().evaluate((button) => button === document.activeElement), true, "Escape closes the row menu and returns focus to its trigger");
@@ -561,6 +594,8 @@ async function verify() {
     await historyFilters.getByRole("button", { name: "对话", exact: true }).click();
     await historyRows.filter({ hasText: "First question" }).last().click();
     await ui.locator(".history").waitFor({ state: "detached" });
+    assert.equal(await tokenMeter.getAttribute("aria-label"), filledTokenLabel, "history restores the latest context level and cumulative totals");
+    assert.equal(await tokenFill.evaluate((fill) => fill.style.transform), "scaleY(0.5)");
     assert.deepEqual(await userTexts(), detail.turns.map(({ text }) => text));
     assert.match(await ui.locator(".entry.agent.error").textContent(), /Mock model rejected the request/);
     assert.equal(await ui.locator(".entry.result").count(), 0);
@@ -707,6 +742,8 @@ async function verify() {
     await historyRows.filter({ hasText: "Standalone failure" }).first().click();
     await ui.locator(".history").waitFor({ state: "detached" });
     assert.deepEqual(await userTexts(), ["Standalone failure"]);
+    assert.match(await tokenMeter.getAttribute("aria-label"), /(?:暂无上下文用量|Context usage unavailable).*12 in \/ 4 out/s);
+    assert.equal(await tokenFill.evaluate((fill) => fill.style.transform), "scaleY(0)", "older task logs still show their totals with an empty meter");
     assert.match(await ui.locator(".entry.mode").last().textContent(), /新的提问会开启新对话/);
     assert.equal(await draftText(), "", "opening history does not leak the source conversation's draft");
     const requestCount = requests.length;

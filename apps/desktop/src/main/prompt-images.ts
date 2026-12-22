@@ -2,13 +2,9 @@
 // under in the task directory. The renderer is outside the trust boundary, so shape, MIME type,
 // encoding and size are checked here before anything reaches the task store or the agent.
 
-import type { PromptImage, TaskAttachment } from "../shared/ipc";
+import { MAX_PROMPT_IMAGE_BYTES, MAX_PROMPT_IMAGES, type PromptImage, type TaskAttachment } from "../shared/ipc";
 
-/** Images one prompt may carry; more are refused so a paste cannot flood the model context. */
-export const MAX_PROMPT_IMAGES = 9;
-/** Decoded byte limit per image. pi resizes oversized images for the model, but the original bytes
- * cross IPC and land on disk, so an extreme paste is refused up front. */
-const MAX_PROMPT_IMAGE_BYTES = 20 * 1024 * 1024;
+export { MAX_PROMPT_IMAGES } from "../shared/ipc";
 /** Decoded byte limit for one prompt's images together: they are read back as data URLs by every
  * history replay of the conversation. */
 const MAX_PROMPT_TOTAL_BYTES = 50 * 1024 * 1024;

@@ -70,6 +70,12 @@ export interface ModelCatalogModel {
   maxTokens: number;
 }
 
+/** Latest estimate of the conversation context and the window it was measured against. */
+export interface ContextUsage {
+  tokens: number;
+  contextWindow: number;
+}
+
 /** One admissible built-in provider with its chat models. */
 export interface ModelCatalogProvider {
   id: string;
@@ -439,6 +445,8 @@ export type AgentEvent =
   | GoalEvent
   /** Token usage of one assistant turn, for the panel's usage badge (A4). */
   | { kind: "usage"; input: number; output: number; cacheRead: number; cacheWrite: number }
+  /** The current context estimate; null when pi cannot estimate it yet. */
+  | { kind: "context-usage"; usage: ContextUsage | null }
   /** The model this task actually runs with; emitted by the shell once per prompt, before it
    * reaches the worker, so the panel can show the real model even before the first reply. */
   | { kind: "model"; providerId: string; providerName: string; modelId: string; modelName: string }

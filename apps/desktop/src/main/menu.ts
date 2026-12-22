@@ -5,6 +5,7 @@
 // those out of its menus too).
 
 import { Menu, app } from "electron";
+import { CAPTURE_ACCELERATOR } from "./area-capture";
 import { t } from "./ui-text";
 
 export interface MenuActions {
@@ -45,6 +46,7 @@ export interface MenuActions {
   onOpenDownloads: () => void;
   onToggleBookmark: () => void;
   onTogglePanel: () => void;
+  onCaptureArea: () => void;
 }
 
 export function buildAppMenu(actions: MenuActions): Menu {
@@ -127,6 +129,7 @@ export function buildAppMenu(actions: MenuActions): Menu {
         { label: t("显示垂直标签页", "Show Vertical Tabs"), type: "checkbox", checked: actions.verticalTabs, click: actions.onToggleVerticalTabs },
         { label: t("折叠标签栏", "Collapse Tab Rail"), accelerator: "CmdOrCtrl+Shift+L", enabled: actions.verticalTabs, click: actions.onToggleRail },
         { label: t("切换代理面板", "Toggle Agent Panel"), accelerator: "CmdOrCtrl+\\", click: actions.onTogglePanel },
+        { label: t("截图对话", "Screenshot Chat"), accelerator: CAPTURE_ACCELERATOR, click: actions.onCaptureArea },
         { label: t("显示下一个标签页", "Show Next Tab"), accelerator: "Alt+CmdOrCtrl+Right", click: actions.onNextTab },
         { label: t("显示上一个标签页", "Show Previous Tab"), accelerator: "Alt+CmdOrCtrl+Left", click: actions.onPreviousTab },
         { type: "separator" },

@@ -26,7 +26,7 @@ import { TaskGroupPage } from "./TaskGroupPage";
 import { ProjectManagerPage } from "./ProjectManagerPage";
 import { ProjectTrustDialog } from "./ProjectTrustDialog";
 import { TooltipLayer } from "./TooltipLayer";
-import { createProductUiRegistry, ProductUiSlot } from "./product-plugin-host/ProductUi";
+import { createProductUiRegistry, ProductUiSlot, type WorkbenchPageContribution } from "./product-plugin-host/ProductUi";
 import type { ProductUiPlugin } from "@pibrowser/plugin-sdk";
 import { bindProductTabs } from "./product-plugin-host/tabs";
 
@@ -65,7 +65,7 @@ function ToolbarIcon({ kind }: { kind: "chat" | "close" | "menu" }) {
 // The shell's UI: a left vertical tab rail, a top bar (address bar), and a right sidebar (agent panel).
 // Page views are native WebContentsViews laid out by the main process in the remaining area;
 // every width/height here must match LAYOUT and the main process's contentBounds math.
-export function App({ productPlugins }: { productPlugins: readonly ProductUiPlugin[] }) {
+export function App({ productPlugins, workbenchPages }: { productPlugins: readonly ProductUiPlugin[]; workbenchPages: readonly WorkbenchPageContribution[] }) {
   const [enabledProductPlugins, setEnabledProductPlugins] = useState<ReadonlySet<string>>(() => new Set());
   const productUi = createProductUiRegistry(productPlugins, enabledProductPlugins);
   const toggleProductPlugin = (plugin: ProductUiPlugin) => {
@@ -83,6 +83,7 @@ export function App({ productPlugins }: { productPlugins: readonly ProductUiPlug
   const [{ tabs, internalTabIds }, setTabState] = useState<{ tabs: TabSummary[]; internalTabIds: Partial<Record<InternalPage, string>> }>({ tabs: [], internalTabIds: {} });
   const [overlay, setOverlay] = useState<Overlay>("none");
   const [tabLayout, setTabLayout] = useState<TabLayout>("horizontal");
+  const [temporary, setTemporary] = useState(true);
   const [railCollapsed, setRailCollapsed] = useState(false);
   const [showFullUrls, setShowFullUrls] = useState(false);
   const [showBookmarksBar, setShowBookmarksBar] = useState(false);
@@ -109,6 +110,7 @@ export function App({ productPlugins }: { productPlugins: readonly ProductUiPlug
   const activeDownloads = useActiveDownloadCount();
   const [browserMenuOpen, setBrowserMenuOpen] = useState(false);
   const [pluginError, setPluginError] = useState("");
+  const [captureError, setCaptureError] = useState("");
   useEffect(() => window.piBrowser.plugins.onError(setPluginError), []);
   const panel = useRef<AgentPanelHandle>(null);
   const browserMenuTrigger = useRef<HTMLButtonElement>(null);
@@ -178,6 +180,30 @@ export function App({ productPlugins }: { productPlugins: readonly ProductUiPlug
     setFindOpen(false);
     void window.piBrowser.chromeExtensions.openTab().catch(() => setPluginError(t("无法打开扩展管理页，请重试", "Extensions could not be opened. Try again")));
   }, [closeOverlay]);
+  const openWorkbenchPage = async (destination: WorkbenchPageContribution) => {
+    setFindOpen(false);
+    try {
+      const tabId = await destination.open();
+      closeOverlay(activePage === destination.page);
+      if (activePage !== destination.page) requestAnimationFrame(() => {
+        document.querySelector<HTMLElement>('[data-workbench-tab="' + CSS.escape(tabId) + '"] .sidebar-toggle')?.focus({ preventScroll: true });
+      });
+    } catch {
+      setPluginError(t("无法打开「" + destination.label + "」，请重试", "Could not open " + destination.label + ". Try again."));
+    }
+  };
+  const openWorkspaceConversation = async (id: string) => {
+    const conversation = await window.piBrowser.history.get(id);
+    if (!conversation) throw new Error(t("这次运行已不在历史记录中。", "This run is no longer in history."));
+    const tab = await window.piBrowser.tabs.openWorkspace();
+    conversations.loadFromHistory(conversation, tab.id);
+  };
+  const returnToWorkspace = () => {
+    closeOverlay(false);
+    const home = tabs.find((tab) => !tab.fromPage && !tab.taskRole && !tab.taskOperating && tab.url === "about:blank");
+    const action = home ? window.piBrowser.tabs.activate(home.id) : window.piBrowser.tabs.openWorkspace();
+    void action.catch(() => setPluginError(t("无法打开首页", "Home could not be opened")));
+  };
   const active = tabs.find((tab) => tab.active);
   const activePage = active?.internalPage;
   const settingsActive = activePage === "settings";
@@ -189,7 +215,7 @@ export function App({ productPlugins }: { productPlugins: readonly ProductUiPlug
   // Fail-soft decode: a malformed id segment (e.g. a stray `%`) must not blank the whole shell.
   const taskGroupId = activePage === "task-group" ? safeDecodeURIComponent(active?.url.split("/").pop() ?? "") ?? undefined : undefined;
   const projectsActive = activePage === "projects";
-  const internalActive = settingsActive || downloadsActive || historyActive || extensionsActive || taskGroupId !== undefined || projectsActive;
+  const internalActive = activePage !== undefined;
   const internalSearch = activePage ? INTERNAL_PAGE_SEARCH[activePage] : undefined;
   const settingsTabId = internalTabIds.settings;
   const downloadsTabId = internalTabIds.downloads;
@@ -213,16 +239,29 @@ export function App({ productPlugins }: { productPlugins: readonly ProductUiPlug
   // Tabbit's new tab owns the whole page area, including its history drawer. The sidebar preference
   // still applies to ordinary web pages, but must never create a second composer beside this one.
   const newTabSurface = isNewTab && (overlay === "none" || overlay === "taskHistory");
+  const workbenchPageActive = workbenchPages.some(({ page }) => page === activePage);
+  const workbenchSurface = newTabSurface || workbenchPageActive;
+  const showWorkbenchDrawer = workbenchSurface && (overlay === "taskHistory" || historyLeaving);
+  useEffect(() => window.piBrowser.shell.onCaptureShortcut(() => {
+    if (internalActive) {
+      setCaptureError(t("请切到网页或新标签页使用截图对话。", "Switch to a web page or new tab to use Screenshot Chat."));
+      return;
+    }
+    setCaptureError("");
+    panel.current?.captureScreenshot(setCaptureError, () => {
+      if (overlayRef.current === "taskHistory" && !newTabSurface) closeOverlay(false);
+    });
+  }), [closeOverlay, internalActive, newTabSurface]);
   // The new-tab conversation sidebar starts collapsed (2026-12-17 user decision): the corner toggle
   // is the way in. Navigating away still closes a leftover history overlay on the session surface.
   // The drawer belongs to the session surface: navigating away (address bar, a link from history,
   // the fixture flows) leaves it behind as an overlay that only an explicit close would lift, so
   // the surface transition closes it, exactly like submitting a prompt does.
-  const wasNewTabSurface = useRef(false);
+  const wasWorkbenchSurface = useRef(false);
   useEffect(() => {
-    if (wasNewTabSurface.current && !newTabSurface && overlayRef.current === "taskHistory") closeOverlay(false);
-    wasNewTabSurface.current = newTabSurface;
-  }, [newTabSurface, closeOverlay]);
+    if (wasWorkbenchSurface.current && !workbenchSurface && overlayRef.current === "taskHistory") closeOverlay(false);
+    wasWorkbenchSurface.current = workbenchSurface;
+  }, [workbenchSurface, closeOverlay]);
   const currentBookmark = active ? bookmarks.find((bookmark) => bookmark.kind === "bookmark" && bookmark.url === active.url) : undefined;
 
   useEffect(() => {
@@ -288,6 +327,7 @@ export function App({ productPlugins }: { productPlugins: readonly ProductUiPlug
   useEffect(() => {
     let useInitial = true;
     const sync = (state: LayoutState) => {
+      setTemporary(state.temporary);
       setTabLayout(state.tabLayout);
       setRailCollapsed(state.railCollapsed);
       setShowFullUrls(state.showFullUrls);
@@ -350,7 +390,11 @@ export function App({ productPlugins }: { productPlugins: readonly ProductUiPlug
           if (target?.isConnected && !target.closest("[inert]") && !target.matches(":disabled")) target.focus({ preventScroll: true });
           // The session surface's sidebar toggle only exists while the sidebar is closed, so the
           // recorded trigger is gone by now; the toggle that replaced it takes the focus back.
-          else if (isNewTab && document.querySelector<HTMLButtonElement>(".sidebar-toggle")) document.querySelector<HTMLButtonElement>(".sidebar-toggle")?.focus({ preventScroll: true });
+          else if (workbenchSurface) {
+            const toggle = Array.from(document.querySelectorAll<HTMLButtonElement>(".sidebar-toggle")).find((button) => button.getClientRects().length > 0);
+            if (toggle) toggle.focus({ preventScroll: true });
+            else if (newTabSurface) panel.current?.focusComposer();
+          }
           else if (internalSearch) document.querySelector<HTMLInputElement>(internalSearch)?.focus({ preventScroll: true });
           else if (panelVisibleRef.current || isNewTab) panel.current?.focusComposer();
           else (browserMenuTrigger.current ?? chatTrigger.current)?.focus({ preventScroll: true });
@@ -359,7 +403,7 @@ export function App({ productPlugins }: { productPlugins: readonly ProductUiPlug
     };
     focusSurface();
     return () => { cancelled = true; cancelAnimationFrame(frame); };
-  }, [overlay, isNewTab, internalSearch]);
+  }, [overlay, isNewTab, internalSearch, newTabSurface, workbenchSurface]);
 
   useEffect(() => {
     const onEscape = (event: KeyboardEvent) => {
@@ -520,6 +564,8 @@ export function App({ productPlugins }: { productPlugins: readonly ProductUiPlug
         <span className="strip-actions">
           {pluginError && <button type="button" className="nav plugin-error" title={pluginError} aria-label={t(`插件：${pluginError}，点击关闭`, `Plugins: ${pluginError}. Click to dismiss`)}
             onClick={() => setPluginError("")}><span role="alert">{pluginError}</span><ToolbarIcon kind="close" /></button>}
+          {captureError && <button type="button" className="nav capture-trigger-error" title={captureError} aria-label={captureError}
+            onClick={() => setCaptureError("")}><span role="alert">{captureError}</span><ToolbarIcon kind="close" /></button>}
           {!newTabSurface && !internalActive ? <button
             ref={chatTrigger}
             type="button"
@@ -610,19 +656,37 @@ export function App({ productPlugins }: { productPlugins: readonly ProductUiPlug
           />
       ) : null}
       {/* Keep the task subscription alive even when the user collapses the panel. */}
-      <aside id="agent-sidebar" className={`sidebar ${newTabSurface ? "new-tab-surface" : ""}`} hidden={sidebarWidth <= 0 && !newTabSurface} aria-label={t("AI 助手", "AI assistant")} style={newTabSurface ? { "--history-column-width": `${historyColumnWidth}px` } as CSSProperties : { width: sidebarWidth }}>
+      <aside id="agent-sidebar" className={`sidebar ${workbenchSurface ? "new-tab-surface" : ""} ${workbenchPageActive ? "workspace-navigation-layer" : ""}`}
+        hidden={sidebarWidth <= 0 && !newTabSurface && !showWorkbenchDrawer} aria-label={t("AI 助手", "AI assistant")}
+        style={workbenchSurface ? { "--history-column-width": `${historyColumnWidth}px` } as CSSProperties : { width: sidebarWidth }}>
         <AgentPanel ref={panel} variant={newTabSurface ? "newTab" : "sidebar"} inert={(!sidebarVisible && !newTabSurface) || (overlay === "taskHistory" && !newTabSurface)} modelView={modelView} onModelSave={saveModelSelection} onOpenSettings={() => openSettings()} activeTab={internalActive ? undefined : active} historyOpen={overlay === "taskHistory"} onToggleHistory={(trigger) => { if (overlayRef.current === "taskHistory") closeOverlay(); else openOverlay("taskHistory", trigger); }} onPromptSent={() => { if (overlayRef.current === "taskHistory" && !newTabSurface) closeOverlay(false); }} />
-        {(sidebarVisible || newTabSurface) && (overlay === "taskHistory" || historyLeaving) ? (
+        {workbenchPageActive && overlay === "taskHistory" ? <button type="button" tabIndex={-1} className="workspace-navigation-backdrop" aria-label={t("收起侧边栏", "Collapse sidebar")}
+          onPointerDown={(event) => event.preventDefault()} onClick={() => closeOverlay()} /> : null}
+        {(sidebarVisible || workbenchSurface) && (overlay === "taskHistory" || historyLeaving) ? (
           <HistoryDrawer
-            variant={newTabSurface ? "column" : "overlay"}
+            variant={workbenchSurface ? "column" : "overlay"}
             currentPageUrl={active?.url}
             closing={historyLeaving}
             live={liveConversations}
-            onSwitchLive={(id) => { closeOverlay(false); panel.current?.showConversation(id); }}
+            onSwitchLive={(id) => {
+              closeOverlay(false);
+              if (workbenchPageActive) void window.piBrowser.tabs.openWorkspace().then((tab) => {
+                conversations.switchTab(tab.id);
+                panel.current?.showConversation(id);
+              }).catch(() => setPluginError(t("无法打开会话", "Chat could not be opened")));
+              else panel.current?.showConversation(id);
+            }}
             width={historyColumnWidth}
             onResize={(width) => { setHistoryColumnWidth(width); void window.piBrowser.shell.setHistoryColumnWidth(width); }}
             onClose={() => closeOverlay()}
-            actions={newTabSurface ? (
+            navigation={!temporary ? workbenchPages.map((destination) => (
+              <button type="button" key={destination.page} className="history-nav-item" aria-current={destination.page === activePage ? "page" : undefined}
+                onClick={() => void openWorkbenchPage(destination)}><PanelIcon name={destination.icon} /><span>{destination.label}</span></button>
+            )) : null}
+            actions={workbenchPageActive ? (
+              <button className="nav" type="button" title={t("返回首页", "Back to home")} aria-label={t("返回首页", "Back to home")}
+                onClick={returnToWorkspace}><PanelIcon name="back" /></button>
+            ) : newTabSurface ? (
               // The session surface has no page header, so the conversation's own actions live here.
               <>
                 <button className="nav" title={t("新对话", "New chat")} aria-label={t("新对话", "New chat")} onClick={() => { panel.current?.newConversation(); closeOverlay(false); }}>
@@ -633,8 +697,12 @@ export function App({ productPlugins }: { productPlugins: readonly ProductUiPlug
                 </button>
               </>
             ) : undefined}
+            activeDestination={workbenchPageActive}
+            onHome={workbenchPageActive ? returnToWorkspace : undefined}
             onOpenConversation={(conversation) => {
-              panel.current?.continueConversation(conversation);
+              if (workbenchPageActive) void window.piBrowser.tabs.openWorkspace().then((tab) => conversations.loadFromHistory(conversation, tab.id))
+                .catch(() => setPluginError(t("无法打开会话", "Chat could not be opened")));
+              else panel.current?.continueConversation(conversation);
               closeOverlay(false);
             }}
             onDeleted={(sessionFile) => panel.current?.dropSession(sessionFile)}
@@ -688,6 +756,14 @@ export function App({ productPlugins }: { productPlugins: readonly ProductUiPlug
       {extensionsTabId ? <ExtensionsPage key={extensionsTabId} tabId={extensionsTabId} visible={extensionsActive} /> : null}
       {taskGroupId ? <TaskGroupPage groupId={taskGroupId} tabs={tabs} /> : null}
       {projectsActive ? <ProjectManagerPage /> : null}
+      {workbenchPages.map(({ page, View }) => {
+        const tabId = internalTabIds[page];
+        const visible = activePage === page;
+        return tabId ? <div key={tabId} data-workbench-tab={tabId} hidden={!visible}>
+          <View visible={visible} temporary={temporary} navigationOpen={visible && overlay === "taskHistory"}
+            navigationWidth={historyColumnWidth} onOpenNavigation={(trigger) => openOverlay("taskHistory", trigger)} onOpenConversation={openWorkspaceConversation} />
+        </div> : null;
+      })}
       <TooltipLayer />
       <ProjectTrustDialog scope={newTabSurface || internalActive ? "full" : "panel"} />
       <PermissionPrompt />

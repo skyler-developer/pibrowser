@@ -76,6 +76,7 @@ export type {
   BrowserInventoryResult,
   BrowserInventoryTab,
   BrowserTrace,
+  ContextUsage,
   CustomApi,
   CustomAuthStyle,
   CustomModelConfig,

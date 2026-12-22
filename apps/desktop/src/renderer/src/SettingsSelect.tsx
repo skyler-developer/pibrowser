@@ -10,12 +10,13 @@ export type SettingsSelectOption<V extends string> = {
 // Custom dropdown for setting rows: the native <select> popup ignores the shell theme, so this
 // renders a trigger button plus an anchored listbox that follows the shell tokens. Selection is
 // the only commit path (no blur), matching the settings page's save-immediately semantics.
-export function SettingsSelect<V extends string>({ id, value, options, onChange, describedBy, disabled = false }: {
+export function SettingsSelect<V extends string>({ id, value, options, onChange, describedBy, labelled = false, disabled = false }: {
   id: string;
   value: V;
   options: ReadonlyArray<SettingsSelectOption<V>>;
   onChange: (value: V) => void;
   describedBy?: string;
+  labelled?: boolean;
   disabled?: boolean;
 }) {
   const [open, setOpen] = useState(false);
@@ -50,7 +51,7 @@ export function SettingsSelect<V extends string>({ id, value, options, onChange,
     const trigger = triggerRef.current;
     const menu = menuRef.current;
     if (trigger && menu) {
-      const scroller = trigger.closest<HTMLElement>(".settings-body");
+      const scroller = trigger.closest<HTMLElement>(".settings-body, [data-select-scroll]");
       const bounds = (scroller ?? document.documentElement).getBoundingClientRect();
       const triggerRect = trigger.getBoundingClientRect();
       const menuRect = menu.getBoundingClientRect();
@@ -136,6 +137,8 @@ export function SettingsSelect<V extends string>({ id, value, options, onChange,
         id={id}
         ref={triggerRef}
         className="settings-select-trigger"
+        role={labelled ? "combobox" : undefined}
+        aria-labelledby={labelled ? id + "-label" : undefined}
         data-value={value}
         aria-haspopup="listbox"
         aria-expanded={open}

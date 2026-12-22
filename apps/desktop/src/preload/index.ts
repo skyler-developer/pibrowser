@@ -1,11 +1,12 @@
 // Preload: exposes the shell's operations to the renderer through contextBridge.
 
-import { contextBridge, ipcRenderer } from "electron";
+import { contextBridge, ipcRenderer, webUtils } from "electron";
 import { injectBrowserAction } from "electron-chrome-extensions/browser-action";
 import { IPC, type AgentApi, type AgentEvent, type AgentMode, type AgentState, type BookmarksApi, type BrowserHistoryApi, type ChromeExtensionsApi, type ChromeImportApi, type DownloadsApi, type HistoryApi, type OmniboxApi, type OmniboxPopupApi, type AuthApi, type PermissionPopupApi, type PermissionsApi, type ProjectsApi, type SettingsApi, type ShellApi, type ShellTooltipApi, type StatusBubbleApi, type TabsApi, type TranslateBubbleApi } from "../shared/ipc";
 
 import type { PluginsApi } from "../shared/plugins";
-import type { BrowserMenuPopupApi } from "../shared/ipc";
+import type { ScheduledTasksApi } from "../shared/scheduled-tasks";
+import type { AreaCaptureApi, BrowserMenuPopupApi } from "../shared/ipc";
 
 function on<T>(channel: string, listener: (value: T) => void): () => void {
   const handler = (_event: unknown, value: T) => listener(value);
@@ -30,6 +31,7 @@ function onArgs<A extends unknown[]>(channel: string, listener: (...args: A) => 
 const tabs: TabsApi = {
   list: () => ipcRenderer.invoke(IPC.TABS_LIST),
   create: (url) => ipcRenderer.invoke(IPC.TABS_CREATE, url),
+  openWorkspace: () => ipcRenderer.invoke(IPC.TABS_OPEN_WORKSPACE),
   activate: (id) => ipcRenderer.invoke(IPC.TABS_ACTIVATE, id),
   openTaskGroupPage: (conversationId) => ipcRenderer.invoke(IPC.TABS_OPEN_TASK_GROUP, conversationId),
   close: (id) => ipcRenderer.invoke(IPC.TABS_CLOSE, id),
@@ -165,8 +167,23 @@ const projects: ProjectsApi = {
   onReload: (listener) => on(IPC.PROJECTS_RELOAD, listener),
 };
 
+const scheduledTasks: ScheduledTasksApi = {
+  open: () => ipcRenderer.invoke(IPC.SCHEDULED_TASKS_OPEN),
+  list: () => ipcRenderer.invoke(IPC.SCHEDULED_TASKS_LIST),
+  save: (id, draft) => ipcRenderer.invoke(IPC.SCHEDULED_TASKS_SAVE, id, draft),
+  setPaused: (id, paused) => ipcRenderer.invoke(IPC.SCHEDULED_TASKS_PAUSE, id, paused),
+  remove: (id) => ipcRenderer.invoke(IPC.SCHEDULED_TASKS_REMOVE, id),
+  runNow: (id) => ipcRenderer.invoke(IPC.SCHEDULED_TASKS_RUN, id),
+  stop: (id) => ipcRenderer.invoke(IPC.SCHEDULED_TASKS_STOP, id),
+  onChanged: (listener) => on(IPC.SCHEDULED_TASKS_CHANGED, listener),
+};
+
 const shell: ShellApi = {
+  captureArea: (tabId) => ipcRenderer.invoke(IPC.SHELL_CAPTURE_AREA, tabId),
+  onCaptureShortcut: (listener) => on(IPC.SHELL_CAPTURE_SHORTCUT, listener),
   pickReferencePaths: (kind) => ipcRenderer.invoke(IPC.SHELL_PICK_REFERENCE_PATHS, kind),
+  saveReplay: (name, html) => ipcRenderer.invoke(IPC.SHELL_SAVE_REPLAY, name, html),
+  getPathForFile: (file) => webUtils.getPathForFile(file),
   showTooltip: (state) => ipcRenderer.invoke(IPC.SHELL_TOOLTIP_SHOW, state),
   hideTooltip: () => ipcRenderer.send(IPC.SHELL_TOOLTIP_HIDE),
   onTooltipConcealed: (listener) => on(IPC.SHELL_TOOLTIP_CONCEALED, listener),
@@ -237,7 +254,16 @@ const chromeExtensions: ChromeExtensionsApi = {
 
 // Every renderer window shows UI text, so each one learns the UI language first.
 contextBridge.exposeInMainWorld("piBrowserUiLanguage", ipcRenderer.sendSync(IPC.UI_LANGUAGE));
-if (process.argv.includes("--pibrowser-site-info")) {
+if (process.argv.includes("--pibrowser-area-capture")) {
+  const capture: AreaCaptureApi = {
+    snapshot: () => ipcRenderer.invoke(IPC.AREA_CAPTURE_SNAPSHOT),
+    ready: () => ipcRenderer.send(IPC.AREA_CAPTURE_READY),
+    complete: (action, png) => ipcRenderer.invoke(IPC.AREA_CAPTURE_COMPLETE, action, png),
+    copyColor: (color) => ipcRenderer.send(IPC.AREA_CAPTURE_COPY_COLOR, color),
+    cancel: () => ipcRenderer.send(IPC.AREA_CAPTURE_CANCEL),
+  };
+  contextBridge.exposeInMainWorld("piBrowserAreaCapture", capture);
+} else if (process.argv.includes("--pibrowser-site-info")) {
   // The floating view cannot access the shell's browser, settings, or Agent APIs.
   contextBridge.exposeInMainWorld("piBrowserSiteInfo", { close: (focusAddress = false) => ipcRenderer.send(IPC.SITE_INFO_CLOSE, focusAddress) });
 } else if (process.argv.includes("--pibrowser-permission")) {
@@ -304,5 +330,5 @@ if (process.argv.includes("--pibrowser-site-info")) {
   };
   contextBridge.exposeInMainWorld("piBrowserTranslateBubble", translateBubble);
 } else {
-  contextBridge.exposeInMainWorld("piBrowser", { tabs, omnibox, agent, history, browserHistory, bookmarks, downloads, permissions, auth, settings, projects, shell, plugins, chromeExtensions, chromeImport });
+  contextBridge.exposeInMainWorld("piBrowser", { tabs, omnibox, agent, history, browserHistory, bookmarks, downloads, permissions, auth, settings, projects, scheduledTasks, shell, plugins, chromeExtensions, chromeImport });
 }

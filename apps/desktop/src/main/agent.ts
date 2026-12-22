@@ -12,6 +12,7 @@ import type { TabManager } from "./tabs";
 import type { TaskStore } from "./task-store";
 import { blockedTaskHost } from "./blocked-host";
 import { CliCallRegistry } from "./cli-calls";
+import { AgentCursor } from "./agent-cursor";
 import { TaskBrowser, type SourceTab } from "./task-browser";
 import type { ConversationClaims } from "./conversation-claims";
 
@@ -58,12 +59,17 @@ export interface AgentProcessOptions {
   claims: ConversationClaims;
   claimKey: number;
   onEvent(taskId: string | null, event: AgentEvent): void;
+  onTaskFinished?(taskId: string, outcome: TaskOutcome): void;
   onState(state: AgentState): void;
   onMode(mode: AgentMode): void;
 }
 
 interface PromptOptions {
   conversation?: string;
+  /** A caller-supplied title for a newly created conversation. */
+  title?: string;
+  /** Only grant task-created pages to prompts started without an interactive user. */
+  taskPagesOnly?: boolean;
   continued?: boolean;
   project?: ProjectRef | null;
   images?: PromptImage[];
@@ -207,7 +213,7 @@ export class AgentProcess {
    * window at a time, and each window's agent process is separate, so only the shared claim
    * registry can see across them. */
   async prompt(text: string, options: PromptOptions = {}): Promise<string> {
-    const { project = null, images, markup, references, matchReferenceUrls, htmlContent, modelOverride, mode, source = this.captureSourceTab(), sourceDetached = false, goal, queueId, ...resume } = options;
+    const { project = null, images, markup, references, matchReferenceUrls, htmlContent, modelOverride, mode, source = this.captureSourceTab(), sourceDetached = false, title, taskPagesOnly, goal, queueId, ...resume } = options;
     const hasLocalReferences = references?.some((reference) => "path" in reference);
     const promptMode = mode ?? (hasLocalReferences ? this.mode : undefined);
     if (hasLocalReferences && promptMode !== "local") {
@@ -241,7 +247,7 @@ export class AgentProcess {
       throw new Error("该会话已在另一个窗口中打开。请在那个窗口继续使用它；要在这里使用，请在那边关闭该窗口或删除该会话后再试。");
     }
     try {
-      return this.beginPrompt(text, { port: this.port, claimState, project, images, markup, references, htmlContent, modelOverride, promptMode, source: effectiveSource, sourceDetached, resume: { ...resume, matchReferenceUrls }, settings, goal });
+      return this.beginPrompt(text, { port: this.port, claimState, project, images, markup, references, htmlContent, modelOverride, promptMode, source: effectiveSource, sourceDetached, resume: { ...resume, matchReferenceUrls }, settings, title, taskPagesOnly, goal });
     } catch (error) {
       // Nothing was sent to the worker. Only a claim this prompt created is unwound; one the
       // window already held (its worker still holds the conversation) must outlive this prompt.
@@ -265,11 +271,13 @@ export class AgentProcess {
     promptMode: AgentMode | undefined;
     source: SourceTab | null;
     sourceDetached: boolean;
+    title?: string;
+    taskPagesOnly?: boolean;
     goal?: boolean;
-    resume: Omit<PromptOptions, "project" | "images" | "markup" | "references" | "htmlContent" | "modelOverride" | "mode" | "source" | "sourceDetached" | "goal">;
+    resume: Pick<PromptOptions, "conversation" | "continued" | "matchReferenceUrls">;
     settings: AgentSettings;
   }): string {
-    const { port, claimState, project, images, markup, references, htmlContent, modelOverride, promptMode, source, sourceDetached, resume, settings, goal } = parts;
+    const { port, claimState, project, images, markup, references, htmlContent, modelOverride, promptMode, source, sourceDetached, resume, settings, title, taskPagesOnly, goal } = parts;
     this.pushTabs();
     // The model the task actually runs with is resolved once, from the settings in effect now;
     // saving settings mid-run never rewrites this record. An override wins over the settings.
@@ -282,6 +290,7 @@ export class AgentProcess {
     };
     const task = this.options.tasks.begin({
       text,
+      title,
       mode: promptMode ?? this.mode,
       ...model,
       ...(project ? { projectId: project.id, projectName: project.name, projectPath: project.path } : {}),
@@ -314,7 +323,7 @@ export class AgentProcess {
         this.recordTaskEvent(task.id, event);
       }), (targets) => {
         if (this.taskBrowsers.has(promptId)) port.postMessage({ type: "task.browser.targets", id: promptId, targets });
-      }, resume.conversation, (trace) => this.recordTrace(task.id, trace)));
+      }, resume.conversation, (trace) => this.recordTrace(task.id, trace), taskPagesOnly, new AgentCursor()));
     }
     const readableSource = source && !blockedTaskHost(source.url, this.options.blockedSites()) ? source : null;
     this.setState("running");
@@ -587,7 +596,7 @@ export class AgentProcess {
       const taskDir = this.options.tasks.cliReceiptDirectory(task);
       const browser = new TaskBrowser(this.options.tabs, null, () => this.options.blockedSites(), (contents) => this.options.ownTaskPage(contents, () => { /* CLI tasks surface blocks through receipts, not panel events. */ }), (targets) => {
         if (this.port) this.port.postMessage({ type: "task.browser.targets", id, targets });
-      });
+      }, undefined, undefined, false, new AgentCursor());
       this.taskBrowsers.set(id, browser);
       // The name is published only after the implicit page and the worker's REPL task both exist:
       // until then the reservation makes a concurrent request with the same name fail at this
@@ -888,6 +897,8 @@ export class AgentProcess {
       if (!session) return;
       // A durable pi context may be unwritable in history. Retain the separate task outcome if possible.
       try { this.options.tasks.finish(taskId, outcome); } catch { /* the failure is already logged */ }
+    } finally {
+      this.options.onTaskFinished?.(taskId, outcome);
     }
   }
 

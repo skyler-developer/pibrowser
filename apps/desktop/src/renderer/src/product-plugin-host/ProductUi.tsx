@@ -1,5 +1,25 @@
 import type { ComponentType, CSSProperties } from "react";
 import type { ProductUiPlugin, ProductUiRegions, Region } from "@pibrowser/plugin-sdk";
+import type { InternalPage } from "../../../shared/ipc";
+import type { PanelIconName } from "../PanelIcon";
+
+/** Full workbench pages are available to statically bundled providers with host-injected tools. */
+export interface WorkbenchPageProps {
+  visible: boolean;
+  temporary: boolean;
+  navigationOpen: boolean;
+  navigationWidth: number;
+  onOpenNavigation(trigger: HTMLButtonElement): void;
+  onOpenConversation(id: string): Promise<void>;
+}
+
+export interface WorkbenchPageContribution {
+  page: InternalPage;
+  label: string;
+  icon: PanelIconName;
+  open(): Promise<string>;
+  View: ComponentType<WorkbenchPageProps>;
+}
 
 export type ProductUiRegistry = {
   readonly [K in Region]?: { pluginId: string; View: ComponentType<ProductUiRegions[K]> };

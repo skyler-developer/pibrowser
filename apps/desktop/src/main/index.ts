@@ -1,7 +1,7 @@
 // Shell main process. Each window owns its tabs and one agent process; settings and task history are
 // global. Remote debugging is turned on for loopback only so the agent processes can drive tabs over CDP.
 
-import { BrowserWindow, Menu, MenuItem, WebContentsView, app, clipboard, dialog, ipcMain, nativeTheme, safeStorage, session, shell, type WebContents } from "electron";
+import { BrowserWindow, Menu, MenuItem, WebContentsView, app, clipboard, dialog, globalShortcut, ipcMain, nativeTheme, powerMonitor, safeStorage, session, shell, type WebContents } from "electron";
 import http from "node:http";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
@@ -18,6 +18,7 @@ import {
   maxPanelWidth,
   type AgentState,
   type AppSettingsView,
+  type AreaCaptureResult,
   type BookmarkEntry,
   type BrowserMenuPageAction,
   type BrowserMenuState,
@@ -39,6 +40,7 @@ import {
   type TabSummary,
 } from "../shared/ipc";
 import { AgentProcess } from "./agent";
+import { AreaCapture, CAPTURE_ACCELERATOR, isCaptureShortcut } from "./area-capture";
 import { ConversationClaims } from "./conversation-claims";
 import { CliBridge } from "./cli-bridge";
 import { removeControlState, removeEndpoint, writeControlState } from "./cli-endpoint";
@@ -57,6 +59,7 @@ import { readChromeCookieKey } from "./chrome-keychain";
 import { resolveDiscoverRequest } from "./discovery-request";
 import { DownloadManager } from "./downloads";
 import { HistoryStore } from "./history-store";
+import { replayFileName, replayHtml } from "./replay-export-file";
 import { safeStorageKeyEncryption } from "./keychain";
 import { SettingsStore, isThemePreference, loadDevEnv, resolveAgentProvider, type AppSettings } from "./settings";
 import { SerializedQueue } from "./serialized-queue";
@@ -68,6 +71,7 @@ import { PermissionPromptView } from "./permission-prompt-view";
 import { TranslateBubble } from "./translate-bubble";
 import { pageMatchesTarget, targetLanguageFor, TranslateManager } from "./translate";
 import { TaskStore } from "./task-store";
+import { ScheduledTasks } from "./scheduled-tasks";
 import { buildAppMenu } from "./menu";
 import { NetworkLog } from "./network-log";
 import { ConsoleLog } from "./console-log";
@@ -79,6 +83,7 @@ import { parsePromptImages, parsePromptMarkup } from "./prompt-images";
 import { uiLanguage, t } from "./ui-text";
 import { parsePromptHtmlContent, parsePromptReferences } from "./prompt-references";
 import type { PluginAction, PluginResult, PluginView } from "../shared/plugins";
+import type { ScheduleDraft } from "../shared/scheduled-tasks";
 
 /** The persistent partition keeps logins across launches (ADR 0007). */
 const MAIN_PARTITION = "persist:pibrowser-main";
@@ -92,6 +97,7 @@ const BROWSER_MENU_SHADOW = 12;
 const INTERNAL_PAGE_RELOAD: Partial<Record<InternalPage, string>> = {
   settings: IPC.SETTINGS_RELOAD,
   projects: IPC.PROJECTS_RELOAD,
+  "scheduled-tasks": IPC.SCHEDULED_TASKS_CHANGED,
   downloads: IPC.DOWNLOADS_RELOAD,
   history: IPC.BROWSER_HISTORY_RELOAD,
   extensions: IPC.CHROME_EXTENSIONS_RELOAD,
@@ -202,9 +208,12 @@ interface Shell {
 
 export class ShellApp {
   private readonly shells = new Map<number, Shell>();
+  private readonly areaCapture = new AreaCapture();
+  private lastFocusedShell?: Shell;
   private readonly closingAgents = new Set<AgentProcess>();
   private readonly settingsStore: SettingsStore;
   private readonly tasks: TaskStore;
+  private readonly scheduledTasks: ScheduledTasks;
   private readonly history: HistoryStore;
   private readonly bookmarks: BookmarkStore;
   private readonly chromeImport: ChromeImportService;
@@ -242,6 +251,22 @@ export class ShellApp {
   ) {
     this.settingsStore = new SettingsStore(userData, safeStorageKeyEncryption);
     this.tasks = new TaskStore(userData, () => this.runningTaskIds());
+    this.scheduledTasks = new ScheduledTasks(userData, {
+      runner: () => {
+        const windows = [...this.shells.values()].filter((window) => !window.temporary && !window.win.isDestroyed());
+        const owner = windows.find((window) => window.win.isFocused()) ?? windows[0];
+        return owner ? (task) => this.runScheduledTask(owner, task) : undefined;
+      },
+      cancel: (taskId) => {
+        for (const { agent } of this.shells.values()) if (agent.runningTaskIds().has(taskId)) agent.cancel(taskId);
+      },
+      taskOutcome: (taskId) => this.tasks.outcome(taskId),
+      changed: () => {
+        for (const { win, temporary } of this.shells.values()) {
+          if (!temporary && !win.isDestroyed()) win.webContents.send(IPC.SCHEDULED_TASKS_CHANGED);
+        }
+      },
+    });
     this.history = new HistoryStore(userData);
     this.bookmarks = new BookmarkStore(userData);
     this.chromeImport = new ChromeImportService({
@@ -274,6 +299,12 @@ export class ShellApp {
 
   get agentDir(): string {
     return join(this.userData, "agent");
+  }
+
+  private runScheduledTask(owner: Shell, task: ScheduleDraft): Promise<string> {
+    return owner.agent.prompt(task.prompt, {
+      title: task.name, mode: "local", source: null, sourceDetached: true, taskPagesOnly: true,
+    });
   }
 
   /** Settings as the agent process needs them: one provider, one model, and that provider's key —
@@ -363,8 +394,26 @@ export class ShellApp {
       removeControlState(this.userData);
     });
     await this.settingsUpdates.run(() => this.syncExternalAgentCli());
+    try {
+      if (globalShortcut.register(CAPTURE_ACCELERATOR, () => this.requestAreaCapture())) {
+        app.once("will-quit", () => globalShortcut.unregister(CAPTURE_ACCELERATOR));
+      }
+    } catch {
+      // The application menu still supplies the accelerator when the OS cannot register it globally.
+    }
     this.rebuildMenu();
     await this.openWindow({ partition: MAIN_PARTITION });
+    const resumeSchedules = () => this.scheduledTasks.wake();
+    powerMonitor.on("resume", resumeSchedules);
+    // Stop admitting new work as quit starts. An initial quit cancelled by the confirmation
+    // dialog has already set defaultPrevented and leaves the scheduler running.
+    app.on("before-quit", (event) => {
+      if (!event.defaultPrevented) this.scheduledTasks.dispose();
+    });
+    app.once("will-quit", () => {
+      powerMonitor.off("resume", resumeSchedules);
+    });
+    this.scheduledTasks.start();
   }
 
   private cli?: CliService;
@@ -750,6 +799,33 @@ export class ShellApp {
     this.togglePanel(shell, animate);
   }
 
+  private requestAreaCapture(): void {
+    if (this.areaCapture.isOpen) return;
+    const owner = BrowserWindow.getFocusedWindow();
+    const target = [...this.shells.values()].find(({ win }) => win === owner) ?? this.lastFocusedShell;
+    if (target && !target.win.isDestroyed()) target.win.webContents.send(IPC.SHELL_CAPTURE_SHORTCUT);
+  }
+
+  private async captureArea(owner: Shell, tabId: unknown): Promise<AreaCaptureResult> {
+    const { win, tabs } = owner;
+    const tab = tabs.list().find((item) => item.active);
+    if (!tab || tab.internalPage || tab.navigationError) return { kind: "unavailable" };
+    if (tab.id !== tabId) return { kind: "cancelled" };
+    const contents = tabs.tab(tab.id)?.view.webContents;
+    if (!contents || contents.isDestroyed()) return { kind: "unavailable" };
+    if (blockedTaskHost(tab.url, this.settings.blockedSites) || blockedTaskHost(contents.getURL(), this.settings.blockedSites)) return { kind: "blocked" };
+    owner.browserMenu?.close();
+    owner.tooltip?.hide();
+    const result = await this.areaCapture.open(win);
+    if (result.kind !== "image" || win.isDestroyed()) return result;
+    const current = tabs.list().find((item) => item.active);
+    if (!current || current.id !== tab.id || current.url !== tab.url) return { kind: "cancelled" };
+    if (blockedTaskHost(current.url, this.settings.blockedSites)) return { kind: "blocked" };
+    const isNewTab = !current.fromPage && (current.url === "" || current.url === HOME_URL);
+    if (!isNewTab && !owner.panelVisible) this.userTogglePanel(owner, false);
+    return result;
+  }
+
   /** Height of the rows above the page area: the omnibox row, plus the horizontal tab strip. */
   private headerHeight(): number {
     return this.settings.tabLayout === "vertical" ? LAYOUT.stripHeight : LAYOUT.tabStripHeight + LAYOUT.stripHeight;
@@ -767,6 +843,7 @@ export class ShellApp {
   private layoutState(shell: Shell): LayoutState {
     const panelMaxWidth = this.panelMaxWidth(shell);
     return {
+      temporary: shell.temporary,
       tabLayout: this.settings.tabLayout,
       railCollapsed: shell.railCollapsed,
       showFullUrls: this.settings.alwaysShowFullUrls,
@@ -812,6 +889,14 @@ export class ShellApp {
     const windowTitle = () => (temporary ? `${APP_NAME} — ${t("临时窗口", "Temporary Window")}` : APP_NAME);
     win.setTitle(windowTitle());
     const shellRecord: Shell = { win, tabs: null as unknown as TabManager, agent: null as unknown as AgentProcess, railCollapsed: false, panelVisible: true, fullScreen: false, temporary, partition: options.partition };
+    // Native accelerators may be taken by another app. Handle the focused shell and page too.
+    const onCaptureKey = (event: Electron.Event, input: Electron.Input) => {
+      if (!isCaptureShortcut(input)) return false;
+      event.preventDefault();
+      if (!this.areaCapture.isOpen && !win.isDestroyed()) win.webContents.send(IPC.SHELL_CAPTURE_SHORTCUT);
+      return true;
+    };
+    win.webContents.on("before-input-event", onCaptureKey);
     const networkLog = new NetworkLog(join(this.userData, "network", `w-${++this.windowSeq}`));
     const consoleLog = new ConsoleLog(join(this.userData, "console", `w-${this.windowSeq}`));
     let closing = false;
@@ -899,6 +984,7 @@ export class ShellApp {
         shellRecord.browserMenu?.close();
         this.dismissOmniboxPopup(shellRecord);
       },
+      onPageKey: onCaptureKey,
       onEmpty: () => {
         if (!closing) win.close();
       },
@@ -912,6 +998,7 @@ export class ShellApp {
       onTargetUrl: (url) => shellRecord.statusBubble?.setUrl(url),
       onMainFrameNavigated: (tabId) => {
         if (tabId === tabs.activeTabId()) {
+          this.areaCapture.cancel(win);
           shellRecord.browserMenu?.close();
           // The link under the pointer belonged to the previous document; an internal page loaded
           // into the same tab is drawn by the shell, which the native bubble would otherwise cover.
@@ -1033,6 +1120,7 @@ export class ShellApp {
         return cleanup;
       },
       onEvent: (taskId, event) => sendToShell(IPC.AGENT_EVENT, taskId, event),
+      onTaskFinished: (taskId, outcome) => this.scheduledTasks.finish(taskId, outcome),
       onState: (state: AgentState) => sendToShell(IPC.AGENT_STATE_CHANGED, state),
       onMode: (mode: AgentMode) => sendToShell(IPC.AGENT_MODE_CHANGED, mode),
     });
@@ -1045,7 +1133,11 @@ export class ShellApp {
       publish: (state) => shellRecord.translateBubble?.setState(state),
     });
     this.shells.set(windowId, shellRecord);
-    win.on("focus", () => this.rebuildMenu());
+    if (!this.lastFocusedShell || win.isFocused()) this.lastFocusedShell = shellRecord;
+    win.on("focus", () => {
+      this.lastFocusedShell = shellRecord;
+      this.rebuildMenu();
+    });
     win.on("closed", () => {
       shellRecord.browserMenu?.close();
       shellRecord.siteInfo?.close();
@@ -1056,6 +1148,7 @@ export class ShellApp {
       this.closingAgents.add(agent);
       void agent.dispose().then(() => this.closingAgents.delete(agent));
       this.shells.delete(windowId);
+      if (this.lastFocusedShell === shellRecord) this.lastFocusedShell = this.focusedShell();
       this.plugins.forgetWindow(windowId);
       this.rebuildMenu();
     });
@@ -1068,6 +1161,7 @@ export class ShellApp {
       const active = list.find((tab) => tab.active);
       // Chrome drops the bubble at once on a tab switch: the link belonged to the page that was in front.
       if (active?.id !== previousActiveId) {
+        this.areaCapture.cancel(win);
         shellRecord.statusBubble?.hide();
         shellRecord.browserMenu?.close();
       }
@@ -2040,6 +2134,21 @@ export class ShellApp {
       if (event.senderFrame !== event.sender.mainFrame) throw new Error("plugins require the shell's main frame");
       return owner;
     };
+    const scheduleWindow = (event: Electron.IpcMainInvokeEvent): Shell => {
+      const owner = this.shellFor(event.sender.id);
+      if (owner.temporary || event.senderFrame !== event.sender.mainFrame) throw new Error(t("请在普通窗口管理定时任务。", "Manage scheduled tasks in a regular window."));
+      return owner;
+    };
+    ipcMain.handle(IPC.SCHEDULED_TASKS_OPEN, (event) => scheduleWindow(event).tabs.openInternalPage("scheduled-tasks"));
+    ipcMain.handle(IPC.SCHEDULED_TASKS_LIST, (event) => { scheduleWindow(event); return this.scheduledTasks.list(); });
+    ipcMain.handle(IPC.SCHEDULED_TASKS_SAVE, (event, id: unknown, draft: unknown) => { scheduleWindow(event); this.scheduledTasks.save(id, draft); });
+    ipcMain.handle(IPC.SCHEDULED_TASKS_PAUSE, (event, id: unknown, paused: unknown) => { scheduleWindow(event); this.scheduledTasks.setPaused(id, paused); });
+    ipcMain.handle(IPC.SCHEDULED_TASKS_REMOVE, (event, id: unknown) => { scheduleWindow(event); this.scheduledTasks.remove(id); });
+    ipcMain.handle(IPC.SCHEDULED_TASKS_RUN, (event, id: unknown) => {
+      const owner = scheduleWindow(event);
+      this.scheduledTasks.runNow(id, (task) => this.runScheduledTask(owner, task));
+    });
+    ipcMain.handle(IPC.SCHEDULED_TASKS_STOP, (event, id: unknown) => { scheduleWindow(event); this.scheduledTasks.stop(id); });
     ipcMain.handle(IPC.PLUGINS_VIEW, (event) => this.pluginView(pluginWindow(event)));
     ipcMain.handle(IPC.PLUGINS_RUN, (event, action: unknown, target: unknown) => this.runPlugin(pluginWindow(event), action, target));
     ipcMain.handle(IPC.PLUGINS_INSTALL, async (event): Promise<PluginResult | null> => {
@@ -2103,6 +2212,7 @@ export class ShellApp {
 
     ipcMain.handle(IPC.TABS_LIST, perWindow((s) => s.tabs.list()));
     ipcMain.handle(IPC.TABS_CREATE, perWindow((s, url) => s.tabs.create(typeof url === "string" && url ? url : HOME_URL)));
+    ipcMain.handle(IPC.TABS_OPEN_WORKSPACE, perWindow((s) => s.tabs.create(HOME_URL, { useNewTabOverride: false })));
     ipcMain.handle(IPC.TABS_ACTIVATE, perWindow((s, id) => s.tabs.activate(String(id))));
     ipcMain.handle(IPC.TABS_OPEN_TASK_GROUP, perWindow((s, conversationId) => {
       if (typeof conversationId !== "string" || !conversationId) throw new Error("openTaskGroupPage expects the conversation's session file");
@@ -2285,6 +2395,28 @@ export class ShellApp {
       });
       return result.canceled ? [] : result.filePaths;
     }));
+    // The replay export (PRD §10 第 78 项): the renderer renders the conversation, the shell decides
+    // where it lands. Name and document are validated before the dialog, so a bad export never asks.
+    ipcMain.handle(IPC.SHELL_SAVE_REPLAY, perWindow(async (s, rawName, rawHtml) => {
+      const replay = replayHtml(rawHtml);
+      if (!replay.ok) throw new Error(replay.reason === "too-large"
+        ? t("回放文件超过 64 MB，无法保存。", "The replay is over 64 MB and cannot be saved.")
+        : t("回放文件不是有效的文本，无法保存。", "The replay is not valid text and cannot be saved."));
+      const name = replayFileName(rawName, t("回放", "replay"));
+      const { canceled, filePath } = await dialog.showSaveDialog(s.win, {
+        title: t("导出回放", "Export replay"),
+        defaultPath: join(this.settings.workspaceDir, name),
+        filters: [{ name: "HTML", extensions: ["html"] }],
+      });
+      if (canceled || !filePath) return { saved: false };
+      writeFileSync(filePath, replay.html, { mode: 0o644 });
+      shell.showItemInFolder(filePath);
+      return { saved: true, path: filePath };
+    }));
+    ipcMain.handle(IPC.SHELL_CAPTURE_AREA, (event, tabId: unknown) => {
+      if (event.senderFrame !== event.sender.mainFrame) return { kind: "unavailable" };
+      return this.captureArea(this.shellFor(event.sender.id), tabId);
+    });
     ipcMain.handle(IPC.SHELL_TOOLTIP_SHOW, perWindow((s, input) => {
       const state = parseShellTooltipState(input);
       if (!state) console.error("shell tooltip: invalid state from the shell renderer");
@@ -2670,6 +2802,7 @@ export class ShellApp {
           showBookmarksBar: this.settings.showBookmarksBar,
           onToggleBookmarksBar: () => this.toggleBookmarksBar(),
           onTogglePanel: () => this.forEachShell((s) => this.userTogglePanel(s)),
+          onCaptureArea: () => this.requestAreaCapture(),
           onFind: () => this.forEachShell((s) => s.win.webContents.send(IPC.SHELL_OPEN_FIND)),
           onFindNext: () => this.forEachShell((s) => s.win.webContents.send(IPC.SHELL_FIND_NEXT)),
           onFindPrevious: () => this.forEachShell((s) => s.win.webContents.send(IPC.SHELL_FIND_PREVIOUS)),

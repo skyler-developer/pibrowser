@@ -1,12 +1,13 @@
 import { randomUUID } from "node:crypto";
 import type { WebContents } from "electron";
 import type { BrowserEvidence, BrowserInventoryTab, BrowserTargetSnapshot, BrowserTrace, TaskBrowserScope } from "@pibrowser/agent-core";
+import { classifyCursorCommand, cursorLabel, CursorLabelState, SILENT_CURSOR, type CursorInput } from "./agent-cursor-event";
 import { blockedTaskHost } from "./blocked-host";
 import { taskPageCommand } from "./task-page-cdp";
 import type { TabManager } from "./tabs";
 
 type Json = Record<string, unknown>;
-interface Command { id: number; method: string; params?: Json; sessionId?: string }
+interface Command { id: number; method: string; params?: Json; sessionId?: string; cursor?: { label?: unknown; wholeGesture?: unknown } }
 interface Target { id: string; tabId: string; contents: WebContents; primary: string; removeDestroyedListener(): void; /** Removes the debugger's message listener this target's attachment registered; set only while attached. */ removeDebuggerListener?: () => void; /** CDP target id of the page that opened this popup, while that opener is in scope. */ openerId?: string; /** Set on a user tab the model claimed: it stays the user's and is only lent to the task. */ claimed?: boolean; /** Set on a popup adopted from the user's own tab: it keeps the user's site blocklist on task navigations (ADR 0021). */ inheritsBlocklist?: boolean; /** Source popups must not leak into a later task-scope inventory during connection handoff. */ sourcePopup?: boolean }
 /** A tab outside the task that `list_tabs` offers to claim, or names the reason it cannot be. */
 export interface ClaimableTab { tabId: string; url: string; title: string; claimable: boolean; reason?: string }
@@ -20,7 +21,8 @@ interface Connection {
   source?: Target;
   releaseSource?(): void;
 }
-interface Session { target: Target; native?: string; runtimeInitialized?: boolean; /** A raw CDP session the model opened with Target.attachToTarget: page-domain commands reach the page directly, so the method allowlist and the method-level guards do not apply; Target.* keeps the root routing (ADR 0035). */ raw?: boolean }
+/** `cursor` carries the label the model queued for the page session's next input action (ADR 0038). */
+interface Session { target: Target; native?: string; runtimeInitialized?: boolean; cursor?: CursorLabelState; /** A raw CDP session the model opened with Target.attachToTarget: page-domain commands reach the page directly, so the method allowlist and the method-level guards do not apply; Target.* keeps the root routing (ADR 0035). */ raw?: boolean }
 const CONTEXT = "pibrowser-task";
 const MAX_PAGES = 16;
 const SOURCE_READ_WORLD = 1001;
@@ -62,6 +64,10 @@ export class TaskBrowser {
   /** Session file of the conversation this turn belongs to; result pages are shared within it. */
   private conversation?: string;
   private readonly onTrace: (event: BrowserTrace) => void;
+  /** The in-page agent cursor (ADR 0038); the shell injects the page overlay, tests the silent default. */
+  private readonly cursor: CursorInput;
+  /** A task that may only use pages it opens itself (scheduled tasks); explicit field because the unit tests load this module with type stripping, which rejects parameter properties. */
+  private readonly taskPagesOnly: boolean;
 
   constructor(
     tabs: TabManager,
@@ -71,6 +77,8 @@ export class TaskBrowser {
     onSnapshot: (targets: BrowserTargetSnapshot[]) => void = () => {},
     conversation?: string,
     onTrace: (event: BrowserTrace) => void = () => {},
+    taskPagesOnly = false,
+    cursor: CursorInput = SILENT_CURSOR,
   ) {
     this.tabs = tabs;
     this.source = source;
@@ -79,6 +87,8 @@ export class TaskBrowser {
     this.onSnapshot = onSnapshot;
     this.conversation = conversation;
     this.onTrace = onTrace;
+    this.cursor = cursor;
+    this.taskPagesOnly = taskPagesOnly;
     this.sourcePage = source ?? undefined;
     this.snapshotTimer = setInterval(() => this.publishSnapshot(), 500);
     this.snapshotTimer.unref();
@@ -126,6 +136,7 @@ export class TaskBrowser {
     active.releaseSource?.();
     this.releaseAdopted();
     this.releaseClaimed();
+    this.cursor.hideAll();
     this.publishSnapshot();
   }
 
@@ -160,6 +171,7 @@ export class TaskBrowser {
    * extension pages are not listed, as in chat mode; a tab that cannot be claimed still appears, with
    * the reason, so the model can tell the user why. */
   claimableTabs(): ClaimableTab[] {
+    if (this.taskPagesOnly) return [];
     const own = new Set([...this.targets.values()].map((target) => target.tabId));
     return this.tabs.listForAgent().filter((tab) => !own.has(tab.id) && tab.id !== this.source?.tabId).map((tab) => {
       const reason = this.claimBlock(tab.id);
@@ -308,7 +320,7 @@ export class TaskBrowser {
     }
   }
 
-  private async dispatch({ id, method, params = {}, sessionId: requestedSessionId }: Command, active: Connection): Promise<unknown> {
+  private async dispatch({ id, method, params = {}, sessionId: requestedSessionId, cursor }: Command, active: Connection): Promise<unknown> {
     const sessionId = requestedSessionId !== undefined && this.browserSessions.has(requestedSessionId) ? undefined : requestedSessionId;
     if (sessionId !== undefined) {
       const session = this.sessions.get(sessionId);
@@ -382,6 +394,15 @@ export class TaskBrowser {
         session.runtimeInitialized = true;
         return result;
       }
+      // Every input the task dispatches moves the agent cursor on that page (ADR 0038); the command
+      // has passed the allowlist, so a refused action never shows as one the task performed.
+      const input = native === undefined ? classifyCursorCommand(method, params) : undefined;
+      if (input) {
+        const labels = (session.cursor ??= new CursorLabelState());
+        const label = cursorLabel(cursor?.label);
+        if (label !== undefined) labels.set(label, cursor?.wholeGesture === true);
+        this.cursor.input(target.contents, input, labels);
+      }
       const result = await target.contents.debugger.sendCommand(method, taskPageCommand(method, params), native);
       if (native === undefined && method === "Emulation.setDeviceMetricsOverride") this.tabs.setTaskViewport(target.tabId, "page");
       else if (native === undefined && method === "Emulation.clearDeviceMetricsOverride") this.tabs.setTaskViewport(target.tabId, undefined);
@@ -450,6 +471,9 @@ export class TaskBrowser {
         this.tabs.closeTaskPage(target.tabId);
         return { success: true };
       }
+      case "PI_BROWSER.cursor.clear":
+        for (const session of this.sessions.values()) session.cursor = undefined;
+        return {};
       case "PI_BROWSER.claimableTabs":
         if (active.scope !== "task") throw new Error("Tabs are claimed in the task scope");
         await (active.initializing ??= this.initialize(active));
@@ -544,6 +568,7 @@ export class TaskBrowser {
   private dropAdopted(target: Target): void {
     this.targets.delete(target.id);
     this.detachTarget(target);
+    this.cursor.hide(target.contents);
     target.removeDestroyedListener();
     this.adoptedReleases.get(target)?.();
     this.adoptedReleases.delete(target);
@@ -641,6 +666,7 @@ export class TaskBrowser {
   /** Why a tab cannot be claimed, or undefined when it can. A tab belongs to one task at a time, and
    * the tab the user sent this turn from keeps its own scope. */
   private claimBlock(tabId: string): string | undefined {
+    if (this.taskPagesOnly) return "This task only has access to pages it opens";
     if (tabId === this.source?.tabId) return "This is the original tab; use scope 'source' to work on it";
     return this.tabs.taskClaimBlock(tabId, this.blockedSites());
   }
@@ -724,6 +750,7 @@ export class TaskBrowser {
     this.claimed.delete(target);
     this.targets.delete(target.id);
     this.detachTarget(target);
+    this.cursor.hide(target.contents);
     target.removeDestroyedListener();
     // Stop the Playwright iframe auto-attachment the same way the source path does: a
     // cross-process iframe the page opens after it goes back to the user would sit paused,
@@ -759,6 +786,7 @@ export class TaskBrowser {
         this.releaseAdopted();
         if (active.source) {
           const { contents } = active.source;
+          this.cursor.hide(contents);
           if (!contents.isDestroyed()) void contents.debugger.sendCommand("Target.setAutoAttach", { autoAttach: false, waitForDebuggerOnStart: false, flatten: true }).catch(() => {});
           active.source.removeDestroyedListener();
           this.detachTarget(active.source);
@@ -801,6 +829,7 @@ export class TaskBrowser {
         active.releaseSource?.();
         active.releaseSource = undefined;
         this.detachTarget(target);
+        this.cursor.hide(target.contents);
         this.publishSnapshot();
       });
       this.trace({ stage: "source.open", phase: "ok", commandId, durationMs: Date.now() - startedAt });

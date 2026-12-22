@@ -1,6 +1,6 @@
 import { t } from "./ui-text";
 import type { AgentEvent, AgentMode, ConversationDetail, TaskMeta, TaskOutcome } from "../../shared/ipc";
-import type { BrowserSource } from "@pibrowser/agent-core";
+import type { BrowserSource, ContextUsage } from "@pibrowser/agent-core";
 
 /** The goal-mode agent event, as a type alias so the renderer speaks the contract's shape. */
 export type GoalEvent = Extract<AgentEvent, { kind: "goal" }>;
@@ -389,6 +389,7 @@ export function entriesFor(event: AgentEvent, key: { current: number }, task: Ta
     case "text_delta":
     case "thinking_delta":
     case "usage":
+    case "context-usage":
     case "session":
     case "model":
     case "sources":
@@ -422,6 +423,7 @@ export function applyBrowserReceipt(entries: readonly Entry[], event: BrowserRec
 export function replayEntries(conversation: ConversationDetail) {
   const key = { current: 0 };
   const usage = { input: 0, output: 0 };
+  let contextUsage: ContextUsage | null = null;
   let entries: Entry[] = [];
   let model: TaskModelInfo | null = null;
   for (const turn of conversation.turns) {
@@ -446,6 +448,10 @@ export function replayEntries(conversation: ConversationDetail) {
       if (event.kind === "usage") {
         usage.input += event.input;
         usage.output += event.output;
+        continue;
+      }
+      if (event.kind === "context-usage") {
+        contextUsage = event.usage;
         continue;
       }
       if (event.kind === "session" || event.kind === "model" || event.kind === "done" || event.kind === "cancelled") continue;
@@ -491,5 +497,5 @@ export function replayEntries(conversation: ConversationDetail) {
   if (!conversation.sessionFile) {
     entries.push({ key: ++key.current, kind: "mode", text: "该任务没有保存会话记录，新的提问会开启新对话。" });
   }
-  return { entries, usage, lastKey: key.current, model };
+  return { entries, usage, contextUsage, lastKey: key.current, model };
 }

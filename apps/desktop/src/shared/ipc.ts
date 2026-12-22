@@ -40,6 +40,7 @@ export const INTERNAL_PAGES = {
   extensions: { url: "pibrowser://extensions", title: "Chrome 扩展" },
   "task-group": { url: "pibrowser://task-group", title: "任务组" },
   projects: { url: "pibrowser://projects", title: "我的项目" },
+  "scheduled-tasks": { url: "pibrowser://scheduled-tasks", title: "定时任务" },
 } as const;
 
 export type InternalPage = keyof typeof INTERNAL_PAGES;
@@ -53,6 +54,7 @@ export function internalPageForUrl(url: string): InternalPage | undefined {
   // The task group home carries the conversation id as its path segment (encoded session file).
   if (/^(?:pibrowser|chrome):\/\/task-group(?:\/|\?|$)/i.test(url)) return "task-group";
   if (/^(?:pibrowser|chrome):\/\/projects\/?$/i.test(url)) return "projects";
+  if (/^pibrowser:\/\/scheduled-tasks\/?$/i.test(url)) return "scheduled-tasks";
   return undefined;
 }
 
@@ -109,6 +111,8 @@ export interface TabsApi {
   list(): Promise<TabSummary[]>;
   /** Opens a new tab; without a URL it opens the in-shell new-tab page. */
   create(url?: string): Promise<TabSummary>;
+  /** Opens the built-in new-tab workspace, even when a Chrome extension supplies a new-tab page. */
+  openWorkspace(): Promise<TabSummary>;
   activate(id: string): Promise<void>;
   /** Opens (or focuses) the home page of a task group: its member cards, bookmark-all, new tab. */
   openTaskGroupPage(conversationId: string): Promise<void>;
@@ -544,12 +548,15 @@ export interface ProjectsApi {
   onReload(listener: () => void): () => void;
 }
 
-/** An image the user pasted into a prompt; `data` is the base64 of the original bytes. */
+/** An image attached to a prompt; data is the base64 of the original bytes. */
 export interface PromptImage {
   name: string;
   mimeType: string;
   data: string;
 }
+
+export const MAX_PROMPT_IMAGES = 9;
+export const MAX_PROMPT_IMAGE_BYTES = 20 * 1024 * 1024;
 
 /** Explicit composer context: a page, selected text, or a local path chosen for the task. */
 export type PromptReference =
@@ -924,6 +931,8 @@ export function clampPanelWidth(width: number, maxWidth: number): number {
 
 /** Per-window shell layout state the renderer must mirror (main process is the source of truth). */
 export interface LayoutState {
+  /** Whether this window belongs to an ephemeral browser session. */
+  temporary: boolean;
   /** Where the tab strip lives; decides the header height and the page area's left edge. */
   tabLayout: TabLayout;
   /** The tab rail is collapsed to a favicon column (Shift-Cmd-L; vertical layout only). */
@@ -973,9 +982,34 @@ export interface BrowserMenuPopupApi {
   close(restoreFocus?: boolean): void;
 }
 
+/** Native screen capture reports only the user-confirmed crop to the shell. */
+export type AreaCaptureResult =
+  | { kind: "image"; image: PromptImage }
+  | { kind: "cancelled" }
+  | { kind: "permission" | "unavailable" | "blocked" };
+
+export interface AreaCaptureApi {
+  snapshot(): Promise<{ dataUrl: string; cursor: { x: number; y: number } } | null>;
+  ready(): void;
+  complete(action: "attach" | "copy" | "save", png: Uint8Array): Promise<"done" | "cancelled" | "failed">;
+  copyColor(color: string): void;
+  cancel(): void;
+}
+
+/** Result of ShellApi.saveReplay: the chosen path once written, or a cancelled dialog. */
+export type ReplaySaveResult = { saved: false } | { saved: true; path: string };
+
 export interface ShellApi {
+  captureArea(tabId: string): Promise<AreaCaptureResult>;
+  onCaptureShortcut(listener: () => void): () => void;
   /** Opens a native picker and returns the chosen paths for this draft. */
   pickReferencePaths(kind: "file" | "folder"): Promise<string[]>;
+  /** Saves a replay export (replay-export.ts) where the user chooses: the shell proposes the
+   * deliverables directory, writes the document and reveals it; `saved` is false when the user
+   * cancelled. The name and the HTML are validated in the shell before anything is written. */
+  saveReplay(name: string, html: string): Promise<ReplaySaveResult>;
+  /** Resolves a native File from a paste or drop. In-memory files have no path. */
+  getPathForFile(file: File): string;
   /** Shows the hosted conversation's title as the new-tab tab's display title (Tabbit parity:
    * a session is a tab). Targets the tab by id; null restores its plain new-tab title. */
   setTabTitle(tabId: string, title: string | null): Promise<void>;
@@ -1057,6 +1091,7 @@ export const IPC = {
   PLUGINS_ERROR: "plugins:error",
   TABS_LIST: "tabs:list",
   TABS_CREATE: "tabs:create",
+  TABS_OPEN_WORKSPACE: "tabs:open-workspace",
   TABS_OPEN_TASK_GROUP: "tabs:open-task-group",
   TABS_ACTIVATE: "tabs:activate",
   TABS_CLOSE: "tabs:close",
@@ -1116,6 +1151,14 @@ export const IPC = {
   PROJECTS_OPEN_MANAGER: "projects:open-manager",
   PROJECTS_RELOAD: "projects:reload",
   PROJECTS_CHANGED: "projects:changed",
+  SCHEDULED_TASKS_OPEN: "scheduled-tasks:open",
+  SCHEDULED_TASKS_LIST: "scheduled-tasks:list",
+  SCHEDULED_TASKS_SAVE: "scheduled-tasks:save",
+  SCHEDULED_TASKS_PAUSE: "scheduled-tasks:pause",
+  SCHEDULED_TASKS_REMOVE: "scheduled-tasks:remove",
+  SCHEDULED_TASKS_RUN: "scheduled-tasks:run",
+  SCHEDULED_TASKS_STOP: "scheduled-tasks:stop",
+  SCHEDULED_TASKS_CHANGED: "scheduled-tasks:changed",
   CHROME_EXTENSIONS_VIEW: "chrome-extensions:view",
   CHROME_EXTENSIONS_OPEN_TAB: "chrome-extensions:open-tab",
   CHROME_EXTENSIONS_RELOAD: "chrome-extensions:reload",
@@ -1174,7 +1217,15 @@ export const IPC = {
   STATUS_BUBBLE_RESIZE: "status-bubble:resize",
   STATUS_BUBBLE_HIDDEN: "status-bubble:hidden",
   STATUS_BUBBLE_POINTER: "status-bubble:pointer",
+  SHELL_CAPTURE_AREA: "shell:capture-area",
+  SHELL_CAPTURE_SHORTCUT: "shell:capture-shortcut",
+  AREA_CAPTURE_SNAPSHOT: "area-capture:snapshot",
+  AREA_CAPTURE_READY: "area-capture:ready",
+  AREA_CAPTURE_COMPLETE: "area-capture:complete",
+  AREA_CAPTURE_COPY_COLOR: "area-capture:copy-color",
+  AREA_CAPTURE_CANCEL: "area-capture:cancel",
   SHELL_PICK_REFERENCE_PATHS: "shell:pick-reference-paths",
+  SHELL_SAVE_REPLAY: "shell:save-replay",
   SHELL_TOOLTIP_SHOW: "shell:tooltip-show",
   SHELL_TOOLTIP_HIDE: "shell:tooltip-hide",
   SHELL_TOOLTIP_STATE: "shell:tooltip-state",

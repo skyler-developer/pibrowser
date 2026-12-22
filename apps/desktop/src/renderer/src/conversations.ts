@@ -4,7 +4,7 @@
 // Each tab shows its own conversation (ADR 0020): switching tabs swaps the conversation on screen,
 // and a tab that never sent one starts on a fresh draft instead of another tab's conversation.
 import type { AgentEvent, AgentMode, ConversationDetail, ProjectRef, TaskOutcome } from "../../shared/ipc";
-import type { BrowserSource } from "@pibrowser/agent-core";
+import type { BrowserSource, ContextUsage } from "@pibrowser/agent-core";
 import { applyBrowserReceipt, entriesFor, replayEntries, type BrowserReceiptStatus, type Entry, type TaskClock, type TaskModelInfo } from "./agent-entries";
 
 export type Outcome = TaskOutcome;
@@ -43,6 +43,7 @@ export interface Snapshot {
   pendingSources: BrowserSource[];
   task: TaskClock;
   usage: { input: number; output: number };
+  contextUsage: ContextUsage | null;
   sessionFile: string | null;
   taskId: string | null;
   running: boolean;
@@ -81,6 +82,7 @@ const fresh = (project: ProjectRef | null = null, projectReady = false, projectE
   pendingSources: [],
   task: { startedAt: 0 },
   usage: { input: 0, output: 0 },
+  contextUsage: null,
   sessionFile: null,
   taskId: null,
   running: false,
@@ -168,6 +170,9 @@ function reduce(current: Snapshot, event: AgentEvent): Snapshot {
       break;
     case "usage":
       snapshot.usage = { input: snapshot.usage.input + event.input, output: snapshot.usage.output + event.output };
+      break;
+    case "context-usage":
+      snapshot.contextUsage = event.usage;
       break;
     case "session":
       snapshot.sessionFile = event.sessionFile;
@@ -428,7 +433,7 @@ export class ConversationStore {
   };
 
   /** Replays a saved conversation and makes it current; the next prompt continues its file. */
-  loadFromHistory = (conversation: ConversationDetail): string => {
+  loadFromHistory = (conversation: ConversationDetail, tabId?: string): string => {
     const replayed = replayEntries(conversation);
     const id = `h${this.snapshots.size + 1}-${Date.now().toString(36)}`;
     const snapshot = fresh();
@@ -436,6 +441,7 @@ export class ConversationStore {
       entries: replayed.entries,
       lastKey: replayed.lastKey,
       usage: replayed.usage,
+      contextUsage: replayed.contextUsage,
       sessionFile: conversation.sessionFile || null,
       fromHistory: !conversation.sessionFile,
       continued: Boolean(conversation.sessionFile),
@@ -447,7 +453,12 @@ export class ConversationStore {
       projectExplicit: true,
     });
     this.snapshots.set(id, snapshot);
-    this.show(id);
+    if (tabId !== undefined) {
+      this.tabs.set(tabId, id);
+      if (this.activeTabId === tabId) this.show(id);
+    } else {
+      this.show(id);
+    }
     this.emit();
     return id;
   };

@@ -4,6 +4,8 @@
   display: flex;
   flex-direction: column;
   height: 100%;
+  /* Keep scrolled rows clear of the native traffic lights. */
+  padding-top: 40px;
   border-right: 1px solid var(--tab-line);
   background: var(--tab-chrome);
 }
@@ -14,8 +16,7 @@
   overflow-y: auto;
   overflow-x: hidden;
   overscroll-behavior: contain;
-  /* Leave room for the native traffic lights. */
-  padding: 40px 8px 8px;
+  padding: 0 8px 8px;
   display: flex;
   flex-direction: column;
   gap: 3px;
@@ -37,7 +38,7 @@
   user-select: none;
 }
 
-.rail-tab.active { background: var(--tab-panel); color: var(--tab-fg); }
+.rail-tab.active, .rail-task[aria-current="true"] { background: var(--tab-panel); color: var(--tab-fg); }
 .rail-tab.pinned { min-height: 32px; padding-inline: 10px; }
 .rail-tab.pinned + .rail-tab:not(.pinned), .rail-tab.pinned + .rail-task { margin-top: 5px; }
 /* A pinned-tab separator is simply not drawn on a tab the agent is operating, and returns when

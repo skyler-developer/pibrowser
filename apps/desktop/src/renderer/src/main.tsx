@@ -3,16 +3,18 @@ import { createRoot } from "react-dom/client";
 import "./app.css";
 import "./agent-panel.css";
 import { App } from "./App";
+import { AreaCaptureView } from "./AreaCaptureView";
 import { BrowserMenu } from "./BrowserMenu";
 import { SiteInfoPanel, OmniboxSuggestions } from "./AddressBar";
 import { PermissionPromptView } from "./PermissionPromptView";
 import { ShellTooltipView } from "./ShellTooltipView";
 import { StatusBubble } from "./StatusBubble";
 import { TranslateBubble } from "./TranslateBubble";
-import { productPlugins } from "./product-plugins";
+import { productPlugins, workbenchPages } from "./product-plugins";
 
 const root = document.getElementById("root");
 if (!root) throw new Error("missing #root");
+const areaCapture = window.piBrowserAreaCapture;
 const siteInfo = window.piBrowserSiteInfo;
 const browserMenu = window.piBrowserBrowserMenu;
 const omniboxPopup = window.piBrowserOmniboxPopup;
@@ -32,13 +34,14 @@ if (shellTooltip) document.body.classList.add("shell-tooltip-view");
 if (permissionPopup) document.body.classList.add("permission-popup-view");
 createRoot(root).render(
   <StrictMode>
-    {siteInfo ? <SiteInfoPanel host={params.get("host") ?? ""} secure={params.get("secure") === "true"} onClose={siteInfo.close} />
+    {areaCapture ? <AreaCaptureView api={areaCapture} />
+      : siteInfo ? <SiteInfoPanel host={params.get("host") ?? ""} secure={params.get("secure") === "true"} onClose={siteInfo.close} />
       : browserMenu ? <BrowserMenu api={browserMenu} />
       : omniboxPopup ? <OmniboxSuggestions />
       : statusBubble ? <StatusBubble />
       : shellTooltip ? <ShellTooltipView />
       : translateBubble ? <TranslateBubble />
       : permissionPopup ? <PermissionPromptView />
-      : <App productPlugins={productPlugins} />}
+      : <App productPlugins={productPlugins} workbenchPages={workbenchPages} />}
   </StrictMode>,
 );

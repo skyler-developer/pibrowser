@@ -320,6 +320,21 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
       goal: null,
     } as Conversation;
     const emit = (e: AgentEvent) => event(e, conversation.promptId);
+    const emitContextUsage = (compactedTokens?: number) => {
+      if (conversation.promptId === null) return;
+      let context: ReturnType<AgentSession["getContextUsage"]>;
+      try {
+        context = conversation.session.getContextUsage();
+      } catch {
+        // Context reporting is optional and must never interrupt a prompt.
+        context = undefined;
+      }
+      const tokens = context?.tokens ?? compactedTokens;
+      const usage = context && Number.isFinite(context.contextWindow) && tokens !== undefined && Number.isFinite(tokens) && tokens >= 0
+        ? { tokens, contextWindow: context.contextWindow }
+        : null;
+      emit({ kind: "context-usage", usage });
+    };
     const goal = mode === "local" ? createGoalMode({ onEvent: emit }) : null;
     conversation.goal = goal;
     const openSession = async () => {
@@ -393,6 +408,14 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
           if (usage) {
             emit({ kind: "usage", input: usage.input, output: usage.output, cacheRead: usage.cacheRead, cacheWrite: usage.cacheWrite });
           }
+          // Read the context after pi saves the reply, before any tools run.
+          queueMicrotask(emitContextUsage);
+        } else if (e.type === "turn_end" && e.toolResults.length) {
+          // Tool results add to the context for the next model request.
+          emitContextUsage();
+        } else if (e.type === "compaction_end" && e.result) {
+          // Until the next model response, pi reports the post-compaction estimate on this event.
+          emitContextUsage(e.result.estimatedTokensAfter);
         }
       });
       conversations.set(conversation.sessionFile, conversation);

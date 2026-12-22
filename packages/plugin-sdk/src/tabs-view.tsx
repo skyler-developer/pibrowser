@@ -2,7 +2,7 @@
 // view): one icon set, one tab-label rule, one group render order, one tab row and one drop-index
 // computation. The plugins own their layout and CSS; only the behavior that must not drift lives
 // here, next to the ProductTab snapshot contract it renders.
-import { type DragEvent as ReactDragEvent } from "react";
+import { useLayoutEffect, useState, type DragEvent as ReactDragEvent, type RefObject } from "react";
 import type { ProductTab, ProductTabs } from "./tabs.js";
 
 /** The icon names the tab views share; `chevron-left`/`chevron-right` point sideways (group
@@ -57,16 +57,65 @@ export function stripEntries(items: readonly ProductTab[]): StripEntry[] {
   return entries;
 }
 
+/** Keep selection in view after activation or a layout change. Loading and title updates leave
+ * the user's scroll position alone. Only the tab list may scroll, even inside the window chrome. */
+export function useActiveTabReveal(listRef: RefObject<HTMLDivElement | null>, tabs: readonly ProductTab[], selector: string, layout: string) {
+  const activeIndex = tabs.findIndex((tab) => tab.active);
+  const activeId = tabs[activeIndex]?.id;
+  const pinned = tabs[activeIndex]?.pinned;
+  useLayoutEffect(() => {
+    const list = listRef.current;
+    if (!list) return;
+    const options = { block: "nearest", inline: "nearest", container: "nearest" } as const;
+    const reveal = () => list.querySelector<HTMLElement>(selector)?.scrollIntoView(options);
+    reveal();
+    let width = list.clientWidth;
+    let height = list.clientHeight;
+    const observer = new ResizeObserver(() => {
+      if (width === list.clientWidth && height === list.clientHeight) return;
+      width = list.clientWidth;
+      height = list.clientHeight;
+      reveal();
+    });
+    observer.observe(list);
+    return () => observer.disconnect();
+  }, [listRef, activeId, activeIndex, pinned, selector, layout]);
+}
+
+/** An explicit collapse keeps its selected page open. Selecting a different member through a
+ * browser shortcut or a task opens that member's group again. */
+export function useTaskGroupCollapse(active: ProductTab | undefined) {
+  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
+  const activeGroupId = active?.taskGroup?.id;
+  const activeKey = JSON.stringify([active?.id, activeGroupId]);
+  const [lastActive, setLastActive] = useState(activeKey);
+  if (lastActive !== activeKey) {
+    setLastActive(activeKey);
+    if (activeGroupId && collapsed.has(activeGroupId)) {
+      const next = new Set(collapsed);
+      next.delete(activeGroupId);
+      setCollapsed(next);
+    }
+  }
+  const toggle = (id: string) => setCollapsed((previous) => {
+    const next = new Set(previous);
+    if (!next.delete(id)) next.add(id);
+    return next;
+  });
+  return [collapsed, toggle] as const;
+}
+
 /** The task's own row: an ordinary tab row (same box and hover as every other tab) whose favicon
  * slot holds the task dot and whose title is the conversation's group name. It is not a real tab —
  * no id to activate, close or drag — so clicking it only toggles its member tabs. While the task
  * operates any member tab, the dot pulses so a collapsed group still shows it. The chevron takes
  * the close button's slot and shows on hover, like a tab's close button. */
-export function TabTaskRow({ group, memberCount, operating, collapsed, variant, onToggle }: {
+export function TabTaskRow({ group, memberCount, operating, collapsed, current, variant, onToggle }: {
   group: { id: string; name: string };
   memberCount: number;
   operating: boolean;
   collapsed: boolean;
+  current?: boolean;
   variant: "strip" | "rail";
   onToggle: (id: string) => void;
 }) {
@@ -77,6 +126,7 @@ export function TabTaskRow({ group, memberCount, operating, collapsed, variant, 
     role="button"
     tabIndex={0}
     aria-expanded={!collapsed}
+    aria-current={current || undefined}
     aria-label={action}
     title={action}
     onClick={() => onToggle(group.id)}

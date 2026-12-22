@@ -44,6 +44,13 @@ let originalId;
 let otherId;
 let claimTargetId;
 let claimNavigated = false;
+/** The original tab's webContents while the cursor-mode turn runs; the overlay states read between its runs. */
+let cursorContents;
+const cursorStates = {};
+/** The agent cursor overlay lives in this isolated world (agent-cursor.ts); its API reports what it shows. */
+const readCursor = () => cursorContents.executeJavaScriptInIsolatedWorld(1002, [{ code: "window.__piAgentCursor?.state()" }]);
+/** The first overlay state that passes `accept`; a timeout rejects, and the caller records that instead of throwing out of the model handler. */
+const readCursorWhen = (accept, timeout) => waitFor("cursor overlay state", async () => { const state = await readCursor(); return accept(state) ? state : undefined; }, timeout);
 const script = () => `
   assert.equal(context.pages().length, 0);
   assert.equal(pages().length, 0);
@@ -145,6 +152,41 @@ const server = createServer(async (req, res) => {
         await page.getByRole('button', { name: 'Apply' }).click({ timeout: 5000 });
         return await page.locator('#count').innerText();
       ` });
+    }
+    if (intent === "cursor-mode") {
+      // ADR 0038: the agent cursor follows the task's input on the original tab. Each run ends before
+      // the next model turn, so the overlay state is read between runs, while the cursor is still shown.
+      if (turn === 0) return request("browser_js", { scope: "source", effect: "mutate", request_id: "cursor-click", code: `
+        const box = await page.locator('#draft').boundingBox();
+        const point = { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2) };
+        await page.mouse.click(point.x, point.y, { label: 'focus the draft field' });
+        return point;
+      ` });
+      if (turn === 1) {
+        cursorStates.click = await readCursorWhen((state) => state?.shown, 5000).catch((error) => ({ error: error.message }));
+        return request("browser_js", { scope: "source", effect: "mutate", request_id: "cursor-type", code: `
+          agentLabel('type into the draft');
+          await page.locator('#draft').fill('cursor typed', { timeout: 5000 });
+          return 'typed';
+        ` });
+      }
+      if (turn === 2) {
+        cursorStates.type = await readCursorWhen((state) => state?.label === 'type into the draft', 5000).catch((error) => ({ error: error.message, state: null, receipt: requests.findLast((entry) => entry.intent === "cursor-mode")?.result }));
+        return request("browser_js", { scope: "source", effect: "mutate", request_id: "cursor-move", code: `
+          await page.mouse.move(20, 20, { steps: 3, label: 'move toward the corner' });
+        ` });
+      }
+      if (turn === 3) {
+        cursorStates.move = await readCursorWhen((state) => state?.label === 'move toward the corner' && state.x === 20, 5000).catch((error) => ({ error: error.message }));
+        return request("browser_js", { scope: "source", effect: "mutate", request_id: "cursor-plain-click", code: `
+          const box = await page.locator('#draft').boundingBox();
+          await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+        ` });
+      }
+      if (turn === 4) {
+        cursorStates.plainClick = await readCursorWhen((state) => state?.kind === 'release', 5000).catch((error) => ({ error: error.message }));
+        return stream(res, { content: "cursor-ok" }, "stop");
+      }
     }
     if (intent === "http-errors") return turn === 0 ? request("browser_js", { effect: "read", request_id: "http-errors", code: `
       const p = await context.newPage(); usePage(p);
@@ -490,6 +532,23 @@ async function main() {
   assert.equal(await origContents.executeJavaScript("document.querySelector('#draft').value"), "agent filled");
   assert.deepEqual((await list()).map(({ id }) => id), originalTabs);
   assert.equal((await list()).find(({ active }) => active).id, other.id);
+  await js((id) => window.piBrowser.tabs.activate(id), original.id);
+  cursorContents = origContents;
+  const cursorRun = await run("cursor-mode", "local");
+  assert.equal(await outcome(cursorRun), "done");
+  assert.ok(!cursorStates.click?.error && !cursorStates.type?.error, `cursor overlay captures: ${JSON.stringify(cursorStates)}`);
+  const cursorLog = readLog(cursorRun, "browser-receipts.jsonl");
+  const clickPoint = cursorLog.find(({ id, result }) => result && id === "cursor-click").result.value;
+  assert.equal(cursorLog.find(({ id, result }) => result && id === "cursor-type").result.value, "typed");
+  assert.deepEqual({ shown: cursorStates.click.shown, label: cursorStates.click.label, kind: cursorStates.click.kind }, { shown: true, label: "focus the draft field", kind: "release" }, "a page.mouse label names the click and the cursor stays on the page");
+  assert.ok(Math.abs(cursorStates.click.x - clickPoint.x) <= 1 && Math.abs(cursorStates.click.y - clickPoint.y) <= 1, `cursor at the click point ${JSON.stringify({ cursor: cursorStates.click, clickPoint })}`);
+  assert.deepEqual({ shown: cursorStates.type.shown, label: cursorStates.type.label, kind: cursorStates.type.kind }, { shown: true, label: "type into the draft", kind: "text" }, "agentLabel names the locator action that follows it");
+  assert.equal(cursorStates.move.label, "move toward the corner", "all steps of a labelled move show the same label");
+  assert.equal(cursorStates.plainClick.label, "点击", "a later click uses the default label");
+  assert.equal(await origContents.executeJavaScript("document.querySelector('#draft').value"), "cursor typed");
+  assert.equal(await origContents.executeJavaScript("document.querySelector('[data-pibrowser-agent-cursor]')?.shadowRoot"), null, "the overlay's shadow root stays closed to the page");
+  await waitFor("cursor hidden after the turn", async () => !(await readCursor())?.shown);
+  await js((id) => window.piBrowser.tabs.activate(id), other.id);
   const blocked = await run("blocked-source", "local");
   assert.equal(await outcome(blocked), "done-warnings");
   assert.match(readLog(blocked, "browser-receipts.jsonl").find(({ result }) => result)?.result?.message, /localhost.*blocklist/);
@@ -675,8 +734,10 @@ async function main() {
   // The chevron collapses the group: member tabs leave the strip until it is expanded again.
   await clickAt(taskSel(".chevron"));
   await waitFor("group collapsed", () => js((sel) => !document.querySelector(sel), memberSelector));
-  await clickAt(taskSel(".chevron"));
-  await waitFor("group expanded", () => js((sel) => Boolean(document.querySelector(sel)), memberSelector));
+  await js((id) => window.piBrowser.tabs.activate(id), original.id);
+  await js((id) => window.piBrowser.tabs.activate(id), resultTab.id);
+  await waitFor("activating a hidden task tab expands its group", () => js((sel) => document.querySelector(sel)?.getAttribute("aria-selected") === "true", memberSelector));
+  await js((id) => window.piBrowser.tabs.activate(id), original.id);
 
   const inventory = await run("inventory-mode", "local");
   assert.equal(await outcome(inventory), "done");

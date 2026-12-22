@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { start as startRepl } from "node:repl";
@@ -69,6 +70,22 @@ const transport: ConnectOverCDPTransport = {
     if (typeof command.id === "number" && typeof command.method === "string") {
       commandMeta.set(command.id, { method: command.method, requestId: activeRequestId });
       trace({ stage: "cdp.send", phase: "start", commandId: command.id, method: command.method, requestId: activeRequestId });
+      if (command.method.startsWith("Input.")) {
+        const mouse = mouseLabels.getStore();
+        if (mouse && mouse.requestId === activeRequestId) {
+          // Every input command from a labelled mouse call carries the label, including intermediate moves.
+          port.postMessage({ type: "cdp", message: { ...(message as object), cursor: { label: mouse.label } } });
+          return;
+        }
+        if (pendingLabel !== undefined) {
+          // For other input APIs, the shell holds the first command's label through the gesture.
+          const label = pendingLabel;
+          pendingLabel = undefined;
+          sentGestureLabel = true;
+          port.postMessage({ type: "cdp", message: { ...(message as object), cursor: { label, wholeGesture: true } } });
+          return;
+        }
+      }
     }
     identity.observeCommand(message as WireMessage);
     port.postMessage({ type: "cdp", message });
@@ -84,6 +101,10 @@ let nextHostCommand = -1;
 const hostCommands = new Map<number, { resolve(result: unknown): void; reject(error: Error): void }>();
 /** Synthetic CDP event the shell emits for prompts the model cannot see (ADR 0036). */
 const HOST_EVENT_METHOD = "PI_BROWSER.hostEvent";
+/** The label the model queued for the next input command (ADR 0038); sent with the command and cleared between runs. */
+let pendingLabel: string | undefined;
+let sentGestureLabel = false;
+const mouseLabels = new AsyncLocalStorage<{ label: string; requestId: string }>();
 function hostCommand(method: string, params: object): Promise<unknown> {
   return new Promise((resolve, reject) => {
     const id = nextHostCommand--;
@@ -197,6 +218,40 @@ type WorkerResult =
   | { status: "ok"; value?: ReplValue; image?: { data: string; mimeType: "image/png" | "image/jpeg" } }
   | { status: "error"; message: string };
 
+/** A model-sent label (ADR 0038): whitespace collapsed and trimmed, cut like the shell cuts it; undefined for anything else. */
+function cursorLabelOf(raw: unknown): string | undefined {
+  if (typeof raw !== "string") return undefined;
+  const text = raw.replace(/\s+/g, " ").trim();
+  return text ? (text.length > 120 ? `${text.slice(0, 119)}…` : text) : undefined;
+}
+
+/** Gives the input commands of one mouse call the same label. Strips the option before invoking Playwright. */
+function labelMouse(page: Page): void {
+  const mouse = page.mouse;
+  const call = (label: unknown, action: () => Promise<void>): Promise<void> => {
+    const text = cursorLabelOf(label) ?? pendingLabel;
+    if (text === undefined || activeRequestId === undefined) return action();
+    pendingLabel = undefined;
+    return mouseLabels.run({ label: text, requestId: activeRequestId }, action);
+  };
+  for (const name of ["click", "move", "down", "up"] as const) {
+    const original = mouse[name].bind(mouse) as (...args: unknown[]) => Promise<void>;
+    Object.defineProperty(mouse, name, {
+      value: (...args: unknown[]) => {
+        const options = args.at(-1);
+        if (!options || typeof options !== "object" || !("label" in options)) return call(undefined, () => original(...args));
+        const { label, ...rest } = options;
+        args[args.length - 1] = rest;
+        return call(label, () => original(...args));
+      },
+    });
+  }
+  const wheel = mouse.wheel.bind(mouse);
+  Object.defineProperty(mouse, "wheel", {
+    value: (deltaX: number, deltaY: number, options?: { label?: string }) => call(options?.label, () => wheel(deltaX, deltaY)),
+  });
+}
+
 /** Pixel dimensions of a PNG or JPEG buffer read from its header. */
 function imageSize(buffer: Buffer): { width: number; height: number } {
   if (buffer.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) return { width: buffer.readUInt32BE(16), height: buffer.readUInt32BE(20) };
@@ -249,6 +304,8 @@ async function evaluate({ code, requestId, source: original }: RunMessage): Prom
         for (const hooked of context.pages()) hookPrint(hooked);
         context.on("page", hookPrint);
       }
+      for (const held of context.pages()) labelMouse(held);
+      context.on("page", labelMouse);
       flushHostEvents();
       // The shell takes kept result pages back while the connection opens, so their addresses are
       // asked for here rather than sent with the run.
@@ -371,6 +428,14 @@ async function evaluate({ code, requestId, source: original }: RunMessage): Prom
           await hostCommand("PI_BROWSER.settleToOriginal", { url: target.url() });
           return "closed; the original tab shows this address";
         },
+        // Names the next pointer or keyboard action for the user: the shell shows the text beside the
+        // agent cursor on the page the action lands on (ADR 0038). page.mouse actions take the same text as { label }.
+        agentLabel: (text: string) => {
+          const label = cursorLabelOf(text);
+          if (label === undefined) throw new Error("agentLabel expects a short non-empty description of the next action.");
+          pendingLabel = label;
+          return label;
+        },
       });
       repl = server;
     }
@@ -418,6 +483,13 @@ async function evaluate({ code, requestId, source: original }: RunMessage): Prom
   } catch (error) {
     const message = (error as Error | null)?.message ?? String(error);
     result = { status: "error", message: withBrowserErrorHint(message) };
+  } finally {
+    // A label no input consumed describes nothing that happened; the next run queues its own.
+    pendingLabel = undefined;
+    if (sentGestureLabel) {
+      sentGestureLabel = false;
+      void hostCommand("PI_BROWSER.cursor.clear", {}).catch(() => {});
+    }
   }
   const evidence = mark && collector ? collector.finish(mark, repl?.context.page as Page | undefined) : emptyBrowserEvidence();
   if (activeRequestId === requestId) activeRequestId = undefined;

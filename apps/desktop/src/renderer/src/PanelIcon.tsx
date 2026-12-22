@@ -10,6 +10,9 @@ export const ICON_PATH = {
   new: [RECT_18, "M8 12h8", "M12 8v8"],
   /** Lucide `history`. */
   history: ["M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8", "M3 3v5h5", "M12 7v5l4 2"],
+  /** Lucide clock and layout-grid. */
+  clock: ["M22 12a10 10 0 1 0-20 0 10 10 0 0 0 20 0Z", "M12 6v6l4 2"],
+  grid: ["M3 4a1 1 0 0 1 1-1h5a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1Z", "M14 4a1 1 0 0 1 1-1h5a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1h-5a1 1 0 0 1-1-1Z", "M3 15a1 1 0 0 1 1-1h5a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1Z", "M14 15a1 1 0 0 1 1-1h5a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1h-5a1 1 0 0 1-1-1Z"],
   /** Lucide `panel-left`. */
   panelLeft: [RECT_18, "M9 3v18"],
   /** Lucide `search`. */
@@ -59,6 +62,15 @@ export const ICON_PATH = {
   close: ["M18 6 6 18", "m6 6 12 12"],
   /** Lucide `arrow-up`, the icon Tabbit uses for its send button (B-029). */
   send: ["m5 12 7-7 7 7", "M12 19V5"],
+  /** Lucide scan-line, for selecting a screen region. */
+  screenshot: ["M4 7V5a1 1 0 0 1 1-1h2", "M17 4h2a1 1 0 0 1 1 1v2", "M20 17v2a1 1 0 0 1-1 1h-2", "M7 20H5a1 1 0 0 1-1-1v-2", "M4 12h16"],
+  rectangle: ["M4 6h16a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1Z"],
+  ellipse: ["M21 12c0 4.42-4.03 8-9 8s-9-3.58-9-8 4.03-8 9-8 9 3.58 9 8Z"],
+  arrow: ["M7 17 17 7", "M7 7h10v10"],
+  line: ["M5 19 19 5"],
+  mosaic: ["M3 3h5v5H3zM10 3h4v5h-4zM16 3h5v5h-5zM3 10h5v4H3zM10 10h4v4h-4zM16 10h5v4h-5zM3 16h5v5H3zM10 16h4v5h-4zM16 16h5v5h-5z"],
+  text: ["M4 7V4h16v3", "M12 4v16", "M9 20h6"],
+  undo: ["M9 14 4 9l5-5", "M4 9h10a6 6 0 0 1 0 12h-1"],
   /** Lucide `paperclip`. */
   attach: ["m16 6-8.414 8.586a2 2 0 0 0 2.829 2.829l8.414-8.586a4 4 0 1 0-5.657-5.657l-8.379 8.551a6 6 0 1 0 8.485 8.485l8.379-8.551"],
   /** Lucide `rotate-cw`. */
@@ -75,8 +87,6 @@ export const ICON_PATH = {
   more: ["M12 11a1 1 0 1 0 0 2 1 1 0 1 0 0-2", "M19 11a1 1 0 1 0 0 2 1 1 0 1 0 0-2", "M5 11a1 1 0 1 0 0 2 1 1 0 1 0 0-2"],
   /** Lucide `pencil`; the history row's rename action. */
   edit: ["M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z", "m15 5 4 4"],
-  /** The token meter in the composer's toolbar; PIB-specific, no Lucide counterpart. */
-  gauge: ["M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm0-9 4.5-4.5"],
   /** Lucide `target`, the composer's goal-mode switch. */
   target: ["M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20Z", "M12 18a6 6 0 1 0 0-12 6 6 0 0 0 0 12Z", "M12 14a2 2 0 1 0 0-4 2 2 0 0 0 0 4Z"],
   /** Lucide `list`, the selected-text quote chip glyph. */

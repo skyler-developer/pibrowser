@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent } from "react";
-import { TabIcon, tabLabel, type ProductMenuItem, type ProductTabs, type ProductUiRegions } from "@pibrowser/plugin-sdk";
+import { useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent } from "react";
+import { TabIcon, tabLabel, useActiveTabReveal, type ProductMenuItem, type ProductTabs, type ProductUiRegions } from "@pibrowser/plugin-sdk";
 
 type Props = ProductUiRegions["window.topTabs" | "window.verticalTabs"];
 type Tab = ProductTabs["items"][number];
@@ -38,9 +38,17 @@ export function GroupedTabs(props: Props) {
   })).filter((group) => group.members.length > 0);
   const byTab = new Map(liveGroups.flatMap((group) => group.members.map((id) => [id, group.id] as const)));
 
-  useEffect(() => {
-    list.current?.querySelector(".grouped-tab[data-active]")?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [active?.id, orientation, groups]);
+  const activeGroup = active && liveGroups.find((group) => group.members.includes(active.id));
+  const activeSelector = activeGroup?.collapsed ? '.grouped-section[data-active] > [aria-expanded="false"]' : '.grouped-tab[data-active]';
+  useActiveTabReveal(list, tabs.items, activeSelector, JSON.stringify([orientation, slim, activeGroup?.id]));
+
+  const [lastActiveId, setLastActiveId] = useState(active?.id);
+  if (lastActiveId !== active?.id) {
+    setLastActiveId(active?.id);
+    if (activeGroup?.collapsed) {
+      setGroups(groups.map((group) => group.id === activeGroup.id ? { ...group, collapsed: false } : group));
+    }
+  }
 
   function assign(tabId: string, groupId: string | null) {
     setGroups(liveGroups.map((group) => ({
@@ -339,6 +347,7 @@ export function GroupedTabs(props: Props) {
         title={`${group.name || "未命名分组"}：点击编辑名称和颜色，右键管理分组`}
         aria-label={`${group.name || "未命名分组"}，${group.members.length} 个标签页，${group.collapsed ? "已折叠" : "已展开"}`}
         aria-expanded={!group.collapsed}
+        aria-current={group.collapsed && group.members.includes(active?.id ?? "") || undefined}
         data-active={group.members.includes(active?.id ?? "") || undefined}
         {...groupDropProps(group)}
         onClick={() => beginEdit(group)}

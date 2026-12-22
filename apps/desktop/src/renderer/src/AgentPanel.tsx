@@ -1,5 +1,5 @@
 import { forwardRef, useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent } from "react";
-import { DEFAULT_AGENT_MODE, MAX_PROMPT_REFERENCES, type AgentMode, type AgentState, type ConversationDetail, type ModelSelectionUpdate, type ProjectRef, type PromptImage, type PromptReference, type TabSummary } from "../../shared/ipc";
+import { DEFAULT_AGENT_MODE, MAX_PROMPT_IMAGES, MAX_PROMPT_REFERENCES, type AgentMode, type AgentState, type AreaCaptureResult, type ConversationDetail, type ModelSelectionUpdate, type ProjectRef, type PromptImage, type PromptReference, type TabSummary } from "../../shared/ipc";
 import { t } from "./ui-text";
 import { resolveInput } from "../../shared/address";
 import { copyText, Markdown } from "./Markdown";
@@ -155,6 +155,7 @@ export interface AgentPanelHandle {
   retitle(sessionFile: string | null | undefined, title: string): void;
   /** Focus after the parent has dismissed any overlay. */
   focusComposer(): void;
+  captureScreenshot(onError: (message: string) => void, onAttached: () => void): void;
   /** Starts a fresh draft; the session surface keeps this action inside its sidebar. */
   newConversation(): void;
   /** Opens the in-conversation search; the session surface keeps this action inside its sidebar. */
@@ -209,11 +210,19 @@ export const AgentPanel = forwardRef<
   const [tabPickerMaxHeight, setTabPickerMaxHeight] = useState(280);
   const [composerActionsDismissed, setComposerActionsDismissed] = useState(false);
   const [composerComposing, setComposerComposing] = useState(false);
+  // A system file paste is local context. Keep its full path out of remote search suggestions,
+  // including after editing the surrounding text or restoring a draft from another tab.
+  const [pastedFilePaths, setPastedFilePaths] = useState<ReadonlySet<string>>(new Set());
   const [completions, setCompletions] = useState<{ tabId: string; draft: string; rows: string[] } | null>(null);
   /** The tab whose idle mark the user has settled; the mark stays at rest on that tab only. */
   const [settledMarkTab, setSettledMarkTab] = useState<string>();
   const markRef = useRef<HTMLImageElement>(null);
-  const usage = active.usage;
+  const { usage, contextUsage } = active;
+  const contextFill = contextUsage ? contextUsage.tokens / contextUsage.contextWindow : 0;
+  const contextText = contextUsage
+    ? t("上下文占用（估算）：", "Estimated context usage: ") + `${formatTokens(contextUsage.tokens)} / ${formatTokens(contextUsage.contextWindow)} (${(contextFill * 100).toFixed(1)}%)`
+    : t("暂无上下文用量", "Context usage unavailable");
+  const tokenUsageText = `${contextText}\n${t("本对话累计 token：", "Conversation token totals: ")}${formatTokens(usage.input)} in / ${formatTokens(usage.output)} out`;
   const catalog = useModelCatalog();
   // Footer placeholder before a task announces its actual model: the current default selection.
   const defaultModelName = modelView ? resolveModelName(catalog.providers, modelView.customProviders, modelView.selectedModel) : "";
@@ -244,6 +253,11 @@ export const AgentPanel = forwardRef<
   const listRef = useRef<HTMLDivElement>(null);
   const atBottomRef = useRef(true);
   const composerRef = useRef<ComposerHandle>(null);
+  const screenshotPending = useRef(false);
+  const [capturingScreenshot, setCapturingScreenshot] = useState(false);
+  const screenshotLabel = t("截图对话", "Screenshot Chat");
+  const screenshotShortcut = navigator.platform.includes("Mac") ? "⌥⌘E" : "Ctrl+Alt+E";
+  const screenshotAvailable = variant === "sidebar" && Boolean(activeTab && !activeTab.navigationError);
   /** Each conversation owns its unsubmitted editor content; switching tabs never leaks a draft. */
   const drafts = useRef(new Map<string, ReturnType<ComposerHandle["snapshot"]>>());
   // Programmatic text changes go to the editor, which reports the draft back through its onChange.
@@ -411,6 +425,7 @@ export const AgentPanel = forwardRef<
 
   useImperativeHandle(ref, () => ({
     focusComposer() { setFocusSeq((seq) => seq + 1); },
+    captureScreenshot(onError, onAttached) { void captureScreenshot(onError, onAttached); },
     continueConversation(conversation) {
       conversations.loadFromHistory(conversation);
       const outcome = conversation.turns.at(-1)?.outcome;
@@ -436,6 +451,50 @@ export const AgentPanel = forwardRef<
     newConversation() { newConversation(); },
     openSearch() { openSearch(); },
   }));
+
+  async function captureScreenshot(onError: (message: string) => void = setActionError, onAttached?: () => void): Promise<void> {
+    if (screenshotPending.current) return;
+    if (attachments.length >= MAX_PROMPT_IMAGES) {
+      onError(t("一次最多发送 9 张图片，请先移除一张再截图。", "A message can contain up to 9 images. Remove one to attach a screenshot."));
+      return;
+    }
+    const tabId = activeTab?.id;
+    const conversationId = conversations.activeId();
+    const insert = composerRef.current?.prepareImageInsertion();
+    if (!tabId || !insert) return;
+    const belongsToDraft = () => mounted.current && activeTabIdRef.current === tabId && conversations.activeId() === conversationId;
+    const previousFocus = document.activeElement;
+    screenshotPending.current = true;
+    setCapturingScreenshot(true);
+    setActionError("");
+    try {
+      let result: AreaCaptureResult;
+      try {
+        result = await window.piBrowser.shell.captureArea(tabId);
+      } catch {
+        result = { kind: "unavailable" };
+      }
+      if (!belongsToDraft()) return;
+      if (result.kind === "image") {
+        insert(result.image);
+        onAttached?.();
+        setFocusSeq((seq) => seq + 1);
+      } else if (result.kind !== "cancelled") {
+        const message = result.kind === "permission"
+          ? t("请在系统设置的「屏幕与系统音频录制」中允许 PI 浏览器录制屏幕，然后重试。", "Allow PI Browser in Screen & System Audio Recording in System Settings, then try again.")
+          : result.kind === "blocked"
+            ? t("此网站已加入「AI 不可访问的网站」名单，无法使用截图对话。", "Screenshot Chat is unavailable on sites blocked from AI access.")
+            : t("无法打开截图对话，请重试。", "Could not open Screenshot Chat. Try again.");
+        onError(message);
+      }
+    } finally {
+      screenshotPending.current = false;
+      if (mounted.current) setCapturingScreenshot(false);
+      if (belongsToDraft() && document.hasFocus() && previousFocus instanceof HTMLElement && previousFocus.isConnected && document.activeElement === document.body) {
+        previousFocus.focus({ preventScroll: true });
+      }
+    }
+  }
 
   useEffect(() => {
     mounted.current = true;
@@ -597,7 +656,8 @@ export const AgentPanel = forwardRef<
   // Tabbit parity (matrix N1): a URL typed into the new-tab composer navigates this tab instead of
   // becoming a task; the resolver is the same one the address bar uses. Attachments (or a chip's
   // spaces in the text) make it a task again.
-  const canSearchDraft = !hasReferences;
+  const hasPastedPaths = [...pastedFilePaths].some((path) => input.includes(path));
+  const canSearchDraft = !hasReferences && !hasPastedPaths;
   const draftIsUrl = variant === "newTab" && canSearchDraft && !attachments.length && Boolean(draft) && resolveInput(draft, "bing").kind === "url";
   const showComposerActions = variant === "newTab" && canSearchDraft && !tabPicker && Boolean(draft) && !composerActionsDismissed;
   const tabId = activeTab?.id;
@@ -1851,9 +1911,10 @@ export const AgentPanel = forwardRef<
           ) : null}
           <Composer
             ref={composerRef}
-            placeholder={running ? "执行中…可先写下来" : variant === "newTab" ? (newTabEmpty ? (promptModeNow === "local" ? "描述要处理的网页或本机任务" : "与选中的模型对话") : "继续提问") : "输入任务，或问问当前页面"}
+            placeholder={running ? "执行中…可先写下来" : variant === "newTab" ? (newTabEmpty ? (promptModeNow === "local" ? "描述要处理的网页或本机任务" : "与选中的模型对话") : "继续提问") : screenshotAvailable ? t("在页面划词，或截图提问", "Select text on the page, or ask with a screenshot") : "输入任务，或问问当前页面"}
             ariaKeyshortcuts={variant === "newTab" ? `Enter ${SEARCH_MODIFIER}+Enter` : "Enter"}
             onChange={composerChange}
+            onPasteFilePaths={(paths) => setPastedFilePaths((previous) => new Set([...previous, ...paths]))}
             onEnter={composerEnter}
             onKeyDown={composerKeyDown}
             onOverflow={(count) => setActionError(`一次最多发送 9 张图片，其余 ${count} 张未添加。`)}
@@ -1976,13 +2037,30 @@ export const AgentPanel = forwardRef<
             </div>
             <div className="bar-right">
               <ModelSwitcher id="agent-model-switcher" view={modelView} onOpenSettings={onOpenSettings} onSave={onModelSave} onError={setActionError} />
-              {usage.input + usage.output > 0 ? (
-                // A meter, not a control: it shows a real total and does nothing when pressed.
-                <span className="bar-pill static" role="img" title={`本对话累计 token：${formatTokens(usage.input)} in / ${formatTokens(usage.output)} out`} aria-label={`本对话累计 token：${formatTokens(usage.input)} in / ${formatTokens(usage.output)} out`}>
-                  <PanelIcon name="gauge" />
+              {contextUsage || usage.input + usage.output > 0 ? (
+                <span className="bar-pill static" role="img" tabIndex={0} title={tokenUsageText} aria-label={tokenUsageText}>
+                  <span className="token-meter" aria-hidden="true" key={activeId}>
+                    <span className="token-meter-fill" style={{ transform: `scaleY(${Math.min(1, contextFill)})` }} />
+                  </span>
                 </span>
               ) : null}
             </div>
+            {screenshotAvailable ? (
+              <button
+                type="button"
+                className="bar-pill session-screenshot"
+                aria-label={screenshotLabel}
+                aria-keyshortcuts={navigator.platform.includes("Mac") ? "Alt+Meta+E" : "Alt+Control+E"}
+                title={screenshotLabel}
+                data-tooltip-shortcut={screenshotShortcut}
+                aria-busy={capturingScreenshot}
+                aria-disabled={capturingScreenshot}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => void captureScreenshot()}
+              >
+                <PanelIcon name="screenshot" />
+              </button>
+            ) : null}
             {running ? (
               <button className="stop" title={stopPending ? "等待 Agent 确认停止" : "停止当前任务"} aria-label={stopPending ? "正在停止，等待确认" : "停止当前任务"} aria-disabled={stopPending} onClick={() => void stop()}>
                 <PanelIcon name="stop" />

@@ -7,6 +7,7 @@ import { CONVERSATION_TITLE_MAX, DEFAULT_AGENT_MODE, type AgentMode, type Conver
 import productLogo from "./assets/product-logo.png";
 import { PanelIcon } from "./PanelIcon";
 import { ProjectList } from "./ProjectList";
+import { renderReplayHtml } from "./replay-export";
 
 const OUTCOME: Record<TaskOutcome, string> = {
   done: t("完成", "Done"),
@@ -78,7 +79,7 @@ function outcomeLabel(outcome?: TaskOutcome): string {
  * opens Tabbit's 重命名会话 dialog. The sidebar
  * overlay separates current-page conversations from all conversations; the new-tab column keeps
  * pinned chats above its 最近 group. `overlay` is modal; `column` stays nonmodal. */
-export function HistoryDrawer({ variant, currentPageUrl, closing, width, onResize, live, onSwitchLive, onClose, onOpenConversation, onDeleted, onRenamed, actions }: {
+export function HistoryDrawer({ variant, currentPageUrl, closing, width, onResize, live, onSwitchLive, onClose, onOpenConversation, onDeleted, onRenamed, actions, navigation, activeDestination, onHome }: {
   variant: "overlay" | "column";
   /** Active page used only by the overlay's related-conversations group. */
   currentPageUrl?: string;
@@ -98,6 +99,10 @@ export function HistoryDrawer({ variant, currentPageUrl, closing, width, onResiz
   onRenamed: (conversation: ConversationSummary, title: string) => void;
   /** The conversation's own actions, shown in the column's header instead of a page header. */
   actions?: ReactNode;
+  /** Additional destinations in the full-page workbench. */
+  navigation?: ReactNode;
+  activeDestination?: boolean;
+  onHome?: () => void;
 }) {
   const confirmTitleId = useId();
   const searchFieldId = useId();
@@ -141,6 +146,7 @@ export function HistoryDrawer({ variant, currentPageUrl, closing, width, onResiz
   const [rowMenu, setRowMenu] = useState<{ id: string; top: number; left: number; focusFirst: boolean } | null>(null);
   const deleteLock = useRef(false);
   const forkLock = useRef(false);
+  const exportLock = useRef(false);
   const confirmRef = useRef<HTMLDivElement>(null);
   const confirmCancelRef = useRef<HTMLButtonElement>(null);
   const deleteTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -374,6 +380,27 @@ export function HistoryDrawer({ variant, currentPageUrl, closing, width, onResiz
     }
   };
 
+  /** Exports one conversation as a self-contained HTML replay (PRD §10 第 78 项): the history's
+   * record is rendered here and saved where the user chooses; once the save dialog is gone, focus
+   * returns to the row's trigger, whether or not a file was written. A second click while one export
+   * is running is ignored, as with fork. */
+  const exportReplay = async (conversation: ConversationSummary) => {
+    if (exportLock.current || dismissed.current) return;
+    exportLock.current = true;
+    setError("");
+    try {
+      const detail = await window.piBrowser.history.get(conversation.id);
+      if (!detail) throw new Error(t("找不到该会话的记录，请刷新列表后重试。", "The chat's record was not found. Refresh the list and try again."));
+      const { name, html } = renderReplayHtml(detail);
+      await window.piBrowser.shell.saveReplay(name, html);
+    } catch (error) {
+      if (mounted.current && !dismissed.current) setError(messageOf(error) || t("导出回放失败，请重试。", "The replay could not be exported. Try again."));
+    } finally {
+      exportLock.current = false;
+      if (mounted.current && !dismissed.current) dialogRef.current?.querySelector<HTMLButtonElement>(`[data-more-for="${CSS.escape(conversation.id)}"]`)?.focus({ preventScroll: true });
+    }
+  };
+
   /** Opens the rename dialog on one row with the field holding the current title. The layer mounts
    * on the sidebar root, the box that holds the panel and, on the new tab, the history column. */
   const openRename = (conversation: ConversationSummary, trigger: HTMLElement) => {
@@ -457,8 +484,8 @@ export function HistoryDrawer({ variant, currentPageUrl, closing, width, onResiz
     const dialogRect = dialog.getBoundingClientRect();
     const rect = trigger.getBoundingClientRect();
     const MENU_WIDTH = 120;
-    // 8px padding + four 32px rows + four 2px gaps + the 4.5px separator box (2px margins + .5px hairline).
-    const MENU_HEIGHT = 149;
+    // 8px padding + five 32px rows + five 2px gaps + the 4.5px separator box (2px margins + .5px hairline).
+    const MENU_HEIGHT = 183;
     const left = Math.min(Math.max(4, rect.left - dialogRect.left), Math.max(4, dialogRect.width - MENU_WIDTH - 4));
     const below = rect.bottom - dialogRect.top + 4;
     const above = rect.top - dialogRect.top - 4 - MENU_HEIGHT;
@@ -591,7 +618,7 @@ export function HistoryDrawer({ variant, currentPageUrl, closing, width, onResiz
       ref={dialogRef}
       className={`history history-${variant} ${closing ? "closing" : ""}`}
       role="dialog"
-      aria-label={variant === "overlay" ? t("历史会话", "Chat history") : t("对话与项目", "Chats and projects")}
+      aria-label={variant === "overlay" ? t("历史会话", "Chat history") : t("主要功能", "Main features")}
       aria-modal={variant === "overlay" ? true : undefined}
       aria-hidden={closing || undefined}
       inert={closing}
@@ -638,11 +665,12 @@ export function HistoryDrawer({ variant, currentPageUrl, closing, width, onResiz
       ) : null}
       {variant === "column" ? (
         <nav className="history-nav" aria-label={t("侧栏导航", "Sidebar navigation")}>
-          <button type="button" className="history-nav-item" aria-current={section === "chats" ? "page" : undefined} onClick={() => setSection("chats")}>
+          <button type="button" className="history-nav-item" aria-current={!activeDestination && section === "chats" ? "page" : undefined} onClick={onHome ?? (() => setSection("chats"))}>
             <PanelIcon name="chat" />
             <span>{t("对话", "Chats")}</span>
           </button>
-          <button type="button" className="history-nav-item" aria-current={section === "projects" ? "page" : undefined} onClick={() => setSection("projects")}>
+          {navigation}
+          <button type="button" className="history-nav-item" aria-current={!activeDestination && section === "projects" ? "page" : undefined} onClick={() => setSection("projects")}>
             <PanelIcon name="folder" />
             <span>{t("项目", "Projects")}</span>
           </button>
@@ -880,6 +908,20 @@ export function HistoryDrawer({ variant, currentPageUrl, closing, width, onResiz
           >
             <PanelIcon name="fork" />
             <span>{t("分叉", "Fork")}</span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            tabIndex={-1}
+            className="history-menu-item"
+            title={t("导出为自包含 HTML 文件（含提问、执行步骤、回答与用量）", "Export as a self-contained HTML file (prompts, steps, replies and token use)")}
+            onClick={() => {
+              closeRowMenu();
+              void exportReplay(menuConversation);
+            }}
+          >
+            <PanelIcon name="download" />
+            <span>{t("导出回放", "Export replay")}</span>
           </button>
           <div className="history-menu-sep" role="separator" />
           <button

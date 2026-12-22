@@ -15,7 +15,7 @@ const { mkdtempSync, readFileSync, writeFileSync } = require("node:fs");
 const { mkdirSync } = require("node:fs");
 const { tmpdir } = require("node:os");
 const { join } = require("node:path");
-const { app, BrowserWindow, dialog, ipcMain, nativeTheme } = require("electron");
+const { app, BrowserWindow, clipboard, desktopCapturer, dialog, ipcMain, Menu, nativeImage, nativeTheme, screen, systemPreferences } = require("electron");
 const { removeProfile } = require("./cleanup-profile.cjs");
 const { COMPOSER, composerInstall, composerText } = require("./composer.cjs");
 
@@ -460,6 +460,167 @@ async function main() {
           [...composer.querySelectorAll(".composer-chip-image")].every((chip) => { const r = chip.getBoundingClientRect(); return r.left >= editor.left && r.right <= editor.right; });
       }), `three chips fit the ${width}px composer without overflow`);
     }
+
+    // Replace the desktop frame only: the native capture window, pointer input, painting, crop IPC,
+    // composer insertion, selected model and Agent remain the production implementations.
+    for (const theme of ["light", "dark"]) {
+      nativeTheme.themeSource = theme;
+      for (const width of [280, 360, 560]) {
+        await js((width) => window.piBrowser.shell.setPanelWidth(width), width);
+        await until(`screenshot button at ${width}px in ${theme}`, () => js(({ theme, width }) => {
+          const panel = document.querySelector(".agent-panel");
+          if (!panel || Math.abs(panel.offsetWidth - width) > 1 || !matchMedia(`(prefers-color-scheme: ${theme})`).matches) return false;
+          const bounds = (selector) => panel.querySelector(selector)?.getBoundingClientRect();
+          const capture = bounds(".session-screenshot"), send = bounds(".session-bar .send"), bar = bounds(".session-bar"), model = bounds(".model-switcher");
+          return capture?.width === 32 && capture.height === 32 && capture.top === send?.top && capture.right <= send.left &&
+            capture.left >= bar.left && send.right <= bar.right && (width === 280 || model.right <= capture.left);
+        }, { theme, width }));
+      }
+    }
+
+    const screenshotFrame = nativeImage.createFromDataURL(await js(() => {
+      const canvas = document.createElement("canvas");
+      canvas.width = 1000;
+      canvas.height = 800;
+      const ctx = canvas.getContext("2d");
+      ctx.fillStyle = "#1457ad";
+      ctx.fillRect(0, 0, 1000, 800);
+      return canvas.toDataURL();
+    }));
+    const getSources = desktopCapturer.getSources;
+    const showSaveDialog = dialog.showSaveDialog;
+    const getMediaAccessStatus = systemPreferences.getMediaAccessStatus;
+    const clipboardWrite = clipboard.write;
+    let screenPermission = "granted";
+    let copiedImage;
+    const screenshotFile = join(profile, "screen-crop.png");
+    desktopCapturer.getSources = async () => [{
+      display_id: String(screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).id),
+      thumbnail: screenshotFrame,
+    }];
+    if (process.platform === "darwin") systemPreferences.getMediaAccessStatus = (type) => type === "screen" ? screenPermission : getMediaAccessStatus(type);
+    // Verify the image handed to the native clipboard without replacing the user's clipboard.
+    clipboard.write = async ([item]) => { copiedImage = await item.getType("image/png"); };
+    dialog.showSaveDialog = async () => ({ canceled: false, filePath: screenshotFile });
+    const captureWindow = () => BrowserWindow.getAllWindows().find((window) => window.webContents.getURL().includes("view=area-capture"));
+    const openCapture = () => js(() => document.querySelector(".session-screenshot").click());
+    const key = (window, keyCode) => window.webContents.sendInputEvent({ type: "keyDown", keyCode });
+    const dragCrop = async (window, x, y, endX, endY) => {
+      const cdp = window.webContents.debugger;
+      cdp.attach();
+      try {
+        await cdp.sendCommand("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
+        await cdp.sendCommand("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", buttons: 1, clickCount: 1 });
+        await cdp.sendCommand("Input.dispatchMouseEvent", { type: "mouseMoved", x: endX, y: endY, button: "left", buttons: 1 });
+        await cdp.sendCommand("Input.dispatchMouseEvent", { type: "mouseReleased", x: endX, y: endY, button: "left", buttons: 0, clickCount: 1 });
+      } finally {
+        if (!window.isDestroyed() && cdp.isAttached()) cdp.detach();
+      }
+    };
+    const captureJs = async (code) => {
+      const window = captureWindow();
+      try {
+        return await window?.webContents.executeJavaScript(code);
+      } catch (error) {
+        if (window && !window.isDestroyed()) throw error;
+      }
+    };
+    try {
+      // Put the caret between the words in a fresh sidebar draft.
+      const originalTab = await js(() => window.piBrowser.tabs.create("data:text/html,<title>capture fixture</title>"));
+      await until("screenshot draft ready", () => js(() => Boolean(document.querySelector(".session-screenshot")) && !document.querySelector(".entry.user")));
+      await type("前后");
+      await js((field) => getSelection().collapse(document.querySelector(field).querySelector("[data-lexical-text]").firstChild, 1), field);
+      await until("screenshot caret set", () => js(() => getSelection().anchorOffset === 1));
+      await openCapture();
+      await until("native screenshot window visible", () => captureWindow()?.isVisible());
+      assert.equal(await captureJs("!window.piBrowser && document.activeElement.matches('.capture-surface') && !!document.querySelector('.capture-hint')"), true);
+      key(captureWindow(), "Space");
+      await until("keyboard selects an area", () => captureJs("!!document.querySelector('.capture-ask')"));
+      key(captureWindow(), "Escape");
+      await until("Escape dismisses screenshot", async () => !captureWindow() && await text() === "前后" && !await chips());
+
+      await openCapture();
+      await until("native screenshot window reopens", () => captureWindow()?.isVisible());
+      await until("native screenshot window has focus", () => captureWindow()?.isFocused());
+      await dragCrop(captureWindow(), 90, 110, 390, 310);
+      await until("selection offers Chat", () => captureJs("!!document.querySelector('.capture-ask')"));
+      const sizeText = await captureJs("document.querySelector('.capture-size').textContent");
+      const expectedSize = sizeText.split(" × ").map(Number);
+      const overlaySize = await captureJs("[innerWidth, innerHeight]");
+      assert.deepEqual(expectedSize, [Math.round(390000 / overlaySize[0]) - Math.round(90000 / overlaySize[0]), Math.round(248000 / overlaySize[1]) - Math.round(88000 / overlaySize[1])]);
+      await captureJs("document.querySelector('[aria-label=矩形], [aria-label=Rectangle]').click()");
+      await dragCrop(captureWindow(), 130, 150, 235, 245);
+      await until("annotation renders", () => captureJs("!!document.querySelector('.capture-preview') && !!document.querySelector('.capture-ask')"));
+      const annotationChangesPixels = await captureJs(`(() => {
+        const canvas = document.querySelector('.capture-preview');
+        const ctx = canvas.getContext('2d');
+        const x = Math.round(40 * canvas.width / 300), y = Math.round(40 * canvas.height / 200);
+        return ctx.getImageData(x, y, 1, 1).data[0] > 160;
+      })()`);
+      assert.equal(annotationChangesPixels, true, "the annotation is painted into the crop");
+      await captureJs("document.querySelector('.capture-ask').click()").catch(() => undefined);
+      await until("screenshot reaches the original draft", async () => !captureWindow() && (await chips()) === 1);
+      const insertion = await js(() => {
+        const chip = document.querySelector(".agent-input .composer-chip-image").closest('[data-lexical-decorator]');
+        return [chip.previousSibling?.textContent, chip.nextSibling?.textContent, document.activeElement.matches('[role="textbox"]')];
+      });
+      assert.deepEqual(insertion, ["前", "后", true], "the crop is inserted at the saved caret and focuses the editor");
+      assert.equal(await text(), "前后");
+      assert.match(await js(() => document.querySelector(".composer-chip-image .composer-chip-label").textContent), /^SelectedImage_[0-9]{8}_[0-9]{6}.png$/);
+      assert.equal(model.requests.length, 4, "Chat inserts the shot without automatically sending it");
+      await pressEnter();
+      await until("model receives cropped screenshot", () => model.requests.length === 5, 30_000);
+      const screenshotBlocks = model.requests[4].body.messages.filter((message) => message.role === "user").at(-1).content;
+      const image = nativeImage.createFromDataURL(screenshotBlocks.find((block) => block.type === "image_url").image_url.url);
+      assert.deepEqual(image.getSize(), { width: expectedSize[0], height: expectedSize[1] });
+      await waitReplied();
+      assert.deepEqual((await bubbleImages()).at(-1), expectedSize);
+
+      await openCapture();
+      await until("capture opened before switching tabs", () => captureWindow()?.isVisible());
+      await js(() => window.piBrowser.tabs.create());
+      await until("switching tabs cancels the old selection", async () => !captureWindow() && (await chips()) === 0);
+      await js((id) => window.piBrowser.tabs.activate(id), originalTab.id);
+      await until("original sidebar returns", () => js(() => Boolean(document.querySelector(".session-screenshot"))));
+
+      const page = window.contentView.children.find((view) => view.webContents?.getURL().includes("capture%20fixture") || view.webContents?.getURL().includes("capture fixture"));
+      assert.ok(page, "the original native page view is present");
+      page.webContents.focus();
+      page.webContents.sendInputEvent({ type: "keyDown", keyCode: "E", modifiers: ["alt", process.platform === "darwin" ? "meta" : "control"] });
+      await until("the shortcut opens capture from the focused native page", () => captureWindow()?.isVisible());
+      key(captureWindow(), "Space");
+      await until("copy action available", () => captureJs("!!document.querySelector('.capture-copy')"));
+      await captureJs("document.querySelector('.capture-copy').click()");
+      await until("copy sends an image to the clipboard", () => !captureWindow() && copiedImage?.size > 0);
+      assert.equal(nativeImage.createFromBuffer(Buffer.from(await copiedImage.arrayBuffer())).isEmpty(), false);
+      assert.equal(await chips(), 0, "copy leaves the draft untouched");
+
+      if (process.platform === "darwin") {
+        screenPermission = "denied";
+        await openCapture();
+        await until("screen permission denial explains how to retry", () => js(() => /系统设置|System Settings/.test(document.querySelector(".agent-action-error")?.textContent ?? "")));
+        assert.equal(captureWindow(), undefined);
+        screenPermission = "granted";
+      }
+
+      // The named menu item uses the same path as the shortcut, even with the sidebar closed.
+      await js(() => window.piBrowser.shell.togglePanel(false));
+      const viewMenu = Menu.getApplicationMenu().items.find((item) => ["查看", "View"].includes(item.label));
+      const captureMenuItem = viewMenu.submenu.items.find((item) => ["截图对话", "Screenshot Chat"].includes(item.label));
+      captureMenuItem.click();
+      await until("menu opens capture with the sidebar closed", () => captureWindow()?.isVisible());
+      key(captureWindow(), "Space");
+      await until("save shows for the selection", () => captureJs("!!document.querySelector('[aria-label=下载], [aria-label=Save]')"));
+      await captureJs("document.querySelector('[aria-label=下载], [aria-label=Save]').click()").catch(() => undefined);
+      await until("download saves the crop locally", () => !captureWindow() && nativeImage.createFromPath(screenshotFile).getSize().width > 0);
+      console.log("PASS: Screenshot Chat — toolbar, drag and keyboard crops, annotated PNG, cancel on tab switch, caret, model request, copy, permission and local save");
+    } finally {
+      desktopCapturer.getSources = getSources;
+      dialog.showSaveDialog = showSaveDialog;
+      if (process.platform === "darwin") systemPreferences.getMediaAccessStatus = getMediaAccessStatus;
+      clipboard.write = clipboardWrite;
+    }
     console.log("PASS: pasted images — inline mention chips, hover preview, focusable removal, text-only guard, real agent path to the model, image-only send, history replay and the 280px sidebar");
     for (const file of [light, dark, hover, replay, sidebar].filter(Boolean)) console.log(`  screenshot: ${file}`);
   } finally {
@@ -469,6 +630,7 @@ async function main() {
     await removeProfile(profile);
   }
 }
+
 
 main().then(() => app.exit(0), (error) => {
   console.error(error);

@@ -144,6 +144,7 @@ export interface TabManagerOptions {
   /** The active tab's main-frame navigation failed and the shell now draws the error page: the
    * keyboard belongs to that surface. */
   onNavigationError: () => void;
+  onPageKey?: (event: Electron.Event, input: Electron.Input) => boolean;
   /** A tab's main frame started navigating to a new document (not an in-page navigation): what the
    * page carried is gone; the shell resets per-page state (page translation). */
   onMainFrameNavigated?: (tabId: string) => void;
@@ -183,8 +184,8 @@ export class TabManager {
 
   constructor(private readonly options: TabManagerOptions) {}
 
-  async create(url: string, options?: { atIndex?: number; activate?: boolean }): Promise<TabSummary> {
-    const initialUrl = url === HOME_URL ? this.options.newTabOverride?.() ?? url : url;
+  async create(url: string, options?: { atIndex?: number; activate?: boolean; useNewTabOverride?: boolean }): Promise<TabSummary> {
+    const initialUrl = url === HOME_URL && options?.useNewTabOverride !== false ? this.options.newTabOverride?.() ?? url : url;
     const view = new WebContentsView({ webPreferences: { partition: this.options.partition } });
     this.openingInBackground = options?.activate === false;
     const tab = this.register(view, initialUrl, options?.atIndex ?? this.order.length, false);
@@ -534,6 +535,7 @@ export class TabManager {
     // Cmd+1..8 select by absolute position, Cmd+9 selects the last tab, out-of-range presses do nothing.
     view.webContents.on("before-input-event", (event, input) => {
       if (input.type !== "keyDown") return;
+      if (tab.id === this.activeId && this.options.onPageKey?.(event, input)) return;
       // Esc stops a loading page, as in Chrome; once loaded the page keeps the key for its own dialogs.
       if (input.key === "Escape" && !input.meta && !input.control && !input.alt && !input.shift && tab.loading) {
         event.preventDefault();
@@ -1337,6 +1339,7 @@ const SETTINGS_FAVICON = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="h
 
 const INTERNAL_FAVICONS: Record<InternalPage, string> = {
   settings: SETTINGS_FAVICON,
+  "scheduled-tasks": `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#707984" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>')}`,
   downloads: `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#707984" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-4-4 4 4 4-4M4 16v4h16v-4"/></svg>')}`,
   history: `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#707984" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg>')}`,
   extensions: `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#707984" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4.5a2 2 0 0 1 4 0V6h3.5A1.5 1.5 0 0 1 18 7.5V11h-1.5a2 2 0 0 0 0 4H18v3.5a1.5 1.5 0 0 1-1.5 1.5H13v-1.5a2 2 0 0 0-4 0V20H5.5A1.5 1.5 0 0 1 4 18.5V15h1.5a2 2 0 0 0 0-4H4V7.5A1.5 1.5 0 0 1 5.5 6H9V4.5Z"/></svg>')}`,

@@ -193,6 +193,12 @@
 .session-bar .bar-pill:hover, .session-bar .bar-pill:focus-visible { background: var(--agent-toolbar-hover); color: var(--fg); }
 .session-bar .session-reference { color: var(--agent-toolbar-strong); }
 .session-bar .session-reference .panel-icon { width: 16px; height: 16px; }
+.session-bar .session-screenshot { color: var(--agent-toolbar-strong); }
+.session-bar .session-screenshot .panel-icon { width: 16px; height: 16px; }
+.session-bar .session-screenshot:is(:hover, :focus-visible):not([aria-disabled="true"]) {
+  background: var(--agent-hover);
+  color: var(--agent-toolbar-strong);
+}
 .session-bar .session-reference:hover { background: var(--agent-suggestion-fill); color: var(--agent-toolbar-strong); }
 .session-bar .bar-pill:focus-visible { outline: 2px solid var(--agent-accent); outline-offset: 1px; }
 .session-bar .bar-pill[aria-pressed="true"] { background: var(--agent-accent-soft); color: var(--agent-accent); }
@@ -206,7 +212,9 @@
 .session-bar .bar-pill[aria-disabled="true"] { cursor: default; opacity: .55; }
 .session-bar .bar-pill[aria-disabled="true"]:hover { background: none; color: var(--muted); }
 .session-bar .bar-pill.static { cursor: default; }
-.session-bar .bar-pill.static:hover { background: none; color: var(--muted); }
+.session-bar .bar-pill.static:hover, .session-bar .bar-pill.static:focus-visible { background: none; }
+.token-meter { display: grid; width: 18px; height: 18px; overflow: hidden; border: 1px solid var(--muted); border-radius: 50%; }
+.token-meter-fill { background: var(--agent-hover-solid); transform-origin: bottom; transition: transform var(--motion-fast) ease-out; }
 .session-bar .bar-at { font-size: 16px; line-height: 20px; }
 .session-bar > .send, .session-bar > .stop { width: 32px; height: 32px; }
 /* Tabbit's new-tab composer toolbar (live CDP 2026-12-17): 7% hover, reference hairline 17%,
@@ -1054,6 +1062,7 @@ where typing goes, and the check mark alone marks the current model. */
   .agent-panel .session-bar .session-reference { grid-column: 1; grid-row: 1; }
   .agent-panel .session-bar .mode-pills { grid-column: 2; grid-row: 1; }
   .agent-panel .session-bar .bar-right { grid-column: 1 / 5; grid-row: 2; justify-content: flex-start; margin-left: 0; }
+  .agent-panel .session-bar .session-screenshot { grid-column: 3; grid-row: 1; justify-self: end; }
   .agent-panel .session-bar > .send, .agent-panel .session-bar > .stop { grid-column: 4; grid-row: 1; }
 }
 @container panel (min-width: 440px) {

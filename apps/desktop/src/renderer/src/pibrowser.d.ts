@@ -1,11 +1,13 @@
 import type { TabsApi, AgentApi, AuthApi, BookmarksApi, BrowserHistoryApi, ChromeExtensionsApi, ChromeImportApi, DownloadsApi, HistoryApi, OmniboxApi, OmniboxPopupApi, PermissionPopupApi, PermissionsApi, ProjectsApi, SettingsApi, ShellApi, ShellTooltipApi, StatusBubbleApi, TranslateBubbleApi } from "../../shared/ipc";
 
 import type { PluginsApi } from "../../shared/plugins";
-import type { BrowserMenuPopupApi } from "../../shared/ipc";
+import type { ScheduledTasksApi } from "../../shared/scheduled-tasks";
+import type { AreaCaptureApi, BrowserMenuPopupApi } from "../../shared/ipc";
 import type { UiLanguage } from "../../shared/ui-language";
 
 declare global {
   interface Window {
+    piBrowserAreaCapture?: AreaCaptureApi;
     piBrowserBrowserMenu?: BrowserMenuPopupApi;
     piBrowserSiteInfo?: { close(focusAddress?: boolean): void };
     piBrowserOmniboxPopup?: OmniboxPopupApi;
@@ -27,6 +29,7 @@ declare global {
       auth: AuthApi;
       settings: SettingsApi;
       projects: ProjectsApi;
+      scheduledTasks: ScheduledTasksApi;
       shell: ShellApi;
       plugins: PluginsApi;
       chromeExtensions: ChromeExtensionsApi;

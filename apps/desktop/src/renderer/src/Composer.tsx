@@ -1,5 +1,5 @@
 import { t } from "./ui-text";
-import type { PromptReference } from "../../shared/ipc";
+import { MAX_PROMPT_IMAGE_BYTES, MAX_PROMPT_IMAGES, type PromptImage, type PromptReference } from "../../shared/ipc";
 // The composer: a plain-text editor (Lexical) that holds selection quotes, tab references and pasted
 // images as inline chips, the way Tabbit's input does (B-003: a pasted image is a mention chip in the
 // text flow, not a card above it). A chip is an atomic inline node: the caret steps over it, Backspace
@@ -10,9 +10,9 @@ import type { PromptReference } from "../../shared/ipc";
 // from the same state when the prompt is sent.
 import { Component, forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState, type JSX, type ReactElement, type ReactNode, type Ref } from "react";
 import {
-  $getNodeByKey, $getRoot, $getSelection, $isElementNode, $isLineBreakNode, $isRangeSelection, $isTextNode, $setSelection,
+  $addUpdateTag, $getNodeByKey, $getRoot, $getSelection, $isElementNode, $isLineBreakNode, $isRangeSelection, $isTextNode, $setSelection,
   BLUR_COMMAND, COMMAND_PRIORITY_HIGH, DecoratorNode, FOCUS_COMMAND, KEY_DOWN_COMMAND, KEY_ENTER_COMMAND,
-  CLEAR_HISTORY_COMMAND, LineBreakNode, PASTE_COMMAND, ParagraphNode, SKIP_SELECTION_FOCUS_TAG, TextNode, mergeRegister,
+  CLEAR_HISTORY_COMMAND, LineBreakNode, PASTE_COMMAND, PASTE_TAG, ParagraphNode, SKIP_SELECTION_FOCUS_TAG, TextNode, mergeRegister,
   type EditorState, type LexicalEditor, type NodeKey, type PasteCommandType, type SerializedLexicalNode, type Spread,
 } from "lexical";
 import { LexicalComposer } from "@lexical/react/LexicalComposer";
@@ -23,11 +23,6 @@ import { useLexicalComposerContext } from "@lexical/react/LexicalComposerContext
 import { ImageChip } from "./ImageChip";
 import { PanelIcon, type PanelIconName } from "./PanelIcon";
 
-/** Most images one prompt may carry; the main process refuses more, so extra ones are not added. */
-const MAX_PASTE_IMAGES = 9;
-/** Byte limit per image, the same as `MAX_PROMPT_IMAGE_BYTES` in main/prompt-images.ts. An oversized
- * paste is refused here with a clear message instead of travelling over IPC to be refused there. */
-const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
 /** Most selected text one quote chip carries; longer selections are cut and marked. */
 const MAX_QUOTE_CHARS = 2000;
 
@@ -95,6 +90,8 @@ export interface ComposerHandle {
   rememberReferenceCaret(): void;
   restoreReferenceCaret(text?: string): void;
   insertReferences(references: ComposerReference[]): void;
+  /** Keep the draft's insertion point while the screenshot window takes focus. */
+  prepareImageInsertion(): (image: PromptImage) => void;
   /** Mirrors the page's live selection as the composer's one live quote chip (F1): a different
    * selection replaces it, the same text keeps it, and `null` (selection cleared) removes it.
    * Returns false when the incoming text is unchanged and the chip stays where it was. */
@@ -112,6 +109,7 @@ export interface ComposerProps {
   placeholder: string;
   ariaKeyshortcuts: string;
   onChange(value: ComposerValue): void;
+  onPasteFilePaths(paths: readonly string[]): void;
   /** Enter without Shift. The browser's line break is suppressed for it. */
   onEnter(event: KeyboardEvent): void;
   /** Sees every key down before the editor acts on it; return true to keep the key from the editor. */
@@ -804,6 +802,12 @@ function Editor({ props, handleRef }: { props: ComposerProps; handleRef: Ref<Com
       });
       editor.focus();
     },
+    prepareImageInsertion: () => {
+      const caret = editorFocused() ? editor.getEditorState().read(() => $getSelection()?.clone() ?? null) : null;
+      return ({ name, mimeType, data }) => insertImages(editor, propsRef.current, [{
+        id: nextImageId++, name, mimeType, dataUrl: `data:${mimeType};base64,${data}`,
+      }], caret);
+    },
     updateLiveQuote: (origin, text, url, tabId) => {
       let changed = false;
       editor.update(() => {
@@ -825,7 +829,7 @@ function Editor({ props, handleRef }: { props: ComposerProps; handleRef: Ref<Com
       });
       return changed;
     },
-  }), [editor, restoreReferenceSelection, rewrite]);
+  }), [editor, editorFocused, restoreReferenceSelection, rewrite]);
 
   useEffect(() => mergeRegister(
     editor.registerUpdateListener(() => {
@@ -848,14 +852,23 @@ function Editor({ props, handleRef }: { props: ComposerProps; handleRef: Ref<Com
       });
     }, COMMAND_PRIORITY_HIGH),
     editor.registerCommand(PASTE_COMMAND, (event: PasteCommandType) => {
-      const files = Array.from(event instanceof ClipboardEvent ? event.clipboardData?.items ?? [] : [])
-        .filter((item) => item.kind === "file" && item.type.startsWith("image/"))
-        .map((item) => item.getAsFile())
-        .filter((file): file is File => file !== null);
-      // A paste without images stays with the editor, which inserts the text.
-      if (!files.length) return false;
+      if (!(event instanceof ClipboardEvent) || !event.clipboardData) return false;
+      const files = Array.from(event.clipboardData.files);
+      // Finder items have on-disk paths, including image files. Pasted bitmaps have no path.
+      const paths = files.map((file) => window.piBrowser.shell.getPathForFile(file)).filter(Boolean);
+      const selection = $getSelection();
+      if (paths.length) {
+        if (!$isRangeSelection(selection)) return false;
+        event.preventDefault();
+        propsRef.current.onPasteFilePaths(paths);
+        $addUpdateTag(PASTE_TAG);
+        selection.insertRawText(paths.join("\n"));
+        return true;
+      }
+      const images = files.filter((file) => file.type.startsWith("image/"));
+      if (!images.length) return false;
       event.preventDefault();
-      void insertImageChips(files, editor, propsRef.current);
+      void insertImageChips(images, editor, propsRef.current);
       return true;
     }, COMMAND_PRIORITY_HIGH),
     editor.registerCommand(FOCUS_COMMAND, () => {
@@ -903,8 +916,8 @@ function Editor({ props, handleRef }: { props: ComposerProps; handleRef: Ref<Com
  * editor has no caret — within the overall image limit. */
 async function insertImageChips(files: File[], editor: LexicalEditor, props: ComposerProps) {
   const sized = files.filter((file) => {
-    const fits = file.size <= MAX_IMAGE_BYTES;
-    if (!fits) props.onTooLarge(MAX_IMAGE_BYTES / 1024 / 1024);
+    const fits = file.size <= MAX_PROMPT_IMAGE_BYTES;
+    if (!fits) props.onTooLarge(MAX_PROMPT_IMAGE_BYTES / 1024 / 1024);
     return fits;
   });
   try {
@@ -914,26 +927,32 @@ async function insertImageChips(files: File[], editor: LexicalEditor, props: Com
       mimeType: file.type,
       dataUrl: await readDataUrl(file),
     })));
-    const room = Math.max(0, MAX_PASTE_IMAGES - readValue(editor.getEditorState()).images.length);
-    const accepted = images.slice(0, room);
-    if (accepted.length) {
-      const focused = document.activeElement === editor.getRootElement();
-      editor.update(() => {
-        // Only a caret inside a paragraph is a real insertion point. After the content was replaced
-        // (a clear or restore), the repaired selection can sit on the root itself; inserting inline
-        // nodes there has Lexical wrap them in a new paragraph, leaving a stray empty one behind.
-        // An unfocused editor's stale selection is not a caret either. Both cases append at the end.
-        const selection = $getSelection();
-        const caret = $isRangeSelection(selection) && selection.anchor.key !== "root" && selection.focus.key !== "root" && focused;
-        if (caret) selection.insertNodes(accepted.map($createImageChipNode));
-        else rootAppendImages(accepted, focused);
-      // A paste into a background editor (another window's tab is in front) must not steal focus.
-      }, focused ? undefined : { tag: SKIP_SELECTION_FOCUS_TAG });
-    }
-    if (images.length > accepted.length) props.onOverflow(images.length - accepted.length);
+    insertImages(editor, props, images);
   } catch {
     props.onReadFailure();
   }
+}
+
+function insertImages(editor: LexicalEditor, props: ComposerProps, images: ComposerImage[], saved?: ReturnType<typeof $getSelection>): void {
+  const focused = document.activeElement === editor.getRootElement();
+  editor.update(() => {
+    const room = Math.max(0, MAX_PROMPT_IMAGES - readValue(editor.getEditorState()).images.length);
+    const accepted = images.slice(0, room);
+    if (images.length > accepted.length) props.onOverflow(images.length - accepted.length);
+    if (!accepted.length) return;
+    const selection = saved === undefined ? (focused ? $getSelection() : null) : saved;
+    // A root-level or detached selection would leave Lexical to wrap the chip in a stray paragraph.
+    if ($isRangeSelection(selection) && selection.anchor.key !== "root" && selection.focus.key !== "root" &&
+        $getNodeByKey(selection.anchor.key)?.isAttached() && $getNodeByKey(selection.focus.key)?.isAttached()) {
+      if (saved) {
+        const { key, offset, type } = selection.focus;
+        selection.anchor.set(key, offset, type);
+        $setSelection(selection);
+      }
+      selection.insertNodes(accepted.map($createImageChipNode));
+    } else rootAppendImages(accepted, focused || saved !== undefined);
+  // An unfocused editor must hand its caret back only when the shell can give it focus.
+  }, focused ? undefined : { tag: SKIP_SELECTION_FOCUS_TAG });
 }
 
 // ---------------------------------------------------------------- component
