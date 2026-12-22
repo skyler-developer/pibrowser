@@ -547,12 +547,13 @@ export interface PromptImage {
   data: string;
 }
 
-/** A page the composer referenced: a tab the user picked with `@` (`webpage`) or text selected on a
- * tab (`selection`). The agent reads the page itself before the prompt runs; only the selection text
- * is sent as-is. */
+/** Explicit composer context: a page, selected text, or a local path chosen for the task. */
 export type PromptReference =
   | { type: "webpage"; tabId: string; title: string; url: string }
-  | { type: "selection"; tabId: string; title: string; url: string; text: string };
+  | { type: "selection"; tabId: string; title: string; url: string; text: string }
+  | { type: "file" | "folder"; path: string };
+
+export const MAX_PROMPT_REFERENCES = 10;
 
 /** The provider/model/key selection one prompt runs with when the user regenerates a reply with
  * another model: the ids the renderer picked plus the resolved provider settings and key from main. */
@@ -969,6 +970,8 @@ export interface BrowserMenuPopupApi {
 }
 
 export interface ShellApi {
+  /** Opens a native picker and returns the chosen paths for this draft. */
+  pickReferencePaths(kind: "file" | "folder"): Promise<string[]>;
   /** Shows the hosted conversation's title as the new-tab tab's display title (Tabbit parity:
    * a session is a tab). Targets the tab by id; null restores its plain new-tab title. */
   setTabTitle(tabId: string, title: string | null): Promise<void>;
@@ -1167,6 +1170,7 @@ export const IPC = {
   STATUS_BUBBLE_RESIZE: "status-bubble:resize",
   STATUS_BUBBLE_HIDDEN: "status-bubble:hidden",
   STATUS_BUBBLE_POINTER: "status-bubble:pointer",
+  SHELL_PICK_REFERENCE_PATHS: "shell:pick-reference-paths",
   SHELL_TOOLTIP_SHOW: "shell:tooltip-show",
   SHELL_TOOLTIP_HIDE: "shell:tooltip-hide",
   SHELL_TOOLTIP_STATE: "shell:tooltip-state",

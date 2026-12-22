@@ -207,7 +207,12 @@ export class AgentProcess {
    * window at a time, and each window's agent process is separate, so only the shared claim
    * registry can see across them. */
   async prompt(text: string, options: PromptOptions = {}): Promise<string> {
-    const { project = null, images, markup, references, matchReferenceUrls, htmlContent, modelOverride, mode: promptMode, source = this.captureSourceTab(), sourceDetached = false, goal, queueId, ...resume } = options;
+    const { project = null, images, markup, references, matchReferenceUrls, htmlContent, modelOverride, mode, source = this.captureSourceTab(), sourceDetached = false, goal, queueId, ...resume } = options;
+    const hasLocalReferences = references?.some((reference) => "path" in reference);
+    const promptMode = mode ?? (hasLocalReferences ? this.mode : undefined);
+    if (hasLocalReferences && promptMode !== "local") {
+      throw new Error("请切换到本机模式后发送本地引用。");
+    }
     // 取消引用 (B-020, Tabbit side-panel alignment): a detached prompt revokes the implicit page
     // grant — no sourcePage metadata in the model-visible prompt and no borrowed source tab for
     // the task browser. The queued replay carries the flag so a later fire stays detached.

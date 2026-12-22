@@ -198,12 +198,12 @@ async function verify() {
     await referenceButton.waitFor();
     assert.equal(await modeGroup.locator("button").count(), 2, "the blank tab exposes both mode pills beside reference and send");
     await referenceButton.click();
-    const picker = ui.getByRole("listbox", { name: "引用已打开的标签页", exact: true });
+    const picker = ui.getByRole("dialog", { name: "添加引用内容", exact: true });
     await picker.waitFor();
-    assert.match(await picker.textContent(), /没有可引用的网页标签页/);
+    assert.match(await picker.textContent(), /暂无可引用的标签页/);
     await ui.keyboard.press("Escape");
     await picker.waitFor({ state: "detached" });
-    assert.equal(await composer.evaluate((editor) => editor === document.activeElement), true, "Escape closes an empty reference picker back to the composer");
+    assert.equal(await referenceButton.evaluate((button) => button === document.activeElement), true, "Escape closes an empty reference picker back to its trigger");
     const fixtureUrl = `http://127.0.0.1:${server.address().port}/sidebar?detail=${"x".repeat(240)}`;
     const fixtureTab = await ui.evaluate((url) => window.piBrowser.tabs.create(url), fixtureUrl);
     const pageTitle = ui.locator(".agent-page-title").filter({ hasText: /^Sidebar test page$/ });
@@ -291,7 +291,7 @@ async function verify() {
     assert.equal(await liveQuote.count(), 0, "the quoted selection can be removed");
     await referenceButton.click();
     await picker.waitFor();
-    await picker.getByRole("option").filter({ hasText: "Sidebar test page" }).click();
+    await picker.getByRole("button", { name: /Sidebar test page/ }).click();
     const referenceChip = ui.locator(".composer-chip-reference");
     await referenceChip.waitFor();
     assert.match(await referenceChip.textContent(), /Sidebar test page/);

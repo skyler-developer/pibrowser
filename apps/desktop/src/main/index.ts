@@ -2278,6 +2278,13 @@ export class ShellApp {
       pending.answer(credentials as string[] | null);
       this.notifyTaskHostEvent(pending.webContentsId, { kind: "http-auth", state: "resolved", detail: credentials === null ? "cancelled" : "submitted" });
     });
+    ipcMain.handle(IPC.SHELL_PICK_REFERENCE_PATHS, perWindow(async (s, kind) => {
+      if (kind !== "file" && kind !== "folder") throw new Error("无效的本地引用类型");
+      const result = await dialog.showOpenDialog(s.win, {
+        properties: kind === "file" ? ["openFile", "multiSelections"] : ["openDirectory"],
+      });
+      return result.canceled ? [] : result.filePaths;
+    }));
     ipcMain.handle(IPC.SHELL_TOOLTIP_SHOW, perWindow((s, input) => {
       const state = parseShellTooltipState(input);
       if (!state) console.error("shell tooltip: invalid state from the shell renderer");

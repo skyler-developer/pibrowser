@@ -192,6 +192,7 @@
 .session-bar .bar-pill { display: grid; place-items: center; flex: none; width: 32px; height: 32px; padding: 0; border-radius: 999px; color: var(--agent-toolbar-icon); font-size: 15px; line-height: 20px; }
 .session-bar .bar-pill:hover, .session-bar .bar-pill:focus-visible { background: var(--agent-toolbar-hover); color: var(--fg); }
 .session-bar .session-reference { color: var(--agent-toolbar-strong); }
+.session-bar .session-reference .panel-icon { width: 16px; height: 16px; }
 .session-bar .session-reference:hover { background: var(--agent-suggestion-fill); color: var(--agent-toolbar-strong); }
 .session-bar .bar-pill:focus-visible { outline: 2px solid var(--agent-accent); outline-offset: 1px; }
 .session-bar .bar-pill[aria-pressed="true"] { background: var(--agent-accent-soft); color: var(--agent-accent); }
@@ -560,15 +561,27 @@
 /* `@` picker: anchored to the input card and lists the open tabs to reference. The surface above
    the card holds the panel in the new-tab empty state, so AgentPanel measures the room above and
    below the card and may open underneath (B-043). */
-.tab-picker { position: absolute; left: 0; right: 0; bottom: calc(100% + 6px); z-index: 6; display: grid; gap: 1px; max-height: 280px; overflow: auto; padding: 6px; border: 1px solid var(--agent-line); border-radius: 16px; background: var(--agent-popover); box-shadow: var(--shadow-pop); animation: mode-menu-enter var(--motion-pop) var(--ease-enter) both; }
-.tab-picker.below { top: calc(100% + 6px); bottom: auto; }
-.tab-picker > button { display: flex; align-items: center; gap: 8px; min-width: 0; width: 100%; padding: 8px 10px; border-radius: 10px; color: var(--fg); text-align: left; }
-.tab-picker > button:hover, .tab-picker > button:focus-visible { background: var(--agent-hover); }
-.tab-picker > button > .panel-icon { flex: none; color: var(--muted); }
-.tab-picker-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; line-height: 18px; }
-.tab-picker-host { flex: none; color: var(--muted); font-size: 11px; line-height: 16px; }
-.tab-picker-empty { padding: 8px 10px; color: var(--muted); font-size: 12px; }
-.composer-chip-reference .composer-chip-label { max-width: 200px; }
+/* This picker can cover the transcript, so it needs a solid surface in every composer. */
+.tab-picker { position: absolute; inset-inline: 0; bottom: calc(100% + 8px); z-index: 6; display: flex; flex-direction: column; gap: 6px; overflow: auto; padding: 8px 12px 8px 8px; border-radius: 20px; background: var(--agent-popover); box-shadow: var(--shadow-pop); font-size: 13px; line-height: 18px; }
+.tab-picker.below { top: calc(100% + 8px); bottom: auto; }
+.agent-panel:not(.new-tab) .tab-picker { padding: 8px 8px 0; }
+.tab-picker-search { display: flex; flex: none; align-items: center; gap: 8px; height: 32px; padding: 0 10px 0 9px; border-radius: 999px; background: var(--agent-inset); color: var(--muted); }
+.tab-picker-search .panel-icon { width: 14px; height: 14px; }
+.tab-picker-search input { min-width: 0; flex: 1; height: 100%; background: transparent; border: 0; color: var(--fg); font: inherit; }
+.agent-panel .tab-picker-search input:focus { outline: none; }
+.tab-picker-scopes { display: flex; flex: none; gap: 24px; padding: 0 8px; }
+.tab-picker-scopes > button { position: relative; height: 32px; padding: 0; border-radius: 8px; color: var(--muted); font: inherit; }
+.tab-picker-scopes > button[aria-selected="true"] { color: var(--fg); font-weight: 600; }
+.tab-picker-scopes > button[aria-selected="true"]::after { position: absolute; inset-inline: 0; bottom: 2px; height: 2px; border-radius: 2px; background: currentColor; content: ""; }
+.tab-picker-results { display: flex; flex-direction: column; min-height: 0; gap: 2px; overflow-y: auto; }
+.tab-picker-results > button { display: flex; flex: none; align-items: center; gap: 8px; width: 100%; min-width: 0; min-height: 32px; padding: 0 8px; border-radius: 999px; color: var(--fg); font: inherit; text-align: left; }
+.tab-picker-results > button[data-active="true"], .tab-picker-results > button:focus-visible, .session-bar .session-reference[aria-expanded="true"] { background: var(--agent-hover); }
+.tab-picker-results > button > :is(.panel-icon, img) { flex: none; width: 16px; height: 16px; object-fit: contain; }
+.tab-picker-results > button > .panel-icon, .tab-picker-kind { color: var(--muted); }
+.tab-picker-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tab-picker-kind { flex: none; white-space: nowrap; }
+.tab-picker-heading, .tab-picker-empty { padding: 6px 8px 4px; color: var(--muted); }
+.tab-picker-heading { font-weight: 500; }
 .agent-status-row { display: flex; align-items: center; min-height: 20px; padding: 0 4px; }
 .agent-status { color: var(--agent-accent); font-size: 12px; line-height: 18px; }
 .agent-action-error { margin: 0; color: var(--danger); font-size: 12px; line-height: 18px; overflow-wrap: anywhere; }
@@ -623,12 +636,13 @@
 .composer-chip-node { display: inline-block; vertical-align: middle; }
 .composer-chip { position: relative; display: inline-flex; align-items: center; gap: 3px; margin: 0 2px; padding: 1px 8px 1px 6px; border: 1px solid var(--agent-line); border-radius: 999px; background: var(--agent-inset); color: var(--fg); font-size: 12px; line-height: 18px; white-space: nowrap; vertical-align: middle; user-select: none; -webkit-user-select: none; }
 .composer-chip:hover { border-color: var(--agent-control-line); }
-/* Reference chip in the text stream (B-023, Tabbit 2.0.47 CDP 2026-12-13): a transparent inline
-   pill at 14px/500 in the accent colour with a hairline border — the reference's chip reads as
-   text-tinted, not as a gray card. Icon follows the text colour. */
-.composer-chip-reference { background: transparent; border-color: color-mix(in srgb, var(--fg) 8%, transparent); color: var(--agent-accent); font-size: 14px; font-weight: 500; line-height: 20px; }
-.composer-chip-reference:hover { border-color: color-mix(in srgb, var(--fg) 16%, transparent); }
-.composer-chip-reference .panel-icon { color: currentColor; }
+.composer-chip.composer-chip-reference { gap: 4px; margin: 0 3px; padding: 0 6px; max-width: calc(100% - 6px); height: 24px; border: 0; background: transparent; color: var(--agent-accent); font-size: 14px; font-weight: 500; line-height: 24px; }
+.composer-chip.composer-chip-reference .panel-icon { flex: none; width: 16px; height: 16px; color: currentColor; }
+.composer-chip.composer-chip-reference[data-reference-kind="file"] { padding-inline: 2px; }
+.composer-chip.composer-chip-reference .composer-chip-label { display: flex; min-width: 0; max-width: 192px; }
+.composer-reference-name, .composer-reference-extension { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.composer-reference-extension { flex: none; max-width: 50%; }
+.composer-chip-node:has(> .composer-chip-reference) { max-width: 100%; }
 .composer-chip .panel-icon { width: 12px; height: 12px; color: var(--muted); }
 .composer-chip-label { max-width: 160px; overflow: hidden; text-overflow: ellipsis; }
 /* A sent message shows the picture itself in place of the paperclip (Tabbit's echo of pasted images). */
@@ -639,6 +653,10 @@
 .composer-chip-remove .panel-icon { width: 12px; height: 12px; color: var(--fg); }
 .composer-chip:hover .composer-chip-remove, .composer-chip:focus-within .composer-chip-remove { opacity: 1; pointer-events: auto; }
 .composer-chip-remove:hover { background: var(--agent-hover); }
+.composer-chip-reference .composer-chip-remove { top: 50%; right: 2px; width: 20px; height: 20px; transform: translateY(-50%); background: transparent; box-shadow: none; color: inherit; }
+.composer-chip-reference .composer-chip-remove .panel-icon { color: currentColor; }
+.composer-chip-reference .composer-chip-remove:hover { background: var(--agent-hover); }
+.composer-chip-reference:is(:hover, :focus-within) .composer-chip-label { clip-path: inset(0 22px 0 0); }
 /* Preview is portalled to the body (the editor scrolls) and floats above the chip. */
 .composer-chip-preview { position: fixed; z-index: 1000; display: grid; place-items: center; width: 256px; height: 256px; padding: 4px; border: 1px solid var(--agent-line); border-radius: 12px; background: var(--agent-popover); box-shadow: 0 8px 24px rgb(0 0 0 / 18%); pointer-events: none; }
 .composer-chip-preview img { display: block; max-width: 100%; max-height: 100%; border-radius: 8px; object-fit: contain; }
@@ -720,7 +738,6 @@ its icon with no × to show. */
 .agent-panel.new-tab .project-switcher .settings-select-menu { width: min(304px, calc(100cqw - 28px)); max-width: min(304px, calc(100cqw - 28px)); }
 /* Tabbit's floating panel surface (live CDP 2026-12-17): 40 40 40 / 66% with 30px blur, a 0.5px
    white 20% inset rim and soft dark shadows. Menu geometry stays PIB's; the material follows Tabbit. */
-.agent-panel.new-tab .tab-picker,
 .agent-panel.new-tab .model-switcher .settings-select-menu,
 .agent-panel.new-tab .project-switcher .settings-select-menu {
   border-color: transparent;

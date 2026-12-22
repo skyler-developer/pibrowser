@@ -166,6 +166,7 @@ const projects: ProjectsApi = {
 };
 
 const shell: ShellApi = {
+  pickReferencePaths: (kind) => ipcRenderer.invoke(IPC.SHELL_PICK_REFERENCE_PATHS, kind),
   showTooltip: (state) => ipcRenderer.invoke(IPC.SHELL_TOOLTIP_SHOW, state),
   hideTooltip: () => ipcRenderer.send(IPC.SHELL_TOOLTIP_HIDE),
   onTooltipConcealed: (listener) => on(IPC.SHELL_TOOLTIP_CONCEALED, listener),

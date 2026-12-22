@@ -1,9 +1,9 @@
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent } from "react";
-import { DEFAULT_AGENT_MODE, type AgentMode, type AgentState, type ConversationDetail, type ModelSelectionUpdate, type ProjectRef, type PromptImage, type PromptReference, type TabSummary } from "../../shared/ipc";
+import { forwardRef, useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { DEFAULT_AGENT_MODE, MAX_PROMPT_REFERENCES, type AgentMode, type AgentState, type ConversationDetail, type ModelSelectionUpdate, type ProjectRef, type PromptImage, type PromptReference, type TabSummary } from "../../shared/ipc";
 import { t } from "./ui-text";
 import { resolveInput } from "../../shared/address";
 import { copyText, Markdown } from "./Markdown";
-import { Composer, segmentsHtml, segmentsMarkup, type ComposerHandle, type ComposerImage, type ComposerKeyContext, type ComposerValue } from "./Composer";
+import { Composer, segmentsHtml, segmentsMarkup, type ComposerHandle, type ComposerImage, type ComposerKeyContext, type ComposerReference, type ComposerValue } from "./Composer";
 import { conversations, type QueuedPrompt } from "./conversations";
 import { browserPhaseLabel, formatClock, formatDuration, formatTokens, MODE_LABEL, OUTCOME_LABEL, recentOutput, runLabel, runsOf, STAGE_LABEL, stageStatusLabel, stepKind, taskReplies, toolCommand, toolStatusLabel, type Entry, type StepKind } from "./agent-entries";
 import { imageOnlyText } from "./image-only-text";
@@ -41,6 +41,10 @@ function capsuleChips(markup: string | undefined): { chips: UserChip[]; text: st
     const text = element.textContent ?? "";
     if (type === "capsule") chips.push({ kind: "capsule", label, icon: (element.getAttribute("data-icon") ?? "summary") as PanelIconName, text });
     else if (type === "selection") chips.push({ kind: "selection", label, text });
+    else if (type === "file" || type === "folder") {
+      element.replaceWith(text);
+      continue;
+    }
     element.remove();
   }
   if (!chips.length) return null;
@@ -192,8 +196,15 @@ export const AgentPanel = forwardRef<
   const [input, setInput] = useState("");
   // The draft lives in the composer; `input` and `attachments` mirror what it reports.
   const [attachments, setAttachments] = useState<ComposerImage[]>([]);
-  /** The tabs offered for `@`; null while the picker is closed. */
-  const [tabPicker, setTabPicker] = useState<TabSummary[] | null>(null);
+  const [tabPicker, setTabPicker] = useState<"toolbar" | "mention" | null>(null);
+  const [referenceTabs, setReferenceTabs] = useState<TabSummary[]>([]);
+  const [referenceScope, setReferenceScope] = useState<"all" | "tabs">("all");
+  const [referenceQuery, setReferenceQuery] = useState("");
+  const [referenceIndex, setReferenceIndex] = useState(0);
+  const [hasReferences, setHasReferences] = useState(false);
+  const [pickingPaths, setPickingPaths] = useState(false);
+  const pendingPathPicker = useRef(false);
+  const tabPickerId = useId();
   const [tabPickerBelow, setTabPickerBelow] = useState(false);
   const [tabPickerMaxHeight, setTabPickerMaxHeight] = useState(280);
   const [composerActionsDismissed, setComposerActionsDismissed] = useState(false);
@@ -246,6 +257,7 @@ export const AgentPanel = forwardRef<
     inputRef.current = "";
     setInput("");
     setAttachments([]);
+    setHasReferences(false);
     composerRef.current?.clear();
   }, []);
   const urlActionRef = useRef<HTMLButtonElement>(null);
@@ -253,6 +265,8 @@ export const AgentPanel = forwardRef<
   const searchTriggerRef = useRef<HTMLButtonElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const tabPickerRef = useRef<HTMLDivElement>(null);
+  const referenceSearchRef = useRef<HTMLInputElement>(null);
+  const referenceTriggerRef = useRef<HTMLButtonElement>(null);
   // The `@` picker hangs off the input card and stays inside the clipped surface (B-043): measure
   // the room above and below the card, flip when the lower side holds more, and cap the height so
   // every row stays reachable by scrolling.
@@ -266,17 +280,61 @@ export const AgentPanel = forwardRef<
       const rect = card.getBoundingClientRect();
       const top = bounds ? bounds.top : 0;
       const bottom = bounds ? bounds.bottom : window.innerHeight;
-      // Leave room for the pop animation's 6px translate so a capped box never crosses the surface.
-      const above = rect.top - top - 16;
-      const below = bottom - rect.bottom - 16;
-      const preferBelow = below > above;
+      const above = rect.top - top - 14;
+      const below = bottom - rect.bottom - 14;
+      const preferBelow = below >= 180 || below > above;
       setTabPickerBelow(preferBelow);
-      setTabPickerMaxHeight(Math.max(96, Math.min(280, preferBelow ? below : above)));
+      setTabPickerMaxHeight(Math.max(0, Math.min(360, preferBelow ? below : above)));
     };
     place();
+    const card = tabPickerRef.current?.parentElement;
+    const surface = card?.closest(".sidebar");
+    const resize = new ResizeObserver(place);
+    if (card) resize.observe(card);
+    if (surface) resize.observe(surface);
     window.addEventListener("resize", place);
-    return () => window.removeEventListener("resize", place);
+    return () => {
+      resize.disconnect();
+      window.removeEventListener("resize", place);
+    };
   }, [tabPicker]);
+  useLayoutEffect(() => {
+    if (tabPicker) referenceSearchRef.current?.focus({ preventScroll: true });
+  }, [tabPicker]);
+  useEffect(() => {
+    if (!tabPicker) return;
+    let current = true;
+    const updateTabs = (tabs: TabSummary[]) => {
+      if (current) setReferenceTabs(tabs.filter((tab) => /^https?:/.test(tab.url)));
+    };
+    void window.piBrowser.tabs.list().then(updateTabs).catch(() => updateTabs([]));
+    const unsubscribe = window.piBrowser.tabs.onChanged(updateTabs);
+    const outside = (event: PointerEvent) => {
+      const target = event.target;
+      if (target instanceof Node && (tabPickerRef.current?.contains(target) || referenceTriggerRef.current?.contains(target))) return;
+      setTabPicker(null);
+    };
+    const blur = () => setTabPicker(null);
+    const focusOut = (event: FocusEvent) => {
+      const next = event.relatedTarget;
+      if (next instanceof Node && tabPickerRef.current?.contains(next)) return;
+      setTabPicker(null);
+    };
+    document.addEventListener("pointerdown", outside, true);
+    tabPickerRef.current?.addEventListener("focusout", focusOut);
+    window.addEventListener("blur", blur);
+    const picker = tabPickerRef.current;
+    return () => {
+      current = false;
+      unsubscribe();
+      document.removeEventListener("pointerdown", outside, true);
+      picker?.removeEventListener("focusout", focusOut);
+      window.removeEventListener("blur", blur);
+    };
+  }, [tabPicker]);
+  useEffect(() => {
+    if (inert) setTabPicker(null);
+  }, [inert]);
   const searchPosition = useRef({ top: 0, atBottom: true });
   const restoreSearchPosition = useRef(false);
   const wasSearchOpen = useRef(false);
@@ -527,7 +585,7 @@ export const AgentPanel = forwardRef<
   // "Running" is per conversation: another one may keep working in the background.
   const running = active.running;
   const stickyMode = active.mode;
-  const busy = actionPending !== null || state === null || !modeReady || !active.projectReady || projectPending;
+  const busy = actionPending !== null || state === null || !modeReady || !active.projectReady || projectPending || pickingPaths;
   /** The conversation's project is fixed from its first send on: the picker serves only empty
    * drafts, so a started conversation never re-points its project (or silently opens a new draft
    * beside the running one) by picking another one. Mirrors `selectProject`'s pristine-draft rule. */
@@ -539,8 +597,9 @@ export const AgentPanel = forwardRef<
   // Tabbit parity (matrix N1): a URL typed into the new-tab composer navigates this tab instead of
   // becoming a task; the resolver is the same one the address bar uses. Attachments (or a chip's
   // spaces in the text) make it a task again.
-  const draftIsUrl = variant === "newTab" && !attachments.length && Boolean(draft) && resolveInput(draft, "bing").kind === "url";
-  const showComposerActions = variant === "newTab" && Boolean(draft) && !composerActionsDismissed;
+  const canSearchDraft = !hasReferences;
+  const draftIsUrl = variant === "newTab" && canSearchDraft && !attachments.length && Boolean(draft) && resolveInput(draft, "bing").kind === "url";
+  const showComposerActions = variant === "newTab" && canSearchDraft && !tabPicker && Boolean(draft) && !composerActionsDismissed;
   const tabId = activeTab?.id;
   // 取消引用 (B-020) follows the attached page: switching the active tab attaches a new page with a
   // fresh grant, so a detached state must not silently drop the next page's context.
@@ -722,6 +781,7 @@ export const AgentPanel = forwardRef<
     if (value.text.trim() !== draft) setCompletions(null);
     setInput(value.text);
     setAttachments(value.images);
+    setHasReferences(value.hasReferences);
     setComposerActionsDismissed(false);
   };
 
@@ -729,7 +789,7 @@ export const AgentPanel = forwardRef<
    * the new-tab composer is an address bar for URLs), and the modifier keeps forcing a search. */
   const composerEnter = (event: KeyboardEvent) => {
     if (event.repeat) return;
-    if (variant === "newTab" && event.getModifierState(SEARCH_MODIFIER)) searchBing();
+    if (variant === "newTab" && canSearchDraft && event.getModifierState(SEARCH_MODIFIER)) searchBing();
     else if (draftIsUrl) openUrl(resolveInput(draft, "bing").url);
     else submit();
   };
@@ -751,7 +811,10 @@ export const AgentPanel = forwardRef<
   const draftContext = (snapshot: ReturnType<ComposerHandle["snapshot"]>) => {
     const markup = segmentsMarkup(snapshot);
     const references: PromptReference[] = snapshot.flatMap((segment): PromptReference[] => {
-      if (segment.type === "reference") return [{ type: "webpage", tabId: segment.reference.tabId, title: segment.reference.title, url: segment.reference.url }];
+      if (segment.type === "reference") {
+        const item = segment.reference;
+        return ["path" in item ? { type: item.type, path: item.path } : item];
+      }
       if (segment.type === "quote" && segment.quote.tabId && segment.quote.url) return [{ type: "selection", tabId: segment.quote.tabId, title: segment.quote.origin, url: segment.quote.url, text: segment.quote.text }];
       return [];
     });
@@ -759,19 +822,16 @@ export const AgentPanel = forwardRef<
     return { markup, references, htmlContent: chips ? segmentsHtml(snapshot) : undefined };
   };
 
-  /** Puts a refused prompt's draft back in front of anything typed meanwhile. Only typed text goes
-   * back into the composer (the image-only placeholder is not something the user wrote); pasted
-   * images return with it when the composer holds none. */
-  const restoreFailedDraft = (conversationId: string, typed: string, snapshot: ReturnType<ComposerHandle["snapshot"]>, project: ProjectRef | null, error: unknown, fallback: string) => {
+  /** Restore the actual editor nodes, including local paths, without replacing new input. */
+  const restoreFailedDraft = (conversationId: string, snapshot: ReturnType<ComposerHandle["snapshot"]>, project: ProjectRef | null, error: unknown, fallback: string) => {
     if (!mounted.current || conversations.activeId() !== conversationId) return;
-    const current = composerRef.current?.getValue() ?? { text: "", images: [] };
-    const kept = current.text || current.images.length ? composerRef.current!.snapshot() : [];
-    const sentChips = current.images.length ? [] : snapshot.filter((segment) => segment.type === "image");
-    if (composerRef.current && (typed || sentChips.length)) {
-      composerRef.current.restore([{ type: "text", text: typed ? (current.text ? `${typed}\n\n` : typed) : "" }, ...sentChips, ...kept]);
-      const text = typed ? (current.text ? `${typed}\n\n${current.text}` : typed) : current.text;
-      inputRef.current = text;
-      setInput(text);
+    const editor = composerRef.current;
+    if (editor) {
+      const kept = editor.snapshot();
+      const sent = kept.some((segment) => segment.type === "image")
+        ? snapshot.filter((segment) => segment.type !== "image") : snapshot;
+      const separator = sent.length && kept.length ? [{ type: "linebreak" as const }, { type: "linebreak" as const }] : [];
+      editor.restore([...sent, ...separator, ...kept]);
     }
     const projectFailed = project && error instanceof Error && error.message.includes("项目");
     // The cross-window refusal names its cause; the generic text would hide it.
@@ -812,6 +872,10 @@ export const AgentPanel = forwardRef<
     // fresh conversation starts with the switch's current position.
     const promptMode = active.mode ?? mode;
     const { markup, references, htmlContent } = draftContext(snapshot);
+    if (promptMode !== "local" && references.some((reference) => "path" in reference)) {
+      setActionError(t("请切换到本机模式后发送本地引用。", "Switch to Local mode to send local references."));
+      return;
+    }
     const promptContext = { references, htmlContent, ...(pageDetached ? { sourceDetached: true as const } : {}) };
     const capsuleMarkup = capsule ? htmlContent : undefined;
     const images: PromptImage[] = attachments.map((image) => ({ name: image.name, mimeType: image.mimeType, data: image.dataUrl.slice(image.dataUrl.indexOf(",") + 1) }));
@@ -850,7 +914,7 @@ export const AgentPanel = forwardRef<
         .then((taskId) => { setGoalMode(false); if (taskId !== "queued") conversations.startQueuedPrompt(conversationId, queueId, taskId); })
         .catch((error) => {
           conversations.dropQueueItem(conversationId, queueId);
-          restoreFailedDraft(conversationId, typed, snapshot, project, error, "消息未能加入待发送列表，输入已保留，请重试。");
+          restoreFailedDraft(conversationId, snapshot, project, error, "消息未能加入待发送列表，输入已保留，请重试。");
         })
         .finally(() => { actionLock.current = false; });
       return;
@@ -875,7 +939,7 @@ export const AgentPanel = forwardRef<
       .then((taskId) => { setGoalMode(false); if (taskId !== "queued") conversations.attach(conversationId, taskId); })
       .catch((error) => {
         conversations.failPrompt(conversationId);
-        restoreFailedDraft(conversationId, typed, snapshot, project, error, "任务提交失败，输入已保留，请重试。");
+        restoreFailedDraft(conversationId, snapshot, project, error, "任务提交失败，输入已保留，请重试。");
       })
       .finally(() => {
         actionLock.current = false;
@@ -960,22 +1024,16 @@ export const AgentPanel = forwardRef<
   };
 
   /** Runs before the editor acts on a key; true keeps the key from it. Enter is handled by `composerEnter`. */
-  const composerKeyDown = (event: KeyboardEvent, { isAtEnd }: ComposerKeyContext): boolean => {
+  const composerKeyDown = (event: KeyboardEvent, { isAtEnd, canStartReference }: ComposerKeyContext): boolean => {
     if (composerComposing || event.isComposing || event.keyCode === 229) return false;
     if (showComposerActions && event.key === "Escape") {
       dismissComposerActions(event);
       return true;
     }
-    // `@` opens the tab picker instead of typing the character (Shift is part of the key on most layouts,
-    // so it must not be excluded). The shared input container owns Escape, including after a toolbar click.
-    if (tabPicker && event.key === "ArrowDown") {
+    // A word boundary opens the picker; the @ inside an email address stays literal.
+    if (event.key === "@" && !event.ctrlKey && !event.metaKey && !event.altKey && canStartReference && !busy) {
       event.preventDefault();
-      tabPickerRef.current?.querySelector<HTMLButtonElement>("button")?.focus();
-      return true;
-    }
-    if (event.key === "@" && !event.ctrlKey && !event.metaKey && !event.altKey && !showComposerActions && !busy) {
-      event.preventDefault();
-      openTabPicker();
+      openTabPicker("mention");
       return true;
     }
     if (showComposerActions && event.key === "ArrowDown" && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey &&
@@ -987,17 +1045,22 @@ export const AgentPanel = forwardRef<
     return false;
   };
 
-  /** Offers the open tabs to reference; the toolbar's `@` and the `@` key both land here. */
-  const openTabPicker = () => {
+  const openTabPicker = (source: "toolbar" | "mention") => {
     if (busy) return;
-    void window.piBrowser.tabs.list()
-      .then((tabs) => setTabPicker(tabs.filter((tab) => /^https?:/.test(tab.url))))
-      .catch(() => setTabPicker([]));
+    composerRef.current?.rememberReferenceCaret();
+    setReferenceQuery("");
+    setReferenceScope("all");
+    setReferenceIndex(0);
+    setTabPicker(source);
   };
 
   const closeTabPicker = () => {
     setTabPicker(null);
-    composerRef.current?.focus({ preventScroll: true });
+    if (tabPicker === "toolbar") {
+      referenceTriggerRef.current?.focus({ preventScroll: true });
+    } else {
+      composerRef.current?.restoreReferenceCaret(`@${referenceQuery}`);
+    }
   };
 
   const composerActionsKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
@@ -1014,23 +1077,82 @@ export const AgentPanel = forwardRef<
     else if (event.key === "ArrowUp") composerRef.current?.focus({ preventScroll: true });
   };
 
-  /** `@` picker: Up/Down move between the offered tabs; the input container owns Escape. */
-  const tabPickerKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
-    event.preventDefault();
-    const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>("button:enabled"));
-    const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
-    const next = buttons[index + (event.key === "ArrowDown" ? 1 : -1)];
-    if (next) next.focus();
-    else composerRef.current?.focus({ preventScroll: true });
+  const selectReferenceScope = (scope: "all" | "tabs") => {
+    setReferenceScope(scope);
+    setReferenceIndex(0);
   };
 
-  /** Puts one tab reference chip into the draft for each picked tab. */
-  const pickTabs = (tabs: TabSummary[]) => {
-    const base = Date.now();
-    tabs.forEach((tab, index) => composerRef.current?.insertReference({ id: base + index, tabId: tab.id, title: tab.title || tab.url, url: tab.url }));
+  const addReferences = (items: ComposerReference[]) => {
+    const editor = composerRef.current;
+    if (!editor || !items.length) return;
+    const count = editor.snapshot().filter((segment) => segment.type === "reference"
+      || (segment.type === "quote" && segment.quote.tabId && segment.quote.url)).length;
+    const room = Math.max(0, MAX_PROMPT_REFERENCES - count);
+    if (items.length > room) setActionError(t(`一次最多添加 ${MAX_PROMPT_REFERENCES} 条引用。`, `Add up to ${MAX_PROMPT_REFERENCES} references per message.`));
+    else setActionError("");
+    if (room) editor.insertReferences(items.slice(0, room));
+    else editor.restoreReferenceCaret();
+  };
+
+  const pickLocalPaths = async (kind: "file" | "folder") => {
+    if (busy || pendingPathPicker.current || promptModeNow !== "local") return;
+    const conversationId = activeId;
+    const editor = composerRef.current;
+    const isCurrent = () => mounted.current && shownId.current === conversationId && !inertRef.current && composerRef.current === editor;
+    pendingPathPicker.current = true;
+    setPickingPaths(true);
     setTabPicker(null);
-    composerRef.current?.focus({ preventScroll: true });
+    try {
+      const paths = await window.piBrowser.shell.pickReferencePaths(kind);
+      if (!isCurrent()) return;
+      if (!paths.length) editor?.restoreReferenceCaret();
+      else addReferences(paths.map((path) => ({ type: kind, path, title: path.split(navigator.platform.startsWith("Win") ? /[\\/]/ : "/").filter(Boolean).at(-1) ?? path })));
+    } catch {
+      if (isCurrent()) {
+        setActionError(t("无法打开本地选择器，请重试。", "Couldn't open the local picker. Try again."));
+        editor?.restoreReferenceCaret();
+      }
+    } finally {
+      pendingPathPicker.current = false;
+      if (mounted.current) setPickingPaths(false);
+    }
+  };
+
+  const referenceNeedle = referenceQuery.trim().toLowerCase();
+  const matchingTabs = referenceTabs.filter((tab) => `${tab.title} ${tab.url}`.toLowerCase().includes(referenceNeedle));
+  const showAllTabs = !referenceNeedle && matchingTabs.length > 1;
+  const pickTabs = (tabs: TabSummary[]) => {
+    setTabPicker(null);
+    addReferences(tabs.map((tab) => ({ type: "webpage", tabId: tab.id, title: (tab.title || tab.url).slice(0, 300), url: tab.url })));
+  };
+  const localReferenceActions = ([
+    { kind: "file", icon: "upload", label: t("上传本地文件", "Upload local files") },
+    { kind: "folder", icon: "folder", label: t("选择本地文件夹", "Select a local folder") },
+  ] as const).filter(({ label }) => referenceScope === "all" && promptModeNow === "local" && label.toLowerCase().includes(referenceNeedle));
+  const rowCount = localReferenceActions.length + Number(showAllTabs) + matchingTabs.length;
+  const activeReferenceIndex = Math.min(referenceIndex, rowCount - 1);
+  const referenceLabel = tabPicker ? t("关闭引用面板", "Close reference picker") : t("添加引用内容", "Add a reference");
+
+  const tabPickerKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      closeTabPicker();
+      return;
+    }
+    if (event.key === "Enter" && event.target === referenceSearchRef.current) {
+      event.preventDefault();
+      event.currentTarget.querySelector<HTMLButtonElement>(`[data-reference-option="${activeReferenceIndex}"]`)?.click();
+      return;
+    }
+    if ((event.key !== "ArrowUp" && event.key !== "ArrowDown") || !rowCount) return;
+    event.preventDefault();
+    const next = (activeReferenceIndex + (event.key === "ArrowDown" ? 1 : -1) + rowCount) % rowCount;
+    setReferenceIndex(next);
+    const row = event.currentTarget.querySelector<HTMLButtonElement>(`[data-reference-option="${next}"]`);
+    row?.focus({ preventScroll: true });
+    row?.scrollIntoView({ block: "nearest" });
   };
 
   const toggleNode = (entryKey: number, open: boolean) => {
@@ -1703,12 +1825,7 @@ export const AgentPanel = forwardRef<
             }}
           />
         </div>
-        <div className="agent-input" onKeyDown={(event) => {
-          if (!tabPicker || event.key !== "Escape" || event.nativeEvent.isComposing || event.keyCode === 229) return;
-          event.preventDefault();
-          event.stopPropagation();
-          closeTabPicker();
-        }}>
+        <div className="agent-input">
           {page && pageTitle ? (
             // Page-attachment chip inside the card top (Tabbit side-panel CDP, 2026-12-12): the site
             // favicon (glyph when absent) plus the page title only — no label or URL text, the URL
@@ -1751,19 +1868,52 @@ export const AgentPanel = forwardRef<
             onCompositionEnd={() => setComposerComposing(false)}
           />
           {tabPicker && (
-            <div className={`tab-picker${tabPickerBelow ? " below" : ""}`} role="listbox" aria-label="引用已打开的标签页" ref={tabPickerRef} style={{ maxHeight: tabPickerMaxHeight }} onKeyDown={tabPickerKeyDown}>
-              <button type="button" role="option" aria-selected={false} onClick={() => pickTabs(tabPicker)}>
-                <PanelIcon name="expand" />
-                <span className="tab-picker-title">所有已打开标签页 ({tabPicker.length})</span>
-              </button>
-              {tabPicker.map((tab) => (
-                <button key={tab.id} type="button" role="option" aria-selected={false} title={tab.url} onClick={() => pickTabs([tab])}>
-                  <PanelIcon name="page" />
-                  <span className="tab-picker-title">{tab.title || tab.url}</span>
-                  <span className="tab-picker-host">{hostOf(tab.url) || tab.url}</span>
-                </button>
-              ))}
-              {tabPicker.length === 0 ? <div className="tab-picker-empty">没有可引用的网页标签页</div> : null}
+            <div className={`tab-picker${tabPickerBelow ? " below" : ""}`} id={tabPickerId} role="dialog" aria-label={t("添加引用内容", "Add a reference")} ref={tabPickerRef} style={{ maxHeight: tabPickerMaxHeight }} onKeyDown={tabPickerKeyDown}>
+              <label className="tab-picker-search">
+                <PanelIcon name="search" />
+                <input ref={referenceSearchRef} value={referenceQuery} placeholder={t("搜索引用内容…", "Search references…")} aria-label={t("搜索引用内容", "Search references")} onChange={(event) => {
+                  setReferenceQuery(event.target.value);
+                  setReferenceIndex(0);
+                }} />
+              </label>
+              <div className="tab-picker-scopes" role="tablist" aria-label={t("引用范围", "Reference categories")} onKeyDown={(event) => {
+                if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+                event.preventDefault();
+                const next = event.key === "Home" ? "all" : event.key === "End" ? "tabs" : referenceScope === "all" ? "tabs" : "all";
+                selectReferenceScope(next);
+                event.currentTarget.querySelector<HTMLButtonElement>(`[data-scope="${next}"]`)?.focus();
+              }}>
+                {(["all", "tabs"] as const).map((scope) => (
+                  <button key={scope} type="button" role="tab" id={`${tabPickerId}-${scope}`} aria-controls={`${tabPickerId}-content`} aria-selected={referenceScope === scope} tabIndex={referenceScope === scope ? 0 : -1} data-scope={scope} onClick={() => selectReferenceScope(scope)}>
+                    {scope === "all" ? t("所有", "All") : t("标签页", "Tabs")}
+                  </button>
+                ))}
+              </div>
+              <div className="tab-picker-results" id={`${tabPickerId}-content`} role="tabpanel" aria-labelledby={`${tabPickerId}-${referenceScope}`}>
+                {localReferenceActions.length ? <div className="tab-picker-heading">{t("添加", "Add")}</div> : null}
+                {localReferenceActions.map(({ kind, icon, label }, index) => (
+                  <button key={kind} type="button" data-reference-option={index} data-active={index === activeReferenceIndex} onPointerMove={() => setReferenceIndex(index)} onClick={() => void pickLocalPaths(kind)}>
+                    <PanelIcon name={icon} /><span className="tab-picker-title">{label}</span>
+                  </button>
+                ))}
+                {referenceScope === "all" && matchingTabs.length ? <div className="tab-picker-heading">{t("标签页", "Tabs")}</div> : null}
+                {showAllTabs ? (
+                  <button type="button" data-reference-option={localReferenceActions.length} data-active={localReferenceActions.length === activeReferenceIndex} onPointerMove={() => setReferenceIndex(localReferenceActions.length)} onClick={() => pickTabs(matchingTabs)}>
+                    <PanelIcon name="windows" /><span className="tab-picker-title">{t(`所有已打开标签页 (${matchingTabs.length})`, `All open tabs (${matchingTabs.length})`)}</span>
+                  </button>
+                ) : null}
+                {matchingTabs.map((tab, offset) => {
+                  const index = localReferenceActions.length + Number(showAllTabs) + offset;
+                  return (
+                    <button key={tab.id} type="button" data-reference-option={index} data-active={index === activeReferenceIndex} title={tab.url} onPointerMove={() => setReferenceIndex(index)} onClick={() => pickTabs([tab])}>
+                      {tab.favicon ? <img src={tab.favicon} alt="" /> : <PanelIcon name="globe" />}
+                      <span className="tab-picker-title">{tab.title || tab.url}</span>
+                      <span className="tab-picker-kind">{t("– 标签页", "– Tab")}</span>
+                    </button>
+                  );
+                })}
+                {!rowCount ? <div className="tab-picker-empty">{referenceNeedle ? t("找不到匹配的引用", "No matching references") : t("暂无可引用的标签页", "No tabs to reference")}</div> : null}
+              </div>
             </div>
           )}
           {/* One toolbar language on the blank tab, session page and sidebar: the same reference,
@@ -1771,8 +1921,20 @@ export const AgentPanel = forwardRef<
               the editor (Tabbit's composer header), not in this bar. */}
           <div className="agent-bar session-bar">
             <div className="bar-left">
-              <button type="button" className="bar-pill session-reference" title="添加引用内容" aria-label="添加引用内容" aria-haspopup="listbox" aria-expanded={Boolean(tabPicker)} disabled={busy} onClick={openTabPicker}>
-                <span className="bar-at" aria-hidden>@</span>
+              <button
+                ref={referenceTriggerRef}
+                type="button"
+                className="bar-pill session-reference"
+                title={referenceLabel}
+                aria-label={referenceLabel}
+                aria-haspopup="dialog"
+                aria-expanded={Boolean(tabPicker)}
+                aria-controls={tabPicker ? tabPickerId : undefined}
+                disabled={busy && !tabPicker}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => tabPicker ? closeTabPicker() : openTabPicker("toolbar")}
+              >
+                {tabPicker ? <PanelIcon name="close" /> : <span className="bar-at" aria-hidden>@</span>}
               </button>
               <div className="mode-pills" role="group" aria-label="权限模式" data-mode={stickyMode ?? mode}>
                 {(["local", "chat"] as const).map((value) => {

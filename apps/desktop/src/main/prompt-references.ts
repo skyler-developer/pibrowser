@@ -1,10 +1,10 @@
-// Validation of the pages a prompt references, at the IPC boundary (ExecPlan 2026-12-07-references-inline-context).
-// The renderer names tabs and may send the text of a selection; everything else about a page is read by
-// the agent itself, so only the shape is checked here.
+// Validate composer references at the IPC boundary. Page contents and local file contents are
+// read by the agent rather than by the picker.
 
-import type { PromptReference } from "../shared/ipc";
+import { isAbsolute } from "node:path";
+import { MAX_PROMPT_REFERENCES, type PromptReference } from "../shared/ipc";
 
-export const MAX_PROMPT_REFERENCES = 10;
+export { MAX_PROMPT_REFERENCES };
 const MAX_REFERENCE_TITLE_CHARS = 300;
 const MAX_REFERENCE_URL_CHARS = 2_000;
 const MAX_REFERENCE_TEXT_CHARS = 20_000;
@@ -16,10 +16,16 @@ const record = (value: unknown): Record<string, unknown> | null => (typeof value
 export function parsePromptReferences(input: unknown): PromptReference[] {
   if (input === undefined || input === null) return [];
   if (!Array.isArray(input)) throw new Error("无效的页面引用");
-  if (input.length > MAX_PROMPT_REFERENCES) throw new Error(`最多引用 ${MAX_PROMPT_REFERENCES} 个页面`);
+  if (input.length > MAX_PROMPT_REFERENCES) throw new Error(`最多添加 ${MAX_PROMPT_REFERENCES} 条引用`);
   return input.map((entry, index) => {
     const ref = record(entry);
     if (!ref) throw new Error(`无效的页面引用 #${index + 1}`);
+    if (ref.type === "file" || ref.type === "folder") {
+      if (typeof ref.path !== "string" || ref.path.length > 32_767 || ref.path.includes("\0") || !isAbsolute(ref.path)) {
+        throw new Error(`无效的本地引用 #${index + 1}`);
+      }
+      return { type: ref.type, path: ref.path };
+    }
     const tabId = ref.tabId;
     const title = ref.title;
     const url = ref.url;

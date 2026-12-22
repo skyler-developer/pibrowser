@@ -2002,18 +2002,38 @@ async function verifyNewTabWindow(window, js) {
   // checks, which end on the first press settling the mark, and before the tab navigates away.
   await js(() => document.querySelector(".agent-panel.new-tab.empty .session-reference").click());
   await until("new-tab reference picker opens", () => js(() => Boolean(document.querySelector(".agent-panel.new-tab.empty .tab-picker"))));
+  assert.deepEqual(await js(() => {
+    const input = document.querySelector(".tab-picker-search input");
+    return [document.activeElement === input, getComputedStyle(input).outlineStyle, getComputedStyle(input.parentElement).outlineStyle];
+  }), [true, "none", "none"], "reference search is ready to type with the Tabbit search pill styling");
+  assert.deepEqual(await js(() => {
+    const button = document.querySelector(".session-reference");
+    const style = getComputedStyle(document.querySelector(".tab-picker"));
+    return [button.ariaExpanded, button.ariaLabel, button.querySelector("svg")?.getBoundingClientRect().width, style.backgroundColor, style.backdropFilter];
+  }), ["true", "关闭引用面板", 16, "rgb(40, 40, 40)", "none"], "the reference menu has a close icon and an opaque dark surface");
   const picker = await js(() => {
     const element = document.querySelector(".agent-panel.new-tab.empty .tab-picker");
     const surface = element.closest(".sidebar").getBoundingClientRect();
     const rect = element.getBoundingClientRect();
-    const first = element.querySelector("button").getBoundingClientRect();
+    const first = element.querySelector("[data-reference-option]")?.getBoundingClientRect() ?? element.querySelector("button").getBoundingClientRect();
     return { top: rect.top, bottom: rect.bottom, left: rect.left, right: rect.right, surfaceTop: surface.top, surfaceBottom: surface.bottom, innerWidth, firstTop: first.top, firstHeight: first.height };
   });
   assert(picker.top >= picker.surfaceTop && picker.bottom <= picker.surfaceBottom && picker.left >= 0 && picker.right <= picker.innerWidth &&
     picker.firstHeight > 0 && picker.firstTop >= picker.top && picker.firstTop < picker.bottom,
   `new-tab reference picker stays inside the surface with its first row visible: ${JSON.stringify(picker)}`);
+  const referenceButton = await js(() => {
+    const rect = document.querySelector(".session-reference").getBoundingClientRect();
+    return { x: Math.round(rect.x + rect.width / 2), y: Math.round(rect.y + rect.height / 2) };
+  });
+  window.webContents.sendInputEvent({ type: "mouseDown", button: "left", clickCount: 1, ...referenceButton });
+  window.webContents.sendInputEvent({ type: "mouseUp", button: "left", clickCount: 1, ...referenceButton });
+  await until("clicking the close icon restores the reference button", () => js(() =>
+    !document.querySelector(".tab-picker") && document.querySelector(".session-reference .bar-at")?.textContent === "@"));
+  await js(() => document.querySelector(".session-reference").click());
+  await until("new-tab reference picker reopens", () => js(() => Boolean(document.querySelector(".tab-picker"))));
   await js(() => document.querySelector(".tab-picker").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
   await until("Escape closes the new-tab reference picker", () => js(() => !document.querySelector(".tab-picker")));
+  console.log("PASS: reference picker swaps @ with the close icon and paints an opaque surface");
   await verifyNewTabSuggestions(window, js);
   if (process.env.PI_BROWSER_VERIFY_LIVE_BING === "1") await verifyLiveBingSuggestions(js);
 }

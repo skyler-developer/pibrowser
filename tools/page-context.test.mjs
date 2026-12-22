@@ -6,11 +6,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { register } from "node:module";
+import { resolve } from "node:path";
 
 // agent-core/desktop sources use .js specifiers for their .ts files; plain Node needs the hook.
 register("./ts-resolve.mjs", import.meta.url);
 
-const { resolveReferences, renderReferences, referenceSources } = await import("../packages/agent-core/src/references.ts");
+const { resolveReferences, renderLocalReferences, renderReferences, referenceSources } = await import("../packages/agent-core/src/references.ts");
 const { formatBilibili, siteRecipeFor, SITE_RECIPES, extractPageContext, domToMarkdown } = await import("../packages/browser-adapter/src/page-context.ts");
 const { parsePromptReferences, parsePromptHtmlContent, MAX_PROMPT_REFERENCES } = await import("../apps/desktop/src/main/prompt-references.ts");
 
@@ -237,8 +238,20 @@ test("parsePromptReferences validates shape at the IPC boundary", () => {
   assert.throws(() => parsePromptReferences([{ type: "webpage", tabId: "a", title: 1, url: "https://a.example/" }]), /标题无效/);
   assert.throws(() => parsePromptReferences([{ type: "webpage", tabId: "a", title: "T", url: "chrome-extension://abc/" }]), /地址无效/);
   assert.throws(() => parsePromptReferences([{ type: "selection", tabId: "a", title: "T", url: "https://a.example/", text: "  " }]), /选区无效/);
-  assert.throws(() => parsePromptReferences([{ type: "file", tabId: "a", title: "T", url: "https://a.example/" }]), /类型无效/);
-  assert.throws(() => parsePromptReferences(Array.from({ length: MAX_PROMPT_REFERENCES + 1 }, () => ({ type: "webpage", tabId: "a", title: "T", url: "https://a.example/" }))), /最多引用/);
+  assert.throws(() => parsePromptReferences([{ type: "file", tabId: "a", title: "T", url: "https://a.example/" }]), /无效的本地引用/);
+  assert.throws(() => parsePromptReferences(Array.from({ length: MAX_PROMPT_REFERENCES + 1 }, () => ({ type: "webpage", tabId: "a", title: "T", url: "https://a.example/" }))), /最多添加/);
+});
+
+test("local references keep absolute paths as JSON data without reading files", () => {
+  const file = { type: "file", path: resolve("Report 你好.pdf") };
+  const folder = { type: "folder", path: resolve("Folder with spaces") };
+  const webpage = { type: "webpage", tabId: "a", title: "T", url: "https://a.example/" };
+  const refs = parsePromptReferences([file, webpage, folder]);
+  assert.deepEqual(refs, [file, webpage, folder]);
+  assert.deepEqual(JSON.parse(renderLocalReferences(refs).split("\n").at(-1)), [file, folder]);
+  assert.equal(renderLocalReferences([webpage]), "");
+  assert.throws(() => parsePromptReferences([{ type: "file", path: "relative.txt" }]), /无效的本地引用/);
+  assert.throws(() => parsePromptReferences([{ type: "folder", path: `${folder.path}\0` }]), /无效的本地引用/);
 });
 
 test("parsePromptHtmlContent bounds the draft's structured form", () => {

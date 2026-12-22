@@ -34,7 +34,7 @@ import { createBrowserJsTool } from "./browser-js-tool.js";
 import { BrowserRepl, settleOrphanedJournal } from "./browser-repl.js";
 import type { GoalMode } from "./goal.js";
 import { forkSessionFile, sessionBoundary, sessionDirFor } from "./fork-session.js";
-import { renderReferences, resolveReferences, referenceSources, type ResolvedReference } from "./references.js";
+import { renderLocalReferences, renderReferences, resolveReferences, referenceSources, type ResolvedReference } from "./references.js";
 import { translateBatch } from "./translate.js";
 import type { AgentEvent, AgentFork, AgentMode, AgentPrompt, AgentSettings, AgentSteer, AgentToHost, AgentTranslateBatch, BrowserInventoryResult, DiscoverModelsRequest, HostToAgent, ModelProviderSettings, TaskBrowserScope } from "./protocol.js";
 
@@ -556,14 +556,16 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
           }
           const goalText = goal && msg.goal ? goalPromptNote(msg.goal.maxTurns) : "";
           // Referenced pages are read here and inlined, so the model has their content without a tool call.
-          const references = msg.references?.length ? await resolveReferences(adapter, msg.references, { blockedSites: settings.blockedSites, signal: cancelSignal.signal, matchUrl: msg.matchReferenceUrls }) : [];
+          const pages = msg.references?.filter((reference) => "tabId" in reference);
+          const references = pages?.length ? await resolveReferences(adapter, pages, { blockedSites: settings.blockedSites, signal: cancelSignal.signal, matchUrl: msg.matchReferenceUrls }) : [];
           if (cancelled.has(msg.id)) {
             terminal = { kind: "cancelled", id: msg.id, sessionFile: conversation.sessionFile };
           } else {
             const { referenceBlock, sourceBlock } = contextBlocks(msg.sourcePage, references);
             // The citation row rides its own logged event, ahead of the reply it annotates.
             event({ kind: "sources", sources: referenceSources(references) }, msg.id);
-            const fullText = [promptText + goalText, sourceBlock, referenceBlock].filter(Boolean).join("\n\n");
+            const localBlock = msg.mode === "local" ? renderLocalReferences(msg.references ?? []) : "";
+            const fullText = [promptText + goalText, sourceBlock, referenceBlock, localBlock].filter(Boolean).join("\n\n");
             // pi converts unsupported formats, downscales oversized images and appends the size note to the text.
             const images = msg.images?.map((image) => ({ type: "image" as const, data: image.data, mimeType: image.mimeType }));
             await conversation.session.prompt(fullText, images?.length ? { images } : undefined);
@@ -637,8 +639,9 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
     }
     void (async () => {
       try {
-        const references = request.references?.length
-          ? await resolveReferences(adapter, request.references, { blockedSites: settings.blockedSites, signal: cancelSignals.get(request.promptId)?.signal, matchUrl: request.matchReferenceUrls })
+        const pages = request.references?.filter((reference) => "tabId" in reference);
+        const references = pages?.length
+          ? await resolveReferences(adapter, pages, { blockedSites: settings.blockedSites, signal: cancelSignals.get(request.promptId)?.signal, matchUrl: request.matchReferenceUrls })
           : [];
         // Resolving references yields; the run may have settled or been cancelled meanwhile.
         if (!live()) {
@@ -646,7 +649,8 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
           return;
         }
         const { referenceBlock, sourceBlock } = contextBlocks(request.sourcePage, references);
-        const fullText = [request.text, sourceBlock, referenceBlock].filter(Boolean).join("\n\n");
+        const localBlock = conversation.mode === "local" ? renderLocalReferences(request.references ?? []) : "";
+        const fullText = [request.text, sourceBlock, referenceBlock, localBlock].filter(Boolean).join("\n\n");
         const images = request.images?.map((image) => ({ type: "image" as const, data: image.data, mimeType: image.mimeType }));
         const result = await conversation.session.steer(fullText, images?.length ? images : undefined);
         if (result !== "queued") throw new Error("这条消息没有加入当前轮次");

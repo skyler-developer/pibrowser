@@ -1,4 +1,5 @@
 import { t } from "./ui-text";
+import type { PromptReference } from "../../shared/ipc";
 // The composer: a plain-text editor (Lexical) that holds selection quotes, tab references and pasted
 // images as inline chips, the way Tabbit's input does (B-003: a pasted image is a mention chip in the
 // text flow, not a card above it). A chip is an atomic inline node: the caret steps over it, Backspace
@@ -9,7 +10,7 @@ import { t } from "./ui-text";
 // from the same state when the prompt is sent.
 import { Component, forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState, type JSX, type ReactElement, type ReactNode, type Ref } from "react";
 import {
-  $getRoot, $getSelection, $isElementNode, $isLineBreakNode, $isRangeSelection, $isTextNode, $setSelection,
+  $getNodeByKey, $getRoot, $getSelection, $isElementNode, $isLineBreakNode, $isRangeSelection, $isTextNode, $setSelection,
   BLUR_COMMAND, COMMAND_PRIORITY_HIGH, DecoratorNode, FOCUS_COMMAND, KEY_DOWN_COMMAND, KEY_ENTER_COMMAND,
   CLEAR_HISTORY_COMMAND, LineBreakNode, PASTE_COMMAND, ParagraphNode, SKIP_SELECTION_FOCUS_TAG, TextNode, mergeRegister,
   type EditorState, type LexicalEditor, type NodeKey, type PasteCommandType, type SerializedLexicalNode, type Spread,
@@ -53,18 +54,14 @@ export interface ComposerQuote {
   tabId?: string;
 }
 
-/** A tab the user referenced with `@`: the agent reads the page itself before the prompt runs. */
-export interface ComposerReference {
-  id: number;
-  tabId: string;
-  title: string;
-  url: string;
-}
+export type ComposerReference = Extract<PromptReference, { type: "webpage" }>
+  | (Extract<PromptReference, { path: string }> & { title: string });
 
-/** The draft: typed text (chips excluded) and the pasted images, in paste order. */
+/** The draft's plain-text labels and pasted images, plus whether any reference chips are present. */
 export interface ComposerValue {
   text: string;
   images: ComposerImage[];
+  hasReferences: boolean;
 }
 
 /** One piece of the editor content in order, for snapshot and restore. Images are editor content
@@ -91,12 +88,13 @@ export interface ComposerHandle {
   /** Puts a suggestion capsule in front of the draft as a chip: typed text goes, the other chips
    * (page selection, references, images) stay, and any earlier capsule is replaced. */
   insertCapsule(capsule: ComposerCapsule): void;
-  getValue(): ComposerValue;
   /** The content in order; `restore` puts exactly that back. */
   snapshot(): ComposerSegment[];
   restore(segments: ComposerSegment[]): void;
-  /** Puts a tab reference chip at the caret, or at the end when the editor has no caret. */
-  insertReference(reference: ComposerReference): void;
+  /** Keep the insertion point while the search or system picker holds focus. */
+  rememberReferenceCaret(): void;
+  restoreReferenceCaret(text?: string): void;
+  insertReferences(references: ComposerReference[]): void;
   /** Mirrors the page's live selection as the composer's one live quote chip (F1): a different
    * selection replaces it, the same text keeps it, and `null` (selection cleared) removes it.
    * Returns false when the incoming text is unchanged and the chip stays where it was. */
@@ -107,6 +105,7 @@ export interface ComposerHandle {
 export interface ComposerKeyContext {
   isEmpty: boolean;
   isAtEnd: boolean;
+  canStartReference: boolean;
 }
 
 export interface ComposerProps {
@@ -327,7 +326,7 @@ class ReferenceChipNode extends DecoratorNode<ReactElement> {
   }
 
   override getTextContent(): string {
-    return `@${this.__reference.title || this.__reference.url}`;
+    return `@${this.__reference.title}`;
   }
 
   override exportDOM(): { element: HTMLElement } {
@@ -467,7 +466,7 @@ function ImageChipView({ node }: { node: ImageChipNode }) {
   );
 }
 
-/** Decorates a tab reference chip: page icon, title, Remove control. */
+/** Decorates a reference chip with its kind, title and keyboard-accessible remove control. */
 function ReferenceChip({ node }: { node: ReferenceChipNode }) {
   const [editor] = useLexicalComposerContext();
   const reference = node.__reference;
@@ -478,11 +477,18 @@ function ReferenceChip({ node }: { node: ReferenceChipNode }) {
     });
     editor.focus();
   };
-  const label = reference.title || reference.url;
+  const label = reference.title;
+  const path = "path" in reference ? reference.path : reference.url;
+  const icon = reference.type === "folder" ? "folder" : reference.type === "file" ? "file" : "globe";
+  const extensionStart = reference.type === "file" ? label.lastIndexOf(".") : -1;
+  const extension = extensionStart > 0 ? label.slice(extensionStart) : "";
   return (
-    <span className="composer-chip composer-chip-reference" title={`${label}\n${reference.url}`}>
-      <PanelIcon name="page" />
-      <span className="composer-chip-label" role="img" aria-label={t(`引用页面 ${label}`, `Quote page ${label}`)}>{label}</span>
+    <span className="composer-chip composer-chip-reference" data-reference-kind={reference.type} title={`${label}\n${path}`}>
+      <PanelIcon name={icon} />
+      <span className="composer-chip-label">
+        <span className="composer-reference-name">{extension ? label.slice(0, extensionStart) : label}</span>
+        {extension ? <span className="composer-reference-extension">{extension}</span> : null}
+      </span>
       <button
         type="button"
         className="composer-chip-remove"
@@ -502,7 +508,7 @@ function ReferenceChip({ node }: { node: ReferenceChipNode }) {
  * with the task so a replay can put the chips back among the words. */
 export function segmentsMarkup(segments: ComposerSegment[]): string {
   const quote = (segment: Extract<ComposerSegment, { type: "quote" }>) => `“${segment.quote.text}”（选自 ${segment.quote.origin}）`; // not-ui-text: sent to the model and stored with the task
-  return segments.map((segment) => (segment.type === "text" ? segment.text : segment.type === "linebreak" ? "\n" : segment.type === "image" ? `@${segment.image.name}` : segment.type === "reference" ? `@${segment.reference.title || segment.reference.url}` : segment.type === "capsule" ? segment.capsule.prompt : quote(segment))).join("");
+  return segments.map((segment) => (segment.type === "text" ? segment.text : segment.type === "linebreak" ? "\n" : segment.type === "image" ? `@${segment.image.name}` : segment.type === "reference" ? `@${segment.reference.title}` : segment.type === "capsule" ? segment.capsule.prompt : quote(segment))).join("");
 }
 
 const escapeHtml = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -519,7 +525,11 @@ export function segmentsHtml(segments: ComposerSegment[]): string {
     if (segment.type === "text") return escapeHtml(segment.text);
     if (segment.type === "linebreak") return "\n";
     if (segment.type === "image") return `<span data-chip-type="image" data-name="${escapeHtml(segment.image.name)}">@${escapeHtml(segment.image.name)}</span>`;
-    if (segment.type === "reference") return reference("webpage", segment.reference.tabId, segment.reference.url, segment.reference.title, `@${segment.reference.title || segment.reference.url}`);
+    if (segment.type === "reference") {
+      const item = segment.reference;
+      if ("path" in item) return `<pibrowser-reference data-type="${item.type}" data-title="${escapeHtml(item.title)}">@${escapeHtml(item.title)}</pibrowser-reference>`;
+      return reference("webpage", item.tabId, item.url, item.title, `@${item.title}`);
+    }
     if (segment.type === "capsule") return reference("capsule", undefined, undefined, segment.capsule.label, segment.capsule.prompt, segment.capsule.icon);
     return reference("selection", segment.quote.tabId, segment.quote.url, segment.quote.origin, segment.quote.text);
   }).join("");
@@ -531,13 +541,13 @@ export function segmentsHtml(segments: ComposerSegment[]): string {
 /** The typed text of the editor: text nodes, line breaks, quotes as their excerpts and references
  * as `@title`. Image chips are not text (the image travels as its own prompt block), so they read
  * as nothing — the same rule the verify's composer text reader applies. */
-function readText(editorState: EditorState): string {
-  return readSegments(editorState).flatMap((segment) => (segment.type === "text" ? [segment.text] : segment.type === "linebreak" ? ["\n"] : segment.type === "quote" ? [segment.quote.text] : segment.type === "reference" ? [`@${segment.reference.title || segment.reference.url}`] : segment.type === "capsule" ? [segment.capsule.prompt] : [])).join("");
-}
-
-/** The pasted images of the editor, in the order they stand in the text. */
-function readImages(editorState: EditorState): ComposerImage[] {
-  return readSegments(editorState).flatMap((segment) => (segment.type === "image" ? [segment.image] : []));
+function readValue(editorState: EditorState): ComposerValue {
+  const segments = readSegments(editorState);
+  return {
+    text: segments.flatMap((segment) => (segment.type === "text" ? [segment.text] : segment.type === "linebreak" ? ["\n"] : segment.type === "quote" ? [segment.quote.text] : segment.type === "reference" ? [`@${segment.reference.title}`] : segment.type === "capsule" ? [segment.capsule.prompt] : [])).join(""),
+    images: segments.flatMap((segment) => (segment.type === "image" ? [segment.image] : [])),
+    hasReferences: segments.some((segment) => segment.type === "reference"),
+  };
 }
 
 /** The editor content in order. Plain text keeps one paragraph; Shift+Enter is a line break inside it. */
@@ -673,18 +683,14 @@ function rootAppendImages(images: ComposerImage[], select: boolean): void {
   else $setSelection(null);
 }
 
-/** Appends a tab reference chip at the end when the editor has no caret. */
-function rootAppendReference(reference: ComposerReference): void {
-  const root = $getRoot();
-  const last = root.getLastChild();
-  if ($isElementNode(last)) {
-    last.append($createReferenceChipNode(reference));
-  } else {
-    const paragraph = new ParagraphNode();
-    paragraph.append($createReferenceChipNode(reference));
-    root.append(paragraph);
-  }
-  root.selectEnd();
+function $canStartReference(): boolean {
+  const selection = $getSelection();
+  if (!$isRangeSelection(selection)) return true;
+  const { anchor } = selection;
+  const node = anchor.getNode();
+  if ($isTextNode(node) && anchor.offset > 0) return /\s/.test(node.getTextContent().charAt(anchor.offset - 1));
+  const previous = $isElementNode(node) ? node.getChildAtIndex(anchor.offset - 1) : node.getPreviousSibling();
+  return !$isTextNode(previous) || /\s$/.test(previous.getTextContent());
 }
 
 // ---------------------------------------------------------------- plugins
@@ -694,7 +700,8 @@ function rootAppendReference(reference: ComposerReference): void {
 function Editor({ props, handleRef }: { props: ComposerProps; handleRef: Ref<ComposerHandle> }) {
   const [editor] = useLexicalComposerContext();
   const [empty, setEmpty] = useState(true);
-  const lastReported = useRef<ComposerValue>({ text: "", images: [] });
+  const lastReported = useRef<ComposerValue>({ text: "", images: [], hasReferences: false });
+  const referenceCaret = useRef<ReturnType<typeof $getSelection>>(null);
   // Commands are registered once; the callbacks are read through a ref so they stay current.
   const propsRef = useRef(props);
   useEffect(() => {
@@ -704,13 +711,13 @@ function Editor({ props, handleRef }: { props: ComposerProps; handleRef: Ref<Com
   /** Reports the draft (typed text + inline image chips) to the panel; the editor's update listener
    * is the only trigger, so text and images can never stale against each other. */
   const report = useCallback(() => {
-    const text = readText(editor.getEditorState());
-    const images = readImages(editor.getEditorState());
+    const value = readValue(editor.getEditorState());
+    const { text, images, hasReferences } = value;
     setEmpty(text === "" && images.length === 0);
     const last = lastReported.current;
-    if (last.text === text && sameImages(last.images, images)) return;
-    lastReported.current = { text, images };
-    propsRef.current.onChange({ text, images });
+    if (last.text === text && last.hasReferences === hasReferences && sameImages(last.images, images)) return;
+    lastReported.current = value;
+    propsRef.current.onChange(value);
   }, [editor]);
 
   /** Whether the editor (and only it) holds focus right now; the write paths keep the caret only
@@ -725,6 +732,16 @@ function Editor({ props, handleRef }: { props: ComposerProps; handleRef: Ref<Com
     const focused = editorFocused();
     editor.update(() => fn(focused), focused ? undefined : { tag: SKIP_SELECTION_FOCUS_TAG });
   }, [editor, editorFocused]);
+
+  const restoreReferenceSelection = useCallback(() => {
+    const saved = referenceCaret.current;
+    referenceCaret.current = null;
+    const selection = $isRangeSelection(saved) && $getNodeByKey(saved.anchor.key)?.isAttached() && $getNodeByKey(saved.focus.key)?.isAttached()
+      ? saved : $getRoot().selectEnd();
+    selection.dirty = true;
+    $setSelection(selection);
+    return selection;
+  }, []);
 
   useImperativeHandle(handleRef, () => ({
     focus: (options) => {
@@ -762,7 +779,6 @@ function Editor({ props, handleRef }: { props: ComposerProps; handleRef: Ref<Com
         $writeSegments([{ type: "capsule", capsule }, ...chips], focused);
       });
     },
-    getValue: () => ({ text: readText(editor.getEditorState()), images: readImages(editor.getEditorState()) }),
     snapshot: () => readSegments(editor.getEditorState()),
     // A restored draft is the shell's doing, like a clear: it leaves no undo entry. Unfocused
     // restores (a tab switch) keep no selection and skip selection-focus (B-032).
@@ -770,11 +786,21 @@ function Editor({ props, handleRef }: { props: ComposerProps; handleRef: Ref<Com
       rewrite((focused) => $writeSegments(segments, focused));
       editor.dispatchCommand(CLEAR_HISTORY_COMMAND, undefined);
     },
-    insertReference: (reference) => {
+    rememberReferenceCaret: () => {
+      referenceCaret.current = editor.getEditorState().read(() => $getSelection()?.clone() ?? null);
+    },
+    restoreReferenceCaret: (text) => {
       editor.update(() => {
-        const selection = $getSelection();
-        if ($isRangeSelection(selection)) selection.insertNodes([$createReferenceChipNode(reference)]);
-        else rootAppendReference(reference);
+        const selection = restoreReferenceSelection();
+        if (text) selection.insertText(text);
+      });
+      editor.focus();
+    },
+    insertReferences: (references) => {
+      editor.update(() => {
+        const nodes = references.map($createReferenceChipNode);
+        restoreReferenceSelection().insertNodes(nodes);
+        nodes.at(-1)?.selectEnd();
       });
       editor.focus();
     },
@@ -799,7 +825,7 @@ function Editor({ props, handleRef }: { props: ComposerProps; handleRef: Ref<Com
       });
       return changed;
     },
-  }), [editor, rewrite]);
+  }), [editor, restoreReferenceSelection, rewrite]);
 
   useEffect(() => mergeRegister(
     editor.registerUpdateListener(() => {
@@ -818,6 +844,7 @@ function Editor({ props, handleRef }: { props: ComposerProps; handleRef: Ref<Com
       return onKeyDown(event, {
         isEmpty: lastReported.current.text === "" && lastReported.current.images.length === 0,
         isAtEnd: editor.getEditorState().read($isCaretAtEnd),
+        canStartReference: editor.getEditorState().read($canStartReference),
       });
     }, COMMAND_PRIORITY_HIGH),
     editor.registerCommand(PASTE_COMMAND, (event: PasteCommandType) => {
@@ -887,7 +914,7 @@ async function insertImageChips(files: File[], editor: LexicalEditor, props: Com
       mimeType: file.type,
       dataUrl: await readDataUrl(file),
     })));
-    const room = Math.max(0, MAX_PASTE_IMAGES - readImages(editor.getEditorState()).length);
+    const room = Math.max(0, MAX_PASTE_IMAGES - readValue(editor.getEditorState()).images.length);
     const accepted = images.slice(0, room);
     if (accepted.length) {
       const focused = document.activeElement === editor.getRootElement();

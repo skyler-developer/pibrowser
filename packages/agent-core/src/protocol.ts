@@ -143,10 +143,12 @@ export interface AgentImage {
 
 /** A page the user referenced in the composer. The shell only names the tab; the worker reads the page
  * itself before the prompt runs, so page content reaches the model inline, never through a server. */
-export type AgentReference =
+export type AgentPageReference =
   | { type: "webpage"; tabId: string; title: string; url: string }
   /** Text selected on a page. The page's own text is sent under the same reference. */
   | { type: "selection"; tabId: string; title: string; url: string; text: string };
+
+export type AgentReference = AgentPageReference | { type: "file" | "folder"; path: string };
 
 export type TaskBrowserScope = "task" | "source";
 export type TaskCompletion = "done" | "done-warnings" | "needs-handoff" | "needs-review";
@@ -237,7 +239,7 @@ export interface AgentPrompt {
   text: string;
   /** Images attached to this prompt, in display order. */
   images?: AgentImage[];
-  /** Pages the composer referenced; resolved to inline content by the worker before the prompt runs. */
+  /** Explicit composer context. The worker resolves pages and forwards selected local paths as data. */
   references?: AgentReference[];
   /** For saved references, only read a tab that still shows the recorded URL. */
   matchReferenceUrls?: boolean;
@@ -278,7 +280,7 @@ export interface AgentSteer {
   images?: AgentImage[];
   /** The draft's structured text form with each image as `@name` where it sat, kept for the replay. */
   markup?: string;
-  /** Pages the composer referenced; resolved to inline content before the message joins the run. */
+  /** The same explicit context carried by a normal prompt. */
   references?: AgentReference[];
   matchReferenceUrls?: boolean;
   /** User's original page at send time, for the same page-context block a prompt carries. */

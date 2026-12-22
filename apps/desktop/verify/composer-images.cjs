@@ -15,7 +15,7 @@ const { mkdtempSync, readFileSync, writeFileSync } = require("node:fs");
 const { mkdirSync } = require("node:fs");
 const { tmpdir } = require("node:os");
 const { join } = require("node:path");
-const { app, BrowserWindow, ipcMain, nativeTheme } = require("electron");
+const { app, BrowserWindow, dialog, ipcMain, nativeTheme } = require("electron");
 const { removeProfile } = require("./cleanup-profile.cjs");
 const { COMPOSER, composerInstall, composerText } = require("./composer.cjs");
 
@@ -362,12 +362,81 @@ async function main() {
     assert.equal(detail.turns[0].markup, "这张图是什么颜色？@image.png", "the task record keeps the layout the user typed");
     const replay = await capture("08-history-replay.png");
 
+    // Exercise both reference entries through the real IPC and Agent. Replace only the native
+    // dialog so the verification can select disposable fixtures without desktop input.
+    await startFreshConversation();
+    const localFile = join(profile, "参考 文件.txt");
+    const localFolder = join(profile, "workspace");
+    writeFileSync(localFile, "fixture bytes should not be embedded in the prompt");
+    const openDialog = dialog.showOpenDialog;
+    const referenceChips = () => js(() => [...document.querySelectorAll(".agent-input .composer-chip-reference .composer-chip-label")].map((chip) => chip.textContent));
+    let cancelFolder = true;
+    dialog.showOpenDialog = async (_window, options) => {
+      if (options.properties.includes("openDirectory")) {
+        if (cancelFolder) return { canceled: true, filePaths: [] };
+        return { canceled: false, filePaths: [localFolder] };
+      }
+      assert.deepEqual(options.properties, ["openFile", "multiSelections"]);
+      return { canceled: false, filePaths: [localFile] };
+    };
+    try {
+      const openReference = () => js(() => document.querySelector(".session-reference").click());
+      const pickReference = (index) => js((index) => document.querySelector(`.tab-picker [data-reference-option="${index}"]`).click(), index);
+      const referenceKey = (key) => js((key) => document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })), key);
+      await type("读取 ");
+      await js((field) => document.querySelector(field).dispatchEvent(new KeyboardEvent("keydown", { key: "@", shiftKey: true, bubbles: true, cancelable: true })), field);
+      await until("mention focuses the reference search", () => js(() => document.activeElement?.matches(".tab-picker-search input")));
+      const referenceMenu = await capture("10-new-tab-reference-menu.png");
+      await pickReference(0);
+      await until("file reference chip", async () => (await referenceChips()).length === 1);
+      assert.deepEqual(await referenceChips(), ["参考 文件.txt"]);
+      assert.deepEqual(await js(() => {
+        const chip = document.querySelector('.composer-chip-reference[data-reference-kind="file"]');
+        const remove = chip.querySelector(".composer-chip-remove");
+        const style = getComputedStyle(chip);
+        return [style.height, style.paddingInlineStart, getComputedStyle(remove).width, chip.querySelector(".composer-reference-extension").textContent];
+      }), ["24px", "2px", "20px", ".txt"], "file chip matches the measured dimensions and keeps the extension visible");
+      await openReference();
+      await referenceKey("ArrowDown");
+      assert.equal(await js(() => document.activeElement.dataset.referenceOption), "1");
+      await pickReference(1);
+      await until("cancelled native picker restores the editor", () => js((field) => document.activeElement?.matches(field) && !document.querySelector(".session-reference").disabled, field));
+      assert.deepEqual(await referenceChips(), ["参考 文件.txt"], "cancel leaves the existing draft intact");
+      cancelFolder = false;
+      await openReference();
+      await pickReference(1);
+      await until("folder reference chip", async () => (await referenceChips()).length === 2);
+      assert.equal(await text(), "读取 @参考 文件.txt@workspace");
+      assert.equal(await js(() => Boolean(document.querySelector(".composer-actions"))), false, "local references suppress web search actions");
+      await pressEnter();
+      await until("the model receives local references", () => model.requests.length === 4, 30_000);
+      const content = model.requests[3].body.messages.filter((message) => message.role === "user").at(-1).content;
+      const sentText = typeof content === "string" ? content : content.find((block) => block.type === "text").text;
+      assert.deepEqual(JSON.parse(sentText.split("\n").at(-1)), [{ type: "file", path: localFile }, { type: "folder", path: localFolder }]);
+      assert.doesNotMatch(sentText, /fixture bytes should not be embedded/);
+      await waitReplied();
+      console.log("PASS: local file and folder references through native picker IPC and the real agent", referenceMenu ?? "");
+    } finally {
+      dialog.showOpenDialog = openDialog;
+    }
+
     // Narrow sidebar (280px): a normal page shows the side panel; three chips wrap inside the
     // editor without horizontal overflow.
     await js(() => window.piBrowser.tabs.navigate("data:text/html,<title>page</title><h1>page</h1>"));
     await js(() => window.piBrowser.shell.setPanelWidth(280));
     await until("the side panel composer replaces the full-page one", () => js((field) => Boolean(document.querySelector(`.agent-panel:not(.new-tab) ${field}`)), field));
     await until("the panel is 280px wide", () => js(() => Math.abs(document.querySelector(".agent-panel").getBoundingClientRect().width - 280) <= 1));
+    await js(() => document.querySelector(".session-reference").click());
+    await until("reference dialog opens in the 280px sidebar", () => js(() => Boolean(document.querySelector(".tab-picker"))));
+    assert(await js(() => {
+      const picker = document.querySelector(".tab-picker");
+      const panel = picker.closest(".agent-panel").getBoundingClientRect();
+      const box = picker.getBoundingClientRect();
+      return box.left >= panel.left && box.right <= panel.right && box.top >= panel.top && box.bottom <= panel.bottom;
+    }), "the entire reference menu stays in the sidebar");
+    await capture("11-sidebar-reference-menu.png");
+    await js(() => document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
+    assert.equal(await js(() => document.activeElement.matches(".session-reference")), true, "Escape returns focus to the reference button");
     assert.equal(await paste(3), true, "image paste works in the sidebar composer too");
     await until("three chips in the sidebar", async () => (await chips()) === 3);
     await type("侧栏");
