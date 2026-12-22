@@ -68,6 +68,15 @@ test("the shipped skill warns that input[type=text] needs an explicit type attri
   assert.match(skill, /getByRole\("textbox"\)/);
 });
 
+test("the shipped skill explains ok receipts with error issues", () => {
+  const skill = readFileSync(join(import.meta.dirname, "../packages/cli/skill/SKILL.md"), "utf8");
+  assert.match(skill, /`status: "ok"` only means the\s+script finished/);
+  assert.match(skill, /`attention: "error"` marks an ok receipt/);
+  const recovery = readFileSync(join(import.meta.dirname, "../packages/cli/skill/references/recovery.md"), "utf8");
+  assert.match(recovery, /attention: "error"/);
+  assert.match(recovery, /NAVIGATION_TIMEOUT/);
+});
+
 test("uninstall removes ours and is safe when absent; a foreign same-name directory is refused", (t) => {
   const source = skillSource(t);
   const root = installRoot(t);

@@ -163,6 +163,19 @@ function timeoutMessage(frame: CliFrame & { type: "request"; id: number }, timeo
   return `PI 浏览器 did not answer within ${seconds}s. It may be busy or frozen; run "pibrowser-cli diagnose" and restart PI 浏览器 if it also times out.`;
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** Adds `attention: "error"` to a successful nodejs/receipt response that carries error issues, so
+ * callers can spot failed script outcomes without treating the CLI call itself as failed. */
+function withReceiptAttention(command: string, result: unknown): unknown {
+  if (command !== "nodejs" && command !== "receipt") return result;
+  if (!isRecord(result) || result.status !== "ok" || !Array.isArray(result.issues)) return result;
+  const hasError = result.issues.some((issue) => isRecord(issue) && issue.severity === "error");
+  return hasError ? { ...result, attention: "error" } : result;
+}
+
 /** Connects, authenticates and sends one request frame; resolves with the CLI exit code. */
 export function runCommand(
   endpoint: CliEndpoint,
@@ -219,7 +232,7 @@ export function runCommand(
           settled = true;
           clearTimer();
           socket.end();
-          options.stdout.write(JSON.stringify(parsed.ok ? parsed.result : { error: parsed.error, message: parsed.message }) + "\n");
+          options.stdout.write(JSON.stringify(parsed.ok ? withReceiptAttention(frame.command, parsed.result) : { error: parsed.error, message: parsed.message }) + "\n");
           resolve(parsed.ok ? CLI_EXIT_OK : exitCodeForError(parsed.error));
           return;
         }

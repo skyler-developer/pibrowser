@@ -21,7 +21,8 @@ running browser.
 | 2 | Transport or credentials: browser down, token rejected, socket dropped |
 
 stdout carries the receipt JSON (exit 0) or nothing (exit 1/2); stderr carries a one-line JSON
-error for exit 1/2 (`{"error","message"}`).
+error for exit 1/2 (`{"error","message"}`). Exit 0 only means the CLI got a receipt: check
+`attention`, `issues` and the script's `value` before treating the run as successful.
 
 ## Commands
 
@@ -80,10 +81,11 @@ finish, the task name is free for a new task.
 | Field | Meaning |
 |---|---|
 | `request_id` | The id this receipt belongs to (yours, or generated) |
-| `status` | `ok`, `error`, `uncertain`, `queued`, `running` |
+| `status` | `ok`, `error`, `uncertain`, `queued`, `running`; `ok` means the script finished, not that the task succeeded |
+| `attention` | `"error"` on a `nodejs`/`receipt` response when `status` is `ok` and `issues` contains an error; absent otherwise |
 | `value` | `ok`: the script's return value as JSON — objects, arrays, numbers, booleans and null keep their JSON types; results over 100,000 serialized characters are truncated text |
 | `message` | `error`/`uncertain`: what happened and the next action |
-| `issues` | Structured problems (see recovery) |
+| `issues` | Structured problems (see recovery); an error issue can coexist with `status: "ok"` |
 | `outcome` | Page-level facts: url, opened/closed pages, roles |
 | `recovery` | Cancellation source, responsive flag, retained tab ids |
 

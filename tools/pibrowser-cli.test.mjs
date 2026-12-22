@@ -251,6 +251,82 @@ test("nodejs pipes stdin as the script frame and prints the receipt", async (t) 
   assert.deepEqual(out.value, { ran: 'return "hello";', task: "Research", count: 1 }, "structured receipt values pass through stdout unchanged");
 });
 
+test("receipts with status ok and error issues carry attention: error without changing exit 0", async (t) => {
+  const userData = mkdtempSync(join(tmpdir(), "pib-cli-attention-"));
+  const errorReceipt = {
+    request_id: "r-1",
+    status: "ok",
+    value: { ok: false, error: "page.goto: Timeout 30000ms exceeded." },
+    issues: [{ code: "NAVIGATION_TIMEOUT", severity: "error", recoverable: true, timestamp: "2026-12-21T19:43:36.478Z" }],
+    outcome: { url: "about:blank", urlChanged: false, openedPages: [], closedPages: [], pageRoles: [] },
+    recovery: { pageStillResponsive: true, retainedTabIds: ["tab-4"] },
+  };
+  const warningReceipt = {
+    request_id: "r-2",
+    status: "ok",
+    value: { ok: true },
+    issues: [{ code: "TARGET_NOT_READY", severity: "warning", recoverable: true, timestamp: "2026-12-21T19:43:36.478Z" }],
+  };
+  const errorStatusReceipt = {
+    request_id: "r-3",
+    status: "error",
+    message: "Script failed.",
+    issues: [{ code: "NAVIGATION_TIMEOUT", severity: "error", recoverable: true, timestamp: "2026-12-21T19:43:36.478Z" }],
+  };
+  const service = new CliService({
+    userData,
+    browserPid: process.pid,
+    delegate: {
+      async handle(command) {
+        if (command.command === "nodejs" || command.command === "receipt") {
+          if (command.requestId === "r-2") return warningReceipt;
+          if (command.requestId === "r-3") return errorStatusReceipt;
+          return errorReceipt;
+        }
+        return { echo: command.command };
+      },
+    },
+  });
+  await service.start();
+  t.after(() => {
+    service.stop();
+    rmSync(userData, { recursive: true, force: true });
+  });
+  const run = async (args) => {
+    const stdout = new Writable({ write(chunk, _enc, cb) { this.chunks ??= []; this.chunks.push(String(chunk)); cb(); } });
+    const stderr = new Writable({ write(chunk, _enc, cb) { this.chunks ??= []; this.chunks.push(String(chunk)); cb(); } });
+    const code = await cliMain(args, { userData, stdin: Readable.from([Buffer.from("return {ok:false};")]), stdout, stderr });
+    return { code, stdout: stdout.chunks?.join("") ?? "", stderr: stderr.chunks?.join("") ?? "" };
+  };
+
+  const failed = await run(["nodejs", "--task", "Research", "--effect", "read", "--request-id", "r-1"]);
+  assert.equal(failed.code, 0);
+  assert.equal(failed.stderr, "");
+  const failedOut = JSON.parse(failed.stdout);
+  assert.equal(failedOut.status, "ok");
+  assert.equal(failedOut.attention, "error");
+  assert.equal(failedOut.value.ok, false);
+  assert.equal(failedOut.issues[0].code, "NAVIGATION_TIMEOUT");
+
+  const polled = await run(["receipt", "--task", "Research", "--request-id", "r-1"]);
+  assert.equal(polled.code, 0);
+  assert.equal(JSON.parse(polled.stdout).attention, "error");
+
+  const warned = await run(["nodejs", "--task", "Research", "--effect", "read", "--request-id", "r-2"]);
+  assert.equal(warned.code, 0);
+  assert.equal("attention" in JSON.parse(warned.stdout), false, "warning-only issues do not set attention");
+
+  const polledWarning = await run(["receipt", "--task", "Research", "--request-id", "r-2"]);
+  assert.equal(polledWarning.code, 0);
+  assert.equal("attention" in JSON.parse(polledWarning.stdout), false, "warning-only receipts stay unmarked");
+
+  const errorStatus = await run(["nodejs", "--task", "Research", "--effect", "read", "--request-id", "r-3"]);
+  assert.equal(errorStatus.code, 0);
+  const errorStatusOut = JSON.parse(errorStatus.stdout);
+  assert.equal(errorStatusOut.status, "error");
+  assert.equal("attention" in errorStatusOut, false, "non-ok receipts already carry their own status");
+});
+
 test("an explicit --effect reaches the control plane and a declared mutation without an id is refused", async (t) => {
   const userData = mkdtempSync(join(tmpdir(), "pib-cli-effect-"));
   const seen = [];

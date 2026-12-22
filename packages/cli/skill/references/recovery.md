@@ -1,7 +1,23 @@
-# Recovering from non-ok receipts and transport errors
+# Recovering from failed or unclear receipts
 
-Read this when a receipt's `status` is not `ok`, or when the CLI exits 2. The rule behind every
-case is the same: an unclear outcome is never automatically retried — inspect first.
+Read this when a receipt's `status` is not `ok`, it carries `attention: "error"`, or the CLI
+exits 2. `status: "ok"` only means the script finished: it can still contain an error issue or a
+script value such as `{ok: false}`. Check `attention`, `issues` and your script's `value` before
+treating a receipt as successful. The rule behind every case is the same: an unclear outcome is
+never automatically retried — inspect first.
+
+## attention: "error" (status: "ok" with error issues)
+
+The script returned normally, but the browser recorded an error issue. Read `issues` first, then
+the script's `value` and `outcome`/`recovery`:
+
+- For a navigation or network issue such as `NAVIGATION_TIMEOUT` or `NAVIGATION_FAILED`, inspect
+  the script's return value (including its failure fields), `outcome.url` and
+  `recovery.pageStillResponsive`. A read run can retry with a fresh plan only after the failure is
+  understood; a mutation must not be replayed until the page state shows whether it happened.
+- For `AUTHENTICATION_REQUIRED` or `SITE_ACCESS_BLOCKED`, follow the specific rules below.
+- If the script returned `{ok: false}` without an error issue, handle it from its returned fields;
+  `attention` is added only for structured error issues.
 
 ## status: "uncertain"
 

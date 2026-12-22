@@ -1,7 +1,7 @@
 ---
 name: pibrowser
 description: Drive PI 浏览器 (a real Chromium browser with the user's logins) from any agent that can run shell commands. Use it when the user asks to browse, read, fill, scrape or automate web pages with their existing sessions — the CLI takes whole Playwright JavaScript programs on stdin and returns JSON receipts.
-version: 0.1.8
+version: 0.1.9
 ---
 
 # PI 浏览器 CLI
@@ -62,11 +62,14 @@ worker or blank tab.
    and their navigation by the user takes them back.
 4. **Login, captcha and payment endpoints are the user's.** The contract hands these back —
    see references/recovery.md when a receipt says `AUTHENTICATION_REQUIRED`.
-5. **Read the receipt, not your assumptions.** A receipt with `status: "uncertain"` means the
-   outcome is unknown; a transport error means it is unknown; both times you inspect the page
-   (`page.url()`, `tabList()`) before repeating anything. Its `value` is your script's return
-   value as JSON: `return {count, last}` arrives as an object at `.value.count`, with no
-   `JSON.stringify` needed; results over 100,000 serialized characters come back as truncated text.
+5. **Read the receipt, not your assumptions.** A receipt with `status: "ok"` only means the
+   script finished; check `attention` and `issues` (and `value.ok` when your script returns it)
+   before treating the run as successful. `attention: "error"` marks an ok receipt that contains
+   an error issue. A receipt with `status: "uncertain"` means the outcome is unknown; a transport
+   error means it is unknown; both times you inspect the page (`page.url()`, `tabList()`) before
+   repeating anything. Its `value` is your script's return value as JSON: `return {count, last}`
+   arrives as an object at `.value.count`, with no `JSON.stringify` needed; results over 100,000
+   serialized characters come back as truncated text.
 6. **Wait for the state you read.** `domcontentloaded` can fire while the content, list or
    counter your script reads is still loading. Before returning data, wait for the element or
    condition you depend on (`locator.waitFor()`, `page.waitForSelector()`, `page.waitForURL()`,
@@ -116,4 +119,5 @@ Error receipts append a `Hint:` line for these and for locator timeouts; inspect
 of retrying a mutation.
 
 Read `references/cli.md` when you need command semantics, exit codes or receipt fields, and
-`references/recovery.md` when a receipt's `status` is not `ok` or the socket reports errors.
+`references/recovery.md` when a receipt's `status` is not `ok`, it carries `attention: "error"`,
+or the socket reports errors.
