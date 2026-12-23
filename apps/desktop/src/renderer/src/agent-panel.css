@@ -591,7 +591,19 @@
 .tab-picker-heading, .tab-picker-empty { padding: 6px 8px 4px; color: var(--muted); }
 .tab-picker-heading { font-weight: 500; }
 .agent-status-row { display: flex; align-items: center; min-height: 20px; padding: 0 4px; }
-.agent-status { color: var(--agent-accent); font-size: 12px; line-height: 18px; }
+.agent-status { display: flex; align-items: center; gap: 6px; color: var(--agent-accent); font-size: 12px; line-height: 18px; }
+.agent-status-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: agent-status-pulse 1.16s ease-in-out infinite;
+}
+@keyframes agent-status-pulse {
+  0%, 100% { transform: scale(0.65); }
+  50% { transform: scale(1); }
+}
 .agent-action-error { margin: 0; color: var(--danger); font-size: 12px; line-height: 18px; overflow-wrap: anywhere; }
 /* Queued follow-ups (Tabbit 2.0.50 local mode, 2026-12-17 CDP): a transparent hairline-bordered
    section above the composer, capped at 160px and scrolling inside itself; rows keep their text

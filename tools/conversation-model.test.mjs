@@ -17,7 +17,7 @@ const listeners = [];
 globalThis.window = { piBrowser: { agent: { onEvent: (listener) => { listeners.push(listener); return () => {}; } } } };
 
 const { ConversationStore } = await import("../apps/desktop/src/renderer/src/conversations.ts");
-const { browserPhaseLabel, replayEntries, taskReplies } = await import("../apps/desktop/src/renderer/src/agent-entries.ts");
+const { replayEntries, runningStatusLabel, taskReplies } = await import("../apps/desktop/src/renderer/src/agent-entries.ts");
 
 const emit = (taskId, event) => { for (const listener of listeners) listener(taskId, event); };
 const receipt = (requestId, status) => ({
@@ -73,22 +73,28 @@ test("a new prompt clears the previous model until the task announces its own", 
   assert.equal(store.get(id).model.modelName, "Claude Sonnet 4");
 });
 
-test("browser phases belong to the current prompt and an older completion cannot hide queued work", () => {
+test("the running status follows active browser requests and leaves unconfirmed results to the step rows", () => {
   const store = new ConversationStore();
   const id = store.beginPrompt("第一轮");
+  const label = () => runningStatusLabel(store.get(id).browserReceipts.values());
   store.attach(id, "task-1");
   emit("task-1", receipt("old", "uncertain"));
+  assert.equal(label(), "执行中");
   emit("task-1", { kind: "done", id: 1, text: "完成", sessionFile: "", completion: "needs-review" });
   store.beginPrompt("第二轮");
   assert.equal(store.get(id).browserReceipts.size, 0);
-  assert.equal(browserPhaseLabel(store.get(id).browserReceipts.values()), null);
+  assert.equal(label(), "执行中");
   store.attach(id, "task-2");
   emit("task-2", receipt("slow", "running"));
   emit("task-2", receipt("next", "queued"));
   emit("task-2", receipt("slow", "ok"));
-  assert.equal(browserPhaseLabel(store.get(id).browserReceipts.values()), "浏览器任务等待执行");
+  assert.equal(label(), "浏览器任务等待执行");
   emit("task-2", receipt("next", "running"));
-  assert.equal(browserPhaseLabel(store.get(id).browserReceipts.values()), "浏览器任务运行中");
+  assert.equal(label(), "进行中");
+  emit("task-2", receipt("next", "uncertain"));
+  assert.equal(label(), "执行中");
+  emit("task-2", receipt("check", "queued"));
+  assert.equal(label(), "浏览器任务等待执行");
 });
 
 test("two tab-local snapshots cannot submit into the same running session file", () => {

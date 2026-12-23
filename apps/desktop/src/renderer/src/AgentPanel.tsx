@@ -5,7 +5,7 @@ import { resolveInput } from "../../shared/address";
 import { copyText, Markdown } from "./Markdown";
 import { Composer, segmentsHtml, segmentsMarkup, type ComposerHandle, type ComposerImage, type ComposerKeyContext, type ComposerReference, type ComposerValue } from "./Composer";
 import { conversations, type QueuedPrompt } from "./conversations";
-import { browserPhaseLabel, formatClock, formatDuration, formatTokens, MODE_LABEL, OUTCOME_LABEL, recentOutput, runLabel, runsOf, STAGE_LABEL, stageStatusLabel, stepKind, taskReplies, toolCommand, toolStatusLabel, type Entry, type StepKind } from "./agent-entries";
+import { BROWSER_RUNNING_LABEL, formatClock, formatDuration, formatTokens, MODE_LABEL, OUTCOME_LABEL, recentOutput, runLabel, runningStatusLabel, runsOf, STAGE_LABEL, stageStatusLabel, stepKind, TASK_RUNNING_LABEL, taskReplies, toolCommand, toolStatusLabel, type Entry, type StepKind } from "./agent-entries";
 import { imageOnlyText } from "./image-only-text";
 import { modelAcceptsImages, resolveModelName, useModelCatalog } from "./ModelCatalogClient";
 import { ModelSwitcher, type ModelSelectionView } from "./ModelSwitcher";
@@ -437,7 +437,7 @@ export const AgentPanel = forwardRef<
       const snapshot = conversations.get(id);
       if (!snapshot) return;
       conversations.activate(id);
-      switchDraft(id, snapshot.running ? "任务执行中" : snapshot.outcome ? OUTCOME_LABEL[snapshot.outcome] : "");
+      switchDraft(id, !snapshot.running && snapshot.outcome ? OUTCOME_LABEL[snapshot.outcome] : "");
       setFocusSeq((seq) => seq + 1);
     },
     /** The conversation on screen (or in a tab) was deleted from history: fall back to a fresh draft. */
@@ -670,9 +670,18 @@ export const AgentPanel = forwardRef<
   const promptModeNow = active.mode ?? mode;
   const suggests = showComposerActions && !inert && !composerComposing && actionPending === null;
   const suggestions = !composerComposing && completions?.tabId === tabId && completions?.draft === draft ? completions.rows : [];
-  const browserPhase = browserPhaseLabel(active.browserReceipts.values());
-  const statusText = stopPending ? "正在停止 · 等待确认" : actionPending === "submit" ? "正在提交" : actionPending === "reset" ? "正在新建对话" : actionPending === "mode" ? "正在切换模式" : actionPending === "search" ? "正在打开搜索结果" : actionPending === "open" ? "正在打开网址" : projectPending ? "正在切换项目" : !active.projectReady ? "正在读取项目" : running ? (status || browserPhase || "任务执行中") : state === null || !modeReady ? (actionError ? "状态读取失败" : "正在读取状态与模式") : status;
-  const showStatus = stopPending || actionPending !== null || running || state === null || !modeReady || !active.projectReady || projectPending;
+  const statusText = stopPending ? "正在停止 · 等待确认"
+    : actionPending === "submit" ? "正在提交"
+    : actionPending === "reset" ? "正在新建对话"
+    : actionPending === "mode" ? "正在切换模式"
+    : actionPending === "search" ? "正在打开搜索结果"
+    : actionPending === "open" ? "正在打开网址"
+    : projectPending ? "正在切换项目"
+    : !active.projectReady ? "正在读取项目"
+    : running ? status || runningStatusLabel(active.browserReceipts.values())
+    : state === null || !modeReady ? (actionError ? "状态读取失败" : "正在读取状态与模式")
+    : null;
+  const showRunningDot = statusText === TASK_RUNNING_LABEL || statusText === BROWSER_RUNNING_LABEL;
   const needle = query.trim().toLowerCase();
   const visible = useMemo(() => (needle ? entries.filter((entry) => entry.text.toLowerCase().includes(needle)) : entries), [entries, needle]);
 
@@ -1818,7 +1827,14 @@ export const AgentPanel = forwardRef<
         {newTabEmpty ? <div key={tabId} className={`new-tab-mark ${markSettled ? "settled" : ""}`} aria-hidden="true">
           <img ref={markRef} src={productLogo} alt="" width="72" height="72" />
         </div> : null}
-        {showStatus ? <div className="agent-status-row"><span className="agent-status" role="status" aria-atomic="true">{statusText}</span></div> : null}
+        {statusText ? (
+          <div className="agent-status-row">
+            <span className="agent-status" role="status" aria-atomic="true">
+              {showRunningDot ? <span className="agent-status-dot" aria-hidden="true" /> : null}
+              {statusText}
+            </span>
+          </div>
+        ) : null}
         {actionError ? <p className="agent-action-error" role="alert">{actionError}</p> : null}
         {actionError && (state === null || !modeReady) ? (
           <button className="chip" onClick={() => { setActionError(""); setInitialRetry((seq) => seq + 1); }}>重试读取状态</button>

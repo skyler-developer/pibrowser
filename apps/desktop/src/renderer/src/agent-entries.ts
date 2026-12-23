@@ -88,7 +88,7 @@ export const OUTCOME_LABEL: Record<TaskOutcome, string> = {
 export type BrowserReceiptEvent = Extract<AgentEvent, { kind: "browser-receipt" }>;
 export type BrowserReceiptStatus = BrowserReceiptEvent["status"];
 
-/** Chinese status labels for the browser rows and the panel's running status line. */
+/** Chinese status labels for the browser step rows. */
 export const RECEIPT_STATUS_LABEL: Record<BrowserReceiptStatus, string> = {
   queued: "等待执行",
   running: "运行中",
@@ -97,13 +97,15 @@ export const RECEIPT_STATUS_LABEL: Record<BrowserReceiptStatus, string> = {
   uncertain: "结果待核对",
 };
 
-/** Status line for the current prompt only; an older request cannot hide an active one. */
-export function browserPhaseLabel(statuses: Iterable<BrowserReceiptStatus>): string | null {
+export const BROWSER_RUNNING_LABEL = "进行中";
+export const TASK_RUNNING_LABEL = "执行中";
+
+/** Composer status for the running turn. An unconfirmed result is shown on its step row. */
+export function runningStatusLabel(statuses: Iterable<BrowserReceiptStatus>): string {
   const current = new Set(statuses);
-  if (current.has("running")) return "浏览器任务运行中";
+  if (current.has("running")) return BROWSER_RUNNING_LABEL;
   if (current.has("queued")) return "浏览器任务等待执行";
-  if (current.has("uncertain")) return "浏览器任务结果待核对，请核对后再继续";
-  return null;
+  return TASK_RUNNING_LABEL;
 }
 
 /** Friendly one-line titles for the execution nodes: the node header reads as a sentence, so a raw

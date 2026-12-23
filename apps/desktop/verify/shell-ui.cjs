@@ -1245,13 +1245,44 @@ async function verifyModelSwitcher(window, js, settingsFile) {
     return Promise.resolve(receiptTaskId);
   });
   await submit("浏览器异常状态");
-  await until("queued receipt is visible", () => js(() => document.querySelector(".agent-status")?.textContent.includes("浏览器任务等待执行")));
+  await until("queued receipt is visible without a running dot", () => js(() => {
+    const status = document.querySelector(".agent-status");
+    return status?.textContent === "浏览器任务等待执行" && !status.querySelector(".agent-status-dot");
+  }));
+  const runningReceiptIsVisible = () => js(() => {
+    const status = document.querySelector(".agent-status");
+    return status?.textContent === "进行中" && Boolean(status.querySelector('.agent-status-dot[aria-hidden="true"]'));
+  });
   sendReceipt({ kind: "browser-receipt", requestId: "receipt-ui", status: "running", ...evidence });
-  await until("running receipt is visible", () => js(() => document.querySelector(".agent-status")?.textContent.includes("浏览器任务运行中")));
+  await until("running receipt is visible with a status dot", runningReceiptIsVisible);
+  const debuggerClient = window.webContents.debugger;
+  debuggerClient.attach("1.3");
+  try {
+    await debuggerClient.sendCommand("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "no-preference" }] });
+    await until("running receipt dot is centered and pulses every 1160ms", () => js(() => {
+      const status = document.querySelector(".agent-status");
+      const dot = status.querySelector(".agent-status-dot");
+      const line = status.getBoundingClientRect();
+      const circle = dot.getBoundingClientRect();
+      const centered = Math.abs(circle.top + circle.height / 2 - (line.top + line.height / 2)) < 0.5;
+      return centered && dot.offsetWidth === 8 && dot.offsetHeight === 8 && dot.getAnimations().some((animation) => {
+        const { duration, iterations } = animation.effect.getTiming();
+        return duration === 1160 && iterations === Infinity;
+      });
+    }));
+    await debuggerClient.sendCommand("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
+    await until("running receipt dot stays still with reduced motion", () => js(() =>
+      document.querySelector(".agent-status-dot")?.getAnimations().length === 0,
+    ));
+  } finally {
+    await debuggerClient.sendCommand("Emulation.setEmulatedMedia", { features: [] });
+    debuggerClient.detach();
+  }
   await js(() => window.piBrowser.tabs.create());
   await until("another blank tab opens during the browser task", () => js(() => Boolean(document.querySelector(".agent-panel.new-tab.empty"))));
   await js((id) => window.piBrowser.tabs.activate(id), firstTab);
-  await until("switching back restores the stored running phase", () => js(() => document.querySelector(".agent-status")?.textContent.includes("浏览器任务运行中")));
+  await until("switching back restores the stored running phase", runningReceiptIsVisible);
+  sendReceipt({ kind: "browser-receipt", requestId: "receipt-review", status: "running", ...evidence });
   sendReceipt({
     kind: "browser-receipt", requestId: "receipt-ui", status: "ok",
     issues: [{ code: "NAVIGATION_HTTP_ERROR", severity: "warning", recoverable: true, operation: "navigation", origin: "https://example.test", status: 404, timestamp: new Date().toISOString() }],
@@ -1262,8 +1293,13 @@ async function verifyModelSwitcher(window, js, settingsFile) {
     kind: "browser-receipt", requestId: "receipt-review", status: "uncertain", issues: [], outcome: evidence.outcome,
     recovery: { cancellation: { source: "deadline", phase: "running" }, pageStillResponsive: null, retainedTabIds: ["tab-result"] },
   });
+  await until("an unconfirmed browser step leaves the ordinary running status and dot", () => js(() => {
+    const status = document.querySelector(".agent-status");
+    return status?.textContent === "执行中" && Boolean(status.querySelector('.agent-status-dot[aria-hidden="true"]')) && Boolean(document.querySelector(".agent-composer .stop"));
+  }));
   // A receipt that never reports a result must not read as success once the task ends.
   sendReceipt({ kind: "browser-receipt", requestId: "receipt-unfinished", status: "running", ...evidence });
+  await until("a new running receipt restores the composer status", runningReceiptIsVisible);
   sendReceipt({ kind: "file", path: "/tmp/pibrowser-ai-report.txt" });
   // A needs-handoff turn keeps no result row: the receipts carry the state and the user must act.
   // Renderer-scope check only: this synthetic done bypasses the shell's completion() classification,
@@ -1314,7 +1350,7 @@ async function verifyModelSwitcher(window, js, settingsFile) {
       stray: document.querySelectorAll(".agent-log > .entry.browser").length,
     };
   });
-  assert(receiptState.texts.some((text) => text.includes("结果待核对")) && receiptState.texts.some((text) => text.includes("已结束")) &&
+  assert(receiptState.texts.filter((text) => text.includes("结果待核对")).length === 1 && receiptState.texts.some((text) => text.includes("已结束")) &&
     !receiptState.completedRow && receiptState.groupStates.every((state) => state === "" || state === "执行中") &&
     receiptState.problemStageStates.length > 0 && receiptState.problemStageStates.every((state) => state === "") && receiptState.stray === 0,
   `problem receipts surface once on their own step rows and completed ones stay out of the tree: ${JSON.stringify(receiptState)}`);
@@ -4152,6 +4188,10 @@ async function verifyParallelConversations(window, js, until) {
     !document.querySelector(".history-column .history-group-toggle")), "the column keeps plain headers and never renders fold toggles");
   await js(() => [...document.querySelectorAll(".history-column .history-item.live")].find((row) => row.textContent.includes("第一个会话")).click());
   await until("switching back shows the first conversation intact", async () => { const t = await thread(); return t.taskId === a && JSON.stringify(t.text) === JSON.stringify(["A 的回复"]); });
+  assert(await js(() => {
+    const status = document.querySelector(".agent-status");
+    return status?.textContent === "执行中" && Boolean(status.querySelector(".agent-status-dot"));
+  }), "reopening a running conversation shows the ordinary execution status and dot");
   // Picking a live conversation closes the history column, like picking a stored one.
   send(b, { kind: "done", id: 2, text: "B 的回复", sessionFile: "b.jsonl" });
   send(a, { kind: "text_delta", delta: "仍在" });
