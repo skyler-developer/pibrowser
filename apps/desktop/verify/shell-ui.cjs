@@ -947,6 +947,25 @@ async function verifySettingsExperience(window, js, settingsFile) {
   await js(() => [...document.querySelectorAll(".settings-modal button")].find((button) => button.textContent === "手动添加模型")?.click());
   await until("manual model row appears", () => js(() => Boolean(document.querySelector(".custom-model-id"))));
   await setInput(".custom-model-id", "verify-model");
+  // The last select is near the dialog footer. A DOM click alone would also work on a clipped option.
+  await click(".custom-model-advanced summary");
+  await js(() => {
+    const body = document.querySelector(".settings-modal-body");
+    body.scrollTop = body.scrollHeight;
+    return new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  });
+  await click("#custom-model-0-input");
+  await until("the image modality is visible and clickable inside the dialog", () => js(() => {
+    const option = document.querySelector('#custom-model-0-input-menu [data-value="text-image"]');
+    if (!option) return false;
+    const bounds = document.querySelector(".settings-modal-body").getBoundingClientRect();
+    const rect = option.getBoundingClientRect();
+    return rect.top >= bounds.top && rect.bottom <= bounds.bottom &&
+      option.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+  }));
+  await click('#custom-model-0-input-menu [data-value="text-image"]');
+  await until("choosing the modality returns focus to the trigger", () => js(() =>
+    document.activeElement?.id === "custom-model-0-input" && document.activeElement.dataset.value === "text-image"));
   await js(() => [...document.querySelectorAll(".settings-modal button")].find((button) => button.textContent === "保存供应商")?.click());
   await until("custom provider is saved and selected with its model", async () => {
     const saved = JSON.parse(await readFile(settingsFile, "utf8"));

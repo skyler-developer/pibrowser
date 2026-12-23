@@ -245,7 +245,7 @@ export function CustomProviderDialog({ provider, hasKey, openerLabel, onDiscover
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
           </button>
         </div>
-        <div className="settings-modal-body">
+        <div className="settings-modal-body" data-select-scroll>
           {provider === null ? (
             <div className="settings-field">
               <label htmlFor="custom-provider-preset">{t("从预设选择", "Choose from presets")}</label>
