@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { WebContents } from "electron";
 import type { BrowserEvidence, BrowserInventoryTab, BrowserTargetSnapshot, BrowserTrace, TaskBrowserScope } from "@pibrowser/agent-core";
 import { classifyCursorCommand, cursorLabel, CursorLabelState, SILENT_CURSOR, type CursorInput } from "./agent-cursor-event";
-import { blockedTaskHost } from "./blocked-host";
+import { blockedTaskHost } from "../shared/blocked-host";
 import { taskPageCommand } from "./task-page-cdp";
 import type { TabManager } from "./tabs";
 

@@ -343,7 +343,11 @@ export interface AgentTranslateBatch {
   requestId: string;
   providerId?: string;
   modelId?: string;
+  sourceLanguage?: string;
   targetLanguage: string;
+  stream?: true;
+  explanation?: { context: string };
+  glossary?: Array<{ source: string; translation: string; note: string }>;
   /** The page the paragraphs come from; context for the model only. */
   page: { title: string; url: string };
   /** Paragraphs in document order. The result has exactly this many entries. */
@@ -364,6 +368,12 @@ export interface AgentTranslateBatchResult {
   ok: boolean;
   translations?: string[];
   error?: string;
+}
+
+export interface AgentTranslateBatchProgress {
+  type: "translate.batch.progress";
+  requestId: string;
+  translations: string[];
 }
 
 /** Asks the worker for the offline built-in catalog. The response is cached by the main process. */
@@ -495,6 +505,7 @@ export type AgentToHost =
   | { type: "modelCatalog.discoverResult"; requestId: number; result: DiscoverModelsResult }
   | AgentSteerResult
   | AgentTranslateBatchResult
+  | AgentTranslateBatchProgress
   | AgentConversationsReleased
   /** `id` is the prompt the event belongs to (ADR 0020); null only outside any prompt. */
   | { type: "event"; id: number | null; event: AgentEvent };

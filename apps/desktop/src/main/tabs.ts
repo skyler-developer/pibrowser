@@ -11,8 +11,10 @@ import { describeNavigationError } from "./error-page";
 import type { NetworkLog, TabNetworkLog } from "./network-log";
 import type { ConsoleLog, TabConsoleLog } from "./console-log";
 import { taskPageCommand } from "./task-page-cdp";
-import { blockedTaskHost } from "./blocked-host";
+import { blockedTaskHost } from "../shared/blocked-host";
 import { isTaskPageUrl } from "./task-browser";
+import { t } from "./ui-text";
+import { translationSectionForUrl, translationSectionUrl, type TranslationSection } from "../shared/translation";
 
 interface Tab {
   id: string;
@@ -138,11 +140,15 @@ export interface TabManagerOptions {
   onTargetUrl: (url: string) => void;
   /** The pointer moved over or left the active page, in page coordinates, for the status bubble's
    * avoidance of the pointer. */
-  onPagePointer?: (event: { type: "move" | "leave"; x: number; y: number }) => void;
+  onPagePointer?: (tabId: string, event: { type: "move" | "leave"; x: number; y: number; modifiers?: Electron.MouseInputEvent["modifiers"] }) => void;
   /** The page area changed position or size (every tab was re-laid out). */
   onLayout?: () => void;
   /** Text selected in the active page (F1): empty selection clears the pending quote chip. */
   onSelection: (tabId: string, text: string, url: string) => void;
+  onPageSelectionGesture?: (tabId: string) => void;
+  onPageLoaded?: (tabId: string) => void;
+  onPageModifier?: (tabId: string, input: Electron.Input) => void;
+  onPageScroll?: () => void;
   /** The window title for the active tab, or null when the window has no tab. */
   onTitle: (title: string | null) => void;
   /** The active tab's main-frame navigation failed and the shell now draws the error page: the
@@ -152,8 +158,7 @@ export interface TabManagerOptions {
   /** A tab's main frame started navigating to a new document (not an in-page navigation): what the
    * page carried is gone; the shell resets per-page state (page translation). */
   onMainFrameNavigated?: (tabId: string) => void;
-  /** A document became ready in the tab: the shell refreshes its per-page caches (page language). */
-  onDocumentReady?: (tabId: string) => void;
+  onMainFrameUrlChanged?: (tabId: string) => void;
   /** A tab's page was destroyed (closed): the shell drops its per-tab state and cancels its work. */
   onTabClosed?: (tabId: string) => void;
 }
@@ -434,7 +439,7 @@ export class TabManager {
       return existing;
     }
     const openerId = this.activeId;
-    const creation = this.create(INTERNAL_PAGES[page].url, { activate: false });
+    const creation = this.create(page === "quick-translate" ? translationSectionUrl("quick") : INTERNAL_PAGES[page].url, { activate: false });
     this.openingInternalPages.set(page, creation);
     try {
       const { id } = await creation;
@@ -445,6 +450,17 @@ export class TabManager {
     } finally {
       this.openingInternalPages.delete(page);
     }
+  }
+
+  async navigateTranslation(id: string, section: TranslationSection): Promise<void> {
+    const tab = this.tabs.get(id);
+    if (!tab || id !== this.activeId) return;
+    const contents = tab.view.webContents;
+    const page = internalPageForUrl(contents.getURL());
+    if (page !== "translation" && page !== "quick-translate") return;
+    const next = translationSectionUrl(section);
+    if (translationSectionForUrl(contents.getURL())) await contents.executeJavaScript(`location.hash = ${JSON.stringify(next.split("#")[1])}`);
+    else await contents.loadURL(next);
   }
 
   /** Wires a page view into the rail. The caller decides what loads in it: `create` loads a URL,
@@ -474,10 +490,12 @@ export class TabManager {
     view.webContents.on("before-mouse-event", (_event, input: Electron.MouseInputEvent) => {
       if (input.type === "mouseDown" || input.type === "contextMenu") this.options.onPageInteract();
       if (this.activeId === id && (input.type === "mouseMove" || input.type === "mouseLeave")) {
-        this.options.onPagePointer?.({ type: input.type === "mouseMove" ? "move" : "leave", x: input.x, y: input.y });
+        this.options.onPagePointer?.(id, { type: input.type === "mouseMove" ? "move" : "leave", x: input.x, y: input.y, modifiers: input.modifiers });
       }
+      if (input.type === "mouseWheel" && this.activeId === id) this.options.onPageScroll?.();
       // A finished drag in the page may have selected text: read it once, throttled per tab (F1).
       if (input.type === "mouseUp" && this.activeId === id) {
+        if (input.button === "left") this.options.onPageSelectionGesture?.(id);
         void this.readSelection(tab);
         // Pages clear their selection in the click handler, after mouseUp: re-read once more
         // just after, so a chip mirroring a selection the page already dropped disappears too.
@@ -504,9 +522,6 @@ export class TabManager {
       this.notify();
       this.options.onMainFrameNavigated?.(id);
     });
-    view.webContents.on("dom-ready", () => {
-      this.options.onDocumentReady?.(id);
-    });
     view.webContents.on("did-stop-loading", () => {
       tab.loading = false;
       // A stopped navigation (Esc) never commits, so the address bar returns to the current page.
@@ -514,6 +529,7 @@ export class TabManager {
       this.applyVisibility();
       this.onVisitIfLoaded(tab);
       this.notify();
+      this.options.onPageLoaded?.(tab.id);
     });
     view.webContents.on("did-navigate", () => {
       tab.pendingUrl = undefined;
@@ -525,7 +541,10 @@ export class TabManager {
       this.clearSelectionReport(tab);
       this.notify();
     });
-    view.webContents.on("did-navigate-in-page", () => this.notify());
+    view.webContents.on("did-navigate-in-page", (_event, _url, isMainFrame) => {
+      this.notify();
+      if (isMainFrame) this.options.onMainFrameUrlChanged?.(tab.id);
+    });
     view.webContents.on("audio-state-changed", ({ audible }) => {
       tab.audible = audible;
       this.notify();
@@ -533,6 +552,7 @@ export class TabManager {
     // Chrome keeps Cmd+1..9 out of its menus; key equivalents are per-window, so we watch the page's keys here.
     // Cmd+1..8 select by absolute position, Cmd+9 selects the last tab, out-of-range presses do nothing.
     view.webContents.on("before-input-event", (event, input) => {
+      if (tab.id === this.activeId) this.options.onPageModifier?.(id, input);
       if (input.type !== "keyDown") return;
       if (tab.id === this.activeId && this.options.onPageKey?.(event, input)) return;
       // Esc stops a loading page, as in Chrome; once loaded the page keeps the key for its own dialogs.
@@ -1026,7 +1046,7 @@ export class TabManager {
     const page = internalPageForUrl(url);
     // The task group home's path segment carries the conversation id; keep it intact, unlike the
     // canonical (id-less) form of the other internal pages (B-034).
-    const target = page && page !== "task-group" ? INTERNAL_PAGES[page].url : url;
+    const target = page && page !== "task-group" && !translationSectionForUrl(url) ? INTERNAL_PAGES[page].url : url;
     return tab.view.webContents.loadURL(target).catch(() => { /* Navigation errors are handled by did-fail-load. */ });
   }
 
@@ -1303,7 +1323,9 @@ export class TabManager {
     // A malformed id segment (e.g. a stray `%`) must not reject the whole snapshot, so the decode is
     // fail-soft: an undecodable id simply leaves the group name to fall back below.
     const taskGroupId = page === "task-group" ? safeDecodeURIComponent(url.split("/").pop() ?? "") ?? undefined : undefined;
-    const internalTitle = page === "task-group" && taskGroupId ? this.options.taskGroupName?.(taskGroupId) ?? INTERNAL_PAGES["task-group"].title : internal?.title;
+    const internalTitle = page === "task-group" && taskGroupId ? this.options.taskGroupName?.(taskGroupId) ?? INTERNAL_PAGES["task-group"].title :
+      page === "translation" ? t(INTERNAL_PAGES.translation.title, "Translation options") :
+      page === "quick-translate" ? t(INTERNAL_PAGES["quick-translate"].title, "Quick translate") : internal?.title;
     // The in-shell new-tab surface uses the same URL as the renderer, even before commit.
     const newTabTitle = !tab.fromPage && isNewTabPage(url) ? tab.titleOverride ?? "新标签页" : undefined;
     return {
@@ -1311,7 +1333,7 @@ export class TabManager {
       webContentsId: webContents.id,
       // Canonicalize the committed internal URL (Chromium appends a slash), except the task group
       // home, whose id segment is load-bearing.
-      url: internal && !tab.pendingUrl && page !== "task-group" ? internal.url : url,
+      url: internal && !tab.pendingUrl && page !== "task-group" && !translationSectionForUrl(url) ? internal.url : url,
       ...(page ? { internalPage: page } : {}),
       title: newTabTitle ?? internalTitle ?? (tab.navigationError ? hostOf(tab.navigationError.url) || "无法访问此网站" : webContents.getTitle()),
       active: tab.id === this.activeId,
@@ -1348,8 +1370,12 @@ export class TabManager {
 
 const SETTINGS_FAVICON = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#707984" stroke-width="2" stroke-linejoin="round"><path d="m9 3-.7 2.4-2 .9L4 5.8l-2 3.4 1.7 1.8v2L2 14.8l2 3.4 2.3-.5 2 .9L9 21h6l.7-2.4 2-.9 2.3.5 2-3.4-1.7-1.8v-2L22 9.2l-2-3.4-2.3.5-2-.9L15 3Z"/><circle cx="12" cy="12" r="3"/></svg>')}`;
 
+const TRANSLATION_FAVICON = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#707984" stroke-width="1.8" stroke-linecap="round"><path d="M3 6h10M8 3v3m3 0c-1 5-4 8-8 10m2-7c1 3 3 5 5 6m3 6 4.5-10 4.5 10m-7-3h5"/></svg>')}`;
+
 const INTERNAL_FAVICONS: Record<InternalPage, string> = {
   settings: SETTINGS_FAVICON,
+  translation: TRANSLATION_FAVICON,
+  "quick-translate": TRANSLATION_FAVICON,
   "scheduled-tasks": `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#707984" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>')}`,
   downloads: `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#707984" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-4-4 4 4 4-4M4 16v4h16v-4"/></svg>')}`,
   history: `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#707984" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg>')}`,

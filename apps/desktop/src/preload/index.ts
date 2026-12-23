@@ -7,6 +7,7 @@ import { IPC, type AgentApi, type AgentEvent, type AgentMode, type AgentState, t
 import type { PluginsApi } from "../shared/plugins";
 import type { ScheduledTasksApi } from "../shared/scheduled-tasks";
 import type { AreaCaptureApi, BrowserMenuPopupApi } from "../shared/ipc";
+import type { TranslationApi } from "../shared/translation";
 
 function on<T>(channel: string, listener: (value: T) => void): () => void {
   const handler = (_event: unknown, value: T) => listener(value);
@@ -62,6 +63,26 @@ const omnibox: OmniboxApi = {
   suggest: (query) => ipcRenderer.invoke(IPC.OMNIBOX_SUGGEST, query),
   searchSuggest: (query) => ipcRenderer.invoke(IPC.OMNIBOX_SEARCH_SUGGEST, query),
   removeHistory: (id) => ipcRenderer.invoke(IPC.OMNIBOX_REMOVE_HISTORY, id),
+};
+
+const translation: TranslationApi = {
+  togglePanel: (tabId, right, bottom) => ipcRenderer.invoke(IPC.TRANSLATION_TOGGLE_PANEL, tabId, right, bottom),
+  closePanel: () => ipcRenderer.invoke(IPC.TRANSLATION_CLOSE_PANEL),
+  onPanel: (listener) => onArgs(IPC.TRANSLATION_PANEL_CHANGED, listener),
+  open: (page) => ipcRenderer.invoke(IPC.TRANSLATION_OPEN, page),
+  navigate: (tabId, section) => ipcRenderer.invoke(IPC.TRANSLATION_NAVIGATE, tabId, section),
+  recordShortcut: (active) => ipcRenderer.send(IPC.TRANSLATION_RECORD_SHORTCUT, active),
+  preferences: () => ipcRenderer.invoke(IPC.TRANSLATION_PREFERENCES),
+  updatePreferences: (update) => ipcRenderer.invoke(IPC.TRANSLATION_SAVE_PREFERENCES, update),
+  editList: (change) => ipcRenderer.invoke(IPC.TRANSLATION_EDIT_LIST, change),
+  onPreferences: (listener) => on(IPC.TRANSLATION_PREFERENCES_CHANGED, listener),
+  onReload: (listener) => on(IPC.TRANSLATION_RELOAD, listener),
+  clearCache: () => ipcRenderer.invoke(IPC.TRANSLATION_CLEAR_CACHE),
+  detect: (text) => ipcRenderer.invoke(IPC.TRANSLATION_DETECT, text),
+  quickTranslate: (tabId, request) => ipcRenderer.invoke(IPC.TRANSLATION_QUICK, tabId, request),
+  cancelQuick: (tabId, id) => ipcRenderer.invoke(IPC.TRANSLATION_QUICK_CANCEL, tabId, id),
+  onQuickProgress: (listener) => on(IPC.TRANSLATION_QUICK_PROGRESS, listener),
+  copy: (text) => ipcRenderer.invoke(IPC.TRANSLATION_COPY, text),
 };
 
 const agent: AgentApi = {
@@ -326,10 +347,11 @@ if (process.argv.includes("--pibrowser-area-capture")) {
   const translateBubble: TranslateBubbleApi = {
     ready: () => ipcRenderer.send(IPC.TRANSLATE_BUBBLE_READY),
     onState: (listener) => on(IPC.TRANSLATE_BUBBLE_STATE, listener),
-    resize: (width, height) => ipcRenderer.send(IPC.TRANSLATE_BUBBLE_RESIZE, width, height),
-    action: (kind) => ipcRenderer.send(IPC.TRANSLATE_BUBBLE_ACTION, kind),
+    resize: (token, width, height) => ipcRenderer.send(IPC.TRANSLATE_BUBBLE_RESIZE, token, width, height),
+    move: (token, deltaX, deltaY) => ipcRenderer.send(IPC.TRANSLATE_BUBBLE_MOVE, token, deltaX, deltaY),
+    action: (token, kind, value) => ipcRenderer.invoke(IPC.TRANSLATE_BUBBLE_ACTION, token, kind, value),
   };
   contextBridge.exposeInMainWorld("piBrowserTranslateBubble", translateBubble);
 } else {
-  contextBridge.exposeInMainWorld("piBrowser", { tabs, omnibox, agent, history, browserHistory, bookmarks, downloads, permissions, auth, settings, projects, scheduledTasks, shell, plugins, chromeExtensions, chromeImport });
+  contextBridge.exposeInMainWorld("piBrowser", { tabs, omnibox, agent, history, browserHistory, bookmarks, downloads, permissions, auth, settings, projects, scheduledTasks, shell, plugins, chromeExtensions, chromeImport, translation });
 }

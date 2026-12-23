@@ -1,4 +1,4 @@
-// Shell-side site blocklist matching for task and popup navigation checks. The rules mirror
+// Site blocklist matching for browser capabilities. The rules mirror
 // agent-core's site-blocklist (the shell cannot import agent-core values), so both layers agree
 // on hand-edited entries that do not parse as a URL.
 

@@ -759,7 +759,11 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
     }
     const controller = new AbortController();
     pendingTranslations.set(request.requestId, controller);
-    void translateBatch(request, { settings, signal: controller.signal })
+    void translateBatch(request, {
+      settings,
+      signal: controller.signal,
+      onProgress: request.stream ? (translations) => send({ type: "translate.batch.progress", requestId: request.requestId, translations }) : undefined,
+    })
       .then(send)
       .finally(() => pendingTranslations.delete(request.requestId));
   }

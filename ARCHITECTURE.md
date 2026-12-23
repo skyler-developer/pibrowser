@@ -41,8 +41,6 @@ apps/desktop/            Electron shell
                          that picks between the model's label and a verb, and the CursorInput TaskBrowser drives
     agent-cursor-script.js  the overlay's source, injected as raw text: a closed shadow root on a top-layer
                          popover host (arrow, press ripple, label chip) that never takes a click
-    blocked-host.ts      shell-side site blocklist matcher for task, popup and tab navigation checks; it
-                         mirrors agent-core's site-blocklist entry rules (the shell imports no agent-core values)
     cli-service.ts       external Agent CLI control plane (ADR 0028): one token-gated local socket (unix socket
                          or Windows named pipe), framing and routing to an injected delegate; no business logic
     cli-bridge.ts        CliService delegate: diagnose from the tab registry, task commands via AgentProcess
@@ -59,9 +57,10 @@ apps/desktop/            Electron shell
     discovery-request.ts hardened model-discovery requests (keeps a stored key from being redirected to another endpoint)
     status-bubble.ts     link status bubble: Chrome-style docked view at the page area's bottom-left
     shell-tooltip.ts     shell tooltip: sized around the box the shell measured, kept above the page views
-    translate.ts         page model translation orchestrator: per-tab state machine, batching, progress, cancel/restore/retry
-    translate-page-script.js  in-page pipeline loaded as raw source: extract paragraphs, insert bilingual blocks, restore
-    translate-bubble.ts  translation bubble: docked view at the page area's bottom-right (progress / restore / retry)
+    translate.ts         per-window translation service: per-tab state, local ELD language detection, selection and hover,
+                         and translation batches for the page and the standalone quick translation tab
+    translate-page-script.js  isolated-world paragraph/selection reads, bilingual or translation-only blocks and restore
+    translate-bubble.ts  native overlay for the omnibox translation panel, selection tool and selection card
     permission-prompt-view.ts  permission request bubble: the view under the omnibox chip, drawn from the pending request
     ui-text.ts           main-process user-visible text in the UI language: t(zh, en) over app.getLocale()
     task-store.ts        validated task records and separate conversation metadata; retention protects live tasks
@@ -82,7 +81,7 @@ apps/desktop/            Electron shell
                          tools/page-menu.test.mjs checks every context and both UI languages
   src/preload/           Sandboxed preload exposing window.piBrowser.{tabs,omnibox,agent,history,browserHistory,
                          bookmarks,downloads,permissions,auth,settings,projects,scheduledTasks,shell,plugins,
-                         chromeExtensions,chromeImport}; window.piBrowserUiLanguage carries the UI language to the renderer once
+                         chromeExtensions,chromeImport,translation}; window.piBrowserUiLanguage carries the UI language to the renderer once
                          (synchronous `ui:language`); standalone globals (window.piBrowserBrowserMenu, window.piBrowserSiteInfo,
                          window.piBrowserOmniboxPopup, window.piBrowserStatusBubble, window.piBrowserShellTooltip,
                          window.piBrowserTranslateBubble, window.piBrowserPermissionPopup, window.piBrowserAreaCapture) feed
@@ -127,7 +126,8 @@ apps/desktop/            Electron shell
     TrafficLights.tsx    window traffic lights
     StatusBubble.tsx, ShellTooltipView.tsx, TooltipLayer.tsx, tooltip-placement.ts  link status bubble and the
                          shell tooltip views and placement
-    TranslateBubble.tsx  page-translation progress bubble
+    TranslateBubble.tsx  native overlay UI and shared language controls
+    TranslationPage.tsx  bundled translation settings and quick translation, including streaming sentence correspondence
     UserImages.tsx, ImageChip.tsx  pasted-image previews and the composer's inline image chip
     image-only-text.ts   the `@name` text of an image-only turn (the task title and hosted tab title too)
     pibrowser.d.ts       renderer types for window.piBrowser and the shell globals
@@ -143,7 +143,8 @@ apps/desktop/            Electron shell
                        and the new-tab composer (address.ts), the plugin registry list (plugins.ts),
                        the history column layout (history-column.ts), the UI-language helpers
                        (ui-language.ts), the scheduled-task draft, limits and preload API types
-                       (scheduled-tasks.ts), and the hosted-conversation tab title (session-title.ts,
+                       (scheduled-tasks.ts), translation preferences and sentence offsets (translation.ts), the shell's
+                       blocklist matcher (blocked-host.ts), and the hosted-conversation tab title (session-title.ts,
                        80 code points, no ellipsis; applied by tab id while the new-tab surface is shown,
                        including during its initial blank navigation)
   verify/                Electron checks; shell-ui.cjs is the broad shell/panel surface check, extensions.cjs the
@@ -180,8 +181,8 @@ packages/agent-core/     Agent core on the pi SDK. No Electron, no Playwright.
   src/fork-session.ts    forks a saved session file whole or up to a user turn; the source is never modified
   src/interrupted-reply.ts re-injects a stopped turn's partial text so "继续" resumes it (idempotent)
   src/tab-title.ts       bounded tab-title fetch for task inventories (5 s cap, degrades to URL)
-  src/translate.ts       stateless page-translation batches for the shell: one provider completion per batch,
-                         retried once when the reply is unusable; no session, nothing persisted
+  src/translate.ts       stateless translation batches, with partial JSON-string updates for quick translation;
+                         validates the final sentence mapping and retries one unusable reply
   src/deliverables.ts    create_docx / create_xlsx tools, written under the session's working directory —
                          the selected project, else the deliverables directory (~/Downloads/PI 浏览器)
   src/prompt.ts          Personas per mode: CHAT_PROMPT (read and browse), LOCAL_PROMPT (act)
@@ -192,8 +193,8 @@ packages/agent-core/     Agent core on the pi SDK. No Electron, no Playwright.
   src/model-catalog.ts   Offline pi provider/chat-model catalog and single-key eligibility rules
   src/model-discovery.ts Explicit OpenAI/Anthropic custom-endpoint model discovery
   src/worker.ts          Utility-process entry: hosts the BrowserAdapter and one pi session per conversation;
-                         also dispatches stateless `translate.batch` / `translate.cancel` requests (page
-                         translation for the shell; no session, nothing persisted)
+                         dispatches `translate.batch` / `translate.cancel` and forwards `translate.batch.progress`
+                         for streamed quick translation, without a conversation or a saved transcript
   src/working-directory.ts Resolves one conversation's validated project cwd or the mode-specific fallback
   src/bundled-skills.ts  installs the skills bundled with the package (skill-creator, ADR 0033) into the agent
                          skills directory on first boot; an installed copy is never overwritten
@@ -390,7 +391,7 @@ step or an unconfirmed outcome is named once on that step's own row, not in the 
 Consequences worth remembering:
 
 - A React element cannot sit above a page view. Whatever replaces the page is an internal-page tab
-  (`pibrowser://settings`, `downloads`, `history`, `extensions`, `projects`, `scheduled-tasks`, `task-group`): `TabManager`
+  (`pibrowser://settings`, `downloads`, `history`, `extensions`, `projects`, `scheduled-tasks`, `task-group`, `translation`, `quick-translate`): `TabManager`
   keeps that tab's native view hidden (`register` and `applyVisibility`) and the shell draws the page of
   the active tab; the new-tab composer hides the view of an `about:blank` tab the same way. No shell
   overlay covers the page area.
@@ -468,7 +469,7 @@ Run these commands from the repository root after [setting up the development en
 | `pnpm verify:chrome-import` | Built shell with a disposable profile and a synthetic Chrome directory named by `PI_BROWSER_CHROME_USER_DATA_DIR` and a cookie key named by `PI_BROWSER_CHROME_COOKIE_KEY` (never the user's own): the first-launch import offer and its focus trap, the settings section's preview and report, a second import adding nothing, the bookmarks bar's folder, overflow and context menus, and cookies written into the session |
 | `pnpm verify:plugins` | Production Electron checks for Chrome-style bundled tab groups, native menu validation, default-view fallback and sandboxed command plugins |
 | `pnpm verify:page-menu` | Built shell with a disposable profile and a loopback fixture page: real right-clicks open Chrome's page menu variants (page, selection, link, image, text field) in both UI languages, and Save As…, Save Image As…, Copy Image, Copy Link Text, Open Link in New Tab, View Page Source and Inspect do what they say |
-| `pnpm verify:translate` | Built shell with a disposable profile, a loopback fixture page and a stubbed `translate.batch`: right-click Translate streams bilingual blocks with progress, failure retry, cancel-keeps-partial and restore-to-original all hold |
+| `pnpm verify:translate` | Built Electron shell with a disposable profile, loopback fixture pages and a streaming model endpoint. Covers native menu and toolbar, mixed-language detection, display and restore, modifier hover, selection and copy, quick translation in both directions, superseded requests and theme/width checks |
 | `pnpm verify:cdp` | Playwright over CDP from a utility process. The task REPL runs in the dedicated task-browser and external-CLI checks. |
 | `pnpm verify:task-browser` | Real shell, utility, pi and scoped REPL with loopback fixtures: source detachment, HTTP/API/navigation issues, auth handoff, content review, async receipts, deadline/Stop recovery, roles, tab inventory, claiming other tabs, reuse of kept result pages, settling a duplicate onto the original tab, closing beforeunload-guarded pages without a dialog, idempotency and chat parity |
 | `pnpm verify:external-cli` | Real shell plus the external Agent CLI control plane (ADR 0028): endpoint.json publication and retry, concurrent enable/disable, token-gated local socket (unix socket or named pipe), diagnose/nodejs (declared effect, read + idempotent mutate, refusal without one)/resume/receipt/finish, business refusals after finish |
@@ -589,6 +590,8 @@ The draft is also sent in its structured form (`htmlContent`, `segmentsHtml` in 
 ## User data and settings
 
 Everything lives under Electron's `userData` (`~/Library/Application Support/PI 浏览器` on macOS, derived from `app.setName("PI 浏览器")` in `src/main/index.ts`):
+
+`settings.json` stores translation preferences, including the language pair last selected in Quick Translate. Quick translation drafts, paragraph translations and the request state stay in memory, scoped to their tab. Translation uses the configured default provider. Quick translation sends only the text and languages, while webpage requests include the source page's title and URL.
 
 | Path | What | Cleared by |
 |---|---|---|

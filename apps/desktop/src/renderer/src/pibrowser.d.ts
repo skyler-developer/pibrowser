@@ -4,6 +4,7 @@ import type { PluginsApi } from "../../shared/plugins";
 import type { ScheduledTasksApi } from "../../shared/scheduled-tasks";
 import type { AreaCaptureApi, BrowserMenuPopupApi } from "../../shared/ipc";
 import type { UiLanguage } from "../../shared/ui-language";
+import type { TranslationApi } from "../../shared/translation";
 
 declare global {
   interface Window {
@@ -34,6 +35,7 @@ declare global {
       plugins: PluginsApi;
       chromeExtensions: ChromeExtensionsApi;
       chromeImport: ChromeImportApi;
+      translation: TranslationApi;
     };
   }
 }

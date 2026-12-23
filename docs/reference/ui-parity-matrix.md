@@ -49,6 +49,7 @@
 | D8 | 完整 URL 开关 | View 菜单「Always Show Full URLs」勾选项 | C§2.2.3 | P2 | 勾选后 omnibox 显示含 scheme 完整 URL |
 | D9 | 缩放指示 | 非默认缩放时 omnibox 右端显示如 "110%"，点击弹出 −/100%/+/Reset 气泡 | C§2.7.1、E§3 | P1 | ⌘+ 后指示出现，Reset 生效 |
 | D10 | 导航后键盘焦点 | 键盘随导航落点走：当前标签导航、⌘⇧-Enter/⌥-Enter 或 ⌘⇧-点击地址栏建议开前台新标签、粘贴并打开都把键盘交给目标页；目标页是壳自绘界面（内部页、导航错误页）时键盘留在壳；⌘-Enter/⌘-点击地址栏建议开后台新标签时保留地址栏编辑状态 | C§2 | P1 | 地址栏各方式导航后验证焦点归属，后台新标签验证输入框仍可输入且文字保留，内部页与错误页验证壳持有键盘 |
+| D11 | 翻译 | 地址栏面板包含语言、双语与仅译文、显示原文、自动翻译、悬停、站点规则、快速翻译及选项。整页与划词也可从网页右键进入。划词卡片支持语境解释和重新生成，独立快译记忆语言选择 | [Tabbit 翻译实测](../research/llm-translation.md#2-tabbit-翻译实测本机-2x2026-12-14) | P1 | 核对面板尺寸与操作顺序，验证显示还原、规则优先级和动态补译、划词与悬停、快译流式回填、换向及双向高亮 |
 
 ## 3. 新标签页 NTP（批次 D）
 
@@ -206,7 +207,7 @@
 - A7：空态建议 chip 仅插入输入区、不自动提交
 - D6：清缓存硬刷新是**会话级**清缓存（Electron 无按 origin 清缓存）
 - D7：站点面板的站点设置与 Cookie 行置灰
-- E1：Cast…、Translate…、Open Link in Incognito Window 依赖尚未实现的能力，不提供；View Page Source 在 Chrome 中的位置随其菜单简化开关变化，这里固定在 Inspect 之前，且只对 http(s) 页面提供（`file://` 页面置灰）；Save As… 用 Electron 的 HTMLComplete 存为单个 HTML 文件，与 Chrome「网页，全部」的目录结构不同；macOS 系统菜单项（Look Up、拼写建议等）未合并
+- E1：Cast…、Open Link in Incognito Window 依赖尚未实现的能力，不提供；翻译入口见 D11；View Page Source 固定在 Inspect 之前，仅对 http(s) 页面提供；Save As… 用 Electron 的 HTMLComplete 存为单个 HTML 文件；macOS 的查询与拼写等系统菜单项未合并
 - G6：跨窗口移动标签不保留页面状态（页面视图换窗口时会被 Chromium 回收，现按地址重开）
 
 **未验证 / 需人工**

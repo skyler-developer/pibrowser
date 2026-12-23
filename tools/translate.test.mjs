@@ -9,7 +9,8 @@ import { createServer } from "node:http";
 import { register } from "node:module";
 
 register("./ts-resolve.mjs", import.meta.url);
-const { translateBatch } = await import("../packages/agent-core/src/translate.ts");
+const { partialTranslationStrings, translateBatch } = await import("../packages/agent-core/src/translate.ts");
+const { translationSegments } = await import("../apps/desktop/src/shared/translation.ts");
 
 const KEY = "sk-test-translate-key";
 
@@ -101,6 +102,45 @@ test("a normal batch returns one translation per item, in order, after one model
     // No tools and no files are part of a translation request.
     assert.equal(body.tools, undefined);
   });
+});
+
+test("quick translation publishes model deltas before the sentence pairs settle", async () => {
+  await withModel(async (fake, config) => {
+    let finish;
+    fake.script.push((res) => {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      const chunk = (delta, finishReason = null) => `data: ${JSON.stringify({ id: "c1", object: "chat.completion.chunk", created: 1, model: "translator", choices: [{ index: 0, delta, finish_reason: finishReason }] })}\n\n`;
+      res.write(chunk({ role: "assistant", content: "" }));
+      res.write(chunk({ content: '["Prem' }));
+      finish = () => res.end(chunk({ content: 'ier.","Deuxième."]' }) + chunk({}, "stop") + "data: [DONE]\n\n");
+      res.on("close", () => { finish = undefined; });
+    });
+    const progress = [];
+    const result = await translateBatch({ ...BATCH, sourceLanguage: "English", targetLanguage: "French", stream: true }, {
+      settings: config,
+      timeoutMs: 3000,
+      onProgress: (translations) => {
+        progress.push(translations);
+        if (translations[0] === "Prem") finish?.();
+      },
+    });
+    assert.deepEqual(progress.at(1), ["Prem"], JSON.stringify(result));
+    assert.deepEqual(result.translations, ["Premier.", "Deuxième."]);
+    assert.match(fake.requests[0].body.messages[1].content, /from English into French/);
+  });
+});
+
+test("partial arrays decode escaped strings and leave incomplete escapes for the next delta", () => {
+  assert.deepEqual(partialTranslationStrings('  ```json\n["a\\nquote: \\\"", "b\\u12'), ['a\nquote: "', "b"]);
+  assert.deepEqual(partialTranslationStrings('["", "下一句'), ["", "下一句"]);
+  assert.deepEqual(partialTranslationStrings("Let me translate"), []);
+});
+
+test("sentence offsets preserve UTF-16 text selections and paragraph whitespace", () => {
+  const input = "  The first sample 🙂.\n\nThe second sentence.";
+  const segments = translationSegments(input, "en");
+  assert.deepEqual(segments.map(({ start, end }) => input.slice(start, end)), ["The first sample 🙂.", "The second sentence."]);
+  assert.equal(input.slice(segments[0].end, segments[1].start), "\n\n");
 });
 
 test("code fences and text around the array are tolerated", async () => {

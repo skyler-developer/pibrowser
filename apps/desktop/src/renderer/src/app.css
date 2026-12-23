@@ -1163,81 +1163,201 @@ body.shell-tooltip-view #root {
   }
 }
 
-/* ---- translate bubble: the page-translation card, in its own native view over the page ---- */
+/* ---- browser translation ---- */
 body.translate-bubble-view,
 html:has(body.translate-bubble-view),
-body.translate-bubble-view #root {
-  background: transparent;
-}
-
-/* Same for the permission bubble's card. */
+body.translate-bubble-view #root,
 body.permission-popup-view,
 html:has(body.permission-popup-view),
-body.permission-popup-view #root {
-  background: transparent;
-}
+body.permission-popup-view #root { background: transparent; }
 
-/* A small card docked at the bottom-right of the page: one status line, one button. Like the shell's
-   other floating surfaces it uses the panel surface, its ring and the pop shadow, and appears with
-   the pop-in motion (skipped for reduced motion below). */
-.translate-bubble {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  width: 264px;
-  padding: 12px 14px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--bg);
-  box-shadow: var(--shadow-pop);
-  font-size: 13px;
-  color: var(--fg);
-  animation: pop-in var(--motion-pop) var(--ease-enter);
-}
+.omnibox .translation-trigger { flex: none; width: 24px; height: 24px; }
+.translation-trigger.on { color: var(--accent-ink); background: var(--accent-soft); }
+.translate-bubble { width: min(100vw, 320px); color: var(--fg); background: var(--panel); font: 13px/20px system-ui, sans-serif; }
+.translate-bubble:focus { outline: none; }
+.translate-bubble p { margin: 0; }
+.translate-bubble :is(button, select):focus-visible,
+.translation-selection-float button:focus-visible,
+.translation-page :is(button, input, select, textarea, a, [tabindex]):focus-visible { outline: 2px solid var(--accent-ink); outline-offset: -2px; }
+.translation-select { min-width: 0; }
+.translation-select .settings-select-trigger { gap: 8px; min-height: 0; font-weight: 400; text-align: start; }
+.translation-select .settings-select-caret { width: 12px; }
+.translation-select .settings-select-menu { min-width: 100%; max-width: min(340px, calc(100vw - 40px)); max-height: min(320px, 55vh); overflow: auto; padding: 4px; border-radius: 12px; }
+.translation-select[data-align="left"] .settings-select-menu { left: 0; right: auto; }
+.translation-select .settings-select-option { min-height: 32px; padding: 4px 8px; border-radius: 8px; }
+.translation-select .settings-select-option-copy strong { font-weight: 400; }
+.settings-select-heading { padding: 6px 8px 4px; color: var(--muted); font: 12px/16px system-ui, sans-serif; }
+.translation-popup { display: flex; flex-direction: column; gap: 4px; padding: 8px; border-radius: 16px; }
+.translation-popup-row { min-height: 40px; flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px; }
+.translation-popup .translation-popup-row > .translation-select { width: 132px; flex: 0 1 132px; }
+.translation-popup .translation-language-pair > .translation-select { flex: 1 1 0; }
+.translation-language-pair > svg { flex: none; color: var(--muted); }
+.translation-popup .translation-select .settings-select-trigger { height: 32px; padding: 0 8px; border: 0; border-radius: 10px; background: var(--hover); }
+.translation-popup .translation-select.open .settings-select-trigger { background: var(--pressed); }
+.translation-popup .translation-select .settings-select-menu { top: calc(100% - 4px); max-height: 264px; }
+.translation-popup .translation-select.up .settings-select-menu { top: auto; bottom: calc(100% - 4px); }
+.translation-popup .translation-select:not(.translation-language-select) .settings-select-menu { width: max-content; min-width: 160px; }
+.translation-popup .translation-language-select .settings-select-menu { width: 266px; max-width: calc(100vw - 24px); }
+.translation-popup .settings-select-option { border-radius: 10px; }
+.translation-popup .settings-select-tag { margin-inline-start: 4px; padding: 0 4px; border-radius: 4px; background: var(--surface-inset); color: var(--muted); font-size: 11px; }
+.translation-command-row, .translation-message-row { flex-direction: column; gap: 4px; align-items: stretch; }
+.translation-progress-row { min-height: 32px; }
+.translation-primary { width: 100%; height: 32px; padding: 0 12px; border-radius: 10px; background: var(--accent); color: var(--on-accent); font: 500 14px/20px system-ui, sans-serif; }
+.translation-primary:hover:not(:disabled) { background: var(--accent-ink); }
+.translation-status { color: var(--muted); font-size: 12px; line-height: 16px; }
+.translation-progress-row .translation-status { line-height: 18px; }
+.translation-error { color: var(--danger); overflow-wrap: anywhere; }
+.translation-hover-row { margin-bottom: 7.5px; border-bottom: 1px solid var(--line); padding-bottom: 3px; }
+.translation-popup .translation-hover-row > .translation-select { width: fit-content; max-width: calc(100% - 48px); flex: 1 1 auto; }
+.translation-hover-row .settings-select-trigger { width: fit-content; max-width: 100%; }
+.translation-popup .translation-hover-row .settings-select-trigger:not(:hover):not(:focus-visible) { background: transparent; }
+.translation-site-row { margin-bottom: 0; }
+.translation-popup .translation-site-row > .translation-select { width: 138px; flex-basis: 138px; }
+.translation-popup .translation-site-row .translation-select .settings-select-menu { min-width: 230px; }
+.translation-panel-footer button { display: inline-flex; justify-content: center; align-items: center; gap: 4px; height: 32px; padding: 0 8px; border: .5px solid var(--control-line); border-radius: 10px; font: 400 14px/20px system-ui, sans-serif; }
+.translation-panel-footer button:first-child { flex: 1; }
+.translation-panel-footer button:last-child { width: 72px; }
+.translation-panel-footer button:hover, .translation-selection-card button:hover:not(:disabled) { background: var(--hover); }
+.translation-toggle { position: relative; flex: none; display: flex; align-items: center; width: 36px; height: 20px; padding: 2px; border-radius: 999px; background: var(--pressed); }
+.translation-toggle span { width: 16px; height: 16px; border-radius: 50%; background: var(--panel); box-shadow: 0 1px 3px rgb(0 0 0 / 20%); transition: transform var(--motion-fast) ease-out; }
+.translation-toggle[aria-checked="true"] { background: var(--accent); }
+.translation-toggle[aria-checked="true"] span { transform: translateX(16px); background: var(--on-accent); }
+.translation-popup button:disabled, .translation-page button:disabled, .translation-selection-card button:disabled { opacity: .5; cursor: default; }
 
-.translate-bubble p {
-  margin: 0;
-}
+.translation-selection-float { position: relative; display: flex; align-items: flex-start; width: max-content; min-height: 42px; gap: 9px; padding: 3px 6px 0 0; }
+.translation-selection-tool { width: 36px; height: 36px; flex: none; margin-top: 3px; display: grid; place-items: center; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); box-shadow: 0 4px 12px rgb(0 0 0 / 24%); }
+.translation-selection-tool button { display: grid; place-items: center; padding: 0; width: 28px; height: 28px; border-radius: 8px; }
+.translation-selection-tool button:hover { background: var(--hover); }
+.translation-selection-options { position: absolute; top: 0; left: 23px; width: 18px; height: 18px; padding: 0; display: grid; place-items: center; border: 1px solid var(--line); border-radius: 50%; background: var(--panel); color: var(--muted); opacity: 0; pointer-events: none; }
+.translation-selection-float:is(:hover, :focus-within, .menu-open) .translation-selection-options { opacity: 1; pointer-events: auto; }
+.translation-selection-options svg { width: 12px; height: 12px; }
+.translation-selection-menu { width: max-content; min-width: 128px; padding: 4px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+.translation-selection-menu button { display: block; width: 100%; min-height: 29.5px; padding: 4px 8px; border-radius: 6px; text-align: start; font: 13px/20px system-ui, sans-serif; }
+.translation-selection-options:hover, .translation-selection-menu button:hover { background: var(--hover); }
+.translation-selection-card { width: min(420px, 100vw); display: flex; flex-direction: column; max-height: 100vh; overflow: auto; border: 1px solid var(--line); border-radius: 14px; }
+.translation-selection-header { min-height: 56px; flex: none; display: flex; align-items: center; justify-content: space-between; padding: 0 8px 0 16px; border-bottom: 1px solid var(--line); cursor: grab; touch-action: none; user-select: none; }
+.translation-selection-header:active { cursor: grabbing; }
+.translation-selection-header strong { font: 500 16px/24px system-ui, sans-serif; }
+.translation-selection-card .translation-close { display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border-radius: 50%; }
+.translation-selection-content { padding: 16px; display: grid; gap: 16px; }
+.translation-selection-tabs, .translation-selection-audio, .translation-selection-footer { display: flex; align-items: center; gap: 8px; }
+.translation-selection-tabs { justify-content: space-between; }
+.translation-selection-tabs [role="tablist"] { display: flex; align-items: center; gap: 4px; padding: 2px; border-radius: 10px; background: var(--surface-inset); }
+.translation-selection-tabs button, .translation-selection-audio button { display: inline-flex; align-items: center; gap: 4px; min-height: 28px; padding: 0 6px; border-radius: 8px; font: 400 12px/16px system-ui, sans-serif; }
+.translation-selection-tabs [role="tab"] { padding: 0 10px; border-radius: 10px; }
+.translation-selection-tabs [aria-selected="true"] { background: var(--panel); font-weight: 500; }
+.translation-selection-output { min-height: 24px; max-height: 192px; overflow: auto; overflow-wrap: anywhere; white-space: pre-wrap; user-select: text; font: 14px/24px system-ui, sans-serif; }
+.translation-selection-footer { flex: none; min-height: 60px; border-top: 1px solid var(--line); padding: 12px; }
+.translation-selection-footer select { width: 0; flex: 1 1 auto; height: 36px; padding: 0 12px; border: none; border-radius: 10px; background: var(--surface-inset); color: var(--fg); font: 12px/16px system-ui, sans-serif; }
+.translation-selection-footer button { display: flex; align-items: center; justify-content: center; gap: 6px; flex: none; min-width: 93px; height: 36px; padding: 8px 12px; border-radius: 10px; background: var(--surface-inset); font: 500 12px/16px system-ui, sans-serif; }
 
-.translate-bubble .row {
-  display: flex;
-  justify-content: flex-end;
+.translation-page { position: absolute; inset: var(--page-top) 0 0 var(--rail-w); display: grid; grid-template-columns: 256px minmax(0, 1fr); overflow: hidden; background: var(--panel); color: var(--fg); font: 16px/24px system-ui, sans-serif; container: translation-page / inline-size; }
+.translation-page[hidden], .quick-translation[hidden] { display: none; }
+.translation-page nav { padding: 16px; min-width: 0; overflow: auto; background: var(--bg); border-inline-end: 1px solid var(--line); }
+.translation-page nav a { text-decoration: none; color: inherit; }
+.translation-navigation-title { display: flex; align-items: center; gap: 8px; height: 32px; padding-inline: 4px; margin-bottom: 16px; }
+.translation-nav-group { display: flex; flex-direction: column; gap: 4px; margin-bottom: 16px; }
+.translation-nav-group > span { display: flex; height: 32px; align-items: center; padding: 0 8px; color: var(--muted); font-size: 12px; font-weight: 500; line-height: 16px; }
+.translation-nav-group > span + a { margin-top: -4px; }
+.translation-nav-group > a { display: flex; gap: 8px; align-items: center; height: 32px; padding: 0 8px; border-radius: 8px; font-size: 14px; line-height: 20px; }
+.translation-nav-group > a:hover { background: var(--hover); }
+.translation-nav-group > a[aria-current] { background: var(--accent-soft); color: var(--accent-ink); font-weight: 500; }
+.translation-page-body { min-width: 0; min-height: 0; overflow: auto; container-type: inline-size; }
+.translation-page-header { position: sticky; z-index: 4; top: 0; border-bottom: 1px solid var(--line); background: var(--panel); }
+.translation-page-header > div, .translation-page-content { box-sizing: border-box; max-width: 1280px; margin-inline: auto; padding-inline: 24px; }
+@container translation-page (width >= 768px) { .translation-page-header > div, .translation-page-content { padding-inline: 32px; } }
+@container translation-page (width >= 1024px) { .translation-page-header > div, .translation-page-content { padding-inline: 56px; } }
+.translation-page-header > div { height: 56px; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.translation-page-header h1 { flex: none; margin: 0; font: 400 16px/24px system-ui, sans-serif; white-space: nowrap; }
+.translation-page-content { padding-block: 24px; }
+.translation-page :is(input:not([type="radio"]), select, textarea) { min-width: 0; border: 1px solid var(--control-line); border-radius: 8px; color: var(--fg); background: var(--panel); font: 14px/20px system-ui, sans-serif; }
+.translation-page :is(input:not([type="radio"]), select) { height: 36px; padding: 0 12px; }
+.translation-page textarea { min-height: 76px; padding: 8px 12px; resize: vertical; }
+.translation-page button { border-radius: 8px; }
+.translation-page button:hover:not(:disabled):not(.translation-toggle) { background: var(--hover); }
+.translation-settings { display: flex; flex-direction: column; }
+.translation-page-content:has(.translation-settings) { padding-block: 0; }
+.translation-settings-group { display: grid; gap: 24px; padding-block: 24px; border-bottom: 1px solid var(--line); }
+.translation-settings-group:last-child { border-bottom: 0; }
+.translation-settings-group h2 { margin: 0 0 4px; font: 700 18px/28px system-ui, sans-serif; }
+.translation-settings-group p { margin: 0; color: var(--muted); font: 14px/20px system-ui, sans-serif; }
+.translation-settings-controls { display: grid; gap: 24px; min-width: 0; }
+.translation-settings-controls:has(> .translation-add-site) { gap: 8px; }
+.translation-settings-advanced { margin: 24px 0 0; color: var(--muted); font: 600 12px/16px system-ui, sans-serif; }
+@container translation-page (width >= 1024px) {
+  .translation-settings-group { grid-template-columns: minmax(220px, 1fr) minmax(0, 2fr); column-gap: 50px; }
 }
+@container translation-page (width >= 1280px) { .translation-settings-group { column-gap: 100px; } }
+.translation-settings-right, .translation-settings-split { display: flex; align-items: center; gap: 8px; }
+.translation-settings-right { justify-content: flex-end; }
+.translation-settings-split { justify-content: space-between; font: 500 14px/20px system-ui, sans-serif; }
+.translation-settings-right > .translation-select { width: min(256px, 100%); }
+.translation-settings-right > input[type="number"] { width: min(160px, 100%); }
+.translation-settings-split > input[type="number"] { width: 84px; }
+.translation-settings .translation-toggle { width: 40px; border-radius: 999px; }
+.translation-settings .translation-toggle[aria-checked="true"] span { transform: translateX(20px); }
+.translation-settings-field { display: grid; gap: 8px; font: 500 14px/20px system-ui, sans-serif; }
+.translation-settings .translation-select .settings-select-trigger, .translation-settings-field select { height: 36px; padding-inline: 12px; }
+.translation-language-rule { flex-wrap: wrap; }
+.translation-language-rule > .translation-select { width: 160px; }
+.translation-language-rule > button { display: flex; gap: 6px; align-items: center; min-height: 28px; background: var(--surface-inset); font-size: 12px; }
+.translation-add-site, .translation-glossary-form { display: grid; grid-template-columns: minmax(0, 1fr) 36px; gap: 8px; }
+.translation-glossary-form { grid-template-columns: repeat(3, minmax(0, 1fr)) 36px; }
+.translation-add-site > button, .translation-glossary-form > button { height: 36px; display: grid; place-items: center; background: var(--surface-inset); }
+.translation-rule-table { table-layout: auto; width: 100%; border-spacing: 0; border: 1px solid var(--line); border-radius: 8px; font-size: 14px; line-height: 20px; }
+.translation-rule-table th, .translation-rule-table td { padding: 8px 12px; text-align: start; overflow-wrap: anywhere; }
+.translation-rule-table th { height: 40px; font-weight: 500; }
+.translation-rule-table td { border-top: 1px solid var(--line); }
+.translation-rule-table td:last-child { width: 40px; }
+.translation-rule-table td button { display: grid; place-items: center; width: 28px; height: 28px; }
+.translation-choice-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.translation-choice-cards label { display: flex; min-height: 54px; align-items: center; justify-content: space-between; gap: 8px; padding: 16px; border: 1px solid var(--line); border-radius: 8px; font: 500 14px/20px system-ui, sans-serif; cursor: pointer; }
+.translation-choice-cards input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
+.translation-choice-cards label:has(input:checked) { border-color: var(--accent); }
+.translation-shortcut-field input { width: 100%; }
+.translation-shortcut-field p { margin: 8px 0 0; }
+.translation-outline { justify-self: start; padding: 4px 12px; min-height: 28px; border: 1px solid var(--line); font: 500 12px/16px system-ui, sans-serif; }
+.translation-style-preview { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; }
+.translation-style-preview [data-preset="blur"]:not(:hover) { filter: blur(4px); }
+.translation-style-preview [data-preset="quote"] { border-inline-start: 3px solid var(--muted); padding-inline-start: 8px; }
+.translation-style-preview [data-preset="muted"] { opacity: .65; }
+.translation-style-preview [data-preset="dashed"] { text-decoration: underline dashed; }
+.translation-style-preview [data-preset="border"] { border: 1px solid var(--control-line); border-radius: 4px; padding: 2px 6px; }
+.translation-style-preview [data-preset="color"] { color: var(--accent-ink); }
+.translation-style-preview [data-preset="background"] { background: var(--accent-soft); border-radius: 4px; padding: 2px 6px; }
 
-/* The card's one action: secondary (取消) while a translation runs, primary (显示原文/重试) for the
-   settle actions, on the small control scale the shell's popovers use. */
-.translate-bubble button {
-  height: 26px;
-  padding: 0 12px;
-  border-radius: 6px;
-  border: none;
-  font-size: 12px;
-  color: var(--muted);
-  background: transparent;
-}
-
-.translate-bubble button:hover {
-  background: var(--hover);
-}
-
-.translate-bubble button.primary {
-  color: var(--on-accent);
-  background: var(--accent);
-}
-
-.translate-bubble button.primary:hover {
-  background: var(--accent-ink);
-}
-
-.translate-bubble button:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .translate-bubble {
-    animation: none;
-  }
+.quick-translation-header .translation-language-pair { display: flex; align-items: center; gap: 8px; justify-content: flex-end; min-width: 0; flex: 1; }
+.quick-translation-header .translation-language-select { width: min(256px, 100%); flex: 0 1 256px; min-width: 26px; }
+.quick-translation-header .settings-select-trigger { height: 32px; padding-inline: 12px; font: 400 14px/20px system-ui, sans-serif; }
+.quick-translation-header .settings-select-menu { min-width: min(335px, calc(100cqw - 48px)); max-height: min(304px, 55vh); }
+.quick-translation-swap { display: grid; place-items: center; flex: 0 0 32px; width: 32px; height: 32px; padding: 0; border: 1px solid var(--control-line); }
+.quick-translation-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.quick-translation-pane { display: flex; flex-direction: column; min-width: 0; gap: 8px; }
+.quick-translation-input { position: relative; display: flex; min-width: 0; flex: 1; }
+.quick-translation-input textarea, .quick-translation-source-backdrop, .quick-translation-output { width: 100%; padding: 8px 12px; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; }
+.translation-page .quick-translation-input textarea, .quick-translation-source-backdrop, .quick-translation-output { font: 400 16px/26px system-ui, sans-serif; }
+.translation-page .quick-translation-input textarea, .quick-translation-output { flex: 1; min-height: 288px; }
+.translation-page .quick-translation-input textarea { display: block; position: relative; margin: 0; resize: none; field-sizing: content; background: transparent; }
+.quick-translation-input textarea::placeholder, .quick-translation-placeholder { color: var(--muted); opacity: 1; }
+.quick-translation-source-backdrop { position: absolute; inset: 0; border: 1px solid transparent; color: transparent; overflow: hidden; pointer-events: none; }
+.quick-translation-output { overflow: auto; min-width: 0; border: 1px solid var(--control-line); border-radius: 8px; user-select: text; background: var(--panel); }
+.quick-translation-caret { display: inline-block; height: 1em; vertical-align: -.12em; border-inline-start: 1px solid currentColor; animation: translation-caret 1.1s step-end infinite; }
+@keyframes translation-caret { 50% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .quick-translation-caret, .translation-toggle span { animation: none; transition: none; } }
+.translation-highlight { background: color-mix(in srgb, var(--accent) 28%, transparent); border-radius: 2px; }
+.quick-translation-meta { display: flex; align-items: center; justify-content: space-between; flex: none; height: 28px; gap: 8px; color: var(--muted); font: 12px/16px system-ui, sans-serif; }
+.quick-translation-meta button { display: grid; place-items: center; flex: none; width: 28px; height: 28px; padding: 0; }
+.quick-translation-copy { justify-content: flex-end; }
+#quick-translation-help { margin: 16px 0 0; color: var(--muted); font: 12px/16px system-ui, sans-serif; }
+@container translation-page (width < 768px) { .quick-translation-columns { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 560px) {
+  .translation-page { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+  .translation-page nav { display: flex; align-items: center; gap: 12px; padding: 6px 10px; }
+  .translation-navigation-title, .translation-nav-group { margin: 0; flex: none; }
+  .translation-nav-group { flex-direction: row; }
+  .translation-nav-group > span { display: none; }
+  .translation-nav-group > span + a { margin-top: 0; }
+  .translation-page-header > div, .translation-page-content { padding-inline: 14px; }
 }
 
 .permission-pop p {

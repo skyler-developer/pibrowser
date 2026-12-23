@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createSiteBlocklist, isBlockedHost } from "../packages/agent-core/src/site-blocklist.ts";
-import { blockedTaskHost } from "../apps/desktop/src/main/blocked-host.ts";
+import { blockedTaskHost } from "../apps/desktop/src/shared/blocked-host.ts";
 
 test("isBlockedHost matches exact hosts and subdomains regardless of port or entry form", () => {
   assert.equal(isBlockedHost("example.com", ["example.com"]), true);

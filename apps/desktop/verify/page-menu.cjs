@@ -60,7 +60,7 @@ async function main() {
     await until("browser shell", () => BrowserWindow.getAllWindows().length > 0);
     const window = BrowserWindow.getAllWindows()[0];
     const js = (fn, ...args) => window.webContents.executeJavaScript(`(${fn})(...${JSON.stringify(args)})`);
-    await js((target) => window.piBrowser.tabs.create(target), url);
+    const tab = await js((target) => window.piBrowser.tabs.create(target), url);
     await until("fixture page loads", () => webContents.getAllWebContents().some((contents) => contents.getURL() === url && !contents.isLoadingMainFrame()));
     const contents = webContents.getAllWebContents().find((candidate) => candidate.getURL() === url);
 
@@ -100,13 +100,13 @@ async function main() {
     }
     for (const language of [
       {
-        locale: "en-US", translateItem: "Translate to English",
+        locale: "en-US", translateItem: "Translate", selectionTranslation: "Translate selection to English",
         plain: "Back / Forward / Reload", save: "Save As… / Print…", source: "View Page Source / Inspect",
         copy: "Copy", search: 'Search Google for "selected words here"', link: "Open Link in New Tab / Open Link in New Window / | / Save Link As… / Copy Link Address / Copy Link Text",
         image: "Open Image in New Tab / Save Image As… / Copy Image / Copy Image Address / Search Image with Google Lens", field: "Undo / Redo / | / Cut / Copy / Paste / Select All",
       },
       {
-        locale: "zh-CN", translateItem: "翻译为中文",
+        locale: "zh-CN", translateItem: "翻译", selectionTranslation: "翻译为 简体中文",
         plain: "后退 / 前进 / 重新加载", save: "网页另存为… / 打印…", source: "查看网页源代码 / 检查",
         copy: "复制", search: "使用 Google 搜索“selected words here”", link: "在新标签页中打开链接 / 在新窗口中打开链接 / | / 链接另存为… / 复制链接地址 / 复制链接文字",
         image: "在新标签页中打开图片 / 图片另存为… / 复制图片 / 复制图片地址 / 使用 Google Lens 搜索图片", field: "撤销 / 重做 / | / 剪切 / 复制 / 粘贴 / 全选",
@@ -117,7 +117,7 @@ async function main() {
       const pageItems = `${language.plain} / | / ${language.translateItem} / ${tail}`;
       assert.equal((await rightClick(500, 400, "")).outline, pageItems, `plain page in ${language.locale}`);
       await contents.executeJavaScript("getSelection().selectAllChildren(document.getElementById('text'))");
-      assert.equal((await rightClick(100, 85, "text")).outline, `${language.copy} / ${language.search} / | / ${pageItems}`, `selected text in ${language.locale}`);
+      assert.equal((await rightClick(100, 85, "text")).outline, `${language.copy} / | / ${language.selectionTranslation} / | / ${language.search} / | / ${language.plain} / ${tail}`, `selected text in ${language.locale}`);
       await contents.executeJavaScript("getSelection().removeAllRanges()");
       assert.equal((await rightClick(40, 148, "link")).outline, `${language.link} / | / ${language.plain} / ${tail}`, `link in ${language.locale}`);
       assert.equal((await rightClick(50, 260, "pic")).outline, `${language.image} / | / ${language.plain} / ${tail}`, `image in ${language.locale}`);
@@ -143,6 +143,7 @@ async function main() {
     const target = new URL("/target", url).href;
     click((await rightClick(40, 148, "link")).menu, "Open Link in New Tab");
     await until("the link opens a tab with its address", () => webContents.getAllWebContents().some((candidate) => candidate.getURL() === target));
+    await js((id) => window.piBrowser.tabs.activate(id), tab.id);
     clipboard.clear();
     click((await rightClick(40, 148, "link")).menu, "Copy Link Text");
     await until("the link text is on the clipboard", () => clipboard.readText().then((text) => text === "a link"));
@@ -151,6 +152,7 @@ async function main() {
     await until("the source opens in a tab", () => webContents.getAllWebContents().some((candidate) => candidate.getURL().startsWith("view-source:") && !candidate.isLoadingMainFrame()));
     const source = webContents.getAllWebContents().find((candidate) => candidate.getURL().startsWith("view-source:"));
     assert.match(await source.executeJavaScript("document.body.innerText"), /<p id="text"/);
+    await js((id) => window.piBrowser.tabs.activate(id), tab.id);
 
     click((await rightClick(500, 400, "")).menu, "Inspect");
     await until("Inspect opens the page's devtools", () => contents.isDevToolsOpened());

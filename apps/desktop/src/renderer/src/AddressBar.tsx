@@ -4,6 +4,7 @@ import { isUrlInput } from "../../shared/address";
 import { internalPageForUrl, type NavigateDisposition, type OmniboxPopupState, type OmniboxSuggestion, type TabSummary } from "../../shared/ipc";
 import { permissionPromptStore, permissionPromptVisible, usePermissionPrompt } from "./permission-prompt-store";
 import { PermissionIcon, chipText, confirmationText, primaryKind } from "./permission-text";
+import { TranslationIcon } from "./TranslateBubble";
 
 // Address bar (matrix D2–D9): URL/search input with a suggestions dropdown (history + engine
 // suggestions), inline completion of the top suggestion, site-info popup, zoom indicator, and
@@ -30,6 +31,7 @@ type AddressBarProps = {
   tabs: TabSummary[];
   showFullUrls: boolean;
   bookmarked: boolean;
+  translationAllowed: boolean;
   onToggleBookmark(): void;
   /** The omnibox submitted a default (unmodified) navigation for the current tab (plain Enter, a
    * picked suggestion, or paste-and-go), before the navigation request goes out. Navigations with
@@ -37,12 +39,27 @@ type AddressBarProps = {
   onNavigateCurrentTab?(): void;
 };
 
-export function AddressBar({ active, tabs, showFullUrls, bookmarked, onToggleBookmark, onNavigateCurrentTab }: AddressBarProps) {
+export function AddressBar({ active, tabs, showFullUrls, bookmarked, translationAllowed, onToggleBookmark, onNavigateCurrentTab }: AddressBarProps) {
   const url = active?.url ?? "";
   const context = `${active?.id ?? ""}:${url}`;
   const host = active?.navigationError ? "" : webHostOf(url);
   const secure = /^https:/i.test(url);
   const [edit, setEdit] = useState<{ context: string; text: string } | null>(null);
+  const [translationPanel, setTranslationPanel] = useState<string | null>(null);
+  const translationTrigger = useRef<HTMLButtonElement>(null);
+  useEffect(() => window.piBrowser.translation.onPanel((tabId, focusTrigger) => {
+    setTranslationPanel(tabId);
+    if (focusTrigger) translationTrigger.current?.focus({ preventScroll: true });
+  }), []);
+  useEffect(() => {
+    if (translationPanel === null) return;
+    const dismiss = (event: PointerEvent) => {
+      if (event.target instanceof Node && translationTrigger.current?.contains(event.target)) return;
+      void window.piBrowser.translation.closePanel().catch(() => undefined);
+    };
+    document.addEventListener("pointerdown", dismiss, true);
+    return () => document.removeEventListener("pointerdown", dismiss, true);
+  }, [translationPanel]);
   const draft = edit?.context === context ? edit.text : null;
   // The rows carry a version that changes whenever they are replaced. The suggestions view reports pointer
   // intent with the version it rendered, so a report about replaced rows is dropped instead of landing
@@ -550,6 +567,7 @@ export function AddressBar({ active, tabs, showFullUrls, bookmarked, onToggleBoo
             // The address bar taking the keyboard closes the bubble so the prompt makes room for typing. (Chrome
             // goes further and drops the request once the user types; the shell keeps it behind the chip.)
             permissionPromptStore.dismissBubble();
+            void window.piBrowser.translation.closePanel().catch(() => undefined);
             // Focus returning from the suggestions view keeps the draft; a fresh focus shows the full URL.
             const resuming = edit?.context === context;
             selectPending.current = !resuming;
@@ -577,6 +595,19 @@ export function AddressBar({ active, tabs, showFullUrls, bookmarked, onToggleBoo
           placeholder={t("搜索或输入网址", "Search or enter address")}
           spellCheck={false}
         />
+        {active && translationAllowed ? <button
+          ref={translationTrigger}
+          type="button"
+          className={`nav translation-trigger ${translationPanel === active.id ? "on" : ""}`}
+          aria-label={t("翻译此页", "Translate this page")}
+          title={translationPanel === active.id ? undefined : t("翻译此页", "Translate this page")}
+          aria-haspopup="dialog"
+          aria-expanded={translationPanel === active.id}
+          onClick={(event) => {
+            const anchor = event.currentTarget.getBoundingClientRect();
+            void window.piBrowser.translation.togglePanel(active.id, anchor.right + 12, anchor.bottom + 4).catch(() => undefined);
+          }}
+        ><TranslationIcon /></button> : null}
         <button
           className={`nav star ${bookmarked ? "on" : ""}`}
           title={bookmarked ? t("取消收藏（⌘D）", "Remove bookmark (⌘D)") : t("收藏此页（⌘D）", "Bookmark this page (⌘D)")}

@@ -230,6 +230,9 @@ importers:
       croner:
         specifier: 10.0.1
         version: 10.0.1
+      eld:
+        specifier: 2.1.1
+        version: 2.1.1
       electron-chrome-extensions:
         specifier: 4.10.0
         version: 4.10.0(patch_hash=5303c25165680d40c72c7ab8e8285d60080fe00b47f00fbbcb2e677f913527c8)(supports-color@7.2.0)
@@ -1828,6 +1831,10 @@ packages:
     resolution: {integrity: sha512-UeJmFfOrAQS8OJWPZ4qtgHyWExa088/MtK5UEyoJGFH67cDEXkZSviOiKRCZ4Xij0zxI3JECgYs3oKx+AizQBA==}
     engines: {node: '>=0.10.0'}
     hasBin: true
+
+  eld@2.1.1:
+    resolution: {integrity: sha512-+WPgDcsV5rAuZR3BTW3rnnv03YvlP2JoHnFGDMLAp13XrDt7n58TBIL9hTmFs4VBVcozGxG/GC5WQILqRqd1pw==}
+    engines: {node: '>=14.17.0'}
 
   electron-builder-squirrel-windows@26.18.0:
     resolution: {integrity: sha512-a2elgTipboXNIsxqS1HOmHMGp4Pd3LJgIZOdIFTOskBSawvxKyZWYWQ1d7KKA4CtINSchYCYEKzhxRqiKZev9Q==}
@@ -5319,6 +5326,8 @@ snapshots:
   ejs@3.1.10:
     dependencies:
       jake: 10.9.4
+
+  eld@2.1.1: {}
 
   electron-builder-squirrel-windows@26.18.0(dmg-builder@26.18.0)(supports-color@7.2.0):
     dependencies:

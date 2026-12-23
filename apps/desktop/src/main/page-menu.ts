@@ -75,8 +75,8 @@ type Item = MenuItemConstructorOptions;
 
 /** The menu for one right-click: Chrome's groups, separated by single separators. The optional
  * `translation` entry rides between the navigation and save groups, where Chrome's Translate item
- * sits, and only for a plain page (no link, no image); the editable variant above never gets one. */
-export function pageMenuItems(context: PageMenuContext, target: PageMenuTarget, translation?: PageTranslateItem): Item[] {
+ * sits. A selected passage gets its own translation action next to Copy and Search. */
+export function pageMenuItems(context: PageMenuContext, target: PageMenuTarget, translation?: PageTranslateItem, selectionTranslation?: PageTranslateItem): Item[] {
   const items: Item[] = [];
   const t = (zh: string, en: string) => uiText(target.language, zh, en);
   const group = (...entries: Item[]) => {
@@ -104,10 +104,11 @@ export function pageMenuItems(context: PageMenuContext, target: PageMenuTarget, 
   const selected = Boolean(selection) && !(context.linkURL && selection === context.linkText.trim());
   if (selected) {
     const quote = truncate(selection);
-    group(
-      { label: t("复制", "Copy"), click: () => target.copy() },
-      { label: t(`使用 ${ENGINE_LABEL[target.engine]} 搜索“${quote}”`, `Search ${ENGINE_LABEL[target.engine]} for "${quote}"`), click: () => target.search(selection) },
-    );
+    group({ label: t("复制", "Copy"), click: () => target.copy() });
+    if (selectionTranslation) group(selectionTranslation);
+    const search = { label: t(`使用 ${ENGINE_LABEL[target.engine]} 搜索“${quote}”`, `Search ${ENGINE_LABEL[target.engine]} for "${quote}"`), click: () => target.search(selection) };
+    if (selectionTranslation) group(search);
+    else items.push(search);
   }
   const link = context.linkURL;
   if (link) {
@@ -136,7 +137,7 @@ export function pageMenuItems(context: PageMenuContext, target: PageMenuTarget, 
     { label: t("前进", "Forward"), enabled: target.canGoForward, click: () => target.forward() },
     { label: t("重新加载", "Reload"), click: () => target.reload() },
   );
-  if (translation && !link && !image) {
+  if (translation && !selected && !link && !image) {
     group({ label: translation.label, enabled: translation.enabled, click: () => translation.click() });
   }
   group({ label: t("网页另存为…", "Save As…"), click: () => target.savePage() }, { label: t("打印…", "Print…"), click: () => target.print() });

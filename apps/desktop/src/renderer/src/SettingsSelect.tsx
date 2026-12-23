@@ -5,12 +5,13 @@ export type SettingsSelectOption<V extends string> = {
   value: V;
   label: string;
   description?: string;
+  tag?: string;
 };
 
 // Custom dropdown for setting rows: the native <select> popup ignores the shell theme, so this
 // renders a trigger button plus an anchored listbox that follows the shell tokens. Selection is
 // the only commit path (no blur), matching the settings page's save-immediately semantics.
-export function SettingsSelect<V extends string>({ id, value, options, onChange, describedBy, labelled = false, disabled = false }: {
+export function SettingsSelect<V extends string>({ id, value, options, onChange, describedBy, labelled = false, disabled = false, label, menuTitle, align = "right", className }: {
   id: string;
   value: V;
   options: ReadonlyArray<SettingsSelectOption<V>>;
@@ -18,6 +19,10 @@ export function SettingsSelect<V extends string>({ id, value, options, onChange,
   describedBy?: string;
   labelled?: boolean;
   disabled?: boolean;
+  label?: string;
+  menuTitle?: string;
+  align?: "left" | "right";
+  className?: string;
 }) {
   const [open, setOpen] = useState(false);
   const [up, setUp] = useState(false);
@@ -25,6 +30,7 @@ export function SettingsSelect<V extends string>({ id, value, options, onChange,
   const rootRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const typeahead = useRef({ keys: "", at: 0 });
 
   const selectedIndex = Math.max(0, options.findIndex((option) => option.value === value));
   const selected = options[selectedIndex];
@@ -40,6 +46,7 @@ export function SettingsSelect<V extends string>({ id, value, options, onChange,
   };
 
   const openMenu = () => {
+    typeahead.current = { keys: "", at: 0 };
     setActive(selectedIndex);
     setOpen(true);
   };
@@ -121,23 +128,32 @@ export function SettingsSelect<V extends string>({ id, value, options, onChange,
     } else if (event.key === "End") {
       event.preventDefault();
       setActive(count - 1);
-    } else if (event.key === "Enter") {
+    } else if (event.key === "Enter" || (event.key === " " && !typeahead.current.keys)) {
       event.preventDefault();
       const option = options[active];
       if (option) choose(option);
     } else if (event.key === "Tab") {
-      setOpen(false);
+      close();
+    } else if (label && event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      const now = event.timeStamp;
+      const keys = (now - typeahead.current.at < 650 ? typeahead.current.keys : "") + event.key.toLocaleLowerCase();
+      typeahead.current = { keys, at: now };
+      const prefix = /^(.)(?:\1)+$/u.test(keys) ? keys[0]! : keys;
+      const match = options.findIndex((_, index) => options[(index + active + 1) % count]?.label.toLocaleLowerCase().startsWith(prefix));
+      if (match >= 0) setActive((match + active + 1) % count);
+      event.preventDefault();
     }
   };
 
   return (
-    <div className={`settings-select${open ? " open" : ""}${up ? " up" : ""}`} ref={rootRef}>
+    <div className={`settings-select${open ? " open" : ""}${up ? " up" : ""}${className ? " " + className : ""}`} data-align={align} ref={rootRef}>
       <button
         type="button"
         id={id}
         ref={triggerRef}
         className="settings-select-trigger"
-        role={labelled ? "combobox" : undefined}
+        role={labelled || label ? "combobox" : undefined}
+        aria-label={label}
         aria-labelledby={labelled ? id + "-label" : undefined}
         data-value={value}
         aria-haspopup="listbox"
@@ -148,7 +164,7 @@ export function SettingsSelect<V extends string>({ id, value, options, onChange,
         onClick={() => (open ? close() : openMenu())}
         onKeyDown={onTriggerKeyDown}
       >
-        <span className="settings-select-value">{selected ? selected.label : value}</span>
+        <span className="settings-select-value">{selected ? selected.label + (selected.tag ? ` (${selected.tag})` : "") : value}</span>
         <span className="settings-select-caret" aria-hidden="true">
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="m6 9 6 6 6-6" /></svg>
         </span>
@@ -158,12 +174,14 @@ export function SettingsSelect<V extends string>({ id, value, options, onChange,
           id={`${id}-menu`}
           className="settings-select-menu"
           role="listbox"
-          aria-labelledby={`${id}-label`}
+          aria-label={label}
+          aria-labelledby={label ? undefined : `${id}-label`}
           ref={menuRef}
           tabIndex={-1}
           aria-activedescendant={options[active] ? `${id}-option-${active}` : undefined}
           onKeyDown={onMenuKeyDown}
         >
+          {menuTitle ? <div className="settings-select-heading" aria-hidden="true">{menuTitle}</div> : null}
           {options.map((option, index) => (
             <button
               type="button"
@@ -174,10 +192,11 @@ export function SettingsSelect<V extends string>({ id, value, options, onChange,
               aria-selected={option.value === value}
               className={`settings-select-option${index === active ? " active" : ""}`}
               tabIndex={-1}
+              onPointerMove={() => { if (label) setActive(index); }}
               onClick={() => choose(option)}
             >
               <span className="settings-select-option-copy">
-                <strong>{option.label}</strong>
+                <strong>{option.label}{option.tag ? <span className="settings-select-tag">{option.tag}</span> : null}</strong>
                 {option.description ? <small>{option.description}</small> : null}
               </span>
               {option.value === value ? (

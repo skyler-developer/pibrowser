@@ -2,6 +2,7 @@ import { t } from "./ui-text";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { clampPanelWidth, INTERNAL_PAGES, LAYOUT, maxPanelWidth, type InternalPage } from "../../shared/ipc";
 import { safeDecodeURIComponent } from "../../shared/address";
+import { blockedTaskHost } from "../../shared/blocked-host";
 import { useSyncExternalStore, type CSSProperties } from "react";
 import { conversations } from "./conversations";
 import productLogo from "./assets/product-logo.png";
@@ -26,7 +27,7 @@ import { TaskGroupPage } from "./TaskGroupPage";
 import { ProjectManagerPage } from "./ProjectManagerPage";
 import { ProjectTrustDialog } from "./ProjectTrustDialog";
 import { TooltipLayer } from "./TooltipLayer";
-import { createProductUiRegistry, ProductUiSlot, type WorkbenchPageContribution } from "./product-plugin-host/ProductUi";
+import { createProductUiRegistry, ProductUiSlot, type WorkbenchPageContribution, type WorkspacePageContribution, type StandalonePageContribution } from "./product-plugin-host/ProductUi";
 import type { ProductUiPlugin } from "@pibrowser/plugin-sdk";
 import { bindProductTabs } from "./product-plugin-host/tabs";
 
@@ -66,6 +67,8 @@ function ToolbarIcon({ kind }: { kind: "chat" | "close" | "menu" }) {
 // Page views are native WebContentsViews laid out by the main process in the remaining area;
 // every width/height here must match LAYOUT and the main process's contentBounds math.
 export function App({ productPlugins, workbenchPages }: { productPlugins: readonly ProductUiPlugin[]; workbenchPages: readonly WorkbenchPageContribution[] }) {
+  const workspacePages = workbenchPages.filter((entry): entry is WorkspacePageContribution => entry.workspaceNavigation !== false);
+  const standalonePages = workbenchPages.filter((entry): entry is StandalonePageContribution => entry.workspaceNavigation === false);
   const [enabledProductPlugins, setEnabledProductPlugins] = useState<ReadonlySet<string>>(() => new Set());
   const productUi = createProductUiRegistry(productPlugins, enabledProductPlugins);
   const toggleProductPlugin = (plugin: ProductUiPlugin) => {
@@ -180,7 +183,7 @@ export function App({ productPlugins, workbenchPages }: { productPlugins: readon
     setFindOpen(false);
     void window.piBrowser.chromeExtensions.openTab().catch(() => setPluginError(t("无法打开扩展管理页，请重试", "Extensions could not be opened. Try again")));
   }, [closeOverlay]);
-  const openWorkbenchPage = async (destination: WorkbenchPageContribution) => {
+  const openWorkbenchPage = async (destination: WorkspacePageContribution) => {
     setFindOpen(false);
     try {
       const tabId = await destination.open();
@@ -239,7 +242,7 @@ export function App({ productPlugins, workbenchPages }: { productPlugins: readon
   // Tabbit's new tab owns the whole page area, including its history drawer. The sidebar preference
   // still applies to ordinary web pages, but must never create a second composer beside this one.
   const newTabSurface = isNewTab && (overlay === "none" || overlay === "taskHistory");
-  const workbenchPageActive = workbenchPages.some(({ page }) => page === activePage);
+  const workbenchPageActive = workspacePages.some(({ page }) => page === activePage);
   const workbenchSurface = newTabSurface || workbenchPageActive;
   const showWorkbenchDrawer = workbenchSurface && (overlay === "taskHistory" || historyLeaving);
   useEffect(() => window.piBrowser.shell.onCaptureShortcut(() => {
@@ -291,6 +294,7 @@ export function App({ productPlugins, workbenchPages }: { productPlugins: readon
     knownTabs.current = live;
   }, [tabs]);
 
+  const [blockedSites, setBlockedSites] = useState<string[]>([]);
   // Settings can change with the tab in the background or in another window.
   useEffect(() => {
     let request = 0;
@@ -305,6 +309,7 @@ export function App({ productPlugins, workbenchPages }: { productPlugins: readon
         hasApiKeys: view.hasApiKeys,
       });
       setImportPrompt({ known: true, pending: view.chromeImportPrompt });
+      setBlockedSites(view.blockedSites);
       }).catch(() => undefined);
     };
     const off = window.piBrowser.settings.onChanged(refresh);
@@ -554,6 +559,7 @@ export function App({ productPlugins, workbenchPages }: { productPlugins: readon
       {fullScreen ? <TrafficLights /> : null}
       <div className="topbar" style={{ left: railWidth, top: stripTop }}>
         <AddressBar active={active} tabs={tabs} showFullUrls={showFullUrls} bookmarked={Boolean(currentBookmark)} onToggleBookmark={toggleBookmark}
+          translationAllowed={!blockedTaskHost(active?.url ?? "", blockedSites)}
           onNavigateCurrentTab={() => {
             // Tabbit replaces its panel tab when a URL is typed over it (B-030): a current-tab
             // navigation away from the new-tab surface dismisses the Agent panel; the session
@@ -680,7 +686,7 @@ export function App({ productPlugins, workbenchPages }: { productPlugins: readon
             width={historyColumnWidth}
             onResize={(width) => { setHistoryColumnWidth(width); void window.piBrowser.shell.setHistoryColumnWidth(width); }}
             onClose={() => closeOverlay()}
-            navigation={!temporary ? workbenchPages.map((destination) => (
+            navigation={!temporary ? workspacePages.map((destination) => (
               <button type="button" key={destination.page} className="history-nav-item" aria-current={destination.page === activePage ? "page" : undefined}
                 onClick={() => void openWorkbenchPage(destination)}><PanelIcon name={destination.icon} /><span>{destination.label}</span></button>
             )) : null}
@@ -757,14 +763,18 @@ export function App({ productPlugins, workbenchPages }: { productPlugins: readon
       {extensionsTabId ? <ExtensionsPage key={extensionsTabId} tabId={extensionsTabId} visible={extensionsActive} /> : null}
       {taskGroupId ? <TaskGroupPage groupId={taskGroupId} tabs={tabs} /> : null}
       {projectsActive ? <ProjectManagerPage /> : null}
-      {workbenchPages.map(({ page, View }) => {
+      {workspacePages.map(({ page, View }) => {
         const tabId = internalTabIds[page];
         const visible = activePage === page;
         return tabId ? <div key={tabId} data-workbench-tab={tabId} hidden={!visible}>
-          <View visible={visible} temporary={temporary} navigationOpen={visible && overlay === "taskHistory"}
+          <View tabId={tabId} visible={visible} temporary={temporary} navigationOpen={visible && overlay === "taskHistory"}
             navigationWidth={historyColumnWidth} onOpenNavigation={(trigger) => openOverlay("taskHistory", trigger)} onOpenConversation={openWorkspaceConversation} />
         </div> : null;
       })}
+      {standalonePages.flatMap(({ page, aliases, View }) =>
+        tabs.filter((tab) => tab.internalPage && (tab.internalPage === page || aliases?.includes(tab.internalPage)))
+          .map(({ id, active: visible, url }) => <View key={id} tabId={id} visible={visible} url={url} />)
+      )}
       <TooltipLayer />
       <ProjectTrustDialog scope={newTabSurface || internalActive ? "full" : "panel"} />
       <PermissionPrompt />

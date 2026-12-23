@@ -7,6 +7,7 @@ import "@pibrowser/plugin-tab-groups/styles.css";
 import "@pibrowser/plugin-top-tabs/styles.css";
 import "@pibrowser/plugin-vertical-tabs/styles.css";
 import { ScheduledTasksPage } from "../ScheduledTasksPage";
+import { TranslationPage } from "../TranslationPage";
 import { t } from "../ui-text";
 import type { WorkbenchPageContribution } from "../product-plugin-host/ProductUi";
 
@@ -19,4 +20,9 @@ export const workbenchPages: readonly WorkbenchPageContribution[] = [{
   icon: "clock",
   open: () => window.piBrowser.scheduledTasks.open(),
   View: (props) => createElement(ScheduledTasksPage, { ...props, api: window.piBrowser.scheduledTasks }),
+}, {
+  page: "translation",
+  aliases: ["quick-translate"],
+  workspaceNavigation: false,
+  View: ({ tabId, visible, url }) => createElement(TranslationPage, { tabId, visible, url, api: window.piBrowser.translation }),
 }];

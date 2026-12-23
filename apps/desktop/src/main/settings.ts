@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { DEFAULT_AGENT_MODE, LAYOUT, type AgentMode, type CustomModelConfig, type CustomProviderConfig, type ModelProviderSettings, type SearchEngine, type TabLayout, type ThemePreference } from "../shared/ipc";
 import { HISTORY_COLUMN_WIDTH, clampHistoryColumnWidth } from "../shared/history-column";
 import { CUSTOM_PROVIDER_ID } from "./discovery-request";
+import { readTranslationPreferences, type TranslationPreferences } from "../shared/translation";
 
 /** Encrypts/decrypts provider keys; the safeStorage-backed adapter lives in ./keychain.ts. */
 export interface KeyEncryption {
@@ -50,6 +51,7 @@ export interface AppSettings {
   /** External Agent CLI control plane (ADR 0028): the token-gated socket serving pibrowser-cli.
    * Off by default; the skill package installs separately via `pibrowser-cli skill install`. */
   externalAgentCli: boolean;
+  translation: TranslationPreferences;
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -72,6 +74,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   chromeImportPromptDismissed: false,
   lastChromeImport: null,
   externalAgentCli: false,
+  translation: readTranslationPreferences(null),
 };
 
 export function isThemePreference(value: unknown): value is ThemePreference {
@@ -340,6 +343,7 @@ export class SettingsStore {
       chromeImportPromptDismissed: fileFields.chromeImportPromptDismissed === true,
       lastChromeImport: lastChromeImport(fileFields.lastChromeImport),
       externalAgentCli: fileFields.externalAgentCli === true,
+      translation: readTranslationPreferences(fileFields.translation),
     };
   }
 

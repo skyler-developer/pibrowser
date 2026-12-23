@@ -46,7 +46,7 @@ import { CliBridge } from "./cli-bridge";
 import { removeControlState, removeEndpoint, writeControlState } from "./cli-endpoint";
 import { cliLauncherStatus, installCliLauncher } from "./cli-install";
 import { CliService } from "./cli-service";
-import { blockedTaskHost } from "./blocked-host";
+import { blockedTaskHost } from "../shared/blocked-host";
 import { isTaskPageUrl } from "./task-browser";
 import { engineSearchUrl, resolveInput } from "./address";
 import { IMAGE_SEARCH_URL, isWebUrl, pageMenuItems, type PageMenuTarget, type PageTranslateItem } from "./page-menu";
@@ -69,7 +69,8 @@ import { StatusBubble } from "./status-bubble";
 import { ShellTooltip } from "./shell-tooltip";
 import { PermissionPromptView } from "./permission-prompt-view";
 import { TranslateBubble } from "./translate-bubble";
-import { pageMatchesTarget, targetLanguageFor, TranslateManager } from "./translate";
+import { detectTranslationLanguage, TranslateManager } from "./translate";
+import { editTranslationList, isTranslationSection, readTranslationPreferences, TRANSLATION_LIMIT, type TranslationPreferences } from "../shared/translation";
 import { TaskStore } from "./task-store";
 import { ScheduledTasks } from "./scheduled-tasks";
 import { buildAppMenu } from "./menu";
@@ -101,6 +102,7 @@ const INTERNAL_PAGE_RELOAD: Partial<Record<InternalPage, string>> = {
   downloads: IPC.DOWNLOADS_RELOAD,
   history: IPC.BROWSER_HISTORY_RELOAD,
   extensions: IPC.CHROME_EXTENSIONS_RELOAD,
+  "quick-translate": IPC.TRANSLATION_RELOAD,
 };
 type BrowserMenuResult = BrowserMenuPageAction | "restore-focus" | null;
 /** Sidebar show/hide transition: one eased width sweep, re-laid out at roughly display rate. */
@@ -168,6 +170,7 @@ function freeLoopbackPort(): Promise<number> {
 
 interface Shell {
   win: BrowserWindow;
+  recordingTranslationShortcut?: boolean;
   tabs: TabManager;
   agent: AgentProcess;
   /** Rail collapse is per-window state, mirrored to the renderer. */
@@ -206,6 +209,8 @@ interface Shell {
   tooltip?: ShellTooltip;
   /** Page translation state machine (main/translate.ts): one entry per tab, driven by the page menu. */
   translate?: TranslateManager;
+  /** Identifies the latest page context menu request while its translation entry is prepared. */
+  pageMenuRequest?: symbol;
   /** The canonical folder this window's native project picker just returned. `projects.create` may
    * register only this path, so the renderer cannot turn an arbitrary directory into a project cwd
    * (ADR 0016 decision 2: the renderer names projects by id, never by filesystem path). */
@@ -214,6 +219,7 @@ interface Shell {
 
 export class ShellApp {
   private readonly shells = new Map<number, Shell>();
+  private readonly translationCache = new Map<string, string>();
   private readonly areaCapture = new AreaCapture();
   private lastFocusedShell?: Shell;
   private readonly closingAgents = new Set<AgentProcess>();
@@ -914,7 +920,16 @@ export class ShellApp {
       if (!this.areaCapture.isOpen && !win.isDestroyed()) win.webContents.send(IPC.SHELL_CAPTURE_SHORTCUT);
       return true;
     };
-    win.webContents.on("before-input-event", onCaptureKey);
+    const onBrowserKey = (event: Electron.Event, input: Electron.Input) => {
+      if (shellRecord.recordingTranslationShortcut && win.webContents.isFocused()) return false;
+      const tabId = shellRecord.tabs?.activeTabId();
+      if (tabId && shellRecord.translate?.handleShortcut(tabId, input)) {
+        event.preventDefault();
+        return true;
+      }
+      return onCaptureKey(event, input);
+    };
+    win.webContents.on("before-input-event", onBrowserKey);
     const networkLog = new NetworkLog(join(this.userData, "network", `w-${++this.windowSeq}`));
     const consoleLog = new ConsoleLog(join(this.userData, "console", `w-${this.windowSeq}`));
     let closing = false;
@@ -951,9 +966,8 @@ export class ShellApp {
         }
         return contents.loadFile(join(import.meta.dirname, "../renderer/index.html"), { query });
       },
-      onAction: (kind) => shellRecord.translate?.bubbleAction(kind),
+      onAction: async (token, kind, value) => { await shellRecord.translate?.overlayAction(token, kind, value); },
     });
-    shellRecord.translateBubble.load();
     shellRecord.tooltip = new ShellTooltip({
       contentView: win.contentView,
       preload: join(import.meta.dirname, "../preload/index.js"),
@@ -984,11 +998,11 @@ export class ShellApp {
       bounds: () => this.contentBounds(shellRecord),
       onLayout: () => {
         shellRecord.statusBubble?.layout();
-        shellRecord.translateBubble?.layout();
+        shellRecord.translate?.layout();
       },
       engine: () => this.settings.searchEngine,
       onVisit: (url, title) => this.history.record(url, title),
-      onContextMenu: (tabId, payload) => this.showPageContextMenu(shellRecord, tabId, payload),
+      onContextMenu: (tabId, payload) => void this.showPageContextMenu(shellRecord, tabId, payload),
       zoomLevel: (host) => this.zoom.get(host),
       onZoomChange: (host, level) => this.zoom.set(host, level),
       onFindResult: (result) => win.webContents.send(IPC.TABS_FIND_RESULT, result),
@@ -999,10 +1013,26 @@ export class ShellApp {
       networkLog,
       consoleLog,
       onPageInteract: () => {
+        shellRecord.pageMenuRequest = undefined;
         shellRecord.browserMenu?.close();
+        shellRecord.translate?.closePanel();
+        shellRecord.translate?.dismissSelection();
         this.dismissOmniboxPopup(shellRecord);
       },
-      onPageKey: onCaptureKey,
+      onPageScroll: () => {
+        shellRecord.translate?.pageScrolled();
+        shellRecord.translate?.scheduleViewport();
+      },
+      onPageLoaded: (tabId) => void shellRecord.translate?.documentReady(tabId),
+      onPageSelectionGesture: (tabId) => shellRecord.translate?.selectionGesture(tabId),
+      onPageModifier: (tabId, input) => {
+        if (!input.isAutoRepeat && !input.isComposing) shellRecord.translate?.hoverKey(input.code === "Backquote" ? "Backquote" : input.key, input.type === "keyDown");
+        if (input.type === "keyUp" && (input.shift || input.key === "Shift" || (input.key.toLowerCase() === "a" && (input.meta || input.control)))) {
+          shellRecord.translate?.selectionGesture(tabId);
+        }
+        if (input.type === "keyDown" && input.key === "Escape") shellRecord.translate?.dismissSelection();
+      },
+      onPageKey: onBrowserKey,
       onEmpty: () => {
         if (!closing) win.close();
       },
@@ -1025,7 +1055,7 @@ export class ShellApp {
         shellRecord.translate?.navigated(tabId);
         this.cancelPermissions(tabId, "navigated");
       },
-      onDocumentReady: (tabId) => shellRecord.translate?.noteDocumentReady(tabId),
+      onMainFrameUrlChanged: (tabId) => shellRecord.translate?.urlChanged(tabId),
       onTabClosed: (tabId) => {
         shellRecord.translate?.closed(tabId);
         this.cancelPermissions(tabId, "page closed");
@@ -1033,9 +1063,14 @@ export class ShellApp {
       onNavigationError: () => {
         if (!shellRecord.win.isDestroyed()) shellRecord.win.webContents.focus();
       },
-      onPagePointer: (event) => {
-        if (event.type === "move") shellRecord.statusBubble?.pointerMoved(event.x, event.y);
-        else shellRecord.statusBubble?.pointerLeft();
+      onPagePointer: (tabId, event) => {
+        if (event.type === "move") {
+          shellRecord.statusBubble?.pointerMoved(event.x, event.y);
+          shellRecord.translate?.pointerMoved(tabId, event.x, event.y, event.modifiers);
+        } else {
+          shellRecord.statusBubble?.pointerLeft();
+          shellRecord.translate?.pointerLeft();
+        }
       },
       onSelection: (tabId, text, url) => sendToShell(IPC.TABS_SELECTION, tabId, text, url),
       onTitle: (title) => {
@@ -1070,9 +1105,13 @@ export class ShellApp {
     // Trackpad Settings is set to "Swipe with two or three fingers".
     win.on("swipe", (_event, direction) => tabs.swipe(direction));
     win.on("blur", () => {
+      shellRecord.pageMenuRequest = undefined;
       shellRecord.browserMenu?.close();
       shellRecord.siteInfo?.close();
       shellRecord.statusBubble?.hide();
+      shellRecord.translate?.closePanel();
+      shellRecord.translate?.dismissSelection();
+      shellRecord.translate?.pointerLeft();
       shellRecord.tooltip?.hide();
     });
     win.on("close", () => {
@@ -1148,7 +1187,23 @@ export class ShellApp {
       agent,
       tabs,
       locale: () => app.getLocale(),
-      publish: (state) => shellRecord.translateBubble?.setState(state),
+      preferences: () => this.settings.translation,
+      blockedSites: () => this.settings.blockedSites,
+      savePreferences: (update) => this.updateTranslationPreferences(update),
+      bounds: () => this.contentBounds(shellRecord),
+      publish: (state, anchor) => shellRecord.translateBubble?.setState(state, anchor),
+      panelChanged: (tabId, focusTrigger) => {
+        if (focusTrigger && !win.isDestroyed() && win.isFocused()) win.webContents.focus();
+        sendToShell(IPC.TRANSLATION_PANEL_CHANGED, tabId, focusTrigger);
+      },
+      open: (page) => tabs.openInternalPage(page),
+      copy: async (text) => { await clipboard.writeText(text); },
+      modelKey: () => {
+        const { providerId, modelId } = this.settings.selectedModel;
+        const custom = this.settings.customProviders.find((provider) => provider.id === providerId);
+        return JSON.stringify([providerId, modelId, custom?.baseUrl]);
+      },
+      cache: temporary ? new Map() : this.translationCache,
     });
     this.shells.set(windowId, shellRecord);
     if (!this.lastFocusedShell || win.isFocused()) this.lastFocusedShell = shellRecord;
@@ -1179,7 +1234,10 @@ export class ShellApp {
       const active = list.find((tab) => tab.active);
       // Chrome drops the bubble at once on a tab switch: the link belonged to the page that was in front.
       if (active?.id !== previousActiveId) {
+        shellRecord.recordingTranslationShortcut = false;
+        shellRecord.pageMenuRequest = undefined;
         this.areaCapture.cancel(win);
+        if (active && !active.loading && !active.navigationError) void shellRecord.translate?.documentReady(active.id);
         shellRecord.statusBubble?.hide();
         shellRecord.browserMenu?.close();
       }
@@ -1219,6 +1277,8 @@ export class ShellApp {
     const maxHeight = height - y - BROWSER_MENU_SHADOW;
     if (menuWidth < 1 || maxHeight < 24) return Promise.resolve(null);
 
+    owner.translate?.closePanel();
+    owner.translate?.dismissSelection();
     owner.siteInfo?.close();
     this.dismissOmniboxPopup(owner);
     owner.tooltip?.hide();
@@ -1336,6 +1396,7 @@ export class ShellApp {
 
   /** Site info must be stacked above the tab's native view, not merely above the shell DOM. */
   private async toggleSiteInfo(owner: Shell, tabId: unknown, url: unknown, x: unknown, y: unknown): Promise<void> {
+    owner.translate?.closePanel();
     const { win, tabs } = owner;
     if (typeof tabId !== "string" || typeof url !== "string" || typeof x !== "number" || typeof y !== "number" ||
       !Number.isFinite(x) || !Number.isFinite(y) || tabs.activeTabId() !== tabId) return;
@@ -1693,13 +1754,28 @@ export class ShellApp {
   }
 
   /** E1: Chrome's page context menu from the click context; page-menu.ts owns the items. */
-  private showPageContextMenu(shell: Shell, tabId: string, payload: PageContextMenu): void {
+  private async showPageContextMenu(shell: Shell, tabId: string, payload: PageContextMenu): Promise<void> {
     const tab = shell.tabs.tab(tabId);
-    if (!tab) return;
+    if (!tab || shell.win.isDestroyed() || !shell.tabs.pageViewPaints(tabId) || tab.pendingUrl) return;
     const wc = tab.view.webContents;
+    if (wc.isDestroyed()) return;
+    const url = wc.getURL();
+    const translate = !payload.isEditable && !payload.selectionText.trim() && !payload.linkURL && !(payload.mediaType === "image" && payload.srcURL) && shell.translate?.canTranslate(wc)
+      ? shell.translate : undefined;
+    let matchesTarget = false;
+    if (translate && !translate.stateOf(tabId)) {
+      const request = Symbol();
+      const version = tab.navigationVersion;
+      shell.pageMenuRequest = request;
+      matchesTarget = await translate.pageMatchesTarget(wc, tabId);
+      if (shell.pageMenuRequest !== request) return;
+      shell.pageMenuRequest = undefined;
+      if (shell.win.isDestroyed() || wc.isDestroyed() || !shell.tabs.pageViewPaints(tabId) || tab.navigationVersion !== version) return;
+    } else {
+      shell.pageMenuRequest = undefined;
+    }
     const beside = shell.tabs.indexOf(tabId) + 1;
     const engine = this.settings.searchEngine;
-    const url = wc.getURL();
     const target: PageMenuTarget = {
       language: uiLanguage(),
       engine,
@@ -1727,7 +1803,9 @@ export class ShellApp {
       viewSource: () => void shell.tabs.create(`view-source:${url}`, { atIndex: beside }),
       inspect: () => wc.inspectElement(payload.x, payload.y),
     };
-    const menu = Menu.buildFromTemplate(pageMenuItems(payload, target, this.translateMenuEntry(shell, tabId)));
+    const translation = translate?.canTranslate(wc) ? this.translateMenuEntry(translate, tabId, matchesTarget) : undefined;
+    const selection = shell.translate?.canTranslateSelection(wc, payload) ? this.selectionTranslateMenuEntry(shell.translate, tabId, payload) : undefined;
+    const menu = Menu.buildFromTemplate(pageMenuItems(payload, target, translation, selection));
     const extensionItems = this.chromeExtensions?.contextMenuItems(wc, payload.raw) ?? [];
     if (extensionItems.length) {
       menu.append(new MenuItem({ type: "separator" }));
@@ -1736,31 +1814,28 @@ export class ShellApp {
     menu.popup({ window: shell.win });
   }
 
-  /** The page menu's translation entry for a tab: 翻译为… when idle, the state's action while a
-   * translation runs or has settled, and nothing for pages that cannot be translated (internal
-   * pages, devtools, view-source). The page's own language tag comes from TranslateManager's
-   * dom-ready cache, so building the menu never waits on the page's main thread. */
-  private translateMenuEntry(shell: Shell, tabId: string): PageTranslateItem | undefined {
-    const translate = shell.translate;
-    if (!translate) return undefined;
-    const tab = shell.tabs.tab(tabId);
-    if (!tab) return undefined;
-    const wc = tab.view.webContents;
-    if (!isWebUrl(wc.getURL())) return undefined;
+  private selectionTranslateMenuEntry(translate: TranslateManager, tabId: string, payload: PageContextMenu): PageTranslateItem {
+    const language = translate.selectionTargetLanguage();
+    return { label: t(`翻译为 ${language}`, `Translate selection to ${language}`), enabled: true, click: () => void translate.readSelection(tabId, payload) };
+  }
+
+  /** The translation state takes precedence over the language of the document it came from. */
+  private translateMenuEntry(translate: TranslateManager, tabId: string, matchesTarget: boolean): PageTranslateItem {
     const state = translate.stateOf(tabId);
     if (state && state.phase !== "failed") {
       // Translating or settled: the state's own action. An extraction (0 done) or a just-started
       // run cancels without a count to show.
       return state.phase === "translated"
-        ? { label: t("显示原文", "Show original"), enabled: true, click: () => translate.restore(tabId) }
-        : { label: state.done > 0 ? t(`取消翻译（已翻译 ${state.done} 段）`, `Cancel translation (${state.done} translated)`) : t("取消翻译", "Cancel translation"), enabled: true, click: () => translate.cancel(tabId) };
+        ? { label: t("显示原文", "Show original"), enabled: true, click: () => void translate.restore(tabId) }
+        : { label: state.done > 0 ? t(`取消翻译（已翻译 ${state.done} 段）`, `Cancel translation (${state.done} translated)`) : t("取消翻译", "Cancel translation"), enabled: true, click: () => void translate.cancel(tabId) };
     }
     if (state) return { label: t("翻译失败，重试", "Translation failed, retry"), enabled: true, click: () => void translate.retry(tabId) };
-    const locale = app.getLocale();
-    if (pageMatchesTarget(translate.pageLangOf(tabId), locale)) {
-      return { label: t(`页面已是${targetLanguageFor(locale)}`, `Page is already in ${targetLanguageFor(locale)}`), enabled: false, click: () => {} };
+    if (translate.hasHover(tabId)) return { label: t("显示原文", "Show original"), enabled: true, click: () => void translate.restore(tabId) };
+    const language = translate.targetLanguage(tabId);
+    if (matchesTarget) {
+      return { label: t(`页面已是${language}`, `Page is already in ${language}`), enabled: false, click: () => {} };
     }
-    return { label: t(`翻译为${targetLanguageFor(locale)}`, `Translate to ${targetLanguageFor(locale)}`), enabled: true, click: () => void translate.start(tabId) };
+    return { label: t("翻译", "Translate"), enabled: true, click: () => void translate.start(tabId) };
   }
 
   /** Save Link As… / Save Image As…: ask where first, as Chrome does, then download to the chosen file. */
@@ -2157,6 +2232,74 @@ export class ShellApp {
       if (owner.temporary || event.senderFrame !== event.sender.mainFrame) throw new Error(t("请在普通窗口管理定时任务。", "Manage scheduled tasks in a regular window."));
       return owner;
     };
+    const translationWindow = (event: Electron.IpcMainInvokeEvent) => {
+      const owner = this.shellFor(event.sender.id);
+      if (event.senderFrame !== event.sender.mainFrame || !owner.translate) throw new Error("translation requires the shell's main frame");
+      return { owner, translate: owner.translate };
+    };
+    const quickIsOpen = (owner: Shell, id: unknown): id is string =>
+      typeof id === "string" && owner.tabs.list().some((tab) => tab.id === id && tab.internalPage === "quick-translate");
+    ipcMain.handle(IPC.TRANSLATION_TOGGLE_PANEL, (event, tabId: unknown, right: unknown, top: unknown) => {
+      const { owner, translate } = translationWindow(event);
+      const anchor = finitePoint(right, top);
+      if (typeof tabId !== "string" || !anchor || owner.tabs.activeTabId() !== tabId || blockedTaskHost(owner.tabs.urlForTab(tabId), this.settings.blockedSites)) return;
+      owner.browserMenu?.close();
+      owner.siteInfo?.close();
+      owner.tooltip?.hide();
+      this.dismissOmniboxPopup(owner);
+      translate.togglePanel(tabId, anchor[0], anchor[1]);
+    });
+    ipcMain.handle(IPC.TRANSLATION_CLOSE_PANEL, (event) => translationWindow(event).translate.closePanel());
+    ipcMain.handle(IPC.TRANSLATION_OPEN, (event, page: unknown) => {
+      const { owner } = translationWindow(event);
+      if (page !== "translation" && page !== "quick-translate") throw new Error("unknown translation page");
+      return owner.tabs.openInternalPage(page);
+    });
+    ipcMain.handle(IPC.TRANSLATION_NAVIGATE, (event, tabId: unknown, section: unknown) => {
+      const { owner } = translationWindow(event);
+      if (typeof tabId !== "string" || !isTranslationSection(section)) return;
+      return owner.tabs.navigateTranslation(tabId, section);
+    });
+    ipcMain.on(IPC.TRANSLATION_RECORD_SHORTCUT, (event, active: unknown) => {
+      const owner = this.shells.get(event.sender.id);
+      if (!owner || event.senderFrame !== event.sender.mainFrame) return;
+      const tabId = owner.tabs.activeTabId();
+      owner.recordingTranslationShortcut = active === true && !!tabId && internalPageForUrl(owner.tabs.urlForTab(tabId)) === "translation";
+    });
+    ipcMain.handle(IPC.TRANSLATION_PREFERENCES, (event) => ({ ...this.settings.translation, defaultTarget: translationWindow(event).translate.defaultTarget() }));
+    ipcMain.handle(IPC.TRANSLATION_SAVE_PREFERENCES, (event, update: unknown) => {
+      translationWindow(event);
+      return this.updateTranslationPreferences(() => update);
+    });
+    ipcMain.handle(IPC.TRANSLATION_EDIT_LIST, (event, change: unknown) => {
+      translationWindow(event);
+      return this.updateTranslationPreferences((current) => editTranslationList(change, current));
+    });
+    ipcMain.handle(IPC.TRANSLATION_CLEAR_CACHE, (event) => {
+      translationWindow(event);
+      this.translationCache.clear();
+      for (const owner of this.shells.values()) owner.translate?.clearCache();
+    });
+    ipcMain.handle(IPC.TRANSLATION_DETECT, (event, text: unknown) => {
+      translationWindow(event);
+      return typeof text === "string" ? detectTranslationLanguage(text) : null;
+    });
+    ipcMain.handle(IPC.TRANSLATION_QUICK, (event, tabId: unknown, request: unknown) => {
+      const { owner, translate } = translationWindow(event);
+      if (!quickIsOpen(owner, tabId)) return { ok: false, error: t("快速翻译页已关闭", "The quick translation tab has closed") };
+      return translate.quickTranslate(tabId, request, (progress) => {
+        if (!owner.win.isDestroyed()) owner.win.webContents.send(IPC.TRANSLATION_QUICK_PROGRESS, progress);
+      });
+    });
+    ipcMain.handle(IPC.TRANSLATION_QUICK_CANCEL, (event, tabId: unknown, id: unknown) => {
+      const { translate } = translationWindow(event);
+      if (typeof tabId === "string") translate.cancelQuick(tabId, id);
+    });
+    ipcMain.handle(IPC.TRANSLATION_COPY, async (event, text: unknown) => {
+      translationWindow(event);
+      if (typeof text !== "string" || text.length > TRANSLATION_LIMIT * 6) throw new Error("invalid translation clipboard content");
+      await clipboard.writeText(text);
+    });
     ipcMain.handle(IPC.SCHEDULED_TASKS_OPEN, (event) => scheduleWindow(event).tabs.openInternalPage("scheduled-tasks"));
     ipcMain.handle(IPC.SCHEDULED_TASKS_LIST, (event) => { scheduleWindow(event); return this.scheduledTasks.list(); });
     ipcMain.handle(IPC.SCHEDULED_TASKS_SAVE, (event, id: unknown, draft: unknown) => { scheduleWindow(event); this.scheduledTasks.save(id, draft); });
@@ -2595,6 +2738,7 @@ export class ShellApp {
       // The settings page can change the tab layout, which moves every window's page area.
       for (const shell of this.shells.values()) {
         shell.tabs.layout();
+        shell.translate?.preferencesChanged();
         shell.win.webContents.send(IPC.SHELL_LAYOUT_CHANGED, this.layoutState(shell));
       }
       // The external CLI switch (ADR 0028) starts/stops the control plane immediately.
@@ -2687,6 +2831,22 @@ export class ShellApp {
     for (const { win } of this.shells.values()) {
       if (!win.isDestroyed()) win.webContents.send(IPC.SETTINGS_CHANGED);
     }
+  }
+
+  private updateTranslationPreferences(update: (current: TranslationPreferences) => unknown) {
+    return this.settingsUpdates.run(async () => {
+      const current = this.settings.translation;
+      const translation = readTranslationPreferences(update(current), current);
+      const settings = { ...this.settings, translation };
+      this.settingsStore.save(settings);
+      this.settings = settings;
+      for (const owner of this.shells.values()) {
+        if (owner.win.isDestroyed()) continue;
+        owner.translate?.preferencesChanged();
+        owner.win.webContents.send(IPC.TRANSLATION_PREFERENCES_CHANGED, translation);
+      }
+      return translation;
+    });
   }
 
   /** The pages of one folder (or of the bar) as a native menu below `x`/`y`, with nested folders as submenus. */

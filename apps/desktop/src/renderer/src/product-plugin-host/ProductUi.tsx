@@ -5,6 +5,7 @@ import type { PanelIconName } from "../PanelIcon";
 
 /** Full workbench pages are available to statically bundled providers with host-injected tools. */
 export interface WorkbenchPageProps {
+  tabId: string;
   visible: boolean;
   temporary: boolean;
   navigationOpen: boolean;
@@ -13,13 +14,24 @@ export interface WorkbenchPageProps {
   onOpenConversation(id: string): Promise<void>;
 }
 
-export interface WorkbenchPageContribution {
+export interface WorkspacePageContribution {
   page: InternalPage;
   label: string;
   icon: PanelIconName;
   open(): Promise<string>;
   View: ComponentType<WorkbenchPageProps>;
+  workspaceNavigation?: true;
 }
+
+export interface StandalonePageContribution {
+  page: InternalPage;
+  aliases?: readonly InternalPage[];
+  /** Standalone utilities mount in browser tabs and have no Agent history destination. */
+  workspaceNavigation: false;
+  View: ComponentType<Pick<WorkbenchPageProps, "tabId" | "visible"> & { url: string }>;
+}
+
+export type WorkbenchPageContribution = WorkspacePageContribution | StandalonePageContribution;
 
 export type ProductUiRegistry = {
   readonly [K in Region]?: { pluginId: string; View: ComponentType<ProductUiRegions[K]> };

@@ -18,6 +18,7 @@ import type {
   ModelProviderSettings,
 } from "@pibrowser/agent-core";
 import type { ProductMenuItem, ProductMenuRequest } from "@pibrowser/plugin-sdk";
+import { translationSectionForUrl, type TranslationOverlayAction, type TranslationOverlayState } from "./translation";
 
 export type {
   AgentEvent,
@@ -41,6 +42,8 @@ export const INTERNAL_PAGES = {
   "task-group": { url: "pibrowser://task-group", title: "任务组" },
   projects: { url: "pibrowser://projects", title: "我的项目" },
   "scheduled-tasks": { url: "pibrowser://scheduled-tasks", title: "定时任务" },
+  translation: { url: "pibrowser://translation", title: "翻译选项" },
+  "quick-translate": { url: "pibrowser://quick-translate", title: "快速翻译" },
 } as const;
 
 export type InternalPage = keyof typeof INTERNAL_PAGES;
@@ -55,6 +58,10 @@ export function internalPageForUrl(url: string): InternalPage | undefined {
   if (/^(?:pibrowser|chrome):\/\/task-group(?:\/|\?|$)/i.test(url)) return "task-group";
   if (/^(?:pibrowser|chrome):\/\/projects\/?$/i.test(url)) return "projects";
   if (/^pibrowser:\/\/scheduled-tasks\/?$/i.test(url)) return "scheduled-tasks";
+  if (/^pibrowser:\/\/translation\/?$/i.test(url)) return "translation";
+  if (/^pibrowser:\/\/quick-translate\/?$/i.test(url)) return "quick-translate";
+  const translation = translationSectionForUrl(url);
+  if (translation) return translation === "quick" ? "quick-translate" : "translation";
   return undefined;
 }
 
@@ -306,17 +313,6 @@ export interface StatusBubbleApi {
   pointer(x: number, y: number): void;
 }
 
-/** Page translation (ExecPlan 2026-12-14 P1): the state of one tab's translation, published by
- * the main process's TranslateManager. `idle` is the absence of an entry. */
-export interface TranslateState {
-  phase: "extracting" | "translating" | "translated" | "failed";
-  /** Paragraphs whose translation is inserted / the page's translatable paragraph count. */
-  done: number;
-  total: number;
-  /** Why a translation failed (user-readable; set only when `phase` is "failed"). */
-  error?: string;
-}
-
 /** One answered translate batch, the shell-facing form of the wire result: either the translations
  * (one per input, by index) or a user-readable error (`error` contains "cancelled" when the batch
  * was cancelled). */
@@ -336,10 +332,11 @@ export type TranslateBatchResult = AgentTranslateBatchResult;
 export interface TranslateBubbleApi {
   /** Asks for the current state once subscribed, since it may have arrived before that. */
   ready(): void;
-  onState(listener: (state: TranslateState | null) => void): () => void;
+  onState(listener: (state: TranslationOverlayState | null) => void): () => void;
   /** Sets the view to this size (CSS px) so it covers only what the card paints. */
-  resize(width: number, height: number): void;
-  action(kind: "cancel" | "restore" | "retry"): void;
+  resize(token: number, width: number, height: number): void;
+  move(token: number, deltaX: number, deltaY: number): void;
+  action(token: number, kind: TranslationOverlayAction, value?: string | boolean): Promise<void>;
 }
 
 /** A browser-history row (H2 history page). */
@@ -1249,7 +1246,25 @@ export const IPC = {
   TRANSLATE_BUBBLE_READY: "translate-bubble:ready",
   TRANSLATE_BUBBLE_STATE: "translate-bubble:state",
   TRANSLATE_BUBBLE_RESIZE: "translate-bubble:resize",
+  TRANSLATE_BUBBLE_MOVE: "translate-bubble:move",
   TRANSLATE_BUBBLE_ACTION: "translate-bubble:action",
+  TRANSLATION_TOGGLE_PANEL: "translation:toggle-panel",
+  TRANSLATION_CLOSE_PANEL: "translation:close-panel",
+  TRANSLATION_PANEL_CHANGED: "translation:panel-changed",
+  TRANSLATION_OPEN: "translation:open",
+  TRANSLATION_NAVIGATE: "translation:navigate",
+  TRANSLATION_RECORD_SHORTCUT: "translation:record-shortcut",
+  TRANSLATION_PREFERENCES: "translation:preferences",
+  TRANSLATION_SAVE_PREFERENCES: "translation:save-preferences",
+  TRANSLATION_EDIT_LIST: "translation:edit-list",
+  TRANSLATION_PREFERENCES_CHANGED: "translation:preferences-changed",
+  TRANSLATION_CLEAR_CACHE: "translation:clear-cache",
+  TRANSLATION_DETECT: "translation:detect",
+  TRANSLATION_QUICK: "translation:quick",
+  TRANSLATION_QUICK_CANCEL: "translation:quick-cancel",
+  TRANSLATION_QUICK_PROGRESS: "translation:quick-progress",
+  TRANSLATION_RELOAD: "translation:reload",
+  TRANSLATION_COPY: "translation:copy",
   OMNIBOX_SUGGEST: "omnibox:suggest",
   OMNIBOX_SEARCH_SUGGEST: "omnibox:search-suggest",
   OMNIBOX_REMOVE_HISTORY: "omnibox:remove-history",
