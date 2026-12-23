@@ -1,87 +1,88 @@
-# PI 浏览器（pibrowser）
+# PI Browser (pibrowser)
+
+English · [简体中文](README.zh-CN.md)
 
 [![GitHub release](https://img.shields.io/github/v/release/skyler-developer/pibrowser.svg)](https://github.com/skyler-developer/pibrowser/releases/latest) [![Downloads](https://img.shields.io/github/downloads/skyler-developer/pibrowser/total.svg)](https://github.com/skyler-developer/pibrowser/releases)
 
-## 产品介绍
+**PI Browser** is an open-source, AI-native browser built on the Pi agent SDK. Describe what you want done. The agent can work across websites using your existing sign-ins, read and edit local files, and save the results on your device.
 
-**PI 浏览器**是一款基于 PI Agent 构建的开源 AI 原生浏览器，支持 PI 生态。你只需描述目标，PI 浏览器就能在你的浏览器环境中完成任务，沿用已有的登录状态，无需重新登录。
+In our evaluations, PI Browser outperformed Tabbit, ego-lite, and Dia on several tasks.
 
-在多项任务评测中，PI 浏览器的表现优于 Tabbit、ego-lite、Dia 等多款 AI 浏览器。
+## Highlights
 
-## 产品亮点
+1. 🌐 **Work directly in the browser.** The agent reads pages and acts across tabs in the same browser session, from gathering information to delivering a result.
+2. 🧩 **Extend the agent with Pi.** In Local mode, use Pi extensions and skills to add tools and capabilities. [Pi SDK](https://github.com/earendil-works/pi)
+3. ⚡ **Coding-first browser automation.** The agent writes and runs code to navigate pages, interact with them, and verify results in a single script.
+4. 🔑 **Local data and bring-your-own-key (BYOK) models.** Browser data stays on your device. Add your own API key to connect directly to your chosen model provider.
+5. 🔌 **Use PI Browser from your existing agent.** On macOS, Codex and Claude Code can use the included skill and the `pibrowser-cli` command-line tool to read pages and work with tabs. [External agent setup](docs/reference/external-agent-cli.md)
 
-1. 🌐 **浏览器即执行环境**。Agent 能快速读取页面内容，在同一浏览器环境中跨页面操作，从理解目标到交付结果，完成整个任务。
-2. 🧩 **支持完整的 PI 生态**。你可以沿用 PI 的扩展方式，按需为 Agent 添加工具和能力。
-3. ⚡ **Coding-first 执行范式**。Agent 通过编写和运行代码操作网页，执行方式针对浏览器场景做了专门优化。在多项任务评测中，PI 浏览器的表现优于 Tabbit、ego-lite、Dia 等多款 AI 浏览器。
-4. 🔑 **数据存本地，模型自己选**。浏览器数据保存在本地。你使用自己的 API Key 直接连接所选的模型服务。
-5. 🔌 **让你常用的 Agent 操作 PI 浏览器**。PI 浏览器提供接入 Skill 和命令行工具 `pibrowser-cli`。Codex、Claude Code 等 Agent 可以通过它们读取网页、操作标签页，把浏览器任务接入现有工作流。[接入说明](docs/reference/external-agent-cli.md)
+## 🎬 Local mode demos
 
-## 🎬 本机模式演示
+### Local development with a live preview
 
-### 本地开发 · 改完源码，左侧预览自动更新
+Ask PI Browser in the sidebar to add a difficulty filter to a hiking website. When the agent saves the code, the preview updates automatically. Changing the filter updates both the list of hikes and the result count.
 
-在右侧对话中让 PI 为徒步网站新增难度筛选。源码保存后，左侧预览自动更新，切换筛选时路线列表和数量随之变化。
+In Local mode, the agent can use network request and response logs alongside browser console logs to debug an issue. It can then edit frontend or backend code and verify the fix in the browser and against the API response.
 
-在本机模式下，PI 浏览器的 Agent 还能读取接口请求与响应日志，以及浏览器控制台日志。做前后端联调时，它可以结合页面表现和日志定位问题，修改前后端代码，再在浏览器中操作页面并核对接口返回，完成从排查、改动到功能验证的整个流程。
-
-![PI 修改本地项目源码，预览自动更新并展示难度筛选](.github/readme-demos/01-live-development.gif)
+![PI Browser edits a local project and the live preview shows the new difficulty filter](.github/readme-demos/01-live-development.gif)
 
 <details>
-<summary>功能验收 · 按需求文档测试商城</summary>
+<summary>Functional testing for an online store</summary>
 
-PI 读取验收需求，操作购物车并提交测试订单，发现小计达到 ¥99 时仍收取 ¥8 运费。
+PI Browser reads the acceptance criteria, tests the cart, and places a test order. It finds that the store still charges ¥8 for shipping when the subtotal reaches ¥99.
 
-![PI 按需求文档测试购物车和下单流程，发现包邮边界问题](.github/readme-demos/02-functional-testing.gif)
+![PI Browser tests the cart and checkout and finds a bug at the free-shipping threshold](.github/readme-demos/02-functional-testing.gif)
 
 </details>
 
 <details>
-<summary>发送邮件 · 把产品周报发到测试邮箱</summary>
+<summary>Sending a weekly report to a test inbox</summary>
 
-PI 读取产品周报的样例指标，写成邮件并发送到本地测试邮箱。页面显示送达回执。
+PI Browser uses sample metrics from a weekly product report to write and send an email to a local test inbox. The page confirms delivery.
 
-![PI 读取产品周报、填写邮件并确认测试邮箱收到邮件](.github/readme-demos/03-email-delivery.gif)
+![PI Browser drafts an email from a weekly product report and confirms delivery to a test inbox](.github/readme-demos/03-email-delivery.gif)
 
 </details>
 
-## 当前状态
+## Current status
 
-项目目前处于 MVP 迭代阶段，已具备基础浏览、登录态持久化、会话历史、BYOK 模型配置和本地交付。对话模式只读，本机模式使用任务专属浏览器执行。
+PI Browser is in active development as an MVP. It supports everyday browsing, persistent sign-ins, conversation history, model configuration, and saving results locally. **Chat** mode can read and navigate webpages. **Local** mode can also act on task tabs and work with local files.
 
-## 快速开始
+## Quick start
 
-### 1. 下载安装
+### 1. Download and install
 
-选择适合你系统的安装包。
+| Platform | Installer | ZIP archive |
+| --- | --- | --- |
+| macOS (Apple Silicon) | [`PI-Browser-mac-arm64.dmg`](https://github.com/skyler-developer/pibrowser/releases/latest/download/PI-Browser-mac-arm64.dmg) | [macOS ZIP](https://github.com/skyler-developer/pibrowser/releases/latest/download/PI-Browser-mac-arm64.zip) |
+| Windows (x64) | [`PI-Browser-win-x64.exe`](https://github.com/skyler-developer/pibrowser/releases/latest/download/PI-Browser-win-x64.exe) | [Windows ZIP](https://github.com/skyler-developer/pibrowser/releases/latest/download/PI-Browser-win-x64.zip) |
 
-| 平台 | 直链下载 | 说明 |
-|---|---|---|
-| macOS (Apple Silicon) | [`PI-Browser-mac-arm64.dmg`](https://github.com/skyler-developer/pibrowser/releases/latest/download/PI-Browser-mac-arm64.dmg) | 亦提供 [zip 版](https://github.com/skyler-developer/pibrowser/releases/latest/download/PI-Browser-mac-arm64.zip) |
-| Windows (x64) | [`PI-Browser-win-x64.exe`](https://github.com/skyler-developer/pibrowser/releases/latest/download/PI-Browser-win-x64.exe) | 亦提供 [zip 版](https://github.com/skyler-developer/pibrowser/releases/latest/download/PI-Browser-win-x64.zip) |
+Find all versions and release notes on [GitHub Releases](https://github.com/skyler-developer/pibrowser/releases).
 
-- 所有版本与完整更新记录：[GitHub Releases](https://github.com/skyler-developer/pibrowser/releases)
-- [Nightly 构建](https://github.com/skyler-developer/pibrowser/releases/tag/nightly)：main 分支最新构建，每日自动更新，随时被覆盖，仅供尝鲜
-- 安装包未做商用代码签名：macOS 为 ad-hoc 签名，首次打开若被 Gatekeeper 拦截，在「系统设置 → 隐私与安全性」点「仍要打开」；Windows 首次运行会弹 SmartScreen，点「更多信息 → 仍要运行」
+Nightly previews from `main` are built daily. Each new build replaces the previous one. [Nightly builds](https://github.com/skyler-developer/pibrowser/releases/tag/nightly)
 
-### 2. 配置模型
+- The macOS build uses an ad-hoc signature. If Gatekeeper blocks it on first launch, open **System Settings → Privacy & Security** and select **Open Anyway**.
+- The Windows installer is unsigned. If SmartScreen prompts you on first launch, select **More info → Run anyway**.
 
-打开 PI 浏览器，进入「设置 → AI 与 Agent」，选择模型供应商和模型，填入你自己的 API Key。首次使用推荐选择 DeepSeek 模型。你也可以添加 OpenAI 或 Anthropic 兼容端点。
+### 2. Configure a model
 
-### 3. 试一个任务
+Open **Settings → AI and agent**, choose a provider and model, and enter your API key. DeepSeek is a good starting point. You can also configure an OpenAI- or Anthropic-compatible endpoint.
 
-打开一个网页，在 Agent 输入框里描述你想完成的事，比如「总结这篇文章，列出三个要点」。
+### 3. Try a task
 
-## 🧭 未来规划
+Open a webpage, switch to **Chat** mode, and ask “Summarize this article in three bullet points.” For tasks that involve taking actions or using local files, switch to **Local** mode.
 
-1. **基于 Chromium fork 构建 PI 浏览器**。让用户从现有浏览器无感迁移，延续原有的浏览习惯。
-2. **以 PI 浏览器为入口，打造面向移动端的 personal Agent**。让 Agent 理解你的目标、偏好和工作习惯，在手机与电脑之间延续任务，协调不同应用完成多步骤工作，并自动处理重复的日常事务。
+## 🧭 Roadmap
 
-## 开发与贡献
+1. **Build PI Browser on a Chromium fork.** Make it easier to move from an existing browser and keep familiar browsing habits.
+2. **Build a personal agent for mobile.** Carry tasks between phone and desktop, coordinate multi-step work across apps, and automate recurring tasks based on your preferences.
 
-- **从源码运行。** 项目使用 Node.js 24 和 pnpm。克隆仓库后，按开发指南安装依赖并启动桌面应用。[开发指南](ARCHITECTURE.md#commands)
-- **反馈问题或提出建议。** 欢迎在 GitHub Issues 报告 Bug 或分享使用场景。报告 Bug 时，请附上 PI 浏览器版本、操作系统和复现步骤。[GitHub Issues](https://github.com/skyler-developer/pibrowser/issues)
-- **提交改动。** 欢迎提交 Pull Request。开发前可查阅源码地图和协作约定，提交前请运行 `pnpm typecheck`、`pnpm lint` 和 `pnpm test`。[源码地图](ARCHITECTURE.md) · [协作约定](AGENTS.md)
+## Development and contributing
 
-更多开发文档见 [文档地图](docs/README.md)。
+- **Run from source.** Use Node.js 24 and the pnpm version pinned by the project. [Development setup](ARCHITECTURE.md#development-setup)
+- **Report an issue or suggest an improvement.** For bug reports, include your PI Browser version, operating system, and steps to reproduce. [GitHub Issues](https://github.com/skyler-developer/pibrowser/issues)
+- **Submit a pull request.** Run `pnpm typecheck`, `pnpm lint`, and `pnpm test` before submitting. [Architecture](ARCHITECTURE.md) · [Contributor guidelines](AGENTS.md)
 
-PI 浏览器以 Apache-2.0 许可证开源。[许可证](LICENSE)
+Find more developer resources in the [documentation index](docs/README.md).
+
+PI Browser is released under the Apache License 2.0. [License](LICENSE)

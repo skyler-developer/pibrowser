@@ -31,7 +31,7 @@
 
 ## 本地与公开边界
 
-`docs/` 下的 Markdown 文档复查后随 Git 分发。根目录 `README.md`、`AGENTS.md`、`ARCHITECTURE.md`、`DESIGN.md`，以及 CLI 与内置 Skill 的公开文档也随库分发。原始资料索引及截图、抓取 JSON、探针脚本等过程材料按 `.gitignore` 留在本地。公开文档里的相对链接须指向随库分发的路径。
+`docs/` 下的 Markdown 文档复查后随 Git 分发。根目录 `README.md`、`README.zh-CN.md`、`AGENTS.md`、`ARCHITECTURE.md`、`DESIGN.md`，以及 CLI 与内置 Skill 的公开文档也随库分发。原始资料索引及截图、抓取 JSON、探针脚本等过程材料按 `.gitignore` 留在本地。公开文档里的相对链接须指向随库分发的路径。
 
 公开调研保留可由已发布产品、公开资料或本仓库实现独立核对的结论。公开前逐份复查正文、表格、更新记录与索引。内部链接、来源标记、文档标题和摘要、人员和账户信息以及抓取原始数据均留在本地，仓库、代码注释、提交、PR 和 issue 遵守同一边界。公开文档提到本地取证产物时使用代码形式的路径及「未随库分发」标注。
 
