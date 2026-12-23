@@ -1,4 +1,5 @@
 import { t } from "./ui-text";
+import { IS_MAC, MOD_KEY } from "./platform";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { clampPanelWidth, INTERNAL_PAGES, LAYOUT, maxPanelWidth, type InternalPage } from "../../shared/ipc";
 import { safeDecodeURIComponent } from "../../shared/address";
@@ -91,6 +92,7 @@ export function App({ productPlugins, workbenchPages }: { productPlugins: readon
   const [showFullUrls, setShowFullUrls] = useState(false);
   const [showBookmarksBar, setShowBookmarksBar] = useState(false);
   const [fullScreen, setFullScreen] = useState(false);
+  const [windowControlsOverlay, setWindowControlsOverlay] = useState(false);
   const [requestedPanelWidth, setPanelWidth] = useState<number>(LAYOUT.sidebarWidth);
   const [panelMaxWidth, setPanelMaxWidth] = useState(() => maxPanelWidth(window.innerWidth, 0));
   const panelWidth = clampPanelWidth(requestedPanelWidth, panelMaxWidth);
@@ -338,6 +340,7 @@ export function App({ productPlugins, workbenchPages }: { productPlugins: readon
       setShowFullUrls(state.showFullUrls);
       setShowBookmarksBar(state.showBookmarksBar);
       setFullScreen(state.fullScreen);
+      setWindowControlsOverlay(state.windowControlsOverlay);
       setHistoryColumnWidth(state.historyColumnWidth);
       setPanelMaxWidth(state.panelMaxWidth);
       if (!drag.current) setPanelWidth(state.panelWidth);
@@ -368,6 +371,10 @@ export function App({ productPlugins, workbenchPages }: { productPlugins: readon
 
   useEffect(() => {
     const style = document.documentElement.style;
+    // Header geometry for the host CSS: the vertical rail moves the top bar right, and Windows'
+    // caption-button overlay claims the top-right box of whichever header touches the window top.
+    document.documentElement.dataset.windowControls = windowControlsOverlay ? "overlay" : "native";
+    document.documentElement.dataset.tabLayout = tabLayout;
     style.setProperty("--panel-w", `${sidebarWidth}px`);
     style.setProperty("--rail-w", `${railWidth}px`);
     style.setProperty("--strip-top", `${stripTop}px`);
@@ -381,7 +388,7 @@ export function App({ productPlugins, workbenchPages }: { productPlugins: readon
     // The toolbar is always above the sidebar. Only the bookmark band shares the sidebar's
     // horizontal space in the vertical layout.
     style.setProperty("--topbar-right", vertical ? `${sidebarWidth}px` : "0px");
-  }, [sidebarWidth, railWidth, stripTop, pageTop, band, vertical]);
+  }, [sidebarWidth, railWidth, stripTop, pageTop, band, vertical, tabLayout, windowControlsOverlay]);
 
   useEffect(() => {
     let cancelled = false;
@@ -503,13 +510,16 @@ export function App({ productPlugins, workbenchPages }: { productPlugins: readon
     // eslint-disable-next-line react-hooks/exhaustive-deps -- toggleBookmark closes over the latest tabs/bookmarks state
   }, [tabs, bookmarks]);
 
-  // Chrome's Cmd+1..9 and Ctrl-Tab work even while the omnibox has focus; TabManager only sees
-  // keys that reach the page views, so the shell covers the same keys while it has the focus.
+  // Chrome's Cmd+1..9 on macOS and Ctrl+1..9 on Windows work even while the omnibox has focus;
+  // TabManager only sees keys that reach the page views, so the shell covers the same keys while
+  // it has the focus.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
-      if (event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey && event.key === "\\") {
-        // Cmd-\ also arrives through the View menu; this is the fallback when the shell has focus.
+      const primary = IS_MAC ? event.metaKey : event.ctrlKey;
+      const secondary = IS_MAC ? event.ctrlKey : event.metaKey;
+      if (primary && !secondary && !event.altKey && !event.shiftKey && event.key === "\\") {
+        // Cmd-\ / Ctrl-\ also arrives through the View menu; this is the fallback when the shell has focus.
         event.preventDefault();
         void window.piBrowser.shell.togglePanel(!window.matchMedia("(prefers-reduced-motion: reduce)").matches);
         return;
@@ -521,7 +531,7 @@ export function App({ productPlugins, workbenchPages }: { productPlugins: readon
         if (tabs[next]) void window.piBrowser.tabs.activate(tabs[next].id);
         return;
       }
-      if (event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey && /^[1-9]$/.test(event.key)) {
+      if (primary && !secondary && !event.altKey && !event.shiftKey && /^[1-9]$/.test(event.key)) {
         const n = Number(event.key);
         const target = n === 9 ? tabs[tabs.length - 1] : tabs[n - 1];
         if (target) {
@@ -577,7 +587,7 @@ export function App({ productPlugins, workbenchPages }: { productPlugins: readon
             ref={chatTrigger}
             type="button"
             className={`chat-toggle ${panelVisible ? "on" : ""}`}
-            title={t("显示 / 隐藏 AI 助手（⌘\\\\）", "Show / hide AI assistant (⌘\\\\)")}
+            title={t(`显示 / 隐藏 AI 助手（${MOD_KEY}\\）`, `Show / hide AI assistant (${MOD_KEY}\\)`)}
             aria-label={t("对话：显示或隐藏 AI 助手", "Chat: show or hide the AI assistant")}
             aria-controls="agent-sidebar"
             aria-pressed={panelVisible}

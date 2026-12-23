@@ -6,14 +6,20 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 
 const require = createRequire(import.meta.url);
 const pw = await import(createRequire(require.resolve("@pibrowser/browser-adapter")).resolve("playwright"));
 const chromium = pw.chromium ?? pw.default.chromium;
 
-const portFile = join(homedir(), "Library", "Application Support", "PI 浏览器", "debug-port");
+// Electron derives userData from the app name; Windows and Linux use their own roots.
+const userData = process.platform === "win32"
+  ? join(process.env.APPDATA || join(homedir(), "AppData", "Roaming"), "PI 浏览器")
+  : process.platform === "darwin"
+    ? join(homedir(), "Library", "Application Support", "PI 浏览器")
+    : join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "PI 浏览器");
+const portFile = join(userData, "debug-port");
 const port = /^\d+$/.test(process.argv[2] ?? "") ? process.argv[2] : existsSync(portFile) ? readFileSync(portFile, "utf8").trim() : undefined;
 if (!port) throw new Error("usage: scroll-check.mjs [debugPort] (or start the shell first)");
 
@@ -97,7 +103,7 @@ await ui.mouse.wheel(0, -400);
 await ui.waitForTimeout(300);
 const inward = await read();
 
-await ui.screenshot({ path: "/tmp/pibrowser-scroll-native.png" });
+await ui.screenshot({ path: join(tmpdir(), "pibrowser-scroll-native.png") });
 console.log(JSON.stringify({ passive, top, bottomBefore, bottom, inward }, null, 2));
 
 const ok =

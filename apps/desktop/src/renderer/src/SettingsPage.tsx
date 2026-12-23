@@ -1,4 +1,5 @@
 import { t } from "./ui-text";
+import { MOD_KEY, MOD_SHIFT_KEY, SHIFT_MOD_KEY, TAB_CYCLE_KEYS } from "./platform";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 import type { AppSettingsUpdate, AppSettingsView, ThemePreference } from "../../shared/ipc";
@@ -23,7 +24,7 @@ type SearchItem = { title: string; detail: string; keywords: string } & (
 const SECTIONS: Array<{ id: Section; label: string; description: string; icon: string }> = [
   { id: "ai", label: t("AI 与 Agent", "AI and agent"), description: t("配置模型、API Key 和 Agent 的默认行为。", "Configure models, API keys and the agent's defaults."), icon: "sparkles" },
   { id: "appearance", label: t("外观与行为", "Appearance and behavior"), description: t("调整浏览器外观、标签布局和搜索方式。", "Adjust the browser's appearance, tab layout and search."), icon: "appearance" },
-  { id: "privacy", label: t("隐私与安全", "Privacy and security"), description: t("管理 Agent 的网站访问范围和本机浏览数据。", "Manage which sites the agent may use and this Mac's browsing data."), icon: "shield" },
+  { id: "privacy", label: t("隐私与安全", "Privacy and security"), description: t("管理 Agent 的网站访问范围和本机浏览数据。", "Manage which sites the agent may use and this computer's browsing data."), icon: "shield" },
   { id: "import", label: t("从 Chrome 导入", "Import from Chrome"), description: t("把 Chrome 的书签、历史记录、扩展和登录状态带到 PI 浏览器。", "Bring Chrome's bookmarks, history, extensions and logins to PI Browser."), icon: "import" },
   { id: "shortcuts", label: t("快捷键与手势", "Shortcuts and gestures"), description: t("查找浏览器和 Agent 面板的键盘快捷键。", "Look up the keyboard shortcuts of the browser and the agent panel."), icon: "keyboard" },
   { id: "plugins", label: t("插件", "Plugins"), description: t("管理内置功能开关与本地开发者插件。", "Manage built-in feature switches and local developer plugins."), icon: "puzzle" },
@@ -31,21 +32,21 @@ const SECTIONS: Array<{ id: Section; label: string; description: string; icon: s
 
 /** Read-only shortcut reference (matrix S1); the source of truth is the app menu + matrix C9/D3/E2. */
 const SHORTCUTS: Array<[string, string]> = [
-  ["⌘T / ⌘W", t("新建标签 / 关闭标签", "New tab / close tab")],
-  ["⇧⌘T", t("恢复最近关闭的标签", "Reopen the last closed tab")],
-  ["⌘1–⌘8 / ⌘9", t("选择第 n 个标签 / 最后一个标签", "Select the nth tab / the last tab")],
-  ["⌃⇥ / ⌃⇧⇥", t("切换到下一个 / 上一个标签", "Switch to the next / previous tab")],
-  ["⌘L", t("聚焦地址栏", "Focus the address bar")],
-  ["⌘,", t("打开设置", "Open settings")],
-  ["⌘⇧L", t("折叠标签栏（垂直布局）", "Collapse the tab rail (vertical layout)")],
-  ["⌘\\", t("显示 / 隐藏 Agent 面板", "Show / hide the agent panel")],
-  ["⌘F / ⌘G", t("页内查找 / 下一个匹配", "Find in page / next match")],
-  ["⌘D / ⇧⌘B", t("收藏当前页 / 显示书签栏", "Bookmark this page / show the bookmarks bar")],
-  ["⌘Y / ⌘⇧J", t("历史记录 / 下载内容", "History / downloads")],
-  ["⌘P", t("打印", "Print")],
-  ["⌘R / ⇧⌘R", t("刷新 / 硬刷新", "Reload / hard reload")],
-  ["⌘[ / ⌘]", t("后退 / 前进", "Back / forward")],
-  ["⌘+ / ⌘- / ⌘0", t("放大 / 缩小 / 实际大小", "Zoom in / zoom out / actual size")],
+  [`${MOD_KEY}T / ${MOD_KEY}W`, t("新建标签 / 关闭标签", "New tab / close tab")],
+  [`${SHIFT_MOD_KEY}T`, t("恢复最近关闭的标签", "Reopen the last closed tab")],
+  [`${MOD_KEY}1–${MOD_KEY}8 / ${MOD_KEY}9`, t("选择第 n 个标签 / 最后一个标签", "Select the nth tab / the last tab")],
+  [TAB_CYCLE_KEYS, t("切换到下一个 / 上一个标签", "Switch to the next / previous tab")],
+  [`${MOD_KEY}L`, t("聚焦地址栏", "Focus the address bar")],
+  [`${MOD_KEY},`, t("打开设置", "Open settings")],
+  [`${MOD_SHIFT_KEY}L`, t("折叠标签栏（垂直布局）", "Collapse the tab rail (vertical layout)")],
+  [`${MOD_KEY}\\`, t("显示 / 隐藏 Agent 面板", "Show / hide the agent panel")],
+  [`${MOD_KEY}F / ${MOD_KEY}G`, t("页内查找 / 下一个匹配", "Find in page / next match")],
+  [`${MOD_KEY}D / ${SHIFT_MOD_KEY}B`, t("收藏当前页 / 显示书签栏", "Bookmark this page / show the bookmarks bar")],
+  [`${MOD_KEY}Y / ${MOD_SHIFT_KEY}J`, t("历史记录 / 下载内容", "History / downloads")],
+  [`${MOD_KEY}P`, t("打印", "Print")],
+  [`${MOD_KEY}R / ${SHIFT_MOD_KEY}R`, t("刷新 / 硬刷新", "Reload / hard reload")],
+  [`${MOD_KEY}[ / ${MOD_KEY}]`, t("后退 / 前进", "Back / forward")],
+  [`${MOD_KEY}+ / ${MOD_KEY}- / ${MOD_KEY}0`, t("放大 / 缩小 / 实际大小", "Zoom in / zoom out / actual size")],
 ];
 
 const SEARCH_ITEMS: SearchItem[] = [
@@ -59,7 +60,7 @@ const SEARCH_ITEMS: SearchItem[] = [
   { target: "settings-tab-layout", section: "appearance", title: t("标签页布局", "Tab layout"), detail: t("水平标签栏或垂直标签栏", "Horizontal or vertical tabs"), keywords: "tabs 水平 垂直 标签" },
   { target: "settings-search-engine", section: "appearance", title: t("默认搜索引擎", "Default search engine"), detail: t("Google、DuckDuckGo 或 Bing", "Google, DuckDuckGo or Bing"), keywords: "search google bing 搜索" },
   { target: "settings-full-urls", section: "appearance", title: t("显示完整 URL", "Show full URLs"), detail: t("在地址栏中始终显示完整网址", "Always show full addresses in the address bar"), keywords: "url 地址栏 网址" },
-  { target: "settings-warn-quit", section: "appearance", title: t("退出前确认", "Warn before quitting"), detail: t("按 ⌘Q 退出时显示确认", "Ask for confirmation when quitting with ⌘Q"), keywords: "quit 关闭 退出 确认" },
+  { target: "settings-warn-quit", section: "appearance", title: t("退出前确认", "Warn before quitting"), detail: t(`按 ${MOD_KEY}Q 退出时显示确认`, `Ask for confirmation when quitting with ${MOD_KEY}Q`), keywords: "quit 关闭 退出 确认" },
   { target: "settings-blocked-sites", section: "privacy", title: t("AI 不可访问的网站", "Sites the AI cannot access"), detail: t("按域名禁止 Agent 打开或读取网站", "Block the agent from opening or reading sites by domain"), keywords: "blocked 域名 网站 权限 隐私 安全" },
   { target: "settings-clear-data", section: "privacy", title: t("清除浏览数据", "Clear browsing data"), detail: t("清除网站登录状态、存储与缓存", "Clear site logins, storage and cache"), keywords: "cookie cache 登录 缓存 删除 清除" },
   { target: "settings-chrome-import-profile", section: "import", title: t("从 Chrome 导入", "Import from Chrome"), detail: t("导入书签、历史记录、扩展和登录状态", "Import bookmarks, history, extensions and logins"), keywords: "chrome import 导入 书签 历史 扩展 迁移 bookmarks history" },
@@ -383,7 +384,7 @@ export function SettingsPage({ tabId, visible, productPluginOptions, sectionRequ
     setThemeStatus(t("正在保存主题…", "Saving theme…"));
     try {
       await window.piBrowser.settings.setTheme(theme);
-      if (request === themeRequest.current) setThemeStatus(t("主题已保存到本机。", "Theme saved on this Mac."));
+      if (request === themeRequest.current) setThemeStatus(t("主题已保存到本机。", "Theme saved on this computer."));
     } catch {
       if (request === themeRequest.current) setThemeStatus(t("主题切换失败，请重新选择。", "The theme could not be changed. Choose it again."));
     } finally {
@@ -607,7 +608,7 @@ export function SettingsPage({ tabId, visible, productPluginOptions, sectionRequ
               <>
                 <section className="settings-group" aria-labelledby="settings-appearance-group">
                   <div className="settings-group-heading"><h4 id="settings-appearance-group">{t("外观", "Appearance")}</h4></div>
-                  <SettingRow id="settings-theme" title={t("主题", "Theme")} description={t("主题选择会立即生效，并保存到本机。", "The theme takes effect at once and is saved on this Mac.")}>
+                  <SettingRow id="settings-theme" title={t("主题", "Theme")} description={t("主题选择会立即生效，并保存到本机。", "The theme takes effect at once and is saved on this computer.")}>
                     <SettingsSelect
                       id="settings-theme"
                       describedBy="settings-theme-description"
@@ -624,7 +625,7 @@ export function SettingsPage({ tabId, visible, productPluginOptions, sectionRequ
                 </section>
                 <section className="settings-group" aria-labelledby="settings-browser-group">
                   <div className="settings-group-heading"><h4 id="settings-browser-group">{t("浏览器", "Browser")}</h4></div>
-                  <SettingRow id="settings-tab-layout" title={t("标签页布局", "Tab layout")} description={t("垂直布局下可按 ⌘⇧L 折叠为图标栏。", "In the vertical layout, ⌘⇧L collapses it to an icon rail.")}>
+                  <SettingRow id="settings-tab-layout" title={t("标签页布局", "Tab layout")} description={t(`垂直布局下可按 ${MOD_SHIFT_KEY}L 折叠为图标栏。`, `In the vertical layout, ${MOD_SHIFT_KEY}L collapses it to an icon rail.`)}>
                     <SettingsSelect
                       id="settings-tab-layout"
                       describedBy="settings-tab-layout-description"
@@ -652,7 +653,7 @@ export function SettingsPage({ tabId, visible, productPluginOptions, sectionRequ
                   <SettingRow id="settings-full-urls" title={t("始终显示完整 URL", "Always show full URLs")} description={t("在地址栏中显示协议等完整网址，与「显示」菜单同步。", "Shows full addresses, including the scheme, in the address bar; in sync with the View menu.")}>
                     <SettingToggle id="settings-full-urls" checked={draft.alwaysShowFullUrls} onChange={(alwaysShowFullUrls) => updateDraft({ alwaysShowFullUrls }, true)} />
                   </SettingRow>
-                  <SettingRow id="settings-warn-quit" title={t("退出前确认", "Warn before quitting")} description={t("按 ⌘Q 时显示确认框，与「显示」菜单中的选项同步。", "Asks for confirmation on ⌘Q; in sync with the option in the View menu.")}>
+                  <SettingRow id="settings-warn-quit" title={t("退出前确认", "Warn before quitting")} description={t(`按 ${MOD_KEY}Q 时显示确认框，与「显示」菜单中的选项同步。`, `Asks for confirmation on ${MOD_KEY}Q; in sync with the option in the View menu.`)}>
                     <SettingToggle id="settings-warn-quit" checked={draft.warnBeforeQuit} onChange={(warnBeforeQuit) => updateDraft({ warnBeforeQuit }, true)} />
                   </SettingRow>
                 </section>

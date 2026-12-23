@@ -1,6 +1,8 @@
 import { Fragment, useRef, useState, type DragEvent as ReactDragEvent } from "react";
 import { draggedAddress, stripEntries, TabIcon, TabItem, TabTaskRow, tabDropIndex, TAB_DRAG_TYPE, TAB_TEAR_OFF_DISTANCE, useActiveTabReveal, useTaskGroupCollapse, type ProductTab, type ProductUiRegions } from "@pibrowser/plugin-sdk";
 
+const NEW_TAB_KEY = navigator.platform.startsWith("Mac") ? "⌘" : "Ctrl+";
+
 // The vertical tab rail (matrix C1): favicon (spinner while loading), audio indicator,
 // pinned tabs as a top block, right-click for Chrome's native tab menu, middle-click to close,
 // drag to reorder. Collapse (Shift-Cmd-L) shrinks it to a favicon column. A task renders as one
@@ -94,7 +96,7 @@ export function TabRail({ tabs, collapsed }: ProductUiRegions["window.verticalTa
             return <TabItem key={entry.tab.id} tab={entry.tab} index={entry.index} itemCount={tabs.items.length} variant="rail" showTitle dragId={dragId} dropTarget={dropTarget} tabs={tabs} onDragStart={onDragStart} onDragEnd={onDragEnd} />;
           })}
       </div>
-      <button className={collapsed ? "new icon-only" : "new"} aria-label="New tab" title="新标签页（⌘T）" onClick={() => void tabs.create()}>
+      <button className={collapsed ? "new icon-only" : "new"} aria-label="New tab" title={`新标签页（${NEW_TAB_KEY}T）`} onClick={() => void tabs.create()}>
         <TabIcon name="plus" size={16} />
         {!collapsed && <span className="new-label">新标签页</span>}
       </button>

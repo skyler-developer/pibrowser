@@ -894,8 +894,8 @@ export interface ChromeImportOptions {
 export interface ChromeImportReport {
   bookmarks: { added: number; folders: number; skipped: number; error?: string };
   history: { added: number; error?: string };
-  /** `failed` cookies could not be decrypted or were refused by the session; `expired` ones were left out on purpose. */
-  cookies: { added: number; expired: number; failed: number; error?: string };
+  /** `failed` cookies could not be decrypted or were refused by the session; `appBound` ones use Chrome's App-Bound Encryption (Windows Chrome 127+), which only Chrome can open; `expired` ones were left out on purpose. */
+  cookies: { added: number; expired: number; failed: number; appBound?: number; error?: string };
   /** Why the extension list could not be read; set instead of `extensions` in that case. */
   extensionsError?: string;
   extensions: Array<
@@ -954,6 +954,8 @@ export interface LayoutState {
   showBookmarksBar: boolean;
   /** Native macOS fullscreen: the system hides the real traffic lights, so the strip draws stand-ins. Never set elsewhere. */
   fullScreen: boolean;
+  /** Windows hides the native frame and keeps the system caption buttons as a Window Controls Overlay at the top right; the top row leaves that box clear. */
+  windowControlsOverlay: boolean;
   /** New-tab history column width in CSS pixels, clamped to the platform limits by the main process. */
   historyColumnWidth: number;
   /** The agent sidebar (A1/A6) is visible; hidden means the page area widens. */

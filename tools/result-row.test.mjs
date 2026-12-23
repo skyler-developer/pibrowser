@@ -46,3 +46,11 @@ test("elapsed time reads as <1s, whole seconds, then minutes and seconds", () =>
   assert.equal(formatElapsed(60_000), "1m 00s");
   assert.equal(formatElapsed(383_700), "6m 24s");
 });
+
+test("deliverable cards keep the file name for POSIX and Windows paths", () => {
+  for (const path of ["/tmp/work/report.docx", "C:\\Users\\me\\Downloads\\PI 浏览器\\report.docx"]) {
+    const [entry] = entriesFor({ kind: "file", path }, { current: 0 }, { startedAt: 0 });
+    assert.equal(entry.text, "report.docx");
+    assert.equal(entry.path, path);
+  }
+});

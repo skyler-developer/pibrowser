@@ -10,8 +10,8 @@ import { join } from "node:path";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { CHAT_PROMPT, CHAT_BROWSER_TOOL, LOCAL_PROMPT, COMPUTER_TOOL_NAMES, createBrowserAgentSession, createChatBrowserTool, withLogSections } from "@pibrowser/agent-core";
 
-const NETWORK_DIR = "/tmp/pibrowser-network-w-1";
-const CONSOLE_DIR = "/tmp/pibrowser-console-w-1";
+const NETWORK_DIR = join(tmpdir(), "pibrowser-network-w-1");
+const CONSOLE_DIR = join(tmpdir(), "pibrowser-console-w-1");
 const results = [];
 function record(name, ok, detail = "") {
   results.push({ name, ok, detail });

@@ -328,13 +328,18 @@ export function outcomeLine(label: string, task: TaskClock): string {
   return task.startedAt > 0 ? `${label} · ${formatElapsed(Date.now() - task.startedAt)}` : label;
 }
 
+/** Base name of an agent file path; Windows paths use `\`, POSIX paths use `/`. */
+export function fileBaseName(path: string): string {
+  return path.split(/[\\/]/).filter(Boolean).pop() ?? path;
+}
+
 /** Turns an agent event into panel entries. */
 export function entriesFor(event: AgentEvent, key: { current: number }, task: TaskClock): Entry[] {
   switch (event.kind) {
     case "blocked":
       return [{ key: ++key.current, kind: "blocked", text: `${event.host} 在「AI 不可访问的网站」名单里，已拒绝。` }];
     case "file":
-      return [{ key: ++key.current, kind: "file", text: event.path.split("/").pop() ?? event.path, path: event.path }];
+      return [{ key: ++key.current, kind: "file", text: fileBaseName(event.path), path: event.path }];
     case "tool": {
       // The row keeps a friendly summary; the raw tool call lives in the always-present detail node
       // (CSS-hidden when collapsed) so the row stays verifiable and the expansion has real content.

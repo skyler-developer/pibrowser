@@ -549,8 +549,9 @@ export class TabManager {
       tab.audible = audible;
       this.notify();
     });
-    // Chrome keeps Cmd+1..9 out of its menus; key equivalents are per-window, so we watch the page's keys here.
-    // Cmd+1..8 select by absolute position, Cmd+9 selects the last tab, out-of-range presses do nothing.
+    // Chrome keeps Cmd+1..9 (macOS) / Ctrl+1..9 (Windows, Linux) out of its menus; key equivalents
+    // are per-window, so we watch the page's keys here. Digit 1..8 selects by absolute position,
+    // digit 9 selects the last tab, out-of-range presses do nothing.
     view.webContents.on("before-input-event", (event, input) => {
       if (tab.id === this.activeId) this.options.onPageModifier?.(id, input);
       if (input.type !== "keyDown") return;
@@ -566,7 +567,10 @@ export class TabManager {
         this.cycle(input.shift ? -1 : 1);
         return;
       }
-      if (!input.meta || input.control || input.alt || input.shift) return;
+      const isMac = process.platform === "darwin";
+      const primary = isMac ? input.meta : input.control;
+      const secondary = isMac ? input.control : input.meta;
+      if (!primary || secondary || input.alt || input.shift) return;
       const digit = /^Digit([1-9])$/.exec(input.code);
       if (!digit || this.order.length === 0) return;
       event.preventDefault();

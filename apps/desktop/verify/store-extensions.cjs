@@ -9,7 +9,7 @@ const { join } = require("node:path");
 const { promisify } = require("node:util");
 
 const execFileAsync = promisify(execFile);
-const REPORT_PATH = "/tmp/pibrowser-chrome-store-compatibility.json";
+const REPORT_PATH = join(tmpdir(), "pibrowser-chrome-store-compatibility.json");
 const EXTENSIONS = {
   ublock: "ddkjiahejlhfcafbddmgiahcphecmpfh",
   darkReader: "eimadpbcbfnmbkopoojfekhnkhdbieeh",

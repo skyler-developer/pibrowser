@@ -234,6 +234,27 @@ button {
   -webkit-app-region: drag;
 }
 
+/* Windows keeps the system caption buttons as an overlay in the top-right corner of the strip
+   (three 46px buttons). There are no traffic lights on the left, so the tab strip keeps only a
+   small inset; the vertical layout's top bar leaves the same box clear for the buttons. */
+html[data-window-controls="overlay"] {
+  /* Width the system caption buttons claim at the right; WCO exposes it as the gap between the
+     viewport and the titlebar area, with three 46px buttons as the fallback. */
+  --window-controls-w: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, calc(100vw - 138px)));
+}
+html[data-window-controls="overlay"] .top-tabs-slot {
+  padding-right: var(--window-controls-w);
+  padding-left: 8px;
+}
+html[data-window-controls="overlay"][data-tab-layout="vertical"] .topbar {
+  padding-right: calc(var(--window-controls-w) + 4px);
+}
+/* The rail's top inset clears macOS traffic lights; Windows has none on that side and the caption
+   buttons sit far right, so the list starts at the top edge instead of leaving a dead band. */
+html[data-window-controls="overlay"][data-tab-layout="vertical"] .rail {
+  padding-top: 0;
+}
+
 /* ---- top bar: address bar + actions; drag region for the hiddenInset title bar ---- */
 .topbar {
   position: absolute;

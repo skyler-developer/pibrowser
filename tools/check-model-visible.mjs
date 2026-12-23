@@ -13,9 +13,17 @@
 //   PI_BROWSER_USERDATA overrides the default user-data directory.
 // Exit codes: 0 no FAIL, 1 at least one FAIL, 2 NEEDS-REVIEW without FAIL.
 import { readFileSync, readdirSync, existsSync, statSync } from "node:fs";
+import { homedir } from "node:os";
 import { join, basename, dirname } from "node:path";
 
-const userData = process.env.PI_BROWSER_USERDATA ?? join(process.env.HOME, "Library", "Application Support", "PI 浏览器");
+/** Electron derives the userData directory from the app name; Windows and Linux use their own roots. */
+function defaultUserData() {
+  if (process.platform === "win32") return join(process.env.APPDATA || join(homedir(), "AppData", "Roaming"), "PI 浏览器");
+  if (process.platform === "darwin") return join(homedir(), "Library", "Application Support", "PI 浏览器");
+  return join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "PI 浏览器");
+}
+
+const userData = process.env.PI_BROWSER_USERDATA ?? defaultUserData();
 const tasksDir = join(userData, "tasks");
 
 /** One entry per pi content-block type: the task.jsonl event kind that proves its UI landing,

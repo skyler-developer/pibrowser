@@ -8,7 +8,7 @@ const { mkdirSync, writeFileSync } = require("node:fs");
 const { tmpdir } = require("node:os");
 const { join } = require("node:path");
 const { DatabaseSync } = require("node:sqlite");
-const { createCipheriv, pbkdf2Sync } = require("node:crypto");
+const { createCipheriv, createHash, pbkdf2Sync } = require("node:crypto");
 /** The synthetic profile's keychain password; the real one is never read by this script. */
 const KEYCHAIN_PASSWORD = "verify-password";
 const cookieKey = pbkdf2Sync(KEYCHAIN_PASSWORD, "saltysalt", 1003, 16, "sha1");
@@ -49,16 +49,19 @@ async function syntheticChrome() {
     db.prepare("INSERT INTO visits VALUES (?, ?, ?)").run(id, id, (Date.UTC(2026, 0, 3 + id) - CHROME_EPOCH_MS) * 1000);
   }
   db.close();
-  // Encrypted the way Chrome encrypts cookies on macOS: AES-128-CBC, a fixed IV, a "v10" prefix.
-  const encrypt = (value) => {
+  // Encrypted the way Chrome 130+ encrypts cookies on macOS: AES-128-CBC, a fixed IV, a "v10"
+  // prefix, and the database version 24 value layout SHA-256(host_key) + value.
+  const encrypt = (host, value) => {
     const cipher = createCipheriv("aes-128-cbc", cookieKey, Buffer.alloc(16, 0x20));
-    return Buffer.concat([Buffer.from("v10"), cipher.update(value, "utf8"), cipher.final()]);
+    const digest = createHash("sha256").update(host, "utf8").digest();
+    return Buffer.concat([Buffer.from("v10"), cipher.update(Buffer.concat([digest, Buffer.from(value, "utf8")])), cipher.final()]);
   };
   const cookies = new DatabaseSync(join(profile, "Cookies"));
   cookies.exec("CREATE TABLE cookies (creation_utc INTEGER, host_key TEXT, name TEXT, value TEXT, encrypted_value BLOB, path TEXT, expires_utc INTEGER, is_secure INTEGER, is_httponly INTEGER, has_expires INTEGER, samesite INTEGER)");
+  cookies.exec("CREATE TABLE meta (key TEXT, value TEXT); INSERT INTO meta VALUES ('version', '24');");
   const add = cookies.prepare("INSERT INTO cookies (host_key, name, value, encrypted_value, path, expires_utc, is_secure, is_httponly, has_expires, samesite) VALUES (?, ?, '', ?, '/', ?, ?, ?, ?, ?)");
-  add.run(".example.com", "sid", encrypt("domain-session"), (Date.UTC(2999, 0, 1) - CHROME_EPOCH_MS) * 1000, 1, 1, 1, 1);
-  add.run("host.example", "theme", encrypt("dark"), 0, 0, 0, 0, -1);
+  add.run(".example.com", "sid", encrypt(".example.com", "domain-session"), (Date.UTC(2999, 0, 1) - CHROME_EPOCH_MS) * 1000, 1, 1, 1, 1);
+  add.run("host.example", "theme", encrypt("host.example", "dark"), 0, 0, 0, 0, -1);
   cookies.close();
   const builtin = "c".repeat(32);
   const disabled = "b".repeat(32);
@@ -132,7 +135,10 @@ async function main() {
     await until("profile preview", () => js(() => document.querySelector("#settings-chrome-import-bookmarks-description")?.textContent.includes("42 个书签")));
     assert.equal(await js(() => document.querySelector("#settings-chrome-import-history-description").textContent), "导入最近的 2 条访问记录。");
     assert.equal(await js(() => document.querySelector("#settings-chrome-import-extensions").disabled), true, "nothing installable disables the switch");
-    assert.equal(await js(() => document.querySelector("#settings-chrome-import-cookies-description").textContent), "导入 2 个 Cookie，登录 Chrome 中已登录的网站。需要系统钥匙串授权，开启后导入时会弹出一次。");
+    const cookiesDescription = process.platform === "win32"
+      ? "导入 2 个 Cookie，登录 Chrome 中已登录的网站。Chrome 127 及以上使用应用绑定加密（v20）的 Cookie 无法解密，导入时会单独报告数量。"
+      : "导入 2 个 Cookie，登录 Chrome 中已登录的网站。需要系统钥匙串授权，开启后导入时会弹出一次。";
+    assert.equal(await js(() => document.querySelector("#settings-chrome-import-cookies-description").textContent), cookiesDescription);
     // Logins are opt-in: nothing reads the keychain until the user turns the switch on.
     assert.equal(await js(() => document.querySelector("#settings-chrome-import-cookies").checked), false, "logins start switched off");
     await js(() => document.querySelector("#settings-chrome-import-cookies").click());

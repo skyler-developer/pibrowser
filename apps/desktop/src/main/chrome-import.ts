@@ -4,7 +4,7 @@
 
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { copyFile, mkdtemp, readdir, rm } from "node:fs/promises";
-import { createDecipheriv, pbkdf2Sync } from "node:crypto";
+import { createDecipheriv, createHash, pbkdf2Sync } from "node:crypto";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -74,10 +74,20 @@ function chromeTime(value: unknown): string | undefined {
 /**
  * The profile's bookmarks as one tree: the bookmarks bar's entries at the root, then "其他书签" and
  * "移动设备书签" as folders when they hold anything. Never writes to the file.
+ * Signed-in Chrome profiles keep bookmarks in `AccountBookmarks` and may have no local `Bookmarks`
+ * file at all; an empty local tree falls through to it so those bookmarks are not missed.
  */
 export function readChromeBookmarks(profileDir: string): ImportedBookmark[] {
-  const file = join(profileDir, "Bookmarks");
-  if (!existsSync(file)) return [];
+  for (const file of ["Bookmarks", "AccountBookmarks"]) {
+    const path = join(profileDir, file);
+    if (!existsSync(path)) continue;
+    const items = readChromeBookmarksFile(path);
+    if (items.length) return items;
+  }
+  return [];
+}
+
+function readChromeBookmarksFile(file: string): ImportedBookmark[] {
   const roots = (readJson(file) as { roots?: Record<string, ChromeBookmarkNode | undefined> }).roots ?? {};
   const convert = (node: ChromeBookmarkNode): ImportedBookmark | null => {
     const title = node.name ?? "";
@@ -173,11 +183,20 @@ export interface ChromeCookieSeed {
   sameSite: "unspecified" | "no_restriction" | "lax" | "strict";
 }
 
+/** How Chrome encrypts its cookie values, with the key material that opens them. */
+export type ChromeCookieCipher =
+  /** macOS: AES-128-CBC under the key derived from the "Chrome Safe Storage" keychain item. */
+  | { scheme: "darwin-cbc"; key: Buffer }
+  /** Windows: AES-256-GCM under the DPAPI-protected key in Local State `os_crypt.encrypted_key`. */
+  | { scheme: "windows-gcm"; key: Buffer };
+
 /** What became of the profile's cookies; `failed` ones have a value this reader cannot decrypt. */
 export interface ChromeCookieRead {
   cookies: ChromeCookieSeed[];
   expired: number;
   failed: number;
+  /** Cookies under Chrome's App-Bound Encryption (`v20`, Chrome 127+ on Windows): only Chrome itself can open them. */
+  appBound: number;
 }
 
 /** The AES key Chrome derives on macOS from the keychain item "Chrome Safe Storage". */
@@ -185,22 +204,59 @@ export function deriveChromeCookieKey(keychainPassword: string): Buffer {
   return pbkdf2Sync(keychainPassword, "saltysalt", 1003, 16, "sha1");
 }
 
-/** Decrypts one cookie value. Chrome encrypts with AES-128-CBC under a fixed IV and a "v10" prefix. */
-export function decryptChromeCookieValue(encrypted: Uint8Array, key: Buffer): string | null {
+/**
+ * Decrypts one cookie value with the platform scheme. macOS uses AES-128-CBC under a fixed IV;
+ * Windows uses AES-256-GCM with a 12-byte nonce and a 16-byte tag after the "v10" prefix. A "v20"
+ * blob is App-Bound encrypted and cannot be opened with either legacy key.
+ *
+ * From Chrome 130 the Cookies database (version 24) prefixes the plaintext value with
+ * SHA-256(host_key), so a decrypted value is only accepted when that digest matches `hostKey`
+ * (and the digest is stripped). Older databases store the bare value.
+ */
+export function decryptChromeCookieValue(encrypted: Uint8Array, cipher: ChromeCookieCipher, hostKey?: string): string | null {
   const blob = Buffer.from(encrypted.buffer, encrypted.byteOffset, encrypted.byteLength);
-  if (blob.subarray(0, 3).toString("latin1") !== "v10") return null;
-  try {
-    const decipher = createDecipheriv("aes-128-cbc", key, Buffer.alloc(16, 0x20));
-    return Buffer.concat([decipher.update(blob.subarray(3)), decipher.final()]).toString("utf8");
-  } catch {
-    return null;
+  const prefix = blob.subarray(0, 3).toString("latin1");
+  let plain: Buffer;
+  if (cipher.scheme === "darwin-cbc") {
+    if (prefix !== "v10") return null;
+    try {
+      const decipher = createDecipheriv("aes-128-cbc", cipher.key, Buffer.alloc(16, 0x20));
+      plain = Buffer.concat([decipher.update(blob.subarray(3)), decipher.final()]);
+    } catch {
+      return null;
+    }
+  } else {
+    if (prefix !== "v10" || blob.length < 3 + 12 + 16) return null;
+    try {
+      const decipher = createDecipheriv("aes-256-gcm", cipher.key, blob.subarray(3, 15));
+      decipher.setAuthTag(blob.subarray(blob.length - 16));
+      plain = Buffer.concat([decipher.update(blob.subarray(15, blob.length - 16)), decipher.final()]);
+    } catch {
+      return null;
+    }
   }
+  if (hostKey === undefined) return plain.toString("utf8");
+  const digest = createHash("sha256").update(hostKey, "utf8").digest();
+  if (plain.length < digest.length || !plain.subarray(0, digest.length).equals(digest)) return null;
+  return plain.subarray(digest.length).toString("utf8");
+}
+
+/**
+ * The profile's cookie database. Chrome 96+ keeps it under Network/Cookies; older profiles have it
+ * at the profile root. The newer location wins when both exist.
+ */
+function cookieDatabasePath(profileDir: string): string | null {
+  for (const candidate of [join(profileDir, "Network", "Cookies"), join(profileDir, "Cookies")]) {
+    if (existsSync(candidate)) return candidate;
+  }
+  return null;
 }
 
 /** How many cookies the profile holds, without reading any value or touching the keychain. */
 export async function countChromeCookies(profileDir: string): Promise<number> {
-  if (!existsSync(join(profileDir, "Cookies"))) return 0;
-  return withCookieCopy(profileDir, (db) => (db.prepare("SELECT count(*) AS count FROM cookies").get() as { count: number }).count);
+  const database = cookieDatabasePath(profileDir);
+  if (!database) return 0;
+  return withCookieCopy(database, (db) => (db.prepare("SELECT count(*) AS count FROM cookies").get() as { count: number }).count);
 }
 
 /**
@@ -208,15 +264,24 @@ export async function countChromeCookies(profileDir: string): Promise<number> {
  * because Chrome holds an exclusive lock while it runs; the copy lives only for this call. Expired
  * cookies are left out and only counted.
  */
-export async function readChromeCookies(profileDir: string, key: Buffer): Promise<ChromeCookieRead> {
-  if (!existsSync(join(profileDir, "Cookies"))) return { cookies: [], expired: 0, failed: 0 };
+export async function readChromeCookies(profileDir: string, cipher: ChromeCookieCipher): Promise<ChromeCookieRead> {
+  const database = cookieDatabasePath(profileDir);
+  if (!database) return { cookies: [], expired: 0, failed: 0, appBound: 0 };
   const nowSeconds = Date.now() / 1000;
-  return withCookieCopy(profileDir, (db) => {
+  return withCookieCopy(database, (db) => {
     const rows = db.prepare(
       // `expires_utc` exceeds JavaScript's safe integer range; dividing in SQL yields whole seconds.
       "SELECT host_key, name, value, encrypted_value, path, CAST(expires_utc / 1000000 AS INTEGER) AS expires_s, has_expires, is_secure, is_httponly, samesite FROM cookies",
     ).all() as Array<{ host_key: string; name: string; value: string; encrypted_value: Uint8Array; path: string; expires_s: number; has_expires: number; is_secure: number; is_httponly: number; samesite: number }>;
-    const result: ChromeCookieRead = { cookies: [], expired: 0, failed: 0 };
+    // Chrome 130 stores SHA-256(host_key) in front of each encrypted value once the database is version 24.
+    let hostHashPrefixed = false;
+    try {
+      const versionRow = db.prepare("SELECT value FROM meta WHERE key = 'version'").get() as { value?: string | number } | undefined;
+      hostHashPrefixed = Number(versionRow?.value ?? 0) >= 24;
+    } catch {
+      // Older or synthetic databases without the meta table keep the bare-value layout.
+    }
+    const result: ChromeCookieRead = { cookies: [], expired: 0, failed: 0, appBound: 0 };
     for (const row of rows) {
       // Zero or `has_expires` = 0 means a session cookie; otherwise `expires_s` counts from 1601.
       const expiresAt = row.has_expires && row.expires_s > 0 ? row.expires_s + CHROME_EPOCH_OFFSET_MS / 1000 : null;
@@ -225,7 +290,14 @@ export async function readChromeCookies(profileDir: string, key: Buffer): Promis
         continue;
       }
       // Chrome on macOS always stores the value encrypted; the plain column only matters elsewhere.
-      const value = row.encrypted_value?.byteLength ? decryptChromeCookieValue(row.encrypted_value, key) : row.value;
+      const encrypted = row.encrypted_value?.byteLength
+        ? Buffer.from(row.encrypted_value.buffer, row.encrypted_value.byteOffset, row.encrypted_value.byteLength)
+        : null;
+      if (encrypted?.subarray(0, 3).toString("latin1") === "v20") {
+        result.appBound++;
+        continue;
+      }
+      const value = encrypted ? decryptChromeCookieValue(encrypted, cipher, hostHashPrefixed ? row.host_key : undefined) : row.value;
       if (value === null) {
         result.failed++;
         continue;
@@ -250,8 +322,7 @@ export async function readChromeCookies(profileDir: string, key: Buffer): Promis
 const SAME_SITE: Record<number, ChromeCookieSeed["sameSite"]> = { [-1]: "unspecified", 0: "no_restriction", 1: "lax", 2: "strict" };
 
 /** Runs `read` against a temporary copy of the Cookies database and removes the copy afterwards. */
-async function withCookieCopy<T>(profileDir: string, read: (db: DatabaseSync) => T): Promise<T> {
-  const source = join(profileDir, "Cookies");
+async function withCookieCopy<T>(source: string, read: (db: DatabaseSync) => T): Promise<T> {
   const dir = await mkdtemp(join(tmpdir(), COOKIE_COPY_PREFIX));
   try {
     for (const suffix of ["", "-journal", "-wal", "-shm"]) {

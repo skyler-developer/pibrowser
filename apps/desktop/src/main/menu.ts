@@ -88,7 +88,13 @@ export function buildAppMenu(actions: MenuActions): Menu {
         { type: "separator" },
         { label: t("关闭标签页", "Close Tab"), accelerator: "CmdOrCtrl+W", click: actions.onCloseTab },
         { label: t("关闭窗口", "Close Window"), accelerator: "CmdOrCtrl+Shift+W", click: actions.onCloseWindow },
-        ...(isMac ? [] : [{ type: "separator" as const }, { role: "quit" as const }]),
+        // Windows/Linux have no app menu, so the settings accelerator lives in File instead.
+        ...(isMac ? [] : [
+          { type: "separator" as const },
+          { label: t("设置…", "Settings…"), accelerator: "CmdOrCtrl+,", click: actions.onOpenSettings },
+          { type: "separator" as const },
+          { role: "quit" as const },
+        ]),
       ],
     },
     {

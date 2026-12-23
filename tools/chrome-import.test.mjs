@@ -3,11 +3,12 @@
 // into a report through the stores and the extension host. Run with: pnpm test
 
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { createCipheriv } from "node:crypto";
+import { createCipheriv, createHash, randomBytes } from "node:crypto";
+import { execFileSync } from "node:child_process";
 import { register } from "node:module";
 import { test } from "node:test";
 
@@ -25,7 +26,9 @@ function encrypt(value) {
   const cipher = createCipheriv("aes-128-cbc", reader.deriveChromeCookieKey(KEYCHAIN_PASSWORD), Buffer.alloc(16, 0x20));
   return Buffer.concat([Buffer.from("v10"), cipher.update(value, "utf8"), cipher.final()]);
 }
+const COOKIES_SCHEMA = "CREATE TABLE cookies (creation_utc INTEGER, host_key TEXT, top_frame_site_key TEXT, name TEXT, value TEXT, encrypted_value BLOB, path TEXT, expires_utc INTEGER, is_secure INTEGER, is_httponly INTEGER, last_access_utc INTEGER, has_expires INTEGER, is_persistent INTEGER, priority INTEGER, samesite INTEGER, source_scheme INTEGER, source_port INTEGER, last_update_utc INTEGER, source_type INTEGER, has_cross_site_ancestor INTEGER);";
 const ID = (letter) => letter.repeat(32);
+const macCipher = () => ({ scheme: "darwin-cbc", key: reader.deriveChromeCookieKey(KEYCHAIN_PASSWORD) });
 
 /** A Chrome user data directory with two profiles; only Default holds data. */
 function chromeDir() {
@@ -54,7 +57,8 @@ function chromeDir() {
     db.prepare("INSERT INTO visits VALUES (?, ?, ?)").run(id, url, (Date.UTC(2026, 0, day) - CHROME_EPOCH_MS) * 1000);
   }
   db.close();
-  const cookies = new DatabaseSync(join(profile, "Cookies"));
+  mkdirSync(join(profile, "Network"));
+  const cookies = new DatabaseSync(join(profile, "Network", "Cookies"));
   cookies.exec("CREATE TABLE cookies (creation_utc INTEGER, host_key TEXT, top_frame_site_key TEXT, name TEXT, value TEXT, encrypted_value BLOB, path TEXT, expires_utc INTEGER, is_secure INTEGER, is_httponly INTEGER, last_access_utc INTEGER, has_expires INTEGER, is_persistent INTEGER, priority INTEGER, samesite INTEGER, source_scheme INTEGER, source_port INTEGER, last_update_utc INTEGER, source_type INTEGER, has_cross_site_ancestor INTEGER);");
   const insert = cookies.prepare("INSERT INTO cookies (host_key, name, value, encrypted_value, path, expires_utc, has_expires, is_secure, is_httponly, samesite) VALUES (?, ?, '', ?, ?, ?, ?, ?, ?, ?)");
   const future = (Date.UTC(2999, 0, 1) - CHROME_EPOCH_MS) * 1000;
@@ -100,6 +104,24 @@ test("bookmarks keep the bar at the root and other folders as folders, dropping 
   assert.deepEqual(reader.readChromeBookmarks(join(chromeDir(), "Profile 1")), []);
 });
 
+test("account bookmarks are read when a signed-in profile has no local Bookmarks file", () => {
+  const profile = join(mkdtempSync(join(tmpdir(), "pibrowser-chrome-account-")), "Default");
+  mkdirSync(profile);
+  writeFileSync(join(profile, "AccountBookmarks"), JSON.stringify({
+    roots: {
+      bookmark_bar: { children: [] },
+      other: { name: "其他书签", children: [{ type: "url", name: "Saved", url: "https://saved.example/" }] },
+      synced: { children: [] },
+    },
+  }));
+  const tree = reader.readChromeBookmarks(profile);
+  assert.deepEqual(tree.map((item) => item.kind === "folder" ? `folder:${item.title}` : item.url), ["folder:其他书签"]);
+  assert.deepEqual(reader.countBookmarks(tree), { bookmarks: 1, folders: 1 });
+  // A local Bookmarks tree still wins when the profile has one.
+  writeFileSync(join(profile, "Bookmarks"), JSON.stringify({ roots: { bookmark_bar: { children: [{ type: "url", name: "Local", url: "https://local.example/" }] } } }));
+  assert.deepEqual(reader.readChromeBookmarks(profile).map((item) => item.url), ["https://local.example/"]);
+});
+
 test("history is read from a copy: distinct http pages, newest first, capped, and the copy is removed", async () => {
   const before = new Set(readdirSync(tmpdir()));
   const rows = await reader.readChromeHistory(join(chromeDir(), "Default"), 10);
@@ -130,13 +152,122 @@ test("cookies are decrypted through the derived key, with expired and unreadable
   const profile = join(chromeDir(), "Default");
   assert.equal(await reader.countChromeCookies(profile), 4);
   assert.equal(await reader.countChromeCookies(join(chromeDir(), "Profile 1")), 0);
-  const key = reader.deriveChromeCookieKey(KEYCHAIN_PASSWORD);
+  const key = macCipher();
   const read = await reader.readChromeCookies(profile, key);
-  assert.deepEqual([read.cookies.length, read.expired, read.failed], [2, 1, 1]);
+  assert.deepEqual([read.cookies.length, read.expired, read.failed, read.appBound], [2, 1, 1, 0]);
   assert.deepEqual(read.cookies[0], { name: "sid", value: "session-value", domain: ".example.com", path: "/", secure: true, httpOnly: true, expiresAt: Date.UTC(2999, 0, 1) / 1000, sameSite: "lax" });
   assert.deepEqual([read.cookies[1].domain, read.cookies[1].expiresAt, read.cookies[1].sameSite], ["host.example", null, "unspecified"]);
   assert.equal(reader.decryptChromeCookieValue(Buffer.from("v11abc"), key), null);
-  assert.deepEqual(await reader.readChromeCookies(join(chromeDir(), "Profile 1"), key), { cookies: [], expired: 0, failed: 0 });
+  assert.deepEqual(await reader.readChromeCookies(join(chromeDir(), "Profile 1"), key), { cookies: [], expired: 0, failed: 0, appBound: 0 });
+});
+
+test("version 24 cookies require and strip the SHA-256(host_key) value prefix", async () => {
+  const profile = join(mkdtempSync(join(tmpdir(), "pibrowser-chrome-v24-")), "Default");
+  mkdirSync(join(profile, "Network"), { recursive: true });
+  const db = new DatabaseSync(join(profile, "Network", "Cookies"));
+  db.exec(COOKIES_SCHEMA);
+  db.exec("CREATE TABLE meta (key TEXT, value TEXT); INSERT INTO meta VALUES ('version', '24');");
+  const key = macCipher();
+  const encryptFor = (host) => {
+    const cipher = createCipheriv("aes-128-cbc", key.key, Buffer.alloc(16, 0x20));
+    const digest = createHash("sha256").update(host, "utf8").digest();
+    return Buffer.concat([Buffer.from("v10"), cipher.update(Buffer.concat([digest, Buffer.from("v24-value", "utf8")])), cipher.final()]);
+  };
+  const future = (Date.UTC(2999, 0, 1) - CHROME_EPOCH_MS) * 1000;
+  const insert = db.prepare("INSERT INTO cookies (host_key, name, value, encrypted_value, path, expires_utc, has_expires, is_secure, is_httponly, samesite) VALUES (?, ?, '', ?, '/', ?, 1, 0, 0, -1)");
+  insert.run("good.example", "sid", encryptFor("good.example"), future);
+  insert.run("bad.example", "sid", encryptFor("other.example"), future);
+  db.close();
+  const read = await reader.readChromeCookies(profile, key);
+  assert.deepEqual([read.cookies.length, read.failed], [1, 1]);
+  assert.deepEqual(read.cookies.map((cookie) => [cookie.domain, cookie.name, cookie.value]), [["good.example", "sid", "v24-value"]]);
+  assert.equal(reader.decryptChromeCookieValue(encryptFor("good.example"), key, "good.example"), "v24-value");
+  assert.equal(reader.decryptChromeCookieValue(encryptFor("good.example"), key, "bad.example"), null);
+});
+
+test("windows cookies decrypt AES-256-GCM v10 and count app-bound v20 separately", async () => {
+  const profile = join(mkdtempSync(join(tmpdir(), "pibrowser-chrome-win-")), "Default");
+  mkdirSync(join(profile, "Network"), { recursive: true });
+  const key = randomBytes(32);
+  const cipher = { scheme: "windows-gcm", key };
+  const db = new DatabaseSync(join(profile, "Network", "Cookies"));
+  db.exec(COOKIES_SCHEMA);
+  const future = (Date.UTC(2999, 0, 1) - CHROME_EPOCH_MS) * 1000;
+  const insert = db.prepare("INSERT INTO cookies (host_key, name, value, encrypted_value, path, expires_utc, has_expires, is_secure, is_httponly, samesite) VALUES (?, ?, ?, ?, '/', ?, 1, 0, 0, -1)");
+  const nonce = randomBytes(12);
+  const gcm = createCipheriv("aes-256-gcm", key, nonce);
+  const sealed = Buffer.concat([Buffer.from("v10"), nonce, gcm.update("chrome-win", "utf8"), gcm.final(), gcm.getAuthTag()]);
+  insert.run("win.example", "sid", "", sealed, future);
+  insert.run("bound.example", "abe", "", Buffer.concat([Buffer.from("v20"), randomBytes(12), randomBytes(24)]), future);
+  insert.run("plain.example", "plain", "light", Buffer.alloc(0), future);
+  db.close();
+  assert.equal(await reader.countChromeCookies(profile), 3);
+  const read = await reader.readChromeCookies(profile, cipher);
+  assert.deepEqual([read.cookies.length, read.expired, read.failed, read.appBound], [2, 0, 0, 1]);
+  assert.deepEqual(read.cookies.map((cookie) => [cookie.domain, cookie.name, cookie.value]).sort(), [["plain.example", "plain", "light"], ["win.example", "sid", "chrome-win"]]);
+  assert.equal(reader.decryptChromeCookieValue(Buffer.concat([Buffer.from("v20"), randomBytes(28)]), cipher), null);
+  const tampered = Buffer.from(sealed);
+  tampered[tampered.length - 1] ^= 1;
+  assert.equal(reader.decryptChromeCookieValue(tampered, cipher), null);
+});
+
+/** Protects a blob for the current Windows user the way Chrome wraps its Local State key. */
+function protectWithDpapi(data) {
+  const script = `Add-Type -AssemblyName System.Security; $b=[Convert]::FromBase64String('${data.toString("base64")}'); $p=[System.Security.Cryptography.ProtectedData]::Protect($b,$null,[System.Security.Cryptography.DataProtectionScope]::CurrentUser); [Console]::Out.Write([Convert]::ToBase64String($p))`;
+  const out = execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { encoding: "utf8", timeout: 30_000 });
+  return Buffer.from(out.trim(), "base64");
+}
+
+test("windows reads Chrome's legacy Local State cookie key through DPAPI", { skip: process.platform !== "win32" }, async () => {
+  const { readChromeCookieKey } = await import("../apps/desktop/src/main/chrome-keychain.ts");
+  const dir = mkdtempSync(join(tmpdir(), "pibrowser-chrome-state-"));
+  const key = randomBytes(32);
+  writeFileSync(join(dir, "Local State"), JSON.stringify({ os_crypt: { encrypted_key: Buffer.concat([Buffer.from("DPAPI"), protectWithDpapi(key)]).toString("base64") } }));
+  assert.deepEqual(await readChromeCookieKey(dir), { scheme: "windows-gcm", key });
+  writeFileSync(join(dir, "Local State"), JSON.stringify({ os_crypt: { encrypted_key: Buffer.concat([Buffer.from("DPAPI"), randomBytes(24)]).toString("base64") } }));
+  await assert.rejects(() => readChromeCookieKey(dir), /DPAPI/);
+});
+
+test("the import service reports app-bound cookies separately from decryption failures", async () => {
+  const chrome = chromeDir();
+  const db = new DatabaseSync(join(chrome, "Default", "Network", "Cookies"));
+  db.exec("DELETE FROM cookies;");
+  const future = (Date.UTC(2999, 0, 1) - CHROME_EPOCH_MS) * 1000;
+  db.prepare("INSERT INTO cookies (host_key, name, value, encrypted_value, path, expires_utc, has_expires, is_secure, is_httponly, samesite) VALUES (?, ?, '', ?, '/', ?, 1, 1, 1, 1)").run("bound.example", "abe", Buffer.concat([Buffer.from("v20"), randomBytes(12), randomBytes(24)]), future);
+  db.close();
+  let wrote = 0;
+  const service = new ChromeImportService({
+    chromeUserDataDir: () => chrome,
+    bookmarks: new BookmarkStore(mkdtempSync(join(tmpdir(), "pibrowser-import-"))),
+    history: new HistoryStore(mkdtempSync(join(tmpdir(), "pibrowser-import-"))),
+    extensionHost: async () => { throw new Error("unused"); },
+    cookieKey: async () => ({ scheme: "windows-gcm", key: randomBytes(32) }),
+    setCookie: async () => { wrote++; },
+    settings: () => ({ chromeImportPromptDismissed: true, lastChromeImport: null }),
+    saveSettings: () => {},
+  });
+  const report = await service.run({}, "Default", { bookmarks: false, history: false, cookies: true, extensions: false });
+  assert.deepEqual(report.cookies, { added: 0, expired: 0, failed: 0, appBound: 1 });
+  assert.equal(wrote, 0);
+});
+
+test("a legacy cookie database at the profile root is still read when Network/Cookies is absent", async () => {
+  const profile = join(mkdtempSync(join(tmpdir(), "pibrowser-chrome-legacy-")), "Default");
+  mkdirSync(profile);
+  const db = new DatabaseSync(join(profile, "Cookies"));
+  db.exec("CREATE TABLE cookies (creation_utc INTEGER, host_key TEXT, top_frame_site_key TEXT, name TEXT, value TEXT, encrypted_value BLOB, path TEXT, expires_utc INTEGER, is_secure INTEGER, is_httponly INTEGER, last_access_utc INTEGER, has_expires INTEGER, is_persistent INTEGER, priority INTEGER, samesite INTEGER, source_scheme INTEGER, source_port INTEGER, last_update_utc INTEGER, source_type INTEGER, has_cross_site_ancestor INTEGER);");
+  db.prepare("INSERT INTO cookies (host_key, name, value, encrypted_value, path, expires_utc, has_expires, is_secure, is_httponly, samesite) VALUES (?, ?, '', ?, ?, ?, ?, ?, ?, ?)").run("legacy.example", "sid", encrypt("legacy-value"), "/", 0, 0, 0, 0, -1);
+  db.close();
+  const key = macCipher();
+  assert.equal(await reader.countChromeCookies(profile), 1);
+  const read = await reader.readChromeCookies(profile, key);
+  assert.deepEqual(read.cookies.map((cookie) => [cookie.domain, cookie.name, cookie.value]), [["legacy.example", "sid", "legacy-value"]]);
+  // When both locations exist, the newer Network/Cookies database is the one read.
+  const dir = chromeDir();
+  const older = new DatabaseSync(join(dir, "Default", "Cookies"));
+  older.exec("CREATE TABLE cookies (host_key TEXT);");
+  older.close();
+  assert.equal(await reader.countChromeCookies(join(dir, "Default")), 4);
 });
 
 test("the service previews, imports through the stores and host, and records the outcome", async () => {
@@ -156,7 +287,7 @@ test("the service previews, imports through the stores and host, and records the
     bookmarks,
     history,
     extensionHost: async () => host,
-    cookieKey: async () => reader.deriveChromeCookieKey(KEYCHAIN_PASSWORD),
+    cookieKey: async () => macCipher(),
     setCookie: async (cookie) => { if (cookie.domain === "host.example") throw new Error("rejected"); calls.push(`cookie:${cookie.domain}`); },
     settings: () => settings,
     saveSettings: (next) => { settings = next; },
@@ -227,4 +358,24 @@ test("declining the first-launch offer persists it once", async () => {
   service.dismissPrompt();
   assert.equal(saves, 1);
   assert.equal(settings.chromeImportPromptDismissed, true);
+});
+
+test("preview keeps the readable kinds when the cookie database cannot be copied", async () => {
+  const chrome = chromeDir();
+  // Chrome on Windows keeps Network/Cookies locked while it runs; a directory at that path makes
+  // the copy fail on every platform, standing in for the lock.
+  const cookies = join(chrome, "Default", "Network", "Cookies");
+  rmSync(cookies, { force: true });
+  mkdirSync(cookies);
+  const service = new ChromeImportService({
+    chromeUserDataDir: () => chrome,
+    bookmarks: new BookmarkStore(mkdtempSync(join(tmpdir(), "pibrowser-import-"))),
+    history: new HistoryStore(mkdtempSync(join(tmpdir(), "pibrowser-import-"))),
+    extensionHost: async () => { throw new Error("unused"); },
+    settings: () => ({ chromeImportPromptDismissed: true, lastChromeImport: null }),
+    saveSettings: () => {},
+  });
+  const preview = await service.preview("Default");
+  assert.deepEqual([preview.bookmarks, preview.folders, preview.history, preview.cookies], [3, 2, 2, 0]);
+  assert.equal(preview.extensions.length, 6);
 });

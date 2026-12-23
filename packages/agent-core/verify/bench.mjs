@@ -29,7 +29,13 @@ const repeat = Number(flag("--repeat") ?? 1) || 1;
 const only = flag("--only") ? flag("--only").split(",") : null;
 const jsonOut = flag("--json");
 // Without an explicit port, read the one the running shell wrote to its user-data directory.
-const portFile = join(homedir(), "Library", "Application Support", "PI 浏览器", "debug-port");
+// Electron derives that directory from the app name, as the external CLI's defaultUserData does.
+const userData = process.platform === "win32"
+  ? join(process.env.APPDATA || join(homedir(), "AppData", "Roaming"), "PI 浏览器")
+  : process.platform === "darwin"
+    ? join(homedir(), "Library", "Application Support", "PI 浏览器")
+    : join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "PI 浏览器");
+const portFile = join(userData, "debug-port");
 const port = /^\d+$/.test(args[0] ?? "") ? args[0] : existsSync(portFile) ? readFileSync(portFile, "utf8").trim() : undefined;
 if (!port) throw new Error("usage: bench.mjs <debugPort> [--repeat N] [--only a,b] [--json file]  (or start the shell first)");
 

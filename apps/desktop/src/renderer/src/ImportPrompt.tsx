@@ -41,7 +41,7 @@ export function ImportPrompt({ onImport, onDismiss }: { onImport: () => void; on
         </div>
         <div className="settings-modal-body">
           <p id="import-prompt-body" className="settings-status-line">
-            {t("检测到本机安装了 Chrome。可以把它的书签、历史记录、扩展和登录状态导入 PI 浏览器；Chrome 的数据不会被修改，密码不在导入范围内。", "Chrome is installed on this Mac. You can import its bookmarks, history, extensions and logins into PI Browser; Chrome's data is not changed and passwords are not imported.")}</p>
+            {t("检测到本机安装了 Chrome。可以把它的书签、历史记录、扩展和登录状态导入 PI 浏览器；Chrome 的数据不会被修改，密码不在导入范围内。", "Chrome is installed on this computer. You can import its bookmarks, history, extensions and logins into PI Browser; Chrome's data is not changed and passwords are not imported.")}</p>
         </div>
         <div className="settings-modal-foot">
           <button type="button" className="settings-button" onClick={onDismiss}>{t("暂不", "Not now")}</button>

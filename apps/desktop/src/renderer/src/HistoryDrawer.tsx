@@ -985,7 +985,7 @@ export function HistoryDrawer({ variant, currentPageUrl, closing, width, onResiz
           >
             <div className="project-modal-body">
               <h2 id={confirmTitleId}>{t("删除会话", "Delete chat")}</h2>
-              <p>{t(`「${confirmDelete.title}」的 ${confirmDelete.turnCount} 轮任务记录与会话文件将从本机删除，此操作不可恢复。`, `The ${confirmDelete.turnCount} turns of task records and the chat file of “${confirmDelete.title}” will be deleted from this Mac. This cannot be undone.`)}</p>
+              <p>{t(`「${confirmDelete.title}」的 ${confirmDelete.turnCount} 轮任务记录与会话文件将从本机删除，此操作不可恢复。`, `The ${confirmDelete.turnCount} turns of task records and the chat file of “${confirmDelete.title}” will be deleted from this computer. This cannot be undone.`)}</p>
             </div>
             <div className="project-modal-actions">
               <button ref={confirmCancelRef} type="button" className="project-modal-cancel" onClick={cancelDelete} disabled={deleting}>{t("取消", "Cancel")}</button>

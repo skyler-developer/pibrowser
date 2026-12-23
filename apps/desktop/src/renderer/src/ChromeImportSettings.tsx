@@ -15,6 +15,8 @@ const SKIP_REASON: Record<Extract<ChromeImportExtension, { status: "skipped" }>[
 };
 
 const HISTORY_LIMIT = 500;
+/** Windows reads Chrome's legacy DPAPI key; macOS asks the keychain once when importing logins. */
+const IS_WINDOWS = navigator.platform.startsWith("Win");
 /** An extension the import tried to install; skipped ones have a reason instead. */
 type AttemptedExtension = Extract<ChromeImportReport["extensions"][number], { error?: string }>;
 
@@ -82,7 +84,7 @@ export function ChromeImportSettings({ lastImport }: { lastImport: { profileName
 
   const runImport = async () => {
     if (busy || !profileId) return;
-    setBusy(t("正在导入…（导入登录状态时系统会请求钥匙串授权）", "Importing… (importing logins asks for keychain access)"));
+    setBusy(IS_WINDOWS ? t("正在导入…", "Importing…") : t("正在导入…（导入登录状态时系统会请求钥匙串授权）", "Importing… (importing logins asks for keychain access)"));
     setRunError("");
     setReport(null);
     try {
@@ -126,7 +128,7 @@ export function ChromeImportSettings({ lastImport }: { lastImport: { profileName
     <section className="settings-group" aria-labelledby="settings-import-heading">
       <div className="settings-group-heading">
         <h4 id="settings-import-heading">{t("从 Chrome 导入", "Import from Chrome")}</h4>
-        <p>{t("读取本机 Chrome 的书签、历史记录、扩展和登录状态，不会修改 Chrome 的数据。密码不在导入范围内。", "Reads this Mac's Chrome bookmarks, history, extensions and logins without changing Chrome's data. Passwords are not imported.")}</p>
+        <p>{t("读取本机 Chrome 的书签、历史记录、扩展和登录状态，不会修改 Chrome 的数据。密码不在导入范围内。", "Reads this computer's Chrome bookmarks, history, extensions and logins without changing Chrome's data. Passwords are not imported.")}</p>
       </div>
       <SettingRow id="settings-chrome-import-profile" title={t("Chrome 配置文件", "Chrome profile")} description={t("Chrome 中每个配置文件的书签、历史和扩展各自独立。", "Each Chrome profile keeps its own bookmarks, history and extensions.")}>
         <SettingsSelect
@@ -150,7 +152,11 @@ export function ChromeImportSettings({ lastImport }: { lastImport: { profileName
               checked={options.history} disabled={preview.history === 0} onChange={(event) => setOptions({ ...options, history: event.target.checked })} />
           </SettingRow>
           <SettingRow id="settings-chrome-import-cookies" title={t("登录状态", "Logins")}
-            description={preview.cookies ? t(`导入 ${preview.cookies} 个 Cookie，登录 Chrome 中已登录的网站。需要系统钥匙串授权，开启后导入时会弹出一次。`, `Imports ${preview.cookies} cookies to sign in to sites you are signed in to in Chrome. Needs keychain access; you are asked once when importing.`) : t("这个配置文件没有登录状态。", "This profile has no logins.")}>
+            description={preview.cookies
+              ? IS_WINDOWS
+                ? t(`导入 ${preview.cookies} 个 Cookie，登录 Chrome 中已登录的网站。Chrome 127 及以上使用应用绑定加密（v20）的 Cookie 无法解密，导入时会单独报告数量。`, `Imports ${preview.cookies} cookies to sign in to sites you are signed in to in Chrome. Cookies under Chrome 127+ App-Bound Encryption (v20) cannot be decrypted and are reported separately after importing.`)
+                : t(`导入 ${preview.cookies} 个 Cookie，登录 Chrome 中已登录的网站。需要系统钥匙串授权，开启后导入时会弹出一次。`, `Imports ${preview.cookies} cookies to sign in to sites you are signed in to in Chrome. Needs keychain access; you are asked once when importing.`)
+              : t("这个配置文件没有登录状态。", "This profile has no logins.")}>
             <input id="settings-chrome-import-cookies" className="settings-switch" type="checkbox" role="switch" aria-labelledby="settings-chrome-import-cookies-label"
               checked={options.cookies} disabled={preview.cookies === 0} onChange={(event) => setOptions({ ...options, cookies: event.target.checked })} />
           </SettingRow>
@@ -194,7 +200,7 @@ function ImportReportView({ report }: { report: ChromeImportReport }) {
   if (report.history.error) lines.push(t(`历史记录读取失败：${report.history.error}`, `History could not be read: ${report.history.error}`));
   else lines.push(t(`历史记录：新增 ${report.history.added} 条。`, `History: ${report.history.added} added.`));
   if (report.cookies.error) lines.push(t(`登录状态读取失败：${report.cookies.error}`, `Logins could not be read: ${report.cookies.error}`));
-  else lines.push(t(`登录状态：新增 ${report.cookies.added} 个 Cookie${report.cookies.expired ? `，${report.cookies.expired} 个已过期未导入` : ""}${report.cookies.failed ? `，${report.cookies.failed} 个无法导入` : ""}。`, `Logins: ${report.cookies.added} cookies added${report.cookies.expired ? `, ${report.cookies.expired} expired and skipped` : ""}${report.cookies.failed ? `, ${report.cookies.failed} could not be imported` : ""}.`));
+  else lines.push(t(`登录状态：新增 ${report.cookies.added} 个 Cookie${report.cookies.expired ? `，${report.cookies.expired} 个已过期未导入` : ""}${report.cookies.failed ? `，${report.cookies.failed} 个无法导入` : ""}${report.cookies.appBound ? `，${report.cookies.appBound} 个为 Chrome 应用绑定加密（v20）未导入` : ""}。`, `Logins: ${report.cookies.added} cookies added${report.cookies.expired ? `, ${report.cookies.expired} expired and skipped` : ""}${report.cookies.failed ? `, ${report.cookies.failed} could not be imported` : ""}${report.cookies.appBound ? `, ${report.cookies.appBound} under Chrome App-Bound Encryption (v20) were skipped` : ""}.`));
   const failed = report.extensions.filter((extension): extension is AttemptedExtension => extension.status === "failed");
   const cancelled = report.extensions.filter((extension) => extension.status === "cancelled");
   const installed = report.extensions.filter((extension) => extension.status === "installed");
@@ -210,7 +216,7 @@ function ImportReportView({ report }: { report: ChromeImportReport }) {
     if (skipped.length) counts.push(t(`${skipped.length} 个未导入`, `${skipped.length} not imported`));
     lines.push(counts.length ? t(`扩展：${counts.join("，")}。`, `Extensions: ${counts.join(", ")}.`) : t("扩展：没有需要导入的扩展。", "Extensions: there were no extensions to import."));
   }
-  const partial = Boolean(report.bookmarks.error || report.history.error || report.cookies.error || report.cookies.failed > 0 || report.extensionsError || failed.length);
+  const partial = Boolean(report.bookmarks.error || report.history.error || report.cookies.error || report.cookies.failed > 0 || report.cookies.appBound || report.extensionsError || failed.length);
   const importedAny = report.bookmarks.added + report.bookmarks.folders + report.history.added + report.cookies.added + installed.length > 0;
   const headline = !importedAny && partial ? t("没有导入任何内容。", "Nothing was imported.") : partial ? t("导入完成，部分内容未能导入。", "Import finished; some items could not be imported.") : t("导入完成。", "Import finished.");
   return (

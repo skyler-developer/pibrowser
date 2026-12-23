@@ -1,4 +1,5 @@
 import { t } from "./ui-text";
+import { IS_MAC, MOD_KEY } from "./platform";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { isUrlInput } from "../../shared/address";
 import { internalPageForUrl, type NavigateDisposition, type OmniboxPopupState, type OmniboxSuggestion, type TabSummary } from "../../shared/ipc";
@@ -286,8 +287,10 @@ export function AddressBar({ active, tabs, showFullUrls, bookmarked, translation
       }
       return;
     }
-    // Shift-Cmd-V pastes the clipboard and opens it; the main process reads the clipboard.
-    if (event.metaKey && event.shiftKey && !event.altKey && !event.ctrlKey && event.key.toLowerCase() === "v") {
+    // Shift-Cmd-V / Ctrl+Shift-V pastes the clipboard and opens it; the main process reads the clipboard.
+    const primary = IS_MAC ? event.metaKey : event.ctrlKey;
+    const secondary = IS_MAC ? event.ctrlKey : event.metaKey;
+    if (primary && event.shiftKey && !event.altKey && !secondary && event.key.toLowerCase() === "v") {
       event.preventDefault();
       onNavigateCurrentTab?.();
       setDraft(null);
@@ -467,10 +470,10 @@ export function AddressBar({ active, tabs, showFullUrls, bookmarked, translation
 
   return (
     <div className="address">
-      <button className="nav arrow" aria-label={t("后退", "Back")} title={t("后退（⌘[）", "Back (⌘[)")} disabled={!active?.canGoBack} onClick={() => void window.piBrowser.tabs.back()}>
+      <button className="nav arrow" aria-label={t("后退", "Back")} title={t(`后退（${MOD_KEY}[）`, `Back (${MOD_KEY}[)`)} disabled={!active?.canGoBack} onClick={() => void window.piBrowser.tabs.back()}>
         <Chevron dir="back" />
       </button>
-      <button className="nav arrow" aria-label={t("前进", "Forward")} title={t("前进（⌘]）", "Forward (⌘])")} disabled={!active?.canGoForward} onClick={() => void window.piBrowser.tabs.forward()}>
+      <button className="nav arrow" aria-label={t("前进", "Forward")} title={t(`前进（${MOD_KEY}]）`, `Forward (${MOD_KEY}])`)} disabled={!active?.canGoForward} onClick={() => void window.piBrowser.tabs.forward()}>
         <Chevron dir="forward" />
       </button>
       <button
@@ -610,7 +613,7 @@ export function AddressBar({ active, tabs, showFullUrls, bookmarked, translation
         ><TranslationIcon /></button> : null}
         <button
           className={`nav star ${bookmarked ? "on" : ""}`}
-          title={bookmarked ? t("取消收藏（⌘D）", "Remove bookmark (⌘D)") : t("收藏此页（⌘D）", "Bookmark this page (⌘D)")}
+          title={bookmarked ? t(`取消收藏（${MOD_KEY}D）`, `Remove bookmark (${MOD_KEY}D)`) : t(`收藏此页（${MOD_KEY}D）`, `Bookmark this page (${MOD_KEY}D)`)}
           aria-label={t("收藏此页", "Bookmark this page")}
           aria-pressed={bookmarked}
           disabled={url.startsWith("about:") || !url || Boolean(internalPageForUrl(url))}

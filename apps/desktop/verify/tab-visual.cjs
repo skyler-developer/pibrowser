@@ -75,7 +75,7 @@ async function main() {
     const capture = async (name) => {
       await new Promise((resolve) => setTimeout(resolve, 150));
       const image = await window.capturePage();
-      const path = `/tmp/pibrowser-${name}.png`;
+      const path = join(tmpdir(), `pibrowser-${name}.png`);
       await writeFile(path, image.toPNG());
       return path;
     };

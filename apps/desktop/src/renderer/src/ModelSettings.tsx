@@ -300,7 +300,7 @@ export function ModelSettings({ view, draft, updateDraft, onViewPatch }: {
 
   return (
     <section className="settings-group" aria-labelledby="settings-model-group">
-      <div className="settings-group-heading"><h4 id="settings-model-group">{t("模型与 API", "Models and API")}</h4><p>{t("模型请求直接从本机发往所选供应商，不经过项目服务器。供应商和模型共同构成新对话的默认模型。", "Model requests go from this Mac straight to the chosen provider; no project server is involved. The provider and model together form the default model for new chats.")}</p></div>
+      <div className="settings-group-heading"><h4 id="settings-model-group">{t("模型与 API", "Models and API")}</h4><p>{t("模型请求直接从本机发往所选供应商，不经过项目服务器。供应商和模型共同构成新对话的默认模型。", "Model requests go from this computer straight to the chosen provider; no project server is involved. The provider and model together form the default model for new chats.")}</p></div>
       <SettingRow id="settings-provider" title={t("供应商", "Provider")} description={t("从内置目录选择（可搜索），或接入 OpenAI / Anthropic 兼容的自定义端点。", "Choose from the built-in catalog (searchable), or connect a custom OpenAI / Anthropic compatible endpoint.")}>
         <SearchableSelect
           id="settings-provider"

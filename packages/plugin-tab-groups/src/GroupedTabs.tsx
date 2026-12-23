@@ -6,6 +6,8 @@ type Tab = ProductTabs["items"][number];
 type GroupColor = "grey" | "blue" | "red" | "yellow" | "green" | "pink" | "purple" | "cyan" | "orange";
 type Group = { id: string; name: string; color: GroupColor; collapsed: boolean; members: readonly string[] };
 
+const NEW_TAB_KEY = navigator.platform.startsWith("Mac") ? "⌘" : "Ctrl+";
+
 const COLORS: readonly { id: GroupColor; label: string; light: string; dark: string }[] = [
   { id: "grey", label: "灰色", light: "#5f6368", dark: "#9aa0a6" },
   { id: "blue", label: "蓝色", light: "#1a73e8", dark: "#8ab4f8" },
@@ -412,7 +414,7 @@ export function GroupedTabs(props: Props) {
       {entries}
     </div>
     <div className="grouped-actions">
-      <button type="button" className="grouped-new-tab" aria-label="新建标签页" title="新建标签页（⌘T）" onClick={() => void tabs.create()}>
+      <button type="button" className="grouped-new-tab" aria-label="新建标签页" title={`新建标签页（${NEW_TAB_KEY}T）`} onClick={() => void tabs.create()}>
         <TabIcon name="plus" size={16} />{!slim && orientation === "vertical" && <span>新标签页</span>}
       </button>
     </div>

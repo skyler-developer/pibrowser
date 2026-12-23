@@ -292,10 +292,12 @@ function readBoolean(value: unknown, fallback: boolean): boolean {
 export class SettingsStore {
   private readonly userData: string;
   private readonly encryption: KeyEncryption;
+  private readonly defaultWorkspaceDir: string;
 
-  constructor(userData: string, encryption: KeyEncryption) {
+  constructor(userData: string, encryption: KeyEncryption, defaultWorkspaceDir = DEFAULT_SETTINGS.workspaceDir) {
     this.userData = userData;
     this.encryption = encryption;
+    this.defaultWorkspaceDir = defaultWorkspaceDir;
   }
 
   private get secretsFile(): string {
@@ -331,7 +333,7 @@ export class SettingsStore {
       customProviders,
       blockedSites: readBlockedSites(fileFields.blockedSites),
       defaultMode: isAgentMode(fileFields.defaultMode) ? fileFields.defaultMode : DEFAULT_SETTINGS.defaultMode,
-      workspaceDir: isWorkspaceDir(fileFields.workspaceDir) ? fileFields.workspaceDir : DEFAULT_SETTINGS.workspaceDir,
+      workspaceDir: isWorkspaceDir(fileFields.workspaceDir) ? fileFields.workspaceDir : this.defaultWorkspaceDir,
       warnBeforeQuit: readBoolean(fileFields.warnBeforeQuit, DEFAULT_SETTINGS.warnBeforeQuit),
       alwaysShowFullUrls: readBoolean(fileFields.alwaysShowFullUrls, DEFAULT_SETTINGS.alwaysShowFullUrls),
       showBookmarksBar: readBoolean(fileFields.showBookmarksBar, DEFAULT_SETTINGS.showBookmarksBar),

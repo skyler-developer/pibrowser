@@ -92,6 +92,7 @@ const MAIN_PARTITION = "persist:pibrowser-main";
  * (derived by Electron before whenReady). */
 const APP_NAME = "PI 浏览器";
 const IS_MAC = process.platform === "darwin";
+const IS_WINDOWS = process.platform === "win32";
 const BROWSER_MENU_WIDTH = 288;
 const BROWSER_MENU_SHADOW = 12;
 /** ⌘R on a shell-drawn internal page re-reads its data instead of reloading the empty document. */
@@ -118,6 +119,14 @@ app.userAgentFallback = SHELL_USER_AGENT.replace(/\s+Electron\/\d+(?:\.\d+)*(?=\
 
 function shellBackgroundColor(): string {
   return nativeTheme.shouldUseDarkColors ? "#1f1f23" : "#f4f4f5";
+}
+
+/** Windows keeps only the system caption buttons over the tab strip; their box takes the strip's
+ * `--chrome` background and `--fg` glyphs (app.css) so the top row reads as one band. */
+function windowControlsOverlay() {
+  return nativeTheme.shouldUseDarkColors
+    ? { color: "#262626", symbolColor: "#f4f4f5", height: LAYOUT.tabStripHeight }
+    : { color: "#dee1e6", symbolColor: "#18181b", height: LAYOUT.tabStripHeight };
 }
 
 /** Row height and inner padding of the suggestions view, from the `.suggestions` and `.suggest-row`
@@ -261,7 +270,8 @@ export class ShellApp {
     private readonly debuggingPort: number,
     private readonly userData: string,
   ) {
-    this.settingsStore = new SettingsStore(userData, safeStorageKeyEncryption);
+    // app.getPath("downloads") follows the OS's real Downloads folder, including Windows folder redirection.
+    this.settingsStore = new SettingsStore(userData, safeStorageKeyEncryption, join(app.getPath("downloads"), "PI 浏览器"));
     this.tasks = new TaskStore(userData, () => this.runningTaskIds());
     this.scheduledTasks = new ScheduledTasks(userData, {
       runner: () => {
@@ -286,7 +296,7 @@ export class ShellApp {
       bookmarks: this.bookmarks,
       history: this.history,
       extensionHost: () => this.readyExtensionHost(),
-      cookieKey: () => readChromeCookieKey(),
+      cookieKey: (chromeUserDataDir) => readChromeCookieKey(chromeUserDataDir),
       setCookie: (cookie) => setImportedCookie(cookie),
       settings: () => this.settings,
       saveSettings: (next) => {
@@ -337,7 +347,10 @@ export class ShellApp {
     this.settings = this.settingsStore.load();
     nativeTheme.themeSource = this.settings.theme;
     const updateWindowBackgrounds = () => {
-      for (const { win } of this.shells.values()) win.setBackgroundColor(shellBackgroundColor());
+      for (const { win } of this.shells.values()) {
+        win.setBackgroundColor(shellBackgroundColor());
+        if (IS_WINDOWS) win.setTitleBarOverlay(windowControlsOverlay());
+      }
     };
     nativeTheme.on("updated", updateWindowBackgrounds);
     app.once("will-quit", () => nativeTheme.off("updated", updateWindowBackgrounds));
@@ -877,6 +890,7 @@ export class ShellApp {
       panelSidebarWidth: this.panelSidebarWidth(shell),
       panelMaxWidth,
       fullScreen: shell.fullScreen,
+      windowControlsOverlay: IS_WINDOWS,
       historyColumnWidth: this.settings.historyColumnWidth,
     };
   }
@@ -900,11 +914,15 @@ export class ShellApp {
       ...(options.bounds ? { x: options.bounds.x, y: options.bounds.y } : {}),
       title: APP_NAME,
       // hiddenInset keeps the traffic lights while letting the top bar run underneath them (C12).
-      // That chrome and vibrancy are macOS-only; Windows keeps its native frame and hides the menu
-      // bar until Alt, so the window still has working accelerators without a permanent menu strip.
+      // That chrome and vibrancy are macOS-only. Windows hides the native frame the same way but
+      // keeps the system caption buttons as a Window Controls Overlay inside the tab strip, so the
+      // top row shows the tabs and the window controls once, like Chrome; autoHideMenuBar keeps
+      // accelerators without a permanent menu strip.
       ...(IS_MAC
         ? { titleBarStyle: "hiddenInset" as const, trafficLightPosition: { x: 12, y: 14 }, vibrancy: "sidebar" as const }
-        : { autoHideMenuBar: true }),
+        : IS_WINDOWS
+          ? { titleBarStyle: "hidden" as const, titleBarOverlay: windowControlsOverlay(), autoHideMenuBar: true }
+          : { autoHideMenuBar: true }),
       backgroundColor: shellBackgroundColor(),
       webPreferences: {
         preload: join(import.meta.dirname, "../preload/index.js"), sandbox: true,
@@ -3173,6 +3191,8 @@ async function main(): Promise<void> {
   });
   app.on("second-instance", (_event, argv) => { for (const url of webUrls(argv)) openExternalUrl(url); });
   for (const url of webUrls(process.argv)) openExternalUrl(url);
+  // Windows groups taskbar buttons and routes notifications by AppUserModelID; match the installer's appId.
+  if (IS_WINDOWS) app.setAppUserModelId("com.pibrowser.desktop");
   loadDevEnv(app);
   const debuggingPort = await freeLoopbackPort();
   app.commandLine.appendSwitch("remote-debugging-port", String(debuggingPort));

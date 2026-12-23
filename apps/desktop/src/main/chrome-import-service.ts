@@ -6,7 +6,7 @@ import type { BrowserWindow } from "electron";
 import { join } from "node:path";
 import type { ChromeImportExtension, ChromeImportOptions, ChromeImportPreview, ChromeImportReport, ChromeProfile } from "../shared/ipc";
 import { countBookmarks, countChromeCookies, listChromeExtensions, listChromeProfiles, readChromeBookmarks, readChromeCookies, readChromeHistory } from "./chrome-import";
-import type { ChromeCookieSeed } from "./chrome-import";
+import type { ChromeCookieCipher, ChromeCookieSeed } from "./chrome-import";
 import type { BookmarkStore } from "./bookmarks";
 import type { ChromeExtensionHost } from "./chrome-extensions";
 import type { HistoryStore } from "./history-store";
@@ -21,8 +21,8 @@ export interface ChromeImportServiceOptions {
   bookmarks: BookmarkStore;
   history: HistoryStore;
   extensionHost(): Promise<ChromeExtensionHost>;
-  /** Chrome's cookie key, read from the keychain when the import runs; null where there is none. */
-  cookieKey(): Promise<Buffer | null>;
+  /** Chrome's cookie cipher, read from the keychain or Windows Local State when the import runs; null where there is none. */
+  cookieKey(chromeUserDataDir: string): Promise<ChromeCookieCipher | null>;
   /** Writes one decrypted cookie into the browser session, which encrypts it with its own key. */
   setCookie(cookie: ChromeCookieSeed): Promise<void>;
   settings(): AppSettings;
@@ -54,7 +54,9 @@ export class ChromeImportService {
       bookmarks: counts.bookmarks,
       folders: counts.folders,
       history: (await readChromeHistory(dir, HISTORY_IMPORT_LIMIT)).length,
-      cookies: await countChromeCookies(dir),
+      // Chrome on Windows holds the cookie database locked while it runs; a count failure must not
+      // hide the readable kinds behind the preview error screen.
+      cookies: await countChromeCookies(dir).catch(() => 0),
       // The renderer shows names only; local directories stay between the reader and the host.
       extensions: listChromeExtensions(dir).map((extension): ChromeImportExtension => extension.status === "installable" && extension.source === "unpacked"
         ? { id: extension.id, name: extension.name, source: "unpacked", status: "installable" }
@@ -89,11 +91,12 @@ export class ChromeImportService {
     }
     if (options.cookies) {
       try {
-        const key = await this.options.cookieKey();
+        const key = await this.options.cookieKey(this.options.chromeUserDataDir() ?? dir);
         if (!key) throw new Error("这个系统上无法读取 Chrome 的登录状态");
         const read = await readChromeCookies(dir, key);
         report.cookies.expired = read.expired;
         report.cookies.failed = read.failed;
+        if (read.appBound) report.cookies.appBound = read.appBound;
         for (const cookie of read.cookies) {
           // A cookie that runs out while the import is running would be refused; count it as expired.
           if (cookie.expiresAt !== null && cookie.expiresAt <= Date.now() / 1000) {

@@ -138,7 +138,7 @@ function BrowserMenuList({ api, state }: { api: BrowserMenuPopupApi; state: Brow
         </> : null}
         <div className="browser-menu-divider" role="separator" />
         {state.canFindInPage ? item("find", "search", t("在页面中查找", "Find in page"), shortcuts.plain + "F") : null}
-        {item("settings", "settings", t("设置", "Settings"), state.mac ? "⌘," : undefined)}
+        {item("settings", "settings", t("设置", "Settings"), shortcuts.plain + ",")}
       </>}
     </div>
   );
