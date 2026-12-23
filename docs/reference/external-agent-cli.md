@@ -1,6 +1,6 @@
 # 外部 Agent CLI 契约（`pibrowser-cli`）
 
-面向 Codex、Claude Code、CatPaw 等外部 Agent 的接入契约速查。决策依据见 [ADR 0028](../adr/0028-external-agent-cli.md)，对标形态见 Tabbit 调研（`docs/research/tabbit/07-生态与扩展.md`）。本文描述一期目标契约；阶段 A–F 已实现并过真机验收（见 [ExecPlan §11–§12](../exec-plan/active/2026-12-15-external-agent-cli.md)）。
+面向 Codex、Claude Code、CatPaw 等外部 Agent 的接入契约速查。决策依据见 [ADR 0028](../adr/0028-external-agent-cli.md)，对标形态见 [Tabbit 生态与扩展调研](../research/tabbit/07-生态与扩展.md)。本文描述一期目标契约；阶段 A–F 已实现并过真机验收（见 [ExecPlan §11–§12](../exec-plan/active/2026-12-15-external-agent-cli.md)）。
 
 ## 通道与凭据
 

@@ -14,12 +14,8 @@
 !/packages/cli/skill/references/*.md
 # 随应用分发的内置 Skill 文档（已过公开边界复查）
 !/packages/agent-core/skills/**/SKILL.md
-# 含学城链接或内部系统地址，保持仅本地
-/docs/research/tabbit/90-学城内部资料.md
-/docs/research/tabbit/07-生态与扩展.md
-/docs/exec-plan/completed/2026-11-28-m0-scaffold.md
-/docs/exec-plan/completed/research/2026-11-29-tabbit-panel/desk-research.md
-/docs/exec-plan/completed/research/2026-11-29-ui-parity/tabbit-ui.md
+# 原始资料索引仅在本地保留
+/docs/research/tabbit/90-*.md
 # 根目录截图（界面验收等过程材料），仅本地
 /screenshots/
 

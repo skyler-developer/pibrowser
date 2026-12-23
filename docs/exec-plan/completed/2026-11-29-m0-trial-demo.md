@@ -3,7 +3,7 @@
 - 状态：已完成
 - 创建：2026-11-29
 - 完成：2026-11-29
-- 对应里程碑：M0 技术验证（见 PRD §7、架构设计 §11）；承接 M0 底座（ExecPlan 含内部信息，未随库分发）
+- 对应里程碑：M0 技术验证（见 PRD §7、架构设计 §11）；承接 [M0 底座](2026-11-28-m0-scaffold.md)
 
 ## 1. 目标（Goal）
 
@@ -29,7 +29,7 @@
 
 ## 3. 背景（Context）
 
-- 底座与验证脚本：M0 底座 ExecPlan（内部资料，未随库分发）；源码地图见根目录 `ARCHITECTURE.md`。
+- 底座与验证脚本见 [M0 底座 §6](2026-11-28-m0-scaffold.md#6-验证verification)，当前命令见 [源码地图](../../../ARCHITECTURE.md#commands)。
 - 已有组件：`BrowserAdapter`（CDP 连接与标签页映射）、`createBrowserAgentSession`（pi 会话，默认行为全关）、`createBrowserTools`（7 个 `page_*` 工具）、`createPermissionGate`（导航白名单）、`TabManager`（主进程标签页管理）与 React 标签栏。
 - 产品侧约束：PRD §10 第 14 项（Demo 不做）、第 7 项（默认安全值）；架构设计 §6.1（权限分级）、§5（UI 布局方向）。
 - 现状：验证脚本 `verify:agent` 已证明两种范式都能跑通，但接线是手工搭的，界面没有输入入口。

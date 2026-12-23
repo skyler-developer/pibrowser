@@ -2,7 +2,7 @@
 
 - 版本：v1.2（2026-12-14 技术选型再评估：新增 §6 候选对比、D vs A 架构之争与分期建议；结论维持自建产品插件）
 - 主题：用模型 API 做网页翻译（非 Chrome 内置机翻）的产品形态与实现方案，为 PI 浏览器自建翻译能力提供依据
-- 渠道：①内部知识库检索 ②公开网络资料 ③本机 Tabbit 2.x 实测（Computer Use 取证）④GitHub 开源项目源码阅读
+- 渠道：公开资料、本机 Tabbit 2.x 实测与开源项目源码。
 - 置信度标注沿用 [tabbit/README.md](tabbit/README.md)：**[实测]** / **[官方]** / **[自述]** / **[二手]**
 
 ---
@@ -163,7 +163,6 @@ C 给不了的四点：① **BYOK 统一配置**——设置页已配的 key 直
 - read-frog GPL 事件：[百度百家号报道（含时间线）](https://baijiahao.baidu.com/s?id=1858633242628852554)、[Tabbit 团队开源的 fork](https://github.com/Tabbit-Browser/read-frog)、[read-frog 官方仓库（含授权声明）](https://github.com/mengxi-ream/read-frog)
 - 沉浸式翻译：[OpenAI 服务配置文档（限流/成本/多 Key）](https://immersivetranslate.com/docs/services/openai/)、[自定义接口协议（text_list/占位符规范）](https://immersivetranslate.com/docs/services/custom/)
 - 其余开源项目见 §4 表格链接
-- 内部知识库检索结论：未找到 Tabbit 翻译的专项内部文档；检索到同类 BYOK 翻译插件的使用文档可作旁证（内部资料，未随库分发）
 
 ## 更新记录
 
@@ -172,4 +171,4 @@ C 给不了的四点：① **BYOK 统一配置**——设置页已配的 key 直
 | 2026-12-14 | v1.2 | 技术选型再评估：新增 §6（A/B/C/D 候选对比、D vs A 架构之争、差异化依据与 P0–P3 分期）；§1 新增结论 8；未验证项与来源顺延为 §7/§8。结论维持自建产品插件，GPL 项目从「可并入的后路」收紧为「纯设计参照」 |
 | 2026-12-20 | v1.2（纠错） | §6 把沉浸式翻译的实测范围收回 chrome-extensions.md 的记录（商店安装、选项页、后台 worker、重启恢复、卸载），删除「全路径实测通过」与「含自定义 OpenAI 兼容端点」的过度表述 |
 | 2026-12-14 | v1.1 | 协议变更同步：PI 浏览器由 AGPL-3.0 改为 Apache-2.0（ADR 0027）；§1 结论 7、§2.5、§4 的 GPL 并入结论改为「仅作设计参照」，MIT 基底选型不受影响 |
-| 2026-12-14 | v1.0 | 初版：四路并行调研（内部知识库检索 / 公开网络 / GitHub 源码 / 本机 Tabbit 实测），结论、实测流程、开源对比与对 PI 浏览器的启示 |
+| 2026-12-14 | v1.0 | 初版：Tabbit 实测、公开资料与开源方案对比，以及对 PI 浏览器的启示 |

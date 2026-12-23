@@ -15,7 +15,7 @@
 
 ## 3. 背景（Context）
 
-- Tabbit 一手实测（2026-12-15，随包文件全量取证）：CLI 契约六命令、Skill 目录协议、`agents/openai.yaml`、playbook 溯源 ego-lite learnings、`.tabbit-dance-managed` 托管标记。见 `docs/research/tabbit/07-生态与扩展.md`（未随库分发）。
+- Tabbit 随包实测（2026-12-15）：CLI 契约六命令、Skill 目录协议、`agents/openai.yaml`、playbook 许可来源和 `.tabbit-dance-managed` 托管标记。见 [生态与扩展](../../research/tabbit/07-生态与扩展.md)。
 - 执行范式与量化依据见 [03-页面操作与执行范式](../../research/tabbit/03-页面操作与执行范式.md)。
 - 运行时基础：ADR 0018（per-task REPL、requestId 幂等、回执）、ADR 0021（认领池与归属）、ADR 0003（utility process 与 MessagePort）。
 

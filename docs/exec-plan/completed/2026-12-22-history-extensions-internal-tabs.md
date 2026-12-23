@@ -32,7 +32,7 @@
 
 ## 3. 背景（Context）
 
-- 2026-12-22 用户梳理同类功能后确认：设置、下载记录、我的项目、任务组主页已是标签页，历史记录是唯一仍是「覆盖层」的页面型功能；扩展管理在 Chrome（`chrome://extensions`）与 Tabbit（`tabbit://extensions`，本地实测见 `docs/exec-plan/completed/research/2026-11-29-ui-parity/tabbit-ui.md`，未随库分发）都是标签页，而 PRD §5.6 原文要求「提供扩展管理页」。
+- 2026-12-22 用户梳理同类功能后确认：设置、下载记录、我的项目、任务组主页已是标签页，历史记录是唯一仍是「覆盖层」的页面型功能；扩展管理在 Chrome（`chrome://extensions`）与 Tabbit（`tabbit://extensions`）都是标签页，而 PRD §5.6 原文要求「提供扩展管理页」。[Tabbit 扩展兼容实测](../../research/tabbit/07-生态与扩展.md#3-chrome-扩展兼容)
 - 现行实现入口：[源码地图 Shell UI](../../../ARCHITECTURE.md#shell-ui-chrome-aligned-tabbit-shaped-agent-panel)、[对齐矩阵](../../reference/ui-parity-matrix.md) H2 / H6 / S1、[Chrome 扩展说明](../../reference/chrome-extensions.md)。
 - 内部页机制：`shared/ipc.ts` 的 `INTERNAL_PAGES` / `internalPageForUrl`，`main/tabs.ts` 的 `openInternalPage`（复用已开标签）、`register`（原生视图保持隐藏）、`reloadTab` → `onReloadInternalPage`（⌘R 转成渲染端重载信号），渲染端按 `tabId` + `visible` 挂载一份。
 

@@ -1,6 +1,6 @@
 # 文档地图与记录规则
 
-这是仓库知识库的文档地图。`docs/` 下的 Markdown 文档均已逐份通过公开边界复查并随 Git 分发；少数含内部信息的文档与全部非 Markdown 过程材料由 `.gitignore` 排除在仓库外（见文末[本地与公开边界](#本地与公开边界)）。Agent 协作入口见 [AGENTS.md](../AGENTS.md)。
+这是仓库知识库的文档地图。`docs/` 下的 Markdown 文档逐份复查后随 Git 分发。原始资料索引和非 Markdown 过程材料由 `.gitignore` 排除。Agent 协作入口见 [AGENTS.md](../AGENTS.md)。[本地与公开边界](#本地与公开边界)
 
 ## 按问题查阅
 
@@ -28,6 +28,6 @@
 
 ## 本地与公开边界
 
-`docs/` 下的 Markdown 文档随 Git 分发，均已逐份通过公开边界复查（根目录 `README.md`、`AGENTS.md`、`ARCHITECTURE.md`、`DESIGN.md` 与 `packages/cli/skill/` 的 Skill 文档 `SKILL.md`、`references/*.md`、`packages/agent-core/skills/` 的内置 Skill 文档 `SKILL.md` 同样入库）。`.gitignore` 排除的是少数含内部信息的文档与全部非 Markdown 过程材料（截图、抓取 JSON、探针脚本），排除清单以 `.gitignore` 为准。调用方仅有干净克隆时，不应依赖被排除的本地文件。公开文档里的相对链接必须指向 Git 跟踪的路径；指向本地文件时只写成代码形式，不做链接。
+`docs/` 下的 Markdown 文档复查后随 Git 分发。根目录 `README.md`、`AGENTS.md`、`ARCHITECTURE.md`、`DESIGN.md`，以及 CLI 与内置 Skill 的公开文档也随库分发。原始资料索引及截图、抓取 JSON、探针脚本等过程材料按 `.gitignore` 留在本地。公开文档里的相对链接须指向随库分发的路径。
 
-公司内部资料、链接、标题、摘要、人员信息以及抓取原始数据均不进入公开仓库、代码注释、提交、PR 或 issue。新增可公开文档时逐份复核内部信息引用；含内部信息的文档与原始抓取留在本地，由 `.gitignore` 排除；公开文档对它们只写代码形式路径与「未随库分发」标注，不出现内部来源名。
+公开调研保留可由已发布产品、公开资料或本仓库实现独立核对的结论。公开前逐份复查正文、表格、更新记录与索引。内部链接、来源标记、文档标题和摘要、人员和账户信息以及抓取原始数据均留在本地，仓库、代码注释、提交、PR 和 issue 遵守同一边界。公开文档提到本地取证产物时使用代码形式的路径及「未随库分发」标注。
