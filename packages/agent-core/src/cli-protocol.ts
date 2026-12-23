@@ -20,12 +20,15 @@ export interface CliControlState {
   browserPid: number;
 }
 
+/** Local transport carrying the control plane: a unix socket on macOS/Linux, a Windows named pipe. */
+export type CliTransport = "unix_socket" | "named_pipe";
+
 export interface CliEndpoint {
   address: string;
   browserPid: number;
   generation: string;
   token: string;
-  transport: "unix_socket";
+  transport: CliTransport;
   version: number;
 }
 
@@ -94,7 +97,8 @@ export function validateEffect(effect: unknown, requestId: unknown): void {
 export function readEndpoint(userData: string): CliEndpoint {
   const file = join(userData, ENDPOINT_DIR, ENDPOINT_FILE);
   const parsed = JSON.parse(readFileSync(file, "utf8")) as CliEndpoint;
-  if (typeof parsed.address !== "string" || typeof parsed.token !== "string" || parsed.version !== ENDPOINT_VERSION) {
+  if (typeof parsed.address !== "string" || typeof parsed.token !== "string" || parsed.version !== ENDPOINT_VERSION ||
+    (parsed.transport !== "unix_socket" && parsed.transport !== "named_pipe")) {
     throw new Error("Endpoint metadata protocol mismatch.");
   }
   return parsed;

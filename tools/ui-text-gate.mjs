@@ -5,8 +5,9 @@
 import { createRequire } from "node:module";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
 
-const root = new URL("../", import.meta.url).pathname;
+const root = fileURLToPath(new URL("../", import.meta.url));
 const ts = createRequire(join(root, "package.json"))("typescript");
 const ZH = /[\u3000-\u303f\u4e00-\u9fff\uff00-\uffef]/;
 /** The product name is the same in every language. */

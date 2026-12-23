@@ -15,6 +15,9 @@ register("./ts-resolve.mjs", import.meta.url);
 const { CliService } = await import("../apps/desktop/src/main/cli-service.ts");
 const { readEndpoint } = await import("../packages/agent-core/src/cli-protocol.ts");
 
+const WINDOWS = process.platform === "win32";
+const TRANSPORT = WINDOWS ? "named_pipe" : "unix_socket";
+
 function tempUserData() {
   return mkdtempSync(join(tmpdir(), "pib-cli-test-"));
 }
@@ -84,11 +87,12 @@ async function startedService(t) {
 test("start writes endpoint.json (0600) with the socket address and a token", async (t) => {
   const { service, userData } = await startedService(t);
   const endpoint = readEndpoint(userData);
-  assert.equal(endpoint.transport, "unix_socket");
-  assert.ok(endpoint.address.startsWith("/"), "unix socket path");
+  assert.equal(endpoint.transport, TRANSPORT);
+  if (WINDOWS) assert.match(endpoint.address, /^\\\\\.\\pipe\\pibrowser-[0-9a-f]{32}$/, "named pipe address");
+  else assert.ok(endpoint.address.startsWith("/"), "unix socket path");
   assert.equal(endpoint.browserPid, process.pid);
   assert.ok(endpoint.token.length > 20, "random token");
-  assert.equal(statSync(service.endpointFile).mode & 0o777, 0o600, "endpoint file is owner-only");
+  if (!WINDOWS) assert.equal(statSync(service.endpointFile).mode & 0o777, 0o600, "endpoint file is owner-only");
 });
 
 test("requests before hello are refused, a wrong token is refused, the right token passes", async (t) => {
@@ -285,7 +289,7 @@ test("stop closes the socket and removes the endpoint and runtime directory", as
   // even if destroy resolves asynchronously.
   await new Promise((resolve) => setTimeout(resolve, 50));
   assert.equal(existsSync(service.endpointFile), false, "endpoint removed");
-  assert.equal(existsSync(address), false, "runtime dir removed");
+  if (!WINDOWS) assert.equal(existsSync(address), false, "runtime dir removed");
   rmSync(userData, { recursive: true, force: true });
 });
 
@@ -327,7 +331,7 @@ test("a start that fails leaves nothing half-started, so a retry can succeed", a
   await assert.rejects(() => service.start());
   rmSync(blocker, { force: true });
   await service.start();
-  assert.equal(readEndpoint(userData).transport, "unix_socket");
+  assert.equal(readEndpoint(userData).transport, TRANSPORT);
 });
 
 test("stopping during start leaves the restarted service's endpoint intact", async (t) => {

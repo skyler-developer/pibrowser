@@ -1,11 +1,12 @@
 // Verify the built desktop shell in Electron with a disposable profile and local pages.
 const assert = require("node:assert/strict");
 const { execFile } = require("node:child_process");
-const { copyFile, mkdtemp, mkdir, readFile, realpath, unlink, writeFile } = require("node:fs/promises");
+const { copyFile, mkdtemp, mkdir, readFile, realpath, rm, unlink, writeFile } = require("node:fs/promises");
 const { createServer } = require("node:http");
 const { readFileSync } = require("node:fs");
 const { tmpdir } = require("node:os");
-const { join, dirname } = require("node:path");
+const { join, basename, dirname } = require("node:path");
+const { pathToFileURL } = require("node:url");
 const { promisify } = require("node:util");
 const { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeTheme, screen, session, webContents: allWebContents } = require("electron");
 const { removeProfile } = require("./cleanup-profile.cjs");
@@ -672,7 +673,9 @@ async function verifyHistoryTab(window, js) {
     assert(await js(() => {
       const clear = document.querySelector('.visits-page:not([hidden]) .visits-clear').getBoundingClientRect();
       const header = document.querySelector('.visits-page:not([hidden]) .visits-header').getBoundingClientRect();
-      return clear.right <= header.right - 20 && clear.left >= header.left;
+      // Fractional DPI scaling (150%) snaps layout edges to device pixels, so compare with a
+      // sub-pixel tolerance instead of requiring an exact CSS pixel boundary.
+      return clear.right <= header.right - 20 + 0.5 && clear.left >= header.left - 0.5;
     }), await js(() => JSON.stringify({ clear: document.querySelector('.visits-page:not([hidden]) .visits-clear').getBoundingClientRect(), header: document.querySelector('.visits-page:not([hidden]) .visits-header').getBoundingClientRect(), page: document.querySelector('.visits-page:not([hidden])').getBoundingClientRect(), innerWidth })));
     await writeWindowCapture(join(tmpdir(), 'pibrowser-history-plain.png'), window);
     await setSearch('History one');
@@ -769,7 +772,7 @@ async function verifyHistoryTab(window, js) {
       await js((id) => window.piBrowser.tabs.activate(id), history.id);
       await until(`history clear button is ready for the ${theme} capture`, () => js(() =>
         Boolean(document.querySelector('.visits-page:not([hidden]) .visits-clear:enabled'))));
-      assert(await js(() => document.querySelector('.visits-page:not([hidden]) .visits-clear').getBoundingClientRect().right <= innerWidth - 20), await js(() => JSON.stringify({ clear: document.querySelector('.visits-page:not([hidden]) .visits-clear').getBoundingClientRect(), header: document.querySelector('.visits-page:not([hidden]) .visits-header').getBoundingClientRect(), page: document.querySelector('.visits-page:not([hidden])').getBoundingClientRect(), innerWidth })));
+      assert(await js(() => document.querySelector('.visits-page:not([hidden]) .visits-clear').getBoundingClientRect().right <= innerWidth - 20 + 0.5), await js(() => JSON.stringify({ clear: document.querySelector('.visits-page:not([hidden]) .visits-clear').getBoundingClientRect(), header: document.querySelector('.visits-page:not([hidden]) .visits-header').getBoundingClientRect(), page: document.querySelector('.visits-page:not([hidden])').getBoundingClientRect(), innerWidth })));
       await writeWindowCapture(join(tmpdir(), `pibrowser-history-${theme}.png`), window);
     }
     console.log('PASS: history and extensions are internal-page tabs — ⌘Y, menu and chrome:// alias open or reuse them, Find maps to the page search, rows navigate in place or in the background, records can be removed, and the settings search links to the extensions page');
@@ -1103,7 +1106,6 @@ async function verifySettingsExperience(window, js, settingsFile) {
 // the model each task actually announced instead of the current default. The prompt handler is
 // stubbed, so no real model or key is involved.
 async function verifyModelSwitcher(window, js, settingsFile) {
-  const { chmod } = require("node:fs/promises");
   const { ipcMain } = require("electron");
   const click = (selector) => js((selector) => document.querySelector(selector)?.click(), selector);
   const key = (key) => js((key) => document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })), key);
@@ -1197,9 +1199,11 @@ async function verifyModelSwitcher(window, js, settingsFile) {
 
   // A failed save keeps the previous selection on screen and in the file, with a retryable error.
   // settings.json is written through tmp+rename, so a read-only file no longer blocks the save
-  // (rename only needs the directory's write permission); the directory must be read-only instead.
-  const settingsDir = dirname(settingsFile);
-  await chmod(settingsDir, 0o555);
+  // (rename only needs the directory's write permission), and a read-only directory is not
+  // enforced on Windows. Block the atomic write's temp path with a directory instead:
+  // writeFileSync fails before the rename on every platform, and retrying succeeds once it is gone.
+  const tempSettings = `${settingsFile}.${process.pid}.tmp`;
+  await mkdir(tempSettings);
   try {
     await click("#agent-model-switcher");
     await js(() => [...document.querySelectorAll("#agent-model-switcher-menu [role='option']")].find((option) => option.dataset.value === "custom-a\nmodel-a").click());
@@ -1209,8 +1213,7 @@ async function verifyModelSwitcher(window, js, settingsFile) {
         (await switcher()).label === "Beta Model" && saved.selectedModel.providerId === "custom-b";
     });
   } finally {
-    // mkdtemp's original mode; a leftover 555 would break the profile cleanup for any failure.
-    await chmod(settingsDir, 0o700);
+    await rm(tempSettings, { recursive: true, force: true });
   }
   await click("#agent-model-switcher");
   await js(() => [...document.querySelectorAll("#agent-model-switcher-menu [role='option']")].find((option) => option.dataset.value === "custom-a\nmodel-a").click());
@@ -2038,7 +2041,7 @@ async function verifyProjectSelection(window, js, profile) {
     }, canonical));
     // Typing a folder path fragment (the profile folder above the project) finds the project too
     // (Tabbit's 搜索项目或文件夹 searches names and paths; the parent segment is not in the name).
-    const folderFragment = canonical.split("/").slice(-2, -1)[0] ?? "";
+    const folderFragment = basename(dirname(canonical));
     assert.ok(folderFragment.length > 0 && !"selected-project".includes(folderFragment.toLowerCase()), "the test picks a path-only fragment");
     await setSearch(folderFragment);
     await until("search also matches the folder path, not only the project name", () => js(() => {
@@ -4800,7 +4803,7 @@ async function verifyMarkdownBlocks(window, js) {
 // above the tab view. The shell keeps the rows, the keyboard and the focus; the view only reports
 // pointer intent, and stale reports about replaced rows are dropped.
 async function verifyOmniboxSuggestions(window, js) {
-  const pageUrl = `file://${join(__dirname, "pages", "tab-a.html")}`;
+  const pageUrl = pathToFileURL(join(__dirname, "pages", "tab-a.html")).href;
   await js((url) => window.piBrowser.tabs.create(url), pageUrl);
   // Earlier sections end with their tab back on this page; such a leftover would already be a second
   // tab at the same address, so the first rows would offer the switch button this scenario opens with

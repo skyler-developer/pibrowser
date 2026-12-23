@@ -469,7 +469,7 @@ export class ShellApp {
     }
   }
 
-  /** Best-effort refresh of ~/.local/bin/pibrowser-cli; a failure never blocks the browser. */
+  /** Best-effort refresh of the launcher (~/.local/bin/pibrowser-cli, or .cmd on Windows); a failure never blocks the browser. */
   private ensureCliLauncher(): void {
     const mainDir = dirname(fileURLToPath(import.meta.url));
     const bundled = join(mainDir, "..", "cli", "pibrowser-cli.js");

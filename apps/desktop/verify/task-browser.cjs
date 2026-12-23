@@ -719,7 +719,10 @@ async function main() {
   const workGroupId = resultTab.taskGroup?.id;
   assert.ok(workGroupId, "the result tab carries its conversation id");
   // The task is one ordinary tab named after its conversation, with its members inline after it.
-  const taskSel = (part = "") => [".strip-task", ".rail-task"].map((base) => `${base}[data-group-id="${workGroupId}"]${part ? ` ${part}` : ""}`).join(", ");
+  // The group id is a session file path, so on Windows it carries backslashes; escape them (and
+  // quotes) for the CSS attribute string or the selector swallows the path separator.
+  const groupId = workGroupId.replace(/[\\"]/g, "\\$&");
+  const taskSel = (part = "") => [".strip-task", ".rail-task"].map((base) => `${base}[data-group-id="${groupId}"]${part ? ` ${part}` : ""}`).join(", ");
   // Tabbit's upgraded strip toggles the group from the task tab itself: member tabs leave the
   // strip until the next click and no page opens. The chevron keeps the same toggle.
   const memberSelector = `[data-tab-id="${resultTab.id}"]`;

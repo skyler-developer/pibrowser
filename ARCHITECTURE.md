@@ -43,15 +43,16 @@ apps/desktop/            Electron shell
                          popover host (arrow, press ripple, label chip) that never takes a click
     blocked-host.ts      shell-side site blocklist matcher for task, popup and tab navigation checks; it
                          mirrors agent-core's site-blocklist entry rules (the shell imports no agent-core values)
-    cli-service.ts       external Agent CLI control plane (ADR 0028): one token-gated unix socket, framing and
-                         routing to an injected delegate; no business logic
+    cli-service.ts       external Agent CLI control plane (ADR 0028): one token-gated local socket (unix socket
+                         or Windows named pipe), framing and routing to an injected delegate; no business logic
     cli-bridge.ts        CliService delegate: diagnose from the tab registry, task commands via AgentProcess
     cli-calls.ts         host-side call-id registry correlating CLI task frames: a late result from an
                          interrupted or still-running call never settles a newer frame of the same task
-    cli-endpoint.ts      endpoint.json contract (userData path, socket, token); the CLI reads the same file
+    cli-endpoint.ts      endpoint.json contract (userData path, socket/pipe address, token); the CLI reads the same file
     cli-validate.ts      shell-side input validation copy for the CLI control plane (desktop never imports agent-core values)
-    cli-install.ts       the `~/.local/bin/pibrowser-cli` launcher written while the external Agent CLI is on, and
-                         the app target `ensure-running` starts; a file without the marker is never overwritten
+    cli-install.ts       the `~/.local/bin/pibrowser-cli` launcher (`pibrowser-cli.cmd` on Windows) written while the
+                         external Agent CLI is on, and the app target `ensure-running` starts; a file without the
+                         marker is never overwritten
     serialized-queue.ts  the shared mutation serialization (a failure-safe promise chain) the stores and hosts run their writes through
     settings.ts          current settings schema, workspace preparation, secrets.json (safeStorage) and the dev .env loader
     keychain.ts          OS-keychain adapter SettingsStore uses to encrypt provider keys
@@ -207,7 +208,7 @@ packages/agent-core/     Agent core on the pi SDK. No Electron, no Playwright.
                          and the capability benchmark driver (bench.mjs)
 
 packages/cli/           pibrowser-cli: the external Agent entry point (ADR 0028). JS in on stdin, JSON receipts
-                         out on stdout, over the desktop's token-gated unix socket.
+                         out on stdout, over the desktop's token-gated local socket (unix socket or named pipe).
   src/index.ts           Argument parsing (including `ensure-running`, which starts the app through the launcher and
                          waits for the endpoint, failing with CLI_APP_NOT_INSTALLED when there is none), endpoint
                          discovery (MISSING / CONTROL_PLANE_OFF / STALE friendly errors), the NDJSON socket client
@@ -215,8 +216,8 @@ packages/cli/           pibrowser-cli: the external Agent entry point (ADR 0028)
   src/skill-install.ts   Skill package install/uninstall: copy + wholesale replace + .pibrowser-managed
                          marker; refuses to replace or remove a same-name directory without the marker
   src/bin.ts             Process entry (argv/stdio -> cliMain); bundled by apps/desktop/scripts/build-cli.mjs
-                         into out/cli, and the app installs a launcher at `~/.local/bin/pibrowser-cli` when
-                         the external Agent CLI switch is on
+                         into out/cli, and the app installs a launcher at `~/.local/bin/pibrowser-cli`
+                         (`pibrowser-cli.cmd` on Windows) when the external Agent CLI switch is on
   bin/pibrowser-cli.mjs  Development launcher that runs dist/bin.js directly
   skill/                 The skill package: SKILL.md + references/{cli,recovery}.md + agents/openai.yaml
 packages/browser-adapter/ Browser access layer. The only place that imports Playwright.
@@ -470,7 +471,7 @@ Run these commands from the repository root after [setting up the development en
 | `pnpm verify:translate` | Built shell with a disposable profile, a loopback fixture page and a stubbed `translate.batch`: right-click Translate streams bilingual blocks with progress, failure retry, cancel-keeps-partial and restore-to-original all hold |
 | `pnpm verify:cdp` | Playwright over CDP from a utility process. The task REPL runs in the dedicated task-browser and external-CLI checks. |
 | `pnpm verify:task-browser` | Real shell, utility, pi and scoped REPL with loopback fixtures: source detachment, HTTP/API/navigation issues, auth handoff, content review, async receipts, deadline/Stop recovery, roles, tab inventory, claiming other tabs, reuse of kept result pages, settling a duplicate onto the original tab, closing beforeunload-guarded pages without a dialog, idempotency and chat parity |
-| `pnpm verify:external-cli` | Real shell plus the external Agent CLI control plane (ADR 0028): endpoint.json publication and retry, concurrent enable/disable, token-gated unix socket, diagnose/nodejs (declared effect, read + idempotent mutate, refusal without one)/resume/receipt/finish, business refusals after finish |
+| `pnpm verify:external-cli` | Real shell plus the external Agent CLI control plane (ADR 0028): endpoint.json publication and retry, concurrent enable/disable, token-gated local socket (unix socket or named pipe), diagnose/nodejs (declared effect, read + idempotent mutate, refusal without one)/resume/receipt/finish, business refusals after finish |
 | `pnpm verify:extensions` | Real Electron check of the bundled/local MV3 extension lifecycle: install, disable/enable restore across process boundaries, one disposable profile; `PI_BROWSER_VERIFY_EXTENSION_DIR` opts into an unpacked third-party smoke, `PI_BROWSER_VERIFY_EXTENSION_DNR=1` adds modifyHeaders |
 | `pnpm verify:extensions:store` | Opt-in network check against the real Chrome Web Store (store markup, versions and remote rules can change; kept separate from the deterministic suite) |
 | `pnpm verify:ui` | Built shell in Electron with a disposable profile and local pages: tab visuals, shell surfaces and the panel (stubs the model catalog and never starts the agent) |

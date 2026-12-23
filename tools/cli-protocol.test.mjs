@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { register } from "node:module";
 import { test } from "node:test";
 
@@ -13,7 +13,7 @@ register("./ts-resolve.mjs", import.meta.url);
 
 const { ENDPOINT_VERSION, readControlState, readEndpoint, validateClaims, validateEffect, validateTaskName } = await import("../packages/agent-core/src/cli-protocol.ts");
 const { CliCallRegistry } = await import("../apps/desktop/src/main/cli-calls.ts");
-const { createRuntimeDir, removeControlState, removeEndpoint, writeControlState, writeEndpoint } = await import("../apps/desktop/src/main/cli-endpoint.ts");
+const { createControlChannel, createRuntimeDir, removeControlState, removeEndpoint, writeControlState, writeEndpoint } = await import("../apps/desktop/src/main/cli-endpoint.ts");
 
 function tempUserData() {
   return mkdtempSync(join(tmpdir(), "pib-cli-proto-"));
@@ -27,7 +27,7 @@ test("writeEndpoint writes a rotating, owner-only file readable back", (t) => {
   assert.equal(first.version, ENDPOINT_VERSION);
   assert.equal(first.browserPid, 4242);
   const file = join(userData, "LocalAgent", "endpoint.json");
-  assert.equal(statSync(file).mode & 0o777, 0o600);
+  if (process.platform !== "win32") assert.equal(statSync(file).mode & 0o777, 0o600);
   assert.deepEqual(readEndpoint(userData), first);
   // A second write rotates the token and generation; the address is the caller's to keep current.
   const second = writeEndpoint(userData, "/tmp/pib-runtime-bbb/runtime.sock", 4242);
@@ -42,6 +42,35 @@ test("readEndpoint on a missing file throws; removeEndpoint is safe when absent"
   assert.throws(() => readEndpoint(userData), { code: "ENOENT" });
   removeEndpoint(userData);
   assert.equal(existsSync(join(userData, "LocalAgent", "endpoint.json")), false);
+});
+
+test("readEndpoint accepts named-pipe metadata as well as unix sockets", (t) => {
+  const userData = tempUserData();
+  t.after(() => rmSync(userData, { recursive: true, force: true }));
+  const address = "\\\\.\\pipe\\pibrowser-test";
+  const written = writeEndpoint(userData, address, 4242, "named_pipe");
+  assert.equal(written.transport, "named_pipe");
+  assert.deepEqual(readEndpoint(userData), written);
+  const file = join(userData, "LocalAgent", "endpoint.json");
+  const parsed = JSON.parse(readFileSync(file, "utf8"));
+  parsed.transport = "tcp";
+  writeFileSync(file, JSON.stringify(parsed), { mode: 0o600 });
+  assert.throws(() => readEndpoint(userData), /protocol mismatch/);
+});
+
+test("createControlChannel allocates a random Windows named pipe and cleans up the unix runtime directory", () => {
+  const first = createControlChannel("win32");
+  const second = createControlChannel("win32");
+  assert.equal(first.transport, "named_pipe");
+  assert.match(first.address, /^\\\\\.\\pipe\\pibrowser-[0-9a-f]{32}$/);
+  assert.notEqual(first.address, second.address, "each launch gets an unguessable pipe name");
+  first.close();
+  const unix = createControlChannel("linux");
+  assert.equal(unix.transport, "unix_socket");
+  assert.ok(unix.address.endsWith("runtime.sock"));
+  assert.equal(existsSync(dirname(unix.address)), true, "the runtime directory exists once allocated");
+  unix.close();
+  assert.equal(existsSync(dirname(unix.address)), false, "closing removes the runtime directory");
 });
 
 test("control-plane state round-trips, is removed safely, and malformed files read as null", (t) => {
@@ -122,7 +151,7 @@ test("CliCallRegistry routes each result by call id and ignores late or already 
 
 test("createRuntimeDir makes a 0700 temp directory and remove() deletes it", () => {
   const { dir, remove } = createRuntimeDir();
-  assert.equal(statSync(dir).mode & 0o777, 0o700);
+  if (process.platform !== "win32") assert.equal(statSync(dir).mode & 0o777, 0o700);
   remove();
   assert.equal(existsSync(dir), false);
 });

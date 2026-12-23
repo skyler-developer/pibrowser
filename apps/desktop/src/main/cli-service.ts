@@ -1,13 +1,13 @@
-// External Agent CLI control plane (ADR 0028): one unix socket per app lifetime, token-gated,
-// newline-delimited JSON frames. The service only authenticates, frames and routes — every
-// browser task is answered by a delegate the owner injects, keeping the main process a thin
-// orchestrator. No business logic lives here.
+// External Agent CLI control plane (ADR 0028): one local socket per app lifetime (a unix socket,
+// or a named pipe on Windows), token-gated, newline-delimited JSON frames. The service only
+// authenticates, frames and routes — every browser task is answered by a delegate the owner
+// injects, keeping the main process a thin orchestrator. No business logic lives here.
 
 import { timingSafeEqual } from "node:crypto";
 import { createServer, type Server, type Socket } from "node:net";
 import { join } from "node:path";
 import type { CliFrame } from "@pibrowser/agent-core/cli";
-import { createRuntimeDir, ENDPOINT_DIR, ENDPOINT_FILE, removeEndpoint, writeEndpoint } from "./cli-endpoint";
+import { createControlChannel, ENDPOINT_DIR, ENDPOINT_FILE, removeEndpoint, writeEndpoint } from "./cli-endpoint";
 import { validateClaims, validateEffect, validateTaskName } from "./cli-validate";
 
 /** A frame longer than this is refused and its connection closed. Frames stay small except for
@@ -38,7 +38,7 @@ export class CliService {
   private readonly options: CliServiceOptions;
   private readonly connections = new Set<ConnectionState>();
   private server?: Server;
-  private runtimeDir?: { dir: string; remove: () => void };
+  private closeChannel?: () => void;
   private starting?: Promise<void>;
   private cancelStart?: () => void;
 
@@ -61,19 +61,18 @@ export class CliService {
   }
 
   private async listen(): Promise<void> {
-    const runtimeDir = createRuntimeDir();
-    this.runtimeDir = runtimeDir;
-    const socketPath = join(runtimeDir.dir, "runtime.sock");
+    const channel = createControlChannel();
+    this.closeChannel = channel.close;
     const server = createServer((socket) => this.accept(socket));
     this.server = server;
     try {
       await new Promise<void>((resolve, reject) => {
         this.cancelStart = () => reject(new Error("CLI control plane stopped before listening"));
         server.once("error", reject);
-        server.listen(socketPath, resolve);
+        server.listen(channel.address, resolve);
       });
       if (this.server !== server) throw new Error("CLI control plane stopped before publishing its endpoint");
-      this.token = writeEndpoint(this.options.userData, socketPath, this.options.browserPid).token;
+      this.token = writeEndpoint(this.options.userData, channel.address, this.options.browserPid, channel.transport).token;
     } catch (error) {
       // stop() may already have closed this server and a newer start may own the endpoint.
       if (this.server === server) this.stop();
@@ -166,8 +165,8 @@ export class CliService {
     }
     try {
       // Every command that names a task requires one; diagnose alone treats it as optional. The
-      // frame comes from a unix socket, so a missing task is refused here rather than reaching the
-      // bridge as undefined.
+      // frame comes over the token-gated local control channel, so a missing task is refused
+      // here rather than reaching the bridge as undefined.
       if (frame.command === "diagnose") {
         if ("task" in frame) validateTaskName(frame.task);
       } else validateTaskName(frame.task);
@@ -199,9 +198,9 @@ export class CliService {
     this.server?.close();
     this.server = undefined;
     this.token = "";
-    const runtimeDir = this.runtimeDir;
-    this.runtimeDir = undefined;
+    const closeChannel = this.closeChannel;
+    this.closeChannel = undefined;
     removeEndpoint(this.options.userData);
-    runtimeDir?.remove();
+    closeChannel?.();
   }
 }

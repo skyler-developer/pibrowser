@@ -13,7 +13,7 @@ import { Readable, Writable } from "node:stream";
 
 register("./ts-resolve.mjs", import.meta.url);
 
-const { cliMain, parseArgs } = await import("../packages/cli/src/index.ts");
+const { cliMain, defaultUserData, parseArgs } = await import("../packages/cli/src/index.ts");
 const { ENDPOINT_VERSION } = await import("../packages/agent-core/src/cli-protocol.ts");
 const { CliService } = await import("../apps/desktop/src/main/cli-service.ts");
 
@@ -24,7 +24,16 @@ function streams() {
   return { stdin, stdout, stderr };
 }
 
+test("defaultUserData follows Electron's userData root on each platform", () => {
+  assert.equal(defaultUserData("win32", { APPDATA: "/appdata" }, "/home/me"), join("/appdata", "PI 浏览器"));
+  assert.equal(defaultUserData("win32", {}, "/home/me"), join("/home/me", "AppData", "Roaming", "PI 浏览器"));
+  assert.equal(defaultUserData("darwin", {}, "/home/me"), join("/home/me", "Library", "Application Support", "PI 浏览器"));
+  assert.equal(defaultUserData("linux", { XDG_CONFIG_HOME: "/xdg" }, "/home/me"), join("/xdg", "PI 浏览器"));
+  assert.equal(defaultUserData("linux", {}, "/home/me"), join("/home/me", ".config", "PI 浏览器"));
+});
+
 test("parseArgs accepts every flag shape", () => {
+
   const parsed = parseArgs(["nodejs", "--task", "Research", "--effect", "mutate", "--request-id", "open-1", "--claim", "tab:17", "--claim", "tab:42", "--timeout-ms", "5000"]);
   assert.equal(parsed.command, "nodejs");
   assert.equal(parsed.task, "Research");
@@ -375,9 +384,14 @@ test("a wrong token yields CLI_UNAUTHORIZED and exit 2", async (t) => {
   assert.match(s.stderr.chunks.join(""), /CLI_UNAUTHORIZED/);
 });
 
+function fakeSocketPath(dir, label) {
+  if (process.platform === "win32") return `\\\\.\\pipe\\pibrowser-test-${label}-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  return join(dir, "runtime.sock");
+}
+
 function silentServer(t) {
   const fakeDir = mkdtempSync(join(tmpdir(), "pib-cli-silent-"));
-  const fakePath = join(fakeDir, "runtime.sock");
+  const fakePath = fakeSocketPath(fakeDir, "silent");
   const sockets = [];
   const server = createServer((client) => {
     sockets.push(client);
@@ -425,7 +439,7 @@ test("a timed-out nodejs command names the receipt command for the same request 
 test("a clean close before the response fails as CLI_TRANSPORT_ERROR, never a quiet exit 0", async (t) => {
   // A fake control plane: authenticates, then closes the connection on the request frame.
   const fakeDir = mkdtempSync(join(tmpdir(), "pib-cli-close-"));
-  const fakePath = join(fakeDir, "runtime.sock");
+  const fakePath = fakeSocketPath(fakeDir, "close");
   const proxy = createServer((client) => {
     client.on("data", (chunk) => {
       const first = chunk.toString().split("\n")[0];

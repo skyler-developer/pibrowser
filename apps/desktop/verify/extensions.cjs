@@ -51,7 +51,9 @@ async function orchestrate() {
     for (const stage of stages) {
       console.log(`RUN: ${stage}`);
       ruleHeaders.length = 0;
-      const { stdout, stderr } = await execFileAsync(electron, [__filename, "--stage", stage, profile, baseUrl, id], {
+      // Electron 45 on Windows exits with -1 when a URL-looking argument is followed by another
+      // argument, so the stage URL stays last.
+      const { stdout, stderr } = await execFileAsync(electron, [__filename, "--stage", stage, profile, id, baseUrl], {
         timeout: 50_000,
         maxBuffer: 4 * 1024 * 1024,
         env: { ...process.env },
@@ -85,7 +87,7 @@ async function orchestrate() {
   }
 }
 
-async function runStage(stage, profile, baseUrl, knownId) {
+async function runStage(stage, profile, knownId, baseUrl) {
   const { app, BrowserWindow, dialog, nativeTheme, session, webContents } = require("electron");
   const watchdog = setTimeout(() => { console.error("extension verification timed out"); app.exit(1); }, 40_000);
   const prompts = [];
@@ -291,7 +293,7 @@ async function runStage(stage, profile, baseUrl, knownId) {
       await until("popup storage and runtime messaging", () => popup.webContents.executeJavaScript(`document.body.dataset.ready === "true" &&
         JSON.parse(document.querySelector("#result").textContent).probe.ok`).catch(() => false));
       assert(popup.getBounds().width > 0 && popup.getBounds().height > 0);
-      await writeFile("/tmp/pibrowser-chrome-extension-popup.png", (await popup.webContents.capturePage()).toPNG());
+      await writeFile(join(tmpdir(), "pibrowser-chrome-extension-popup.png"), (await popup.webContents.capturePage()).toPNG());
       popup.close();
 
       const menu = await openMenu();
@@ -366,7 +368,7 @@ async function runStage(stage, profile, baseUrl, knownId) {
           const entry = document.querySelector(".chrome-extension-entry");
           return body.scrollWidth <= body.clientWidth && entry.getBoundingClientRect().right <= body.getBoundingClientRect().right;
         }), `${theme} extension settings has no horizontal overflow`);
-        await writeFile(`/tmp/pibrowser-chrome-extensions-settings-${theme}.png`, (await shellWindow.webContents.capturePage()).toPNG());
+        await writeFile(join(tmpdir(), `pibrowser-chrome-extensions-settings-${theme}.png`), (await shellWindow.webContents.capturePage()).toPNG());
       }
       shellWindow.setContentSize(760, 700);
       await until("narrow extension settings", () => js(() => {
@@ -374,7 +376,7 @@ async function runStage(stage, profile, baseUrl, knownId) {
         const entry = document.querySelector(".chrome-extension-entry");
         return body.scrollWidth <= body.clientWidth && entry.getBoundingClientRect().right <= body.getBoundingClientRect().right;
       }));
-      await writeFile("/tmp/pibrowser-chrome-extensions-settings-narrow-dark.png", (await shellWindow.webContents.capturePage()).toPNG());
+      await writeFile(join(tmpdir(), "pibrowser-chrome-extensions-settings-narrow-dark.png"), (await shellWindow.webContents.capturePage()).toPNG());
 
       const remove = () => js((id) => {
         const article = document.querySelector(`[data-extension-id="${id}"]`);

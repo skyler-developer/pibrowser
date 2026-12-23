@@ -11,7 +11,7 @@
 ## 2. 范围（Scope）
 
 - 做：主进程 unix socket 鉴权控制面（用户数据目录 `LocalAgent/endpoint.json`，随机 socket 路径 + 每次启动轮换的 token；§4 已定稿为非回环 HTTP）；`packages/cli` 可执行物（六命令，另增 `skill install/uninstall`）；外部任务接入既有 per-task REPL 与认领池；`~/.agents/skills/pibrowser` Skill 包与显式安装（复制安装，不建软链）；1–2 站点 playbook 验证收益。
-- 不做（一期）：MCP Server、WebMCP、create-magic-app 式自举 Skill、大规模站点 playbook 包、Windows 平台适配（macOS 先行，命令行接口设计留出兼容）。
+- 不做（一期）：MCP Server、WebMCP、create-magic-app 式自举 Skill、大规模站点 playbook 包、~~Windows 平台适配~~（2026-12-24 已补控面 named pipe 与 `.cmd` 启动器，见 §13）。
 
 ## 3. 背景（Context）
 
@@ -109,3 +109,9 @@
 ### 结项回写
 
 `ARCHITECTURE.md`（Layout/边界表/Commands）、`docs/adr/0028`（更新记录两行）、PRD §10 第 52 项、`docs/reference/external-agent-cli.md`（验证入口）均已同步。
+
+## 13. Windows 适配（2026-12-24）
+
+- 控制面：`cli-endpoint.ts` 新增 `createControlChannel()`，Windows 使用每次启动随机命名的 named pipe `\\.\pipe\pibrowser-<hex32>`（`transport: "named_pipe"`，不创建临时目录）；macOS/Linux 保持 `0700` 临时目录 unix socket。`cli-protocol.ts` 的 `CliEndpoint.transport` 扩展为 `"unix_socket" | "named_pipe"`，`readEndpoint` 校验取值。
+- 启动器：`cli-install.ts` 在 Windows 写入 `~/.local/bin/pibrowser-cli.cmd`（UTF-8 无 BOM、CRLF，脚本内保存/切换/恢复代码页 65001 以支持中文路径，`%*` 转发参数，保留退出码）；POSIX 启动器不变。设置页与文档同步显示 `.cmd` 路径；`defaultUserData()` 按平台解析（Windows `%APPDATA%\PI 浏览器`）。
+- 验证：`tools/cli-install|cli-protocol|cli-service|pibrowser-cli` 单测 52 项在 Windows 全绿（新增 named pipe 元数据/通道分配、`.cmd` 内容与 defaultUserData 覆盖，权限位断言仅保留在 POSIX）；`pnpm typecheck`、`pnpm build`、`pnpm --filter @pibrowser/desktop verify:external-cli` 在 Windows 实机通过（真实 named pipe + `.cmd` 启动器 + 命令全链路）。

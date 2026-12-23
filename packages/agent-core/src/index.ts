@@ -62,7 +62,7 @@ export {
   validateClaims,
   validateTaskName,
 } from "./cli-protocol.js";
-export type { CliEndpoint, CliErrorName, CliFrame } from "./cli-protocol.js";
+export type { CliEndpoint, CliErrorName, CliFrame, CliTransport } from "./cli-protocol.js";
 export type {
   AgentEvent,
   AgentFork,

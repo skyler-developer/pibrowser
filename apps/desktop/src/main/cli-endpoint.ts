@@ -22,13 +22,23 @@ export interface CliControlState {
   browserPid: number;
 }
 
+/** Local transport carrying the control plane: a unix socket on macOS/Linux, a Windows named pipe. */
+export type CliTransport = "unix_socket" | "named_pipe";
+
 export interface CliEndpoint {
   address: string;
   browserPid: number;
   generation: string;
   token: string;
-  transport: "unix_socket";
+  transport: CliTransport;
   version: number;
+}
+
+/** Address the control-plane listener binds and its cleanup once stopped. */
+export interface ControlChannel {
+  address: string;
+  transport: CliTransport;
+  close: () => void;
 }
 
 /** Creates the per-launch runtime directory (0700) that holds the control socket. */
@@ -37,14 +47,29 @@ export function createRuntimeDir(): { dir: string; remove: () => void } {
   return { dir, remove: () => rmSync(dir, { recursive: true, force: true }) };
 }
 
-/** Writes endpoint.json (0600) with the given socket address and a fresh token. */
-export function writeEndpoint(userData: string, address: string, browserPid: number): CliEndpoint {
+/** Allocates this launch's control-plane address: a unix socket in a fresh 0700 temp directory, or
+ * an unguessable per-launch named pipe on Windows (pipes have no filesystem entry to clean up).
+ * The token and the random address carry access control on both platforms. */
+export function createControlChannel(platform: NodeJS.Platform = process.platform): ControlChannel {
+  if (platform === "win32") {
+    return {
+      address: `\\\\.\\pipe\\pibrowser-${randomBytes(16).toString("hex")}`,
+      transport: "named_pipe",
+      close: () => {},
+    };
+  }
+  const runtimeDir = createRuntimeDir();
+  return { address: join(runtimeDir.dir, "runtime.sock"), transport: "unix_socket", close: runtimeDir.remove };
+}
+
+/** Writes endpoint.json with the control-channel address and a fresh token (0600 on POSIX). */
+export function writeEndpoint(userData: string, address: string, browserPid: number, transport: CliTransport = "unix_socket"): CliEndpoint {
   const endpoint: CliEndpoint = {
     address,
     browserPid,
     generation: randomUUID().replace(/-/g, ""),
     token: randomBytes(32).toString("base64url"),
-    transport: "unix_socket",
+    transport,
     version: ENDPOINT_VERSION,
   };
   const dir = join(userData, ENDPOINT_DIR);

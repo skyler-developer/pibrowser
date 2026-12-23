@@ -1,7 +1,7 @@
 ---
 name: pibrowser
 description: Drive PI 浏览器 (a real Chromium browser with the user's logins) from any agent that can run shell commands. Use it when the user asks to browse, read, fill, scrape or automate web pages with their existing sessions — the CLI takes whole Playwright JavaScript programs on stdin and returns JSON receipts.
-version: 0.1.9
+version: 0.1.10
 ---
 
 # PI 浏览器 CLI
@@ -14,6 +14,11 @@ every run has exactly the permissions of the app's own local tasks.
 
 Use the installed launcher: `~/.local/bin` is often not on `PATH`. If its directory is on `PATH`,
 `pibrowser-cli` is equivalent.
+
+On Windows the launcher is `%USERPROFILE%\.local\bin\pibrowser-cli.cmd`. In PowerShell, invoke
+it with `& "$env:USERPROFILE\.local\bin\pibrowser-cli.cmd"` and pipe the script on stdin (for
+example with `@' ... '@ | & "$env:USERPROFILE\.local\bin\pibrowser-cli.cmd" nodejs ...`); in
+cmd.exe use `"%USERPROFILE%\.local\bin\pibrowser-cli.cmd"`.
 
 ```bash
 pibrowser_cli="$HOME/.local/bin/pibrowser-cli"

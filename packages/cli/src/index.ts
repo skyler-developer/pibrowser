@@ -1,7 +1,8 @@
 // pibrowser-cli: the external Agent entry point into PI 浏览器 (ADR 0028). JavaScript goes in
-// on stdin, one JSON frame stream goes over a token-gated unix socket, JSON comes out on stdout.
-// The CLI owns argument parsing, the endpoint discovery, the framing and the exit codes; every
-// browser task runs in the browser's own task runtime — identical permissions to panel tasks.
+// on stdin, one JSON frame stream goes over a token-gated local socket (unix socket, or a
+// Windows named pipe), JSON comes out on stdout. The CLI owns argument parsing, the endpoint
+// discovery, the framing and the exit codes; every browser task runs in the browser's own task
+// runtime — identical permissions to panel tasks.
 
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -26,8 +27,14 @@ import {
 import { installSkill, skillVersion, uninstallSkill } from "./skill-install.js";
 
 /** Default user data directory: the same userData path Electron derives from the app name. */
-export function defaultUserData(): string {
-  return join(homedir(), "Library", "Application Support", "PI 浏览器");
+export function defaultUserData(platform: NodeJS.Platform = process.platform, env: NodeJS.ProcessEnv = process.env, home: string = homedir()): string {
+  if (platform === "win32") return join(env.APPDATA || join(home, "AppData", "Roaming"), "PI 浏览器");
+  if (platform === "darwin") return join(home, "Library", "Application Support", "PI 浏览器");
+  return join(env.XDG_CONFIG_HOME || join(home, ".config"), "PI 浏览器");
+}
+
+function defaultTransport(): CliEndpoint["transport"] {
+  return process.platform === "win32" ? "named_pipe" : "unix_socket";
 }
 
 export interface CliOptions {
@@ -35,7 +42,7 @@ export interface CliOptions {
   stdin: NodeJS.ReadableStream;
   stdout: NodeJS.WritableStream;
   stderr: NodeJS.WritableStream;
-  /** Unix socket address override (tests); read from endpoint.json when absent. */
+  /** Local socket address override (tests); read from endpoint.json when absent. */
   address?: string;
   /** Token override (tests); read from endpoint.json when absent. */
   token?: string;
@@ -245,7 +252,7 @@ export function runCommand(
 export function loadEndpoint(userData: string, overrides: Pick<CliOptions, "address" | "token">): CliEndpoint {
   // Test seams with a full endpoint bypass discovery entirely.
   if (overrides.address && overrides.token) {
-    return { address: overrides.address, token: overrides.token, browserPid: 0, generation: "", transport: "unix_socket", version: ENDPOINT_VERSION };
+    return { address: overrides.address, token: overrides.token, browserPid: 0, generation: "", transport: defaultTransport(), version: ENDPOINT_VERSION };
   }
   let endpoint: CliEndpoint;
   try {
@@ -366,7 +373,7 @@ async function ensureRunning(parsed: ParsedCommand, options: CliOptions): Promis
   // A stale endpoint file left by a dead browser counts as absent; only a live browser pid is ready.
   const liveEndpoint = (): CliEndpoint | null => {
     if (options.address && options.token) {
-      return { address: options.address, token: options.token, browserPid: 0, generation: "", transport: "unix_socket", version: ENDPOINT_VERSION };
+      return { address: options.address, token: options.token, browserPid: 0, generation: "", transport: defaultTransport(), version: ENDPOINT_VERSION };
     }
     let endpoint: CliEndpoint;
     try {
@@ -410,7 +417,7 @@ async function ensureRunning(parsed: ParsedCommand, options: CliOptions): Promis
 async function launchApp(): Promise<void> {
   const executable = process.env.PI_BROWSER_APP_EXECUTABLE;
   if (!executable) {
-    throw new EndpointError("CLI_APP_NOT_INSTALLED", "Cannot find the PI 浏览器 application to start it. Start PI 浏览器 manually, or run this command through the ~/.local/bin/pibrowser-cli launcher the app installs.");
+    throw new EndpointError("CLI_APP_NOT_INSTALLED", "Cannot find the PI 浏览器 application to start it. Start PI 浏览器 manually, or run this command through the pibrowser-cli launcher the app installs (Settings → AI and Agent → External agent CLI).");
   }
   if (!existsSync(executable)) {
     throw new EndpointError("CLI_APP_NOT_INSTALLED", `PI 浏览器 executable not found at ${executable}. Reinstall PI 浏览器, or turn the external Agent CLI switch off and on to refresh the launcher.`);

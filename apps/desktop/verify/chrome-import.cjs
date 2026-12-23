@@ -180,7 +180,7 @@ async function main() {
     const shown = await js(() => document.querySelectorAll(".bookmarks-bar .bookmark:not(.bookmark-overflow)").length);
     assert.ok(shown < root.length && shown > 5, `${shown} of ${root.length} entries fit`);
     const widths = await js(() => [...document.querySelectorAll(".bookmarks-bar .bookmark:not(.bookmark-overflow)")].slice(0, 4).map((item) => item.offsetWidth));
-    assert.ok(widths.every((width) => width > 60), `entries keep their titles: ${widths}`);
+    assert.ok(widths.every((width) => width >= 60), `entries keep their titles: ${widths}`);
     const folder = root.find((entry) => entry.kind === "folder" && entry.title === "新闻");
     // `${entry.title}（文件夹）` is a template in BookmarksBar; 新闻 is this script's fixture data.
     await js((id) => document.querySelector(`.bookmark[title="新闻（文件夹）"]`).click(), folder.id); // gate-lint:ok

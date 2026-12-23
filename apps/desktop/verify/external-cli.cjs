@@ -1,6 +1,6 @@
 // Real Electron shell + external Agent CLI control plane (ADR 0028): starts the app, connects
-// over the token-gated unix socket with the CLI's own framing, and drives the six commands
-// against a loopback fixture page — no model, no key.
+// over the token-gated local socket (unix socket, or a named pipe on Windows) with the CLI's
+// own framing, and drives the six commands against a loopback fixture page — no model, no key.
 const assert = require("node:assert/strict");
 const { execFile, spawnSync } = require("node:child_process");
 const { promisify } = require("node:util");
@@ -13,6 +13,26 @@ const { setTimeout: delay } = require("node:timers/promises");
 const { app, BrowserWindow } = require("electron");
 const { removeProfile } = require("./cleanup-profile.cjs");
 const execFileAsync = promisify(execFile);
+
+const WINDOWS = process.platform === "win32";
+const LAUNCHER_NAME = WINDOWS ? "pibrowser-cli.cmd" : "pibrowser-cli";
+
+/** Builds the command that runs an installed launcher; a Windows .cmd needs cmd.exe. */
+function launcherCommand(launcher, args) {
+  if (!WINDOWS) return { file: launcher, args, options: {} };
+  const line = `"${launcher}" ${args.map((arg) => `"${arg.replaceAll('"', '""')}"`).join(" ")}`;
+  return { file: process.env.ComSpec ?? "cmd.exe", args: ["/d", "/s", "/c", `"${line}"`], options: { windowsVerbatimArguments: true } };
+}
+
+function spawnLauncher(launcher, args, options = {}) {
+  const command = launcherCommand(launcher, args);
+  return spawnSync(command.file, command.args, { encoding: "utf8", ...command.options, ...options });
+}
+
+function execLauncher(launcher, args, options = {}) {
+  const command = launcherCommand(launcher, args);
+  return execFileAsync(command.file, command.args, { encoding: "utf8", ...command.options, ...options });
+}
 
 const profile = mkdtempSync(join(tmpdir(), "pibrowser-external-cli-"));
 const controlDir = join(profile, "LocalAgent");
@@ -128,20 +148,21 @@ async function main() {
   assert.equal(cliSwitch(), true);
   const endpoint = JSON.parse(readFileSync(endpointFile, "utf8"));
   assert.notEqual(endpoint.generation, initial.generation);
-  assert.equal(endpoint.transport, "unix_socket");
+  assert.equal(endpoint.transport, WINDOWS ? "named_pipe" : "unix_socket");
+  if (WINDOWS) assert.match(endpoint.address, /^\\\\\.\\pipe\\pibrowser-[0-9a-f]{32}$/, "named pipe address");
   assert.ok(endpoint.token.length > 20);
   assert.equal(endpoint.browserPid, process.pid);
 
   // 0. the app-managed launcher is installed and runs the bundled CLI with Electron in Node mode.
-  const launcher = join(profile, "bin", "pibrowser-cli");
+  const launcher = join(profile, "bin", LAUNCHER_NAME);
   await waitFor("CLI launcher installed", () => existsSync(launcher));
-  const help = spawnSync(launcher, ["--help"], { encoding: "utf8" });
+  const help = spawnLauncher(launcher, ["--help"]);
   assert.equal(help.status, 0, help.stderr);
   assert.match(help.stdout, /usage: pibrowser-cli/);
   // Async: the browser is this process, so a blocking child wait would stall its control plane.
-  const viaLauncher = await execFileAsync(launcher, ["diagnose"], { encoding: "utf8", env: { ...process.env, PI_BROWSER_USER_DATA: profile } });
+  const viaLauncher = await execLauncher(launcher, ["diagnose"], { env: { ...process.env, PI_BROWSER_USER_DATA: profile } });
   assert.ok(Array.isArray(JSON.parse(viaLauncher.stdout).tabs), viaLauncher.stdout.slice(0, 200));
-  const ensured = await execFileAsync(launcher, ["ensure-running"], { encoding: "utf8", env: { ...process.env, PI_BROWSER_USER_DATA: profile } });
+  const ensured = await execLauncher(launcher, ["ensure-running"], { env: { ...process.env, PI_BROWSER_USER_DATA: profile } });
   assert.deepEqual(JSON.parse(ensured.stdout), { ready: true, started: false, browserPid: process.pid });
 
   // 1. diagnose: the tab list over the real window (about:home is the new-tab page).
@@ -357,7 +378,7 @@ async function main() {
   // Unknown tasks refuse with the business error, not a crash.
   await assert.rejects(() => cliCommand(endpoint, { type: "request", command: "resume", id: 9, task: "Nope" }), /No CLI task/);
 
-  console.log("PASS external agent CLI: endpoint.json + token-gated unix socket, diagnose/nodejs(run+mutate+idempotent replay)/resume/receipt/finish, hidden viewport, popup opener, artifacts, fetchPage, worker recovery, business refusals after finish");
+  console.log("PASS external agent CLI: endpoint.json + token-gated local socket (unix socket or named pipe), diagnose/nodejs(run+mutate+idempotent replay)/resume/receipt/finish, hidden viewport, popup opener, artifacts, fetchPage, worker recovery, business refusals after finish");
 }
 
 main().then(() => 0, (error) => { console.error(error); return 1; }).then(async (code) => {
