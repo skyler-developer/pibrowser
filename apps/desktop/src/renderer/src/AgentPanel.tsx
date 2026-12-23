@@ -604,7 +604,8 @@ export const AgentPanel = forwardRef<
     const element = listRef.current;
     if (!element) return;
     element.focus({ preventScroll: true });
-    element.scrollTo({ top: element.scrollHeight, behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
+    // Intermediate animation frames look like scrolling away from the tail to onScroll.
+    element.scrollTo({ top: element.scrollHeight, behavior: "instant" });
     atBottomRef.current = true;
     setAtBottom(true);
   };

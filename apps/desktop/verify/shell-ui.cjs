@@ -1478,17 +1478,24 @@ async function verifyModelSwitcher(window, js, settingsFile) {
     ipcMain.handle("agent:reveal", revealHandler);
   }
 
-  await js(() => {
-    const log = document.querySelector(".agent-log");
-    log.scrollTop = 0;
-    log.dispatchEvent(new Event("scroll"));
-  });
-  await until("scrolling up offers a return-to-bottom action", () => js(() => Boolean(document.querySelector(".jump-bottom"))));
-  await click(".jump-bottom");
-  await until("return-to-bottom restores the reading anchor and log focus", () => js(() => {
-    const log = document.querySelector(".agent-log");
-    return log.scrollHeight - log.scrollTop - log.clientHeight < 48 && document.activeElement === log;
-  }));
+  debuggerClient.attach("1.3");
+  try {
+    // Exercise the same jump even when the host prefers reduced motion.
+    await debuggerClient.sendCommand("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "no-preference" }] });
+    await js(() => { document.querySelector(".agent-log").scrollTop = 0; });
+    await until("scrolling up offers a return-to-bottom action", () => js(() => Boolean(document.querySelector(".jump-bottom"))));
+    const jump = await js(() => {
+      const button = document.querySelector(".jump-bottom");
+      const log = button.closest(".agent-thread").querySelector(".agent-log");
+      button.click();
+      return { distance: log.scrollHeight - log.scrollTop - log.clientHeight, focused: document.activeElement === log };
+    });
+    assert(Math.abs(jump.distance) <= 1 && jump.focused, `return-to-bottom immediately restores the reading anchor and log focus: ${JSON.stringify(jump)}`);
+    await until("the return-to-bottom button disappears", () => js(() => !document.querySelector(".jump-bottom")));
+  } finally {
+    await debuggerClient.sendCommand("Emulation.setEmulatedMedia", { features: [] });
+    debuggerClient.detach();
+  }
 
   const receiptTheme = nativeTheme.themeSource;
   try {
