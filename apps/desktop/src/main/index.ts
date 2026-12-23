@@ -108,6 +108,12 @@ const PANEL_TOGGLE_MS = 220;
 const PANEL_TOGGLE_FRAME_MS = 16;
 // Must run before whenReady: Electron derives the userData path from this name.
 app.setName(APP_NAME);
+const SHELL_USER_AGENT = app.userAgentFallback;
+// Some web IDEs use the Electron UA token to select a desktop provider that needs a preload IPC
+// bridge. Web tabs lack that bridge. Chromium also uses the global fallback for the first
+// navigation of page-opened tabs, so strip the token before Electron creates any sessions.
+app.userAgentFallback = SHELL_USER_AGENT.replace(/\s+Electron\/\d+(?:\.\d+)*(?=\s|$)/, "");
+
 function shellBackgroundColor(): string {
   return nativeTheme.shouldUseDarkColors ? "#1f1f23" : "#f4f4f5";
 }
@@ -353,6 +359,8 @@ export class ShellApp {
     });
     const browserSession = session.fromPartition(MAIN_PARTITION);
     this.attachSession(browserSession);
+    // The shell's own views use the default session, separate from the browser-tab partitions.
+    session.defaultSession.setUserAgent(SHELL_USER_AGENT);
     this.chromeExtensions = new ChromeExtensionHost({
       userData: this.userData,
       partition: MAIN_PARTITION,

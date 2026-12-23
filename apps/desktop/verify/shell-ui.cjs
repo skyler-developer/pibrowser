@@ -2695,10 +2695,15 @@ async function verifyPagePopups(window, js) {
     const opener = window.contentView.children.find((view) => view.webContents?.id === openerTab.webContentsId);
     await until("opener page loaded", () => opener.webContents.executeJavaScript("Boolean(document.getElementById('post'))"));
     const openerUrl = opener.webContents.getURL();
+    const shellUserAgent = await js(() => navigator.userAgent);
+    assert.match(shellUserAgent, / Electron\//, "the shell keeps its Electron UA token");
+    const pageUserAgent = shellUserAgent.replace(/ Electron\/\S+/, "");
+    assert.equal(await opener.webContents.executeJavaScript("navigator.userAgent"), pageUserAgent, "the browser tab drops only the Electron UA token");
 
     const click = (id) => () => opener.webContents.executeJavaScript(`document.getElementById('${id}').click()`);
     const scripted = await opened("window.open becomes the tab after the opener", openerTab.id, click("scripted"));
     const popup = await activeView();
+    assert.equal(await popup.webContents.executeJavaScript("navigator.userAgent"), pageUserAgent, "a page-opened tab exposes the same UA as its opener");
     assert.equal(await popup.webContents.executeJavaScript("window.opener?.location.href"), openerUrl, "the popup keeps its window.opener");
     assert.equal(BrowserWindow.getAllWindows().length, windows, "no second window is created");
     await popup.webContents.executeJavaScript("window.close()");
