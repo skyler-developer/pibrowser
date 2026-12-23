@@ -45,6 +45,13 @@ test("chat read withholds local files outside the log directories", () => {
   }
 });
 
+test("chat read withholds a path that is not a string, instead of relying on downstream validation", () => {
+  const onToolCall = guard();
+  assert.equal(onToolCall({ toolName: "read", input: { path: 42 } })?.block, true, "a number path");
+  assert.equal(onToolCall({ toolName: "read", input: {} })?.block, true, "a missing path");
+  assert.equal(onToolCall({ toolName: "read", input: { path: ["/data/network/w-1"] } })?.block, true, "an array path");
+});
+
 test("chat read guard ignores every other tool and resolves relative paths against the chat cwd", () => {
   const onToolCall = guard("/data/network/w-1");
   assert.equal(onToolCall({ toolName: "browser", input: { action: "read" } }), undefined);

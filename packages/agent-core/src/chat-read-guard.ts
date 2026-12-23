@@ -48,6 +48,12 @@ export function isInsideDirectory(dir: string, file: string): boolean {
   return key.startsWith(root.endsWith(sep) ? root : `${root}${sep}`);
 }
 
+/** The withholding reply for every read the log directories do not cover. */
+const WITHHELD = {
+  block: true,
+  reason: "In chat mode the read tool only opens the tab network and console logs named in the prompt. Tell the user to switch to local mode for other files.",
+};
+
 /** Withholds chat-mode read calls outside the allowed log directories. */
 export function createChatReadGuard(options: ChatReadGuardOptions): ExtensionFactory {
   return (pi) => {
@@ -55,13 +61,10 @@ export function createChatReadGuard(options: ChatReadGuardOptions): ExtensionFac
       if (event.toolName !== "read") return undefined;
       // Model-supplied tool arguments are a trust boundary: a non-string path fails closed.
       const raw: unknown = event.input.path;
-      if (typeof raw !== "string") return undefined;
+      if (typeof raw !== "string") return WITHHELD;
       const target = resolveReadTarget(raw, options.cwd());
       if (options.allowedDirs().some((dir) => isInsideDirectory(dir, target))) return undefined;
-      return {
-        block: true,
-        reason: "In chat mode the read tool only opens the tab network and console logs named in the prompt. Tell the user to switch to local mode for other files.",
-      };
+      return WITHHELD;
     });
   };
 }

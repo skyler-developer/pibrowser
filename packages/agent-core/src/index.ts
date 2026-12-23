@@ -6,9 +6,10 @@
 // allowlist are left to the caller: discoverExtensionsAndSkills turns on pi's user-scope locations
 // plus the shared pi CLI agent dir, and extension-registered tools only take
 // effect when `tools` is omitted. The worker enables both for local mode and neither for chat, so
-// nothing outside the app can widen chat's read-only contract. Project-level `.pi/` discovery stays
-// off: pi gates it behind project trust, which PIB never grants (ADR 0032). Conversations themselves
-// are persisted when the caller passes a file-backed SessionManager.
+// nothing outside the app can widen chat's read-only contract. Project-level `.pi/` discovery follows
+// the same mode split: a selected local-mode project is trusted and its `.pi/` and `.agents/skills`
+// directories load, while chat grants no project trust (ADR 0032, revised 2026-12-18). Conversations
+// themselves are persisted when the caller passes a file-backed SessionManager.
 
 import {
   DefaultResourceLoader,
