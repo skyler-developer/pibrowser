@@ -14,6 +14,7 @@
 2. 🧩 **支持完整的 PI 生态**。你可以沿用 PI 的扩展方式，按需为 Agent 添加工具和能力。
 3. ⚡ **Coding-first 执行范式**。Agent 通过编写和运行代码操作网页，执行方式针对浏览器场景做了专门优化。在多项任务评测中，PI 浏览器的表现优于 Tabbit、ego-lite、Dia 等多款 AI 浏览器。
 4. 🔑 **数据存本地，模型自己选**。浏览器数据保存在本地。你使用自己的 API Key 直接连接所选的模型服务。
+5. 🔌 **让你常用的 Agent 操作 PI 浏览器**。PI 浏览器提供接入 Skill 和命令行工具 `pibrowser-cli`。Codex、Claude Code 等 Agent 可以通过它们读取网页、操作标签页，把浏览器任务接入现有工作流。[接入说明](docs/reference/external-agent-cli.md)
 
 ## 🎬 本机模式演示
 
