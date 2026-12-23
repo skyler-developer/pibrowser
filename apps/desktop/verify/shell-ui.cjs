@@ -947,8 +947,15 @@ async function verifySettingsExperience(window, js, settingsFile) {
   await js(() => [...document.querySelectorAll(".settings-modal button")].find((button) => button.textContent === "手动添加模型")?.click());
   await until("manual model row appears", () => js(() => Boolean(document.querySelector(".custom-model-id"))));
   await setInput(".custom-model-id", "verify-model");
-  // The last select is near the dialog footer. A DOM click alone would also work on a clipped option.
   await click(".custom-model-advanced summary");
+  assert.deepEqual(await js(() => {
+    const context = document.querySelector("#custom-model-0-context");
+    return {
+      input: document.querySelector("#custom-model-0-input")?.dataset.value,
+      context: context?.value || context?.placeholder,
+    };
+  }), { input: "text-image", context: "600000" });
+  // The last select is near the dialog footer. A DOM click alone would also work on a clipped option.
   await js(() => {
     const body = document.querySelector(".settings-modal-body");
     body.scrollTop = body.scrollHeight;
@@ -971,11 +978,17 @@ async function verifySettingsExperience(window, js, settingsFile) {
     const saved = JSON.parse(await readFile(settingsFile, "utf8"));
     return saved.customProviders?.length === 1 &&
       saved.customProviders[0].baseUrl === "http://127.0.0.1:9/v1" &&
-      saved.customProviders[0].models.some((model) => model.id === "verify-model") &&
+      saved.customProviders[0].models.some((model) => model.id === "verify-model" && model.input.includes("image")) &&
       saved.selectedModel.providerId === saved.customProviders[0].id &&
       saved.selectedModel.modelId === "verify-model" &&
       await js(() => Boolean(document.querySelector("#settings-custom-providers .settings-custom-provider-row")));
   });
+  await click("#settings-model");
+  await until("custom model menu shows the default context and image support", () => js(() => {
+    const option = document.querySelector('#settings-model-menu [data-value="verify-model"]');
+    return option?.textContent.includes("图像输入") && option.querySelector(".settings-select-option-meta")?.textContent === "600K 上下文";
+  }));
+  await key("Escape");
 
   // Per-provider key: save never claims verification, a stored key never echoes back, then clear.
   await setInput("#settings-api-key", "pibrowser-verify-key");
@@ -1244,9 +1257,13 @@ async function verifyModelSwitcher(window, js, settingsFile) {
   };
   ipcMain.handle("agent:prompt", respondWithModel);
   const listTabs = () => js(async () => await window.piBrowser.tabs.list());
-  const submit = async (text) => {
+  const submit = async (text, { modelMenuOpen = false } = {}) => {
     await js(composerSet, COMPOSER, text);
     await until("send button enables", () => js(() => !document.querySelector("button.send[aria-label='发送']").disabled));
+    if (modelMenuOpen) {
+      await click("#agent-model-switcher");
+      await until("model menu is open before submitting", () => js(() => Boolean(document.querySelector("#agent-model-switcher-menu"))));
+    }
     await js(() => document.querySelector("button.send[aria-label='发送']").click());
   };
   const firstTab = (await listTabs()).find((tab) => tab.active).id;
@@ -1286,7 +1303,19 @@ async function verifyModelSwitcher(window, js, settingsFile) {
     send({ kind: "message", text: "只有一个 400，接下来排查" });
     return Promise.resolve(multiTaskId);
   });
-  await submit("多消息任务的模型行");
+  await submit("多消息任务的模型行", { modelMenuOpen: true });
+  await until("the running conversation disables the model switcher", () => js(() => document.querySelector("#agent-model-switcher")?.disabled));
+  assert.deepEqual(await js(() => {
+    const trigger = document.querySelector("#agent-model-switcher");
+    return {
+      label: trigger.textContent,
+      expanded: trigger.getAttribute("aria-expanded"),
+      menuOpen: Boolean(document.querySelector("#agent-model-switcher-menu")),
+      hint: document.querySelector('.agent-status-row[role="status"] .agent-status-hint')?.textContent,
+    };
+  }), { label: "Alpha Model", expanded: "false", menuOpen: false, hint: "运行中无法切换模型" });
+  await click("#agent-model-switcher");
+  assert(await js(() => !document.querySelector("#agent-model-switcher-menu")), "clicking the disabled switcher cannot open its menu");
   // The two replies of this task, in order; earlier tasks of the conversation stay out of the count.
   const multiRepliesSource = `[...document.querySelectorAll(".agent-log .entry.agent:not(.error)")].filter((el) => /^(先看一下当前标签页|只有一个 400)/.test(el.textContent))`;
   const multiReplies = () => js((source) => eval(source).map((el) => ({
@@ -1300,6 +1329,10 @@ async function verifyModelSwitcher(window, js, settingsFile) {
     const replies = await multiReplies();
     return replies.filter((el) => el.footers).length === 1 && replies[1].model.includes("任务模型 multi");
   });
+  await until("a finished conversation re-enables the switcher without reopening its menu", () => js(() => {
+    const trigger = document.querySelector("#agent-model-switcher");
+    return trigger && !trigger.disabled && trigger.getAttribute("aria-expanded") === "false" && !document.querySelector(".agent-status-hint");
+  }));
 
   // Browser receipts stay visible across tab switches as one quiet state row per receipt.
   const receiptTaskId = "browser-receipt-ui";
@@ -1350,6 +1383,7 @@ async function verifyModelSwitcher(window, js, settingsFile) {
   }
   await js(() => window.piBrowser.tabs.create());
   await until("another blank tab opens during the browser task", () => js(() => Boolean(document.querySelector(".agent-panel.new-tab.empty"))));
+  assert(await js(() => document.querySelector("#agent-model-switcher")?.disabled === false), "a task in the background does not disable the active draft's switcher");
   await js((id) => window.piBrowser.tabs.activate(id), firstTab);
   await until("switching back restores the stored running phase", runningReceiptIsVisible);
   sendReceipt({ kind: "browser-receipt", requestId: "receipt-review", status: "running", ...evidence });

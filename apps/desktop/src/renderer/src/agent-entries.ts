@@ -359,7 +359,7 @@ export function entriesFor(event: AgentEvent, key: { current: number }, task: Ta
     case "message":
       return [{ key: ++key.current, kind: "agent", text: event.text.trim(), at: Date.now() }];
     case "thinking":
-      return [{ key: ++key.current, kind: "thinking", text: event.text, at: Date.now() }];
+      return event.text.trim() ? [{ key: ++key.current, kind: "thinking", text: event.text, at: Date.now() }] : [];
     case "error":
       return [
         { key: ++key.current, kind: "agent", text: event.message, error: true, at: Date.now() },
@@ -398,6 +398,7 @@ export function entriesFor(event: AgentEvent, key: { current: number }, task: Ta
       }];
     case "text_delta":
     case "thinking_delta":
+    case "thinking_end":
     case "usage":
     case "context-usage":
     case "session":

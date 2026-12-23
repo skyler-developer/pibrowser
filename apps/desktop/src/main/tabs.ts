@@ -41,6 +41,8 @@ interface Tab {
   titleOverride?: string;
   /** The tab that opened this one; Chrome returns to it when this tab closes. */
   openerId?: string;
+  /** Candidate download navigation of a page-opened popup, recorded before the first web commit. */
+  popupUrl?: string;
   /** Persistent display role; independent of whether the task still controls this tab. */
   taskRole?: TaskPageRole;
   /** The task opened this tab (a task page, or a popup of one); the sidebar rests closed while it
@@ -71,7 +73,7 @@ interface Tab {
   /** Viewport override held by an active task: "hidden" is the host's non-paintable viewport,
    * "page" is one the page set through Playwright. */
   taskViewport?: "hidden" | "page";
-  /** True while applyVisibility keeps this task-controlled view hidden behind the shell. */
+  /** True while the task's page is hidden and needs a layout viewport. */
   taskViewHidden: boolean;
   navigationVersion: number;
 }
@@ -86,6 +88,8 @@ const MAX_CLOSED_TABS = 25;
 /** Delayed second read of a tab's selection after a click (F1), in ms: long enough for the page's
  * own click handlers to have cleared a selection, short enough to feel like it vanished at once. */
 const SELECTION_RECHECK_DELAY = 120;
+/** Isolated world for inspecting a blank download popup's document. */
+const DOWNLOAD_POPUP_WORLD = 1003;
 
 /** Where the page views go: the area right of the tab rail, left of the sidebar, below the top bar. */
 export type ContentBounds = () => Rectangle;
@@ -202,7 +206,6 @@ export class TabManager {
   /** Task tabs join the normal rail without activating and share this window's partition. */
   async createTaskTab(url: string, prepare: (contents: WebContents) => Promise<() => void>): Promise<TabSummary> {
     const view = new WebContentsView({ webPreferences: { partition: this.options.partition, sandbox: true, backgroundThrottling: false } });
-    view.setVisible(false);
     this.openingInBackground = true;
     let tab: Tab;
     try {
@@ -252,11 +255,7 @@ export class TabManager {
     }
     tab.releaseTask();
     tab.releaseTask = undefined;
-    if (!tab.view.webContents.isDestroyed()) {
-      // Return it to the normal tab layer; once selected it must not stay below the renderer.
-      this.options.contentView.addChildView(tab.view);
-      this.applyVisibility();
-    }
+    if (tab.view.webContents && !tab.view.webContents.isDestroyed()) this.applyVisibility();
     // The task letting the page go ends its strip flash (taskOperating).
     this.notify();
   }
@@ -409,10 +408,7 @@ export class TabManager {
       // A tab can be torn down while lent out (a popup closed mid-task releases after the close);
       // both the view and its webContents may already be gone, and touching them crashes the main
       // process with a blocking error dialog.
-      if (tab.view && tab.view.webContents && !tab.view.webContents.isDestroyed()) {
-        this.options.contentView.addChildView(tab.view);
-        this.applyVisibility();
-      }
+      if (tab.view.webContents && !tab.view.webContents.isDestroyed()) this.applyVisibility();
       this.notify();
     };
     tab.borrowedForTask = release;
@@ -456,7 +452,8 @@ export class TabManager {
   private register(view: WebContentsView, initialUrl: string, atIndex: number, fromPage: boolean): Tab {
     const id = `tab-${++this.seq}`;
     const page = internalPageForUrl(initialUrl);
-    if (page) view.setVisible(false);
+    // Registration happens before activation, including for page-opened background tabs.
+    view.setVisible(false);
     this.options.contentView.addChildView(view);
     view.setBounds(this.options.bounds());
     // Recording starts before the first load so that a page's startup requests are captured too.
@@ -501,6 +498,7 @@ export class TabManager {
       tab.navigationVersion++;
       if (isSameDocument) return;
       tab.pendingUrl = url;
+      if (tab.openerId && tab.fromPage && isNewTabPage(view.webContents.getURL())) tab.popupUrl = url;
       // The shell can name a session before the initial blank document starts loading.
       if (tab.navigationVersion !== 1 || url !== HOME_URL) delete tab.titleOverride;
       this.notify();
@@ -519,6 +517,7 @@ export class TabManager {
     });
     view.webContents.on("did-navigate", () => {
       tab.pendingUrl = undefined;
+      tab.popupUrl = undefined;
       tab.navigationError = undefined;
       this.applyStoredZoom(tab);
       this.applyVisibility();
@@ -755,6 +754,7 @@ export class TabManager {
     const view = new WebContentsView({ webContents: guest });
     const tab = this.register(view, url, this.order.indexOf(opener.id) + 1, true);
     tab.openerId = opener.id;
+    tab.popupUrl = url;
     void this.identify(tab).then(() => adopted?.(tab)).catch(() => { /* The page closed before Chromium answered; it is already gone from the rail. */ });
     // An activation suppressed by `openingInBackground` (a task page's popup) still joins the rail.
     if (disposition === "background-tab" || this.openingInBackground) this.notify();
@@ -827,6 +827,35 @@ export class TabManager {
   /** Closes the tab without keeping it for Reopen Closed Tab: the shell reopens it in another window. */
   detach(id: string): void {
     this.tabs.get(id)?.view.webContents.close();
+  }
+
+  /** A popup used only to start a download has no document to keep in the strip. */
+  dismissDownloadPopup(contentsId: number, urlChain: readonly string[]): void {
+    const id = this.findByWebContentsId(contentsId);
+    const tab = id ? this.tabs.get(id) : undefined;
+    if (!tab?.popupUrl || !urlChain.includes(tab.popupUrl)) return;
+    const contents = tab.view.webContents;
+    const version = tab.navigationVersion;
+    const canDismiss = () => !contents.isDestroyed() && tab.navigationVersion === version && tab.popupUrl !== undefined &&
+      !tab.navigationError && !contents.isLoadingMainFrame() && isNewTabPage(contents.getURL()) && !contents.navigationHistory.canGoBack();
+    const dismiss = async () => {
+      if (!canDismiss()) return;
+      // Some sites open about:blank first, then navigate it to the download. Keep a popup the
+      // opener has populated, even if the document still has a blank URL.
+      if (contents.getURL()) {
+        const empty: unknown = await contents.executeJavaScriptInIsolatedWorld(DOWNLOAD_POPUP_WORLD, [{
+          code: "!document.title && document.head?.childNodes.length === 0 && document.body?.childNodes.length === 0",
+        }]).catch(() => false);
+        if (empty !== true || !canDismiss()) return;
+      }
+      this.detach(tab.id);
+    };
+    // Let will-download return and the aborted navigation settle before closing its tab.
+    setImmediate(() => {
+      if (contents.isDestroyed()) return;
+      if (contents.isLoadingMainFrame()) contents.once("did-stop-loading", () => void dismiss());
+      else void dismiss();
+    });
   }
 
   /** Closes a task-scope tab at the model's request (CDP Page.close / Target.closeTarget /
@@ -1168,14 +1197,12 @@ export class TabManager {
     this.options.onLayout?.();
   }
 
-  /** True when the tab's native view paints the page area right now — active and committed, no
-   * navigation error, neither an internal page nor the new-tab surface: only such a view may hold
-   * the keyboard. */
+  /** True when the tab's native view owns the page area. Only that view may receive keyboard focus. */
   pageViewPaints(id: string): boolean {
     const tab = this.tabs.get(id);
     if (!tab || this.activeId !== id || tab.navigationError) return false;
-    const url = tab.view.webContents.getURL();
-    return internalPageForUrl(url) === undefined && (tab.fromPage || !isNewTabPage(url));
+    const url = tab.view.webContents?.getURL();
+    return url !== undefined && !internalPageForUrl(url) && (tab.fromPage || !isNewTabPage(url));
   }
 
   /** Names the tab that hosts the conversation, including while its blank document is loading.
@@ -1191,30 +1218,14 @@ export class TabManager {
 
   /** Internal pages and the new-tab page are drawn by the shell; their native views stay hidden.
    * A page-opened popup on about:blank is content the opener wrote, not the new-tab page.
-   * When the shell owns the whole page area (new tab, internal page or navigation error) no page
-   * view may paint there: child views always sit above the shell renderer, so a task-controlled
-   * view left visible would cover the surface the shell draws. */
+   * Only the active tab may paint. A background task keeps its layout viewport via CDP, since a
+   * visible view could show through an uncommitted popup or over a shell-drawn surface. */
   private applyVisibility(): void {
-    const active = this.activeId ? this.tabs.get(this.activeId) : undefined;
-    const activeUrl = active?.view.webContents.getURL() ?? "";
-    const shellDrawn = !active || Boolean(active.navigationError) || Boolean(internalPageForUrl(activeUrl)) || (!active.fromPage && isNewTabPage(activeUrl));
     for (const [tabId, tab] of this.tabs) {
-      const url = tab.view.webContents?.getURL() ?? "";
-      const visible = !shellDrawn && tabId === this.activeId && !tab.navigationError && !internalPageForUrl(url) && (tab.fromPage || !isNewTabPage(url));
-      // Background task views need an in-window viewport for CDP actionability, but must be
-      // below the shell renderer and ordinary pages so they cannot cover them or intercept input.
+      const visible = this.pageViewPaints(tabId);
       const taskControlled = Boolean(tab.releaseTask || tab.borrowedForTask);
-      if (taskControlled) {
-        const children = this.options.contentView.children;
-        const current = children.indexOf(tab.view);
-        const index = visible ? children.length - 1 : 0;
-        if (current !== index) this.options.contentView.addChildView(tab.view, index);
-      }
-      // A task view only stays painted while a page view owns the page area. Hidden, it keeps its
-      // bounds and keeps running, so a task in flight can still drive it while the user is elsewhere.
-      const paints = visible || (taskControlled && !shellDrawn);
-      tab.view.setVisible(paints);
-      if (taskControlled && !paints) {
+      tab.view.setVisible(visible);
+      if (taskControlled && !visible) {
         tab.taskViewHidden = true;
         if (tab.taskViewport === undefined) this.applyHiddenViewport(tab);
         continue;

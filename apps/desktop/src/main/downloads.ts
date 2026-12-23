@@ -21,14 +21,15 @@ export class DownloadManager {
   private readonly chosenSaves = new Map<number, { url: string; path: string; at: number }>();
 
   /** Attaches to a session; call for every session the app creates (main and temporary windows). */
-  attach(session: Session, feedbackFor: (webContentsId: number) => PublishFeedback | undefined): void {
+  attach(session: Session, feedbackFor: (webContentsId: number, urlChain: readonly string[]) => PublishFeedback | undefined): void {
     session.on("will-download", (_event, item, contents) => {
-      const publish = contents ? feedbackFor(contents.id) : undefined;
+      const urlChain = item.getURLChain();
+      const publish = contents ? feedbackFor(contents.id, urlChain) : undefined;
       const chosen = contents && this.chosenSaves.get(contents.id);
       // getURL is the final address after redirects; the chain starts with the requested one.
       if (chosen && Date.now() - chosen.at >= CHOSEN_SAVE_TTL) {
         this.chosenSaves.delete(contents.id);
-      } else if (chosen && item.getURLChain().includes(chosen.url)) {
+      } else if (chosen && urlChain.includes(chosen.url)) {
         this.chosenSaves.delete(contents.id);
         this.startTracking(item, chosen.path, publish);
         return;

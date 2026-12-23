@@ -23,10 +23,11 @@ function optionValue(providerId: string, modelId: string): string {
   return `${providerId}\n${modelId}`;
 }
 
-export function ModelSwitcher({ id, view, onOpenSettings, onSave, onError }: {
+export function ModelSwitcher({ id, view, disabled, onOpenSettings, onSave, onError }: {
   /** Stable id for the trigger and its menu. */
   id: string;
   view: ModelSelectionView | null;
+  disabled: boolean;
   /** Opens the settings tab. */
   onOpenSettings: () => void;
   /** Persists a new default selection; rejecting keeps the previous selection on screen. */
@@ -101,6 +102,7 @@ export function ModelSwitcher({ id, view, onOpenSettings, onSave, onError }: {
     <SearchableSelect
       id={id}
       className="model-switcher"
+      disabled={disabled}
       forceUp
       searchable={false}
       listLabel={t("可选模型", "Available models")}

@@ -822,9 +822,9 @@ export class AgentProcess {
       // A steer the worker accepted is no longer waiting in this window's queue, even when the
       // shell's request already timed out and a late answer may still arrive.
       if (event.kind === "steered") this.forgetQueued(event.queueId);
-      // Streamed text and thinking are transient: the final `message`/`thinking` events are what
-      // the history replays.
-      if (taskId && event.kind !== "text_delta" && event.kind !== "thinking_delta") this.recordTaskEvent(taskId, event);
+      // History replays the final message and any visible reasoning, not stream updates.
+      if (taskId && event.kind !== "text_delta" && event.kind !== "thinking_delta" && event.kind !== "thinking_end" &&
+          (event.kind !== "thinking" || event.text.trim())) this.recordTaskEvent(taskId, event);
       if (event.kind === "session" && taskId) {
         try {
           this.options.tasks.attachSession(taskId, event.sessionFile, event.sessionStartId);

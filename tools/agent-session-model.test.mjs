@@ -24,7 +24,7 @@ function openaiCustom(id) {
     custom: {
       baseUrl: "http://127.0.0.1:9/v1",
       api: "openai-completions",
-      models: [{ id: "my-model", name: "My Model", contextWindow: 60000, maxTokens: 4096, input: ["text", "image"] }],
+      models: [{ id: "my-model", name: "My Model", contextWindow: 60000, maxTokens: 4096, input: ["text"] }],
     },
   };
 }
@@ -75,7 +75,9 @@ test("a custom openai-completions provider registers and resolves its model", as
     agentDir,
     provider: openaiCustom("custom-openai"),
   });
-  assert.ok(session);
+  assert.deepEqual(session.model.input, ["text"]);
+  assert.equal(session.model.contextWindow, 60_000);
+  assert.equal(session.model.maxTokens, 4_096);
   // The models.json write is gone: registering through pi leaves no shared file behind.
   assert.equal(existsSync(join(agentDir, "models.json")), false);
   assert.deepEqual(readdirSync(agentDir), []);
@@ -118,7 +120,6 @@ test("an unknown model of a custom provider is rejected", async () => {
 
 test("a custom provider defaults its model metadata when unset", async () => {
   const { agentDir, cwd } = await newSessionDir();
-  // No contextWindow/maxTokens/input on the model: registration must still succeed with defaults.
   const session = await createBrowserAgentSession({
     ...BASE,
     cwd,
@@ -130,5 +131,7 @@ test("a custom provider defaults its model metadata when unset", async () => {
       custom: { baseUrl: "http://127.0.0.1:9/v1", api: "openai-completions", models: [{ id: "bare-model" }] },
     },
   });
-  assert.ok(session);
+  assert.deepEqual(session.model.input, ["text", "image"]);
+  assert.equal(session.model.contextWindow, 600_000);
+  assert.equal(session.model.maxTokens, 16_384);
 });

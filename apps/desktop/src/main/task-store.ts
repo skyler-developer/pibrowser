@@ -131,7 +131,7 @@ function loggedEvent<const Kind extends string, Shape extends z.ZodRawShape>(kin
   return z.strictObject({ kind: z.literal(kind), at: timestamp, ...fields });
 }
 
-// Disk rows use the current protocol. Transient text/thinking deltas never enter the log.
+// Disk rows omit transient stream updates and accept blank thinking from older logs.
 const eventSchema = z.discriminatedUnion("kind", [
   loggedEvent("tool", {
     phase: z.enum(["start", "end"]), callId: z.string(), tool: z.string(),

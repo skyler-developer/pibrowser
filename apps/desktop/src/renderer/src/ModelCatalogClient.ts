@@ -3,7 +3,7 @@
 // The main process caches the same DTO, so remounts must not refetch it.
 
 import { useEffect, useState } from "react";
-import type { CustomProviderConfig, ModelCatalogProvider } from "../../shared/ipc";
+import { CUSTOM_MODEL_DEFAULTS, type CustomProviderConfig, type ModelCatalogProvider } from "../../shared/ipc";
 
 let catalogCache: ModelCatalogProvider[] | null = null;
 
@@ -53,15 +53,14 @@ export function resolveModelName(
 
 /** Whether the selected model declares image input: false for a text-only model, true for a vision
  * model, null when neither the catalog nor the custom configuration knows the selection (a paste is
- * then not blocked; the provider decides). Custom models are text-only until their `input` says
- * otherwise, which is how the agent registers them. */
+ * then not blocked; the provider decides). A custom model without `input` accepts text and images. */
 export function modelAcceptsImages(
   providers: ReadonlyArray<ModelCatalogProvider>,
   customProviders: ReadonlyArray<CustomProviderConfig>,
   selected: { providerId: string; modelId: string },
 ): boolean | null {
   const customModel = customProviders.find((provider) => provider.id === selected.providerId)?.models.find((model) => model.id === selected.modelId);
-  if (customModel) return Boolean(customModel.input?.includes("image"));
+  if (customModel) return (customModel.input ?? CUSTOM_MODEL_DEFAULTS.input).includes("image");
   const catalogModel = providers.find((provider) => provider.id === selected.providerId)?.models.find((model) => model.id === selected.modelId);
   return catalogModel ? catalogModel.input.includes("image") : null;
 }

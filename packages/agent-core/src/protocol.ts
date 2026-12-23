@@ -18,10 +18,10 @@ export type CustomAuthStyle = "x-api-key" | "bearer";
 export interface CustomModelConfig {
   id: string;
   name?: string;
-  /** Positive integers; defaults and limits are enforced where the config is validated. */
+  /** Positive integer; defaults to 600,000 tokens. */
   contextWindow?: number;
   maxTokens?: number;
-  /** Input modalities; defaults to `["text"]`. */
+  /** Input modalities; defaults to `["text", "image"]`. */
   input?: ("text" | "image")[];
 }
 
@@ -436,6 +436,8 @@ export type AgentEvent =
   | { kind: "text_delta"; delta: string }
   /** Thinking text as it streams; transient (never persisted) and superseded by the final `thinking`. */
   | { kind: "thinking_delta"; delta: string }
+  /** The current reasoning block stopped streaming; the assistant message may still be in progress. */
+  | { kind: "thinking_end" }
   /** A site in the user's blocklist was refused. */
   | { kind: "blocked"; callId: string; host: string }
   /** A file was produced for the user. */

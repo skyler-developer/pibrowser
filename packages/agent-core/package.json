@@ -15,7 +15,7 @@
     "build": "tsc -b"
   },
   "dependencies": {
-    "@earendil-works/pi-coding-agent": "1.10.0",
+    "@earendil-works/pi-coding-agent": "1.11.0",
     "@pibrowser/browser-adapter": "workspace:*",
     "docx": "9.16.2",
     "exceljs": "4.4.0"

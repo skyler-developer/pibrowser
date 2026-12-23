@@ -590,8 +590,9 @@
 .tab-picker-kind { flex: none; white-space: nowrap; }
 .tab-picker-heading, .tab-picker-empty { padding: 6px 8px 4px; color: var(--muted); }
 .tab-picker-heading { font-weight: 500; }
-.agent-status-row { display: flex; align-items: center; min-height: 20px; padding: 0 4px; }
+.agent-status-row { display: flex; align-items: center; gap: 8px; min-height: 20px; padding: 0 4px; }
 .agent-status { display: flex; align-items: center; gap: 6px; color: var(--agent-accent); font-size: 12px; line-height: 18px; }
+.agent-status-hint { color: var(--muted); font-size: 12px; line-height: 18px; }
 .agent-status-dot {
   flex: none;
   width: 8px;

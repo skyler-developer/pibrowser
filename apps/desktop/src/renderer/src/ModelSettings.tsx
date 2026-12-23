@@ -1,7 +1,7 @@
 import { t } from "./ui-text";
 import { useEffect, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
-import type { AppSettingsUpdate, AppSettingsView, CustomProviderConfig, DiscoverModelsRequest, ModelCatalogProvider } from "../../shared/ipc";
+import { CUSTOM_MODEL_DEFAULTS, type AppSettingsUpdate, type AppSettingsView, type CustomProviderConfig, type DiscoverModelsRequest, type ModelCatalogProvider } from "../../shared/ipc";
 
 import { CustomProviderDialog, type CustomProviderDraft } from "./CustomProviderDialog";
 import { useModelCatalog } from "./ModelCatalogClient";
@@ -32,13 +32,12 @@ function formatContext(windowTokens: number): string {
 }
 
 function customModels(provider: CustomProviderConfig): ModelOption[] {
-  // Defaults mirror agent-core's registration fallbacks (128000 / 16384 / text-only).
   return provider.models.map((model) => ({
     id: model.id,
     name: model.name || model.id,
     reasoning: false,
-    image: (model.input ?? ["text"]).includes("image"),
-    contextWindow: model.contextWindow ?? 128000,
+    image: (model.input ?? CUSTOM_MODEL_DEFAULTS.input).includes("image"),
+    contextWindow: model.contextWindow ?? CUSTOM_MODEL_DEFAULTS.contextWindow,
   }));
 }
 

@@ -164,10 +164,10 @@ function registerCustomProvider(modelRuntime: Awaited<ReturnType<typeof ModelRun
       id: model.id,
       name: model.name ?? model.id,
       api: custom.api,
-      input: model.input ? [...model.input] : (["text"] as [("text" | "image")]),
+      input: model.input ? [...model.input] : ["text", "image"],
       cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
       reasoning: false,
-      contextWindow: model.contextWindow ?? 128_000,
+      contextWindow: model.contextWindow ?? 600_000,
       maxTokens: model.maxTokens ?? 16_384,
     })),
   });

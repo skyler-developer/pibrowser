@@ -93,18 +93,31 @@ const script = () => `
   globalThis.firstPage = page;
   return { outcome: 'dedicated-ok', count: 1 };
 `;
+// pi encodes OpenAI-compatible tool images as a separate user-role message after the tool result.
+function isToolImageMessage({ role, content }) {
+  return role === "user" && Array.isArray(content) &&
+    content[0]?.type === "text" && content[0].text === "Attached image(s) from tool result:";
+}
+
 const server = createServer(async (req, res) => {
   if (req.url === "/v1/chat/completions") {
     let raw = "";
     for await (const chunk of req) raw += chunk;
     const body = JSON.parse(raw);
-    const userContent = body.messages.findLast((message) => message.role === "user")?.content;
+    const messages = body.messages.filter((message) => !isToolImageMessage(message));
+    const userContent = messages.findLast((message) => message.role === "user")?.content;
     const text = typeof userContent === "string" ? userContent : userContent?.find((part) => part.type === "text")?.text;
     const intent = text?.split("\n", 1)[0];
-    const turn = body.messages.filter((message) => message.role === "tool").length;
+    const turn = messages.filter((message) => message.role === "tool").length;
     // A continued conversation already holds earlier turns' tool messages, so these look at the last message only.
-    const answered = body.messages.at(-1)?.role === "tool";
-    requests.push({ intent, tools: body.tools?.map(({ function: tool }) => tool.name) ?? [], result: body.messages.findLast((message) => message.role === "tool")?.content });
+    const answered = messages.at(-1)?.role === "tool";
+    const lastMessage = body.messages.at(-1);
+    requests.push({
+      intent,
+      tools: body.tools?.map(({ function: tool }) => tool.name) ?? [],
+      result: messages.findLast((message) => message.role === "tool")?.content,
+      toolImage: isToolImageMessage(lastMessage) && lastMessage.content.some((part) => part.type === "image_url"),
+    });
     const request = (name, args) => stream(res, { tool_calls: [{ index: 0, id: `call-${requests.length}`, type: "function", function: { name, arguments: JSON.stringify(args) } }] }, "tool_calls");
     if (intent === "chat-mode") return stream(res, { content: "chat-ok" }, "stop");
     if (intent === "read-mode") return turn === 0 ? request("browser_js", { action: "read_source" }) : stream(res, { content: "read-ok" }, "stop");
@@ -588,6 +601,7 @@ async function main() {
   assert.equal(readFileSync(join(profile, "tasks", helpersTask, "browser-helpers", "greet.mjs"), "utf8"), 'export const greet = (n) => "v2 " + n;\n', "the helper module lands in the task directory");
   const shotTask = await run("shot-mode", "local");
   assert.equal(await outcome(shotTask), "done");
+  assert.deepEqual(requests.filter(({ intent }) => intent === "shot-mode").map(({ toolImage }) => toolImage), [false, true], "the screenshot reaches the model in the follow-up request");
   const shotReceipt = readLog(shotTask, "browser-receipts.jsonl").find(({ id, result }) => id === "shot-take" && result?.value);
   const shot = shotReceipt.result.value;
   assert.ok(shot.screenshot.width > 0 && shot.screenshot.height > 0, "the screenshot receipt reports the image size");

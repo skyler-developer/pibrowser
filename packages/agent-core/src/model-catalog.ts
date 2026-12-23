@@ -26,6 +26,7 @@ export const EXCLUDED_PROVIDERS: Readonly<Record<string, string>> = {
   azure: "模型没有固定 Base URL，还需要 Azure 资源名与部署名等额外账号参数",
   "cloudflare-ai-gateway": "需要 API Key 之外的 Cloudflare 账户 ID 与网关 ID",
   "cloudflare-workers-ai": "需要 API Key 之外的 Cloudflare 账户 ID",
+  "google-ai-ultra": "需要通过 OAuth 登录 Google AI Ultra 订阅，没有 API Key 通道",
   "google-vertex": "依赖 ADC/服务账号/项目与位置等云凭据，不是单一 API Key",
   "openai-codex": "只有 OAuth 登录（ChatGPT 订阅），没有 API Key 通道",
   radius: "pi 运营的托管网关（radius.pi.dev），主登录方式为 OAuth 且请求经第三方网关中转，不符合直连供应商的 BYOK 边界",

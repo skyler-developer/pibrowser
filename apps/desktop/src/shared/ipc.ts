@@ -746,6 +746,13 @@ export type ThemePreference = "system" | "light" | "dark";
  * settles. */
 export const DEFAULT_AGENT_MODE: AgentMode = "local";
 
+/** Shell-side defaults for custom models, mirrored by agent-core registration. */
+export const CUSTOM_MODEL_DEFAULTS = {
+  contextWindow: 600_000,
+  maxTokens: 16_384,
+  input: ["text", "image"],
+} as const;
+
 /** Settings as the page sees them; keys are handled separately and never sent back in full. */
 export interface AppSettingsView {
   /** Default model for new conversations: a built-in provider id or a custom provider id. */

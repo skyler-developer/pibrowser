@@ -87,6 +87,8 @@ export function SearchableSelect({ id, value, options, onChange, describedBy, di
   const [up, setUp] = useState(false);
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
+  // Close before rendering the disabled control, and keep it closed when re-enabled.
+  if (disabled && open) setOpen(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);

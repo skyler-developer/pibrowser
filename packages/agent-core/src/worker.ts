@@ -325,6 +325,7 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
       goalReferenceNumber: 1,
     } as Conversation;
     const emit = (e: AgentEvent) => event(e, conversation.promptId);
+    let streamedThinkingIndex: number | undefined;
     const emitContextUsage = (compactedTokens?: number) => {
       if (conversation.promptId === null) return;
       let context: ReturnType<AgentSession["getContextUsage"]>;
@@ -392,10 +393,18 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
           if (e.toolName === "write" && !e.isError && typeof writeArgs?.path === "string") {
             emit({ kind: "file", path: resolve(conversation.cwd, writeArgs.path) });
           }
+        } else if (e.type === "message_start" && e.message.role === "assistant") {
+          streamedThinkingIndex = undefined;
         } else if (e.type === "message_update") {
-          const stream = (e as { assistantMessageEvent?: { type?: string; delta?: string } }).assistantMessageEvent;
+          const stream = e.assistantMessageEvent;
           if (stream?.type === "text_delta" && stream.delta) queueDelta(conversation, "text", stream.delta);
-          else if (stream?.type === "thinking_delta" && stream.delta) queueDelta(conversation, "thinking", stream.delta);
+          else if (stream?.type === "thinking_delta" && stream.delta && (stream.contentIndex === streamedThinkingIndex || stream.delta.trim())) {
+            streamedThinkingIndex = stream.contentIndex;
+            queueDelta(conversation, "thinking", stream.delta);
+          } else if (stream?.type === "thinking_end" && stream.contentIndex === streamedThinkingIndex) {
+            flushDeltas(conversation, "thinking");
+            emit({ kind: "thinking_end" });
+          }
         } else if (e.type === "message_end" && e.message.role === "user") {
           // pi appends synchronously after calling subscribers. Announce on the other side of it.
           if (conversation.announceSession) queueMicrotask(conversation.announceSession);
@@ -405,7 +414,7 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
           const blocks = (e.message.content as { type: string; text?: string; thinking?: string }[] | undefined);
           // Thinking precedes the reply in the stream, so its node is emitted before the message event.
           const thinking = blocks?.filter((c) => c.type === "thinking").map((c) => c.thinking ?? "").join("");
-          if (thinking) emit({ kind: "thinking", text: thinking });
+          if (streamedThinkingIndex !== undefined || thinking?.trim()) emit({ kind: "thinking", text: thinking ?? "" });
           const text = blocks?.filter((c) => c.type === "text").map((c) => c.text ?? "").join("");
           if (text) emit({ kind: "message", text });
           // Assistant messages carry the provider's token counts; the panel shows a running total (A4).

@@ -91,7 +91,8 @@ async function main() {
         name: "本地验证端点",
         baseUrl: model.baseUrl,
         api: "openai-completions",
-        models: [{ id: "e2e-text", name: "E2E Text" }, { id: "e2e-vision", name: "E2E Vision", input: ["text", "image"] }],
+        // The vision model gets its image support from the custom model default.
+        models: [{ id: "e2e-text", name: "E2E Text", input: ["text"] }, { id: "e2e-vision", name: "E2E Vision" }],
       }],
     });
     await until("the model switcher reflects the saved selection", () => js(() => document.querySelector("#agent-model-switcher")?.dataset.value === "custom-e2e\ne2e-vision"));

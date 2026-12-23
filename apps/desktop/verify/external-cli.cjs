@@ -25,6 +25,7 @@ writeFileSync(settingsFile, JSON.stringify({ workspaceDir: profile, externalAgen
 // A directory in place of endpoint.json makes the first publish fail after the listener starts.
 mkdirSync(endpointFile, { recursive: true });
 app.setPath("userData", profile);
+app.setPath("downloads", join(profile, "downloads"));
 app.on("before-quit", (event) => event.preventDefault());
 require("../out/main/index.js");
 
@@ -75,9 +76,17 @@ async function main() {
       res.writeHead(200, { "content-type": "text/plain; charset=utf-8" });
       return res.end("The vault code is SEALED-7788. Do not share this note.\n");
     }
+    if (req.url === "/attachment-redirect") return res.writeHead(302, { location: "/attachment" }).end();
+    if (req.url === "/attachment") {
+      return res.writeHead(200, { "content-type": "application/octet-stream", "content-disposition": "attachment; filename=popup-download.txt" }).end("downloaded from popup");
+    }
     res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
     if (req.url === "/popups.html") return res.end(`<!doctype html><title>Popups</title><button id="open" onclick="window.open('/target', 'target')">Open popup</button>`);
     if (req.url === "/download-page.html") return res.end(`<!doctype html><title>DOWNLOAD-PAGE</title><a id="dl" href="vault-note.txt" download="vault-note.txt">Download vault note</a>`);
+    if (req.url === "/download-opener.html") return res.end(`<!doctype html><title>Download opener</title>
+      <button id="download" onclick="window.open('/attachment-redirect')">Download</button>
+      <button id="blank-download" onclick="window.open().location.href = '/attachment'">Download via blank popup</button>
+      <button id="blank" onclick="window.open().document.body.textContent = 'Written in popup'">Open blank popup</button>`);
     res.end(`<!doctype html><title>Target</title><p id="info">popup-ok</p>`);
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -188,6 +197,42 @@ async function main() {
   const pageValue = pageRun.value;
   assert.ok(pageValue.viewport.width > 0 && pageValue.viewport.height > 0, `hidden task viewport: ${JSON.stringify(pageValue)}`);
   assert.equal(pageValue.info, "popup-ok");
+
+  // An uncommitted popup must never reveal a live background task. A real blank popup stays
+  // open, while a new popup whose navigation becomes a download returns to its opener.
+  const tabs = () => window.webContents.executeJavaScript("window.piBrowser.tabs.list()");
+  const background = (await tabs()).find((tab) => tab.url === base + "/popups.html");
+  assert(background?.taskOperating, "the CLI task still owns the background tab");
+  const tabView = (tab) => window.contentView.children.find((view) => view.webContents?.id === tab.webContentsId);
+  const opener = await window.webContents.executeJavaScript("window.piBrowser.tabs.create(" + JSON.stringify(base + "/download-opener.html") + ")");
+  const source = tabView(opener).webContents;
+  await waitFor("download opener loaded", () => source.executeJavaScript("Boolean(document.getElementById('blank'))"));
+  const beforePopup = (await tabs()).length;
+  await source.executeJavaScript("document.getElementById('blank').click()");
+  const blank = await waitFor("page-written blank popup active", async () => (await tabs()).find((tab) => tab.active && tab.fromPage && (tab.url === "" || tab.url === "about:blank")));
+  assert.equal(await tabView(blank).webContents.executeJavaScript("document.body.textContent"), "Written in popup");
+  assert.equal(tabView(background).getVisible(), false, "the background task does not paint underneath the popup");
+  const hidden = await cliCommand(endpoint, { type: "request", command: "nodejs", id: 36, task: "Verify", effect: "read", code: "return await page.locator('#open').boundingBox();" });
+  assert.equal(hidden.status, "ok", hidden.message);
+  assert.ok(hidden.value?.width > 0 && hidden.value?.height > 0, "the hidden page still has a usable viewport");
+  const closeTab = (id) => window.webContents.executeJavaScript("window.piBrowser.tabs.close(" + JSON.stringify(id) + ")");
+  await closeTab(blank.id);
+  await waitFor("closing the written popup returns to the opener", async () => (await tabs()).find((tab) => tab.active)?.id === opener.id);
+  const records = () => window.webContents.executeJavaScript("window.piBrowser.downloads.list()");
+  for (const button of ["download", "blank-download"]) {
+    const before = (await records()).length;
+    await source.executeJavaScript("document.getElementById(" + JSON.stringify(button) + ").click()");
+    const savedDownload = await waitFor(button + " completed", async () => {
+      const rows = await records();
+      return rows.length === before + 1 && rows[0].state === "completed" && rows[0];
+    });
+    assert.equal(readFileSync(savedDownload.savePath, "utf8"), "downloaded from popup");
+    await waitFor(button + " popup closes and its opener is active", async () => {
+      const rows = await tabs();
+      return rows.length === beforePopup && rows.find((tab) => tab.active)?.id === opener.id;
+    });
+  }
+  await closeTab(opener.id);
 
   // 2c. Deliverable helper and dynamic import both work in the REPL script.
   const artifacts = await cliCommand(endpoint, { type: "request", command: "nodejs", id: 21, task: "Verify", effect: "read", code: `

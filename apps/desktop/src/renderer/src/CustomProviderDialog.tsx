@@ -1,7 +1,7 @@
 import { t } from "./ui-text";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
-import type { CustomApi, CustomAuthStyle, CustomModelConfig, CustomProviderConfig, DiscoverModelsRequest, DiscoverModelsResult } from "../../shared/ipc";
+import { CUSTOM_MODEL_DEFAULTS, type CustomApi, type CustomAuthStyle, type CustomModelConfig, type CustomProviderConfig, type DiscoverModelsRequest, type DiscoverModelsResult } from "../../shared/ipc";
 
 import { PROVIDER_PRESETS } from "./provider-presets";
 import { SettingsSelect } from "./SettingsSelect";
@@ -17,10 +17,23 @@ export type CustomProviderDraft = {
   key: string;
 };
 
-const DEFAULT_CONTEXT_WINDOW = "128000";
-const DEFAULT_MAX_TOKENS = "16384";
+type CustomModelDraft = Pick<CustomModelConfig, "id" | "name"> & {
+  contextWindowText: string;
+  maxTokensText: string;
+  inputKind: "text" | "text-image";
+};
 
-/** Parses a positive-integer field; "" keeps the provider default (agent-core applies 128000/16384). */
+function toModelDraft(model: CustomModelConfig): CustomModelDraft {
+  return {
+    id: model.id,
+    name: model.name,
+    contextWindowText: model.contextWindow === undefined ? "" : String(model.contextWindow),
+    maxTokensText: model.maxTokens === undefined ? "" : String(model.maxTokens),
+    inputKind: (model.input ?? CUSTOM_MODEL_DEFAULTS.input).includes("image") ? "text-image" : "text",
+  };
+}
+
+/** Parses a positive-integer field; an empty value uses the custom model default. */
 function optionalPositiveInteger(text: string): number | undefined | "invalid" {
   const trimmed = text.trim();
   if (!trimmed) return undefined;
@@ -68,15 +81,7 @@ export function CustomProviderDialog({ provider, hasKey, openerLabel, onDiscover
   const [key, setKey] = useState("");
   const [keyVisible, setKeyVisible] = useState(false);
   // Form-local model rows; number fields stay strings so "empty = default" survives editing.
-  const [models, setModels] = useState<Array<CustomModelConfig & { contextWindowText?: string; maxTokensText?: string; inputKind: "text" | "text-image" }>>(
-    () => (provider?.models ?? []).map((model) => ({
-      ...model,
-      input: model.input ?? ["text"],
-      contextWindowText: model.contextWindow === undefined ? "" : String(model.contextWindow),
-      maxTokensText: model.maxTokens === undefined ? "" : String(model.maxTokens),
-      inputKind: (model.input ?? ["text"]).includes("image") ? "text-image" : "text",
-    })),
-  );
+  const [models, setModels] = useState(() => (provider?.models ?? []).map(toModelDraft));
   const [discover, setDiscover] = useState<DiscoverState>({ status: "idle" });
   const [error, setError] = useState("");
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -89,7 +94,7 @@ export function CustomProviderDialog({ provider, hasKey, openerLabel, onDiscover
     setApi(preset.api);
     setBaseUrl(preset.baseUrl);
     setAuthStyle(preset.authStyle ?? "x-api-key");
-    setModels(preset.models.map((id) => ({ id, inputKind: "text" as const, input: ["text"], contextWindowText: "", maxTokensText: "" })));
+    setModels(preset.models.map((id) => toModelDraft({ id })));
     setDiscover({ status: "idle" });
     setError("");
   };
@@ -130,12 +135,12 @@ export function CustomProviderDialog({ provider, hasKey, openerLabel, onDiscover
     }
   };
 
-  const updateModel = (index: number, patch: Partial<typeof models[number]>) => {
+  const updateModel = (index: number, patch: Partial<CustomModelDraft>) => {
     setModels((current) => current.map((model, i) => i === index ? { ...model, ...patch } : model));
   };
 
   const addModel = () => {
-    setModels((current) => [...current, { id: "", inputKind: "text", input: ["text"], contextWindowText: "", maxTokensText: "" }]);
+    setModels((current) => [...current, toModelDraft({ id: "" })]);
     setDiscover((state) => state.status === "ok" ? { status: "idle" } : state);
     requestAnimationFrame(() => {
       const rows = dialogRef.current?.querySelectorAll<HTMLInputElement>(".custom-model-id");
@@ -170,8 +175,10 @@ export function CustomProviderDialog({ provider, hasKey, openerLabel, onDiscover
     }
     if (result.status === "ok") {
       // Keep user-typed metadata for ids that still exist; new ids arrive as bare models.
-      const previous = new Map(models.map((model) => [model.id, model]));
-      setModels(result.models.map((id) => previous.get(id) ? { ...previous.get(id)!, id } : { id, inputKind: "text", input: ["text"], contextWindowText: "", maxTokensText: "" }));
+      setModels((current) => {
+        const previous = new Map(current.map((model) => [model.id, model]));
+        return result.models.map((id) => previous.get(id) ?? toModelDraft({ id }));
+      });
       setDiscover({ status: "ok", count: result.models.length });
     } else {
       // Failure keeps the current list and inputs untouched; manual editing stays a first-class path.
@@ -193,8 +200,8 @@ export function CustomProviderDialog({ provider, hasKey, openerLabel, onDiscover
       if (id.length > 256) { setError(t(`第 ${index + 1} 个模型的 ID 过长。`, `Model ${index + 1} has an ID that is too long.`)); return; }
       if (seen.has(id)) { setError(t(`模型 ID 重复：${id}。`, `Duplicate model ID: ${id}.`)); return; }
       seen.add(id);
-      const contextWindow = optionalPositiveInteger(model.contextWindowText ?? "");
-      const maxTokens = optionalPositiveInteger(model.maxTokensText ?? "");
+      const contextWindow = optionalPositiveInteger(model.contextWindowText);
+      const maxTokens = optionalPositiveInteger(model.maxTokensText);
       if (contextWindow === "invalid" || maxTokens === "invalid") { setError(t(`模型 ${id} 的上下文窗口与最大输出必须是正整数。`, `The context window and max output of model ${id} must be positive integers.`)); return; }
       const trimmedModelName = model.name?.trim();
       parsedModels.push({
@@ -358,11 +365,11 @@ export function CustomProviderDialog({ provider, hasKey, openerLabel, onDiscover
                       </div>
                       <div className="settings-field">
                         <label htmlFor={`custom-model-${index}-context`}>{t("上下文窗口", "Context window")}</label>
-                        <input id={`custom-model-${index}-context`} type="number" min={1} step={1} value={model.contextWindowText ?? ""} onChange={(event) => updateModel(index, { contextWindowText: event.target.value })} placeholder={DEFAULT_CONTEXT_WINDOW} />
+                        <input id={`custom-model-${index}-context`} type="number" min={1} step={1} value={model.contextWindowText} onChange={(event) => updateModel(index, { contextWindowText: event.target.value })} placeholder={String(CUSTOM_MODEL_DEFAULTS.contextWindow)} />
                       </div>
                       <div className="settings-field">
                         <label htmlFor={`custom-model-${index}-max-tokens`}>{t("最大输出 tokens", "Max output tokens")}</label>
-                        <input id={`custom-model-${index}-max-tokens`} type="number" min={1} step={1} value={model.maxTokensText ?? ""} onChange={(event) => updateModel(index, { maxTokensText: event.target.value })} placeholder={DEFAULT_MAX_TOKENS} />
+                        <input id={`custom-model-${index}-max-tokens`} type="number" min={1} step={1} value={model.maxTokensText} onChange={(event) => updateModel(index, { maxTokensText: event.target.value })} placeholder={String(CUSTOM_MODEL_DEFAULTS.maxTokens)} />
                       </div>
                       <div className="settings-field">
                         <label htmlFor={`custom-model-${index}-input`}>{t("输入模态", "Input modalities")}</label>

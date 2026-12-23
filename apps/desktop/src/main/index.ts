@@ -504,13 +504,15 @@ export class ShellApp {
         headers: { "Content-Type": "text/html; charset=utf-8", "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'" },
       });
     });
-    this.downloads.attach(target, (id) => {
+    this.downloads.attach(target, (id, urlChain) => {
       const owner = this.shells.get(id) ?? [...this.shells.values()].find((shell) => shell.tabs.findByWebContentsId(id));
-      const win = owner?.win;
-      if (!win) return;
+      if (!owner) return;
+      const { win, tabs } = owner;
       // Capture the window now so closing or switching the source tab doesn't lose the result.
       return (feedback) => {
-        if (!win.isDestroyed() && !win.webContents.isDestroyed()) win.webContents.send(IPC.DOWNLOADS_FEEDBACK, feedback);
+        if (win.isDestroyed() || win.webContents.isDestroyed()) return;
+        win.webContents.send(IPC.DOWNLOADS_FEEDBACK, feedback);
+        if (feedback.state === "started") tabs.dismissDownloadPopup(id, urlChain);
       };
     });
     target.webRequest.onBeforeRequest((request, callback) => {

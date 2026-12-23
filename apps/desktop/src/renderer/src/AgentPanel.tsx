@@ -1820,11 +1820,16 @@ export const AgentPanel = forwardRef<
           <img ref={markRef} src={productLogo} alt="" width="72" height="72" />
         </div> : null}
         {statusText ? (
-          <div className="agent-status-row">
-            <span className="agent-status" role="status" aria-atomic="true">
+          <div className="agent-status-row" role="status" aria-atomic="true">
+            <span className="agent-status">
               {showRunningDot ? <span className="agent-status-dot" aria-hidden="true" /> : null}
               {statusText}
             </span>
+            {running ? (
+              <span className="agent-status-hint">
+                {t("运行中无法切换模型", "Model switching is unavailable while running")}
+              </span>
+            ) : null}
           </div>
         ) : null}
         {actionError ? <p className="agent-action-error" role="alert">{actionError}</p> : null}
@@ -2044,7 +2049,14 @@ export const AgentPanel = forwardRef<
               ) : null}
             </div>
             <div className="bar-right">
-              <ModelSwitcher id="agent-model-switcher" view={modelView} onOpenSettings={onOpenSettings} onSave={onModelSave} onError={setActionError} />
+              <ModelSwitcher
+                id="agent-model-switcher"
+                view={modelView}
+                disabled={running}
+                onOpenSettings={onOpenSettings}
+                onSave={onModelSave}
+                onError={setActionError}
+              />
               {contextUsage || usage.input + usage.output > 0 ? (
                 <span className="bar-pill static" role="img" tabIndex={0} title={tokenUsageText} aria-label={tokenUsageText}>
                   <span className="token-meter" aria-hidden="true" key={activeId}>

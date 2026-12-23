@@ -53,6 +53,34 @@ test("a thinking event without prior deltas starts its node standalone", () => {
   assert.deepEqual(entries.filter((entry) => entry.kind === "thinking").map((entry) => entry.text), ["模型只给了完整思考"]);
 });
 
+test("whitespace-only reasoning never creates a live node", () => {
+  const store = new ConversationStore();
+  const id = store.beginPrompt("任务");
+  store.attach(id, "task-1");
+  emit("task-1", { kind: "thinking_delta", delta: " \n" });
+  emit("task-1", { kind: "thinking_end" });
+  emit("task-1", { kind: "thinking", text: " \t" });
+  assert.deepEqual(store.get(id).entries.map((entry) => entry.kind), ["user"]);
+});
+
+test("reasoning stops at the block boundary and reconciles into one final node", () => {
+  const store = new ConversationStore();
+  const id = store.beginPrompt("任务");
+  store.attach(id, "task-1");
+  const thinking = () => store.get(id).entries.filter((entry) => entry.kind === "thinking");
+  emit("task-1", { kind: "thinking_delta", delta: "First" });
+  emit("task-1", { kind: "thinking_delta", delta: " " });
+  emit("task-1", { kind: "thinking_end" });
+  emit("task-1", { kind: "text_delta", delta: "Answer " });
+  assert.deepEqual(thinking().map(({ text, streaming }) => ({ text, streaming })), [{ text: "First ", streaming: false }]);
+  assert.equal(store.get(id).running, true);
+  emit("task-1", { kind: "thinking_delta", delta: "second" });
+  assert.deepEqual(thinking().map(({ text, streaming }) => ({ text, streaming })), [{ text: "First second", streaming: true }]);
+  emit("task-1", { kind: "thinking_end" });
+  emit("task-1", { kind: "thinking", text: "First second." });
+  assert.deepEqual(thinking().map(({ text, streaming }) => ({ text, streaming })), [{ text: "First second.", streaming: false }]);
+});
+
 test("the done event closes a thinking node that never received its final text", () => {
   const store = new ConversationStore();
   const id = store.beginPrompt("任务");
@@ -85,7 +113,7 @@ test("entry mapping: a thinking event yields a thinking entry, a thinking delta 
   assert.deepEqual(entriesFor({ kind: "thinking_delta", delta: "…" }, key, task), []);
 });
 
-test("history replay renders the 思考过程 node from the persisted events", () => {
+test("history replay renders only non-blank 思考过程 nodes from the persisted events", () => {
   const replayed = replayEntries({
     sessionFile: "/tmp/session.jsonl",
     turns: [{
@@ -96,6 +124,7 @@ test("history replay renders the 思考过程 node from the persisted events", (
       outcome: "done",
       modelId: "deepseek-chat",
       events: [
+        { kind: "thinking", text: " " },
         { kind: "thinking", text: "历史思考" },
         { kind: "message", text: "历史回答" },
       ],

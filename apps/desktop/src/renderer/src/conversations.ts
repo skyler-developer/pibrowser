@@ -130,11 +130,18 @@ function reduce(current: Snapshot, event: AgentEvent): Snapshot {
     case "thinking_delta": {
       const openKey = snapshot.thinkingKey;
       if (openKey === null) {
+        if (!event.delta.trim()) break;
         snapshot.thinkingKey = ++key.current;
         snapshot.entries = [...snapshot.entries, { key: snapshot.thinkingKey, kind: "thinking", text: event.delta, streaming: true, at: Date.now() }];
       } else {
-        snapshot.entries = snapshot.entries.map((entry) => entry.key === openKey ? { ...entry, text: entry.text + event.delta } : entry);
+        snapshot.entries = snapshot.entries.map((entry) => entry.key === openKey ? { ...entry, text: entry.text + event.delta, streaming: true } : entry);
       }
+      break;
+    }
+    case "thinking_end": {
+      const openKey = snapshot.thinkingKey;
+      // Keep the key for the final message or any later reasoning blocks in the same message.
+      if (openKey !== null) snapshot.entries = snapshot.entries.map((entry) => entry.key === openKey ? { ...entry, streaming: false } : entry);
       break;
     }
     case "thinking": {
@@ -142,7 +149,7 @@ function reduce(current: Snapshot, event: AgentEvent): Snapshot {
       snapshot.thinkingKey = null;
       if (openKey !== null) {
         // The streamed node keeps the text it started at; the final event replaces it whole.
-        snapshot.entries = snapshot.entries.map((entry) => entry.key === openKey ? { ...entry, text: event.text, streaming: false } : entry);
+        snapshot.entries = snapshot.entries.map((entry) => entry.key === openKey ? { ...entry, text: event.text.trim() ? event.text : entry.text, streaming: false } : entry);
         break;
       }
       snapshot.entries = [...snapshot.entries, ...entriesFor(event, key, snapshot.task)];

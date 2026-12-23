@@ -269,7 +269,7 @@ function pngSize(buffer) {
 const TINY_PNG = png(2, 2);
 const TINY_IMAGE = { type: "image", mimeType: "image/png", data: TINY_PNG.toString("base64") };
 
-async function newSession({ api, authStyle, apiKey, script, providerId, vision = false }) {
+async function newSession({ api, authStyle, apiKey, script, providerId, input }) {
   const { server, requests } = scriptedServer(script);
   const baseUrl = await listen(server);
   // The OpenAI SDK appends /chat/completions to the base; Anthropic's appends /v1/messages.
@@ -287,7 +287,7 @@ async function newSession({ api, authStyle, apiKey, script, providerId, vision =
         baseUrl: providerBaseUrl,
         api,
         ...(authStyle ? { authStyle } : {}),
-        models: [{ id: "e2e-model", name: "E2E Model", ...(vision ? { input: ["text", "image"] } : {}) }],
+        models: [{ id: "e2e-model", name: "E2E Model", ...(input ? { input } : {}) }],
       },
     },
     apiKey,
@@ -489,7 +489,6 @@ function firstUserContent(request) {
 test("openai-completions: a pasted image reaches the provider as an image_url data block", async () => {
   const { session, requests, close, server } = await newSession({
     ...openaiBase,
-    vision: true,
     apiKey: "sk-openai-e2e",
     script: [openaiText(REPLY.openai)],
   });
@@ -511,7 +510,6 @@ test("openai-completions: a pasted image reaches the provider as an image_url da
 test("anthropic-messages: a pasted image reaches the provider as a base64 image block", async () => {
   const { session, requests, close, server } = await newSession({
     ...anthropicBase,
-    vision: true,
     apiKey: "ant-key-e2e",
     script: [anthropicText(REPLY.anthropic)],
   });
@@ -533,7 +531,6 @@ test("anthropic-messages: a pasted image reaches the provider as a base64 image 
 test("an oversized image is downscaled before it is sent, with a size note in the text", async () => {
   const { session, requests, close, server } = await newSession({
     ...openaiBase,
-    vision: true,
     apiKey: "sk-openai-e2e",
     script: [openaiText(REPLY.openai)],
   });
@@ -554,6 +551,7 @@ test("an oversized image is downscaled before it is sent, with a size note in th
 test("a text-only model receives a placeholder instead of the image, which is why the composer checks the model", async () => {
   const { session, requests, close, server } = await newSession({
     ...openaiBase,
+    input: ["text"],
     apiKey: "sk-openai-e2e",
     script: [openaiText(REPLY.openai)],
   });
