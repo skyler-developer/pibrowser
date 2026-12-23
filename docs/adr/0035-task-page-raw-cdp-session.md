@@ -39,3 +39,4 @@ PIB 本机模式的浏览器定位分三层：Playwright locator（含 role/labe
 |---|---|
 | 2026-12-19 | 首次记录 |
 | 2026-12-20 | 落实决策 3：页面会话（含 raw）上除 `Target.getTargetInfo` / `Target.setAutoAttach` 外的 `Target.*` 一律拒绝，Target 路由只在任务浏览器根级执行；根级新增 `Target.detachFromTarget`，释放 raw 与浏览器级会话条目（模型调用 `cdpSession.detach()` 后不再累积） |
+| 2026-12-23 | 同属决策 3 的宿主不变量：页面会话（含 raw）拒绝 `Emulation.setVisibleSize`——原生视图尺寸是宿主管理的不变量（越界绘制会覆盖相邻标签与侧栏，同 `setDeviceMetricsOverride` 强制 `dontSetVisibleSize` 的理由），Playwright 1.65.1 不发送该命令，拒绝不影响任何原语 |

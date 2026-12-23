@@ -73,6 +73,13 @@ test("a raw session reaches page capabilities but Target.* stays at the task bro
     assert.equal(info.result.targetInfo.targetId, "T1");
     const attach = await call({ id: 8, method: "Target.setAutoAttach", params: { autoAttach: true, waitForDebuggerOnStart: true, flatten: true }, sessionId: rawId });
     assert.deepEqual(attach.result, { echo: "Target.setAutoAttach" });
+
+    // setVisibleSize would resize the native view past its bounds on every session kind.
+    for (const [id, sessionId] of [[9, "P1"], [10, rawId]]) {
+      const refused = await call({ id, method: "Emulation.setVisibleSize", params: { width: 1400, height: 900 }, sessionId });
+      assert.match(refused.error.message, /cannot resize the native view/, `session ${sessionId}`);
+    }
+    assert.equal(contents.calls.some((entry) => entry.method === "Emulation.setVisibleSize"), false, "setVisibleSize never reaches Chromium");
   });
 });
 

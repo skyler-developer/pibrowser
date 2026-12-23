@@ -29,3 +29,9 @@ test("other page commands reach Chromium unchanged", () => {
   assert.equal(taskPageCommand("Page.captureScreenshot", { format: "png" }).format, "png");
   assert.equal(taskPageCommand("Emulation.clearDeviceMetricsOverride", {}).dontSetVisibleSize, undefined);
 });
+
+test("Emulation.setVisibleSize is refused: it would resize the native view the rewrite cannot correct", () => {
+  // Playwright never sends setVisibleSize, so refusing it breaks no primitive; a model script
+  // sending it directly gets the same viewport boundary as the rewritten metrics override.
+  assert.throws(() => taskPageCommand("Emulation.setVisibleSize", { width: 1400, height: 900 }), /cannot resize the native view/);
+});
