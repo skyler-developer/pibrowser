@@ -417,6 +417,12 @@ export function isActiveDownload(state: DownloadState): boolean {
 
 export type DownloadAction = "pause" | "resume" | "cancel" | "open" | "show" | "copyLink" | "remove";
 
+/** A download milestone sent to the window that started the download. */
+export interface DownloadFeedback {
+  state: "started" | "completed" | "cancelled" | "interrupted";
+  filename: string;
+}
+
 export interface DownloadsApi {
   openTab(): Promise<string>;
   openFolder(): Promise<void>;
@@ -424,6 +430,7 @@ export interface DownloadsApi {
   list(): Promise<DownloadEntry[]>;
   action(id: number, action: DownloadAction): Promise<void>;
   onChanged(listener: (downloads: DownloadEntry[]) => void): () => void;
+  onFeedback(listener: (feedback: DownloadFeedback) => void): () => void;
   onReload(listener: (tabId: string) => void): () => void;
 }
 
@@ -1257,6 +1264,7 @@ export const IPC = {
   DOWNLOADS_LIST: "downloads:list",
   DOWNLOADS_ACTION: "downloads:action",
   DOWNLOADS_CHANGED: "downloads:changed",
+  DOWNLOADS_FEEDBACK: "downloads:feedback",
   TABS_FIND: "tabs:find",
   TABS_FIND_STOP: "tabs:find-stop",
   TABS_FIND_RESULT: "tabs:find-result",

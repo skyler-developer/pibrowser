@@ -119,6 +119,7 @@ const downloads: DownloadsApi = {
   list: () => ipcRenderer.invoke(IPC.DOWNLOADS_LIST),
   action: (id, action) => ipcRenderer.invoke(IPC.DOWNLOADS_ACTION, id, action),
   onChanged: (listener) => on(IPC.DOWNLOADS_CHANGED, listener),
+  onFeedback: (listener) => on(IPC.DOWNLOADS_FEEDBACK, listener),
   onReload: (listener) => on(IPC.DOWNLOADS_RELOAD, listener),
 };
 

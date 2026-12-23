@@ -1065,6 +1065,20 @@ where typing goes, and the check mark alone marks the current model. */
 .agent-panel:not(.new-tab) .model-switcher.open .settings-select-trigger:hover { background: var(--agent-suggestion-fill); color: var(--fg); }
 .agent-panel:not(.new-tab) .model-switcher .settings-select-caret,
 .agent-panel:not(.new-tab) .model-switcher .settings-select-caret svg { width: 14px; height: 14px; }
+/* Position against the full-width input card so the menu cannot extend under the native page.
+   The trigger still anchors the menu when there is enough room. */
+.agent-panel:not(.new-tab) .model-switcher { position: static; }
+.agent-panel:not(.new-tab) .model-switcher .settings-select-trigger { anchor-name: --sidebar-model-trigger; }
+.agent-panel:not(.new-tab) .model-switcher .settings-select-menu {
+  --model-menu-width: min(340px, calc(100cqw - 2 * var(--panel-gutter)));
+  position-anchor: --sidebar-model-trigger;
+  top: auto;
+  bottom: calc(anchor(top) + 6px);
+  right: clamp(var(--panel-gutter), anchor(right), calc(100% - var(--model-menu-width) - var(--panel-gutter)));
+  width: var(--model-menu-width);
+  min-width: 0;
+  max-width: none;
+}
 @container panel (max-width: 340px) {
   /* The nested groups become direct grid tracks at 280px: reference and modes stay beside Send;
      the model and its real token meter move to a second row instead of disappearing. The project
@@ -1098,8 +1112,5 @@ where typing goes, and the check mark alone marks the current model. */
 .entry.agent.streaming .md > :last-child::after { display: inline-block; width: 3px; height: 1.05em; margin-left: 3px; border-radius: 2px; background: var(--agent-accent); vertical-align: -0.15em; content: ""; animation: stream-caret-blink 1s steps(2, start) infinite; }
 @keyframes stream-caret-blink { to { visibility: hidden; } }
 
-/* Conversations still running while another one is on screen (ADR 0020). */
-.background-note { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 8px var(--panel-gutter) 0; padding: 5px 6px 5px 10px; border-radius: 10px; background: var(--agent-accent-soft); color: var(--agent-accent); font-size: 12px; line-height: 18px; }
-.background-switch { flex: none; padding: 2px 8px; border-radius: 7px; color: var(--agent-accent); font-size: 12px; font-weight: 500; }
-.background-switch:hover { background: color-mix(in srgb, var(--agent-accent) 14%, transparent); }
+/* Running conversations in the history list (ADR 0020). */
 .history-item.live { align-items: center; gap: 8px; min-height: 36px; padding: 6px 10px; color: var(--fg); text-align: left; font-weight: 500; }

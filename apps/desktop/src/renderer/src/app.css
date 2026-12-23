@@ -774,7 +774,39 @@ body:has(.browser-menu-trigger[aria-expanded="true"]) :is(.topbar, .top-tabs-slo
   color: var(--muted);
 }
 
-/* ---- browser menu and its toolbar trigger ---- */
+/* ---- download feedback and browser menu ---- */
+.download-feedback-live {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.strip-actions .download-feedback {
+  --download-feedback-ink: var(--muted);
+  display: inline-grid;
+  grid-template-columns: 16px max-content minmax(0, auto);
+  align-items: center;
+  gap: 4px;
+  width: auto;
+  min-width: min-content;
+  max-width: clamp(28px, calc(100vw - var(--rail-w, 0px) - 300px), 200px);
+  padding: 0 6px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--download-feedback-ink) 10%, var(--panel));
+  color: var(--fg);
+  font-size: 12px;
+  animation: fade-in var(--motion-fast) ease-out;
+}
+.download-feedback[data-state="started"] { --download-feedback-ink: var(--accent-ink); }
+.download-feedback[data-state="completed"] { --download-feedback-ink: var(--success); }
+.download-feedback[data-state="interrupted"] { --download-feedback-ink: var(--danger); }
+.download-feedback .panel-icon { width: 16px; height: 16px; color: var(--download-feedback-ink); }
+.download-feedback:focus-visible { outline-offset: -2px; }
+.download-feedback-label { white-space: nowrap; }
+.download-feedback-filename { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
 .browser-menu-trigger { position: relative; margin-left: 4px; }
 .browser-menu-trigger[aria-expanded="true"] { color: var(--fg); background: var(--hover); }
 .downloads-badge {

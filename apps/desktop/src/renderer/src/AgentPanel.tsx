@@ -172,8 +172,6 @@ export const AgentPanel = forwardRef<
   const active = useSyncExternalStore(conversations.subscribe, conversations.active);
   const activeId = useSyncExternalStore(conversations.subscribe, conversations.activeId);
   const entries = active.entries;
-  const runningList = useSyncExternalStore(conversations.subscribe, conversations.running);
-  const background = useMemo(() => runningList.filter((item) => !item.active), [runningList]);
   const [state, setState] = useState<AgentState | null>(null);
   const [actionPending, setActionPending] = useState<"submit" | "reset" | "mode" | "search" | "open" | null>(null);
   const [stopPending, setStopPending] = useState(false);
@@ -1707,12 +1705,6 @@ export const AgentPanel = forwardRef<
         </div>
       ) : null}
       <div className="agent-thread" data-task-id={active.taskId ?? undefined}>
-        {background.length && !historyOpen ? (
-          <div className="background-note" role="status">
-            <span>{background.length} 个会话在后台回复</span>
-            <button type="button" className="background-switch" onClick={(event) => onToggleHistory(event.currentTarget)}>查看</button>
-          </div>
-        ) : null}
         <div className="agent-log" role="region" aria-label="对话内容" tabIndex={0} ref={listRef} onScroll={onScroll}>
           {needle && visible.length === 0 ? (
             <div className="agent-no-match">

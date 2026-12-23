@@ -1,6 +1,49 @@
 import { t } from "./ui-text";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { isActiveDownload, type DownloadAction, type DownloadEntry } from "../../shared/ipc";
+import { isActiveDownload, type DownloadAction, type DownloadEntry, type DownloadFeedback } from "../../shared/ipc";
+import { PanelIcon, type PanelIconName } from "./PanelIcon";
+
+const FEEDBACK_DURATION_MS = 5000;
+const FEEDBACK_APPEARANCE = {
+  started: { label: t("下载已开始", "Download started"), icon: "download" },
+  completed: { label: t("下载完成", "Download complete"), icon: "check" },
+  cancelled: { label: t("下载已取消", "Download cancelled"), icon: "close" },
+  interrupted: { label: t("下载失败", "Download failed"), icon: "close" },
+} satisfies Record<DownloadFeedback["state"], { label: string; icon: PanelIconName }>;
+const DOWNLOADS_SHORTCUT = navigator.platform.includes("Mac") ? { key: "Meta+Shift+J", text: "⇧⌘J" }
+  : { key: "Control+Shift+J", text: "Ctrl+Shift+J" };
+
+export function DownloadFeedbackButton({ onOpen }: { onOpen(): void }) {
+  const [feedback, setFeedback] = useState<DownloadFeedback>();
+  const [expired, setExpired] = useState(false);
+  const [focused, setFocused] = useState(false);
+  useEffect(() => {
+    let timeout: number | undefined;
+    const off = window.piBrowser.downloads.onFeedback((next) => {
+      window.clearTimeout(timeout);
+      setFeedback(next);
+      setExpired(false);
+      timeout = window.setTimeout(() => setExpired(true), FEEDBACK_DURATION_MS);
+    });
+    return () => { off(); window.clearTimeout(timeout); };
+  }, []);
+
+  // Keep a focused button reachable until focus leaves, even when the notice times out.
+  const current = expired && !focused ? undefined : feedback;
+  const appearance = current && FEEDBACK_APPEARANCE[current.state];
+  const message = current && appearance && t(`${appearance.label}：${current.filename}`, `${appearance.label}: ${current.filename}`);
+  return <>
+    <span className="download-feedback-live" role="status" aria-atomic="true">{message}</span>
+    {current && appearance && <button className="nav download-feedback" type="button" data-state={current.state}
+      aria-label={t("打开下载记录", "Open downloads")} title={message}
+      aria-keyshortcuts={DOWNLOADS_SHORTCUT.key} data-tooltip-shortcut={DOWNLOADS_SHORTCUT.text}
+      onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} onClick={onOpen}>
+      <PanelIcon name={appearance.icon} />
+      <span className="download-feedback-label" aria-hidden="true">{appearance.label}</span>
+      <bdi className="download-feedback-filename" aria-hidden="true">{current.filename}</bdi>
+    </button>}
+  </>;
+}
 
 function useDownloadState() {
   const [rows, setRows] = useState<DownloadEntry[]>([]);

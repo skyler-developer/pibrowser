@@ -308,8 +308,8 @@ export class ConversationStore {
 
   private runningCache: Array<{ id: string; title: string; active: boolean; mode: AgentMode }> | null = null;
 
-  /** Running conversations, active first, for the history list and the background indicator. The
-   * result is cached between notifications so useSyncExternalStore sees a stable snapshot. */
+  /** Running conversations for the history list, cached between notifications so
+   * useSyncExternalStore sees a stable snapshot. */
   running = (): Array<{ id: string; title: string; active: boolean; mode: AgentMode }> => {
     this.runningCache ??= [...this.snapshots].filter(([, snapshot]) => snapshot.running).map(([id, snapshot]) => ({ id, title: snapshot.title, active: id === this.current, mode: snapshot.mode ?? "chat" }));
     return this.runningCache;

@@ -26,7 +26,7 @@ apps/desktop/            Electron shell
     chrome-keychain.ts    reads the keychain item Chrome encrypts cookies with (macOS `security`), for the import only
     chrome-import-service.ts runs one import through the bookmark and history stores, the browser session and the extension host, and reports
                          each data kind and extension separately
-    downloads.ts         will-download tracking for the browser menu badge and the Cmd-Shift-J page
+    downloads.ts         will-download tracking, per-window toolbar feedback and download records
     zoom-store.ts        per-site zoom memory persisted to userData
     error-page.ts        failed-navigation copy and metadata for the shell-rendered error surface
     agent.ts             AgentProcess: forks the agent utility process and relays MessagePort events
@@ -115,7 +115,7 @@ apps/desktop/            Electron shell
     AddressBar.tsx       omnibox input, suggestions and keyboard model
     BookmarksBar.tsx     bookmarks bar and folder menus
     FindBar.tsx          in-page find bar
-    HistoryPage.tsx, Downloads.tsx  the Cmd-Y history page and Cmd-Shift-J downloads page
+    HistoryPage.tsx, Downloads.tsx  the Cmd-Y history page, download feedback and the Cmd-Shift-J downloads page
     SettingsPage.tsx, ModelSettings.tsx, CustomProviderDialog.tsx, ModelCatalogClient.ts,
     SettingsSelect.tsx, SettingRow.tsx, provider-presets.ts, highlight.ts  settings surfaces, model/provider
                          configuration, the catalog client, provider presets and the Markdown highlighter
@@ -338,10 +338,11 @@ collapsible node above the reply: `thinking_delta` (transient, same batching) op
 runs, and the final `thinking` event (persisted, so history replays it) settles and closes it.
 Conversations run in parallel (ADR 0020): each one is a file-backed
 session inside the single agent process, every event carries its prompt id and is routed by task id,
-the renderer keeps one snapshot per conversation in a module-level store, and Stop, history and the
-background indicator all work per conversation. A queued follow-up retains the executing task id so
-Stop remains connected; cancellation drops exactly the queued bubbles and preserves the executing
-turn and its result. Conversations belong to tabs (ADR 0020): switching tabs swaps the panel to that
+the renderer keeps one snapshot per conversation in a module-level store, and Stop targets the
+active conversation. The history list shows running conversations. A queued follow-up retains the
+executing task id so Stop remains connected. Cancellation drops exactly the queued bubbles and
+preserves the executing turn and its result.
+Conversations belong to tabs (ADR 0020): switching tabs swaps the panel to that
 tab's conversation, and a tab that never sent one stays in its default state instead of showing
 another tab's conversation. Each conversation owns its composer snapshot across tab, history, fork,
 regeneration and deletion-driven switches. Choosing a mode returns focus to the composer; Escape

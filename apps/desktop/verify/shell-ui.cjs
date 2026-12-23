@@ -24,8 +24,8 @@ const isPageView = (window) => (view) => Boolean(view.webContents) && view.webCo
 const untilTimeoutMs = Number(process.env.PI_BROWSER_VERIFY_TIMEOUT_MS) || 5000;
 
 /** Polls `predicate` every 30ms until it holds or the step timeout passes; the failure names `diagState`. */
-async function until(label, predicate) {
-  const end = Date.now() + untilTimeoutMs;
+async function until(label, predicate, timeoutMs = untilTimeoutMs) {
+  const end = Date.now() + timeoutMs;
   while (Date.now() < end) {
     if (await predicate()) return;
     await new Promise((resolve) => setTimeout(resolve, 30));
@@ -445,20 +445,54 @@ async function verifyDownloadsTab(window, js, profile) {
   const oldSize = window.getContentSize();
   const oldClipboard = await clipboard.readText();
   const requested = [];
+  let slowResponse;
   const server = createServer((request, response) => {
     requested.push(request.url);
     const filename = request.url === '/pending' ? '正在下载.txt' : `report-${request.url.slice(1)}.txt`;
     response.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(filename)}`);
-    if (request.url === '/pending') {
-      response.setHeader('Content-Length', 1000000);
+    if (request.url === '/pending' || request.url === '/three') {
+      response.setHeader('Content-Length', 65540);
       response.write(Buffer.alloc(65536, 'a'));
+      if (request.url === '/three') slowResponse = response;
     } else response.end('downloaded content');
   });
   try {
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
     const origin = `http://127.0.0.1:${server.address().port}`;
-    for (const name of ['one', 'two', 'three']) native.webContents.downloadURL(`${origin}/${name}`);
-    native.webContents.downloadURL(`${origin}/pending`);
+    const feedbackIs = (state, message) => js((state, message) =>
+      document.querySelector('.download-feedback')?.dataset.state === state &&
+      document.querySelector('.download-feedback-live')?.textContent === message, state, message);
+    const sourceFocused = () => native.webContents.executeJavaScript('document.hasFocus() && document.activeElement.id === "source"');
+    native.webContents.focus();
+    await native.webContents.executeJavaScript('document.querySelector("#source").focus()');
+    await until('download source input has focus', sourceFocused);
+    const pageBounds = native.getBounds();
+    native.webContents.downloadURL(`${origin}/three`);
+    await until('a slow download shows immediate toolbar feedback', () => feedbackIs('started', '下载已开始：report-three.txt'));
+    await until('the browser menu trigger shows the download count', () => js(() => document.querySelector('.browser-menu-trigger .downloads-badge')?.textContent === '1'));
+    assert(await sourceFocused(), 'download start keeps focus in the page');
+    assert.deepEqual(native.getBounds(), pageBounds, 'download start keeps the native page bounds');
+    assert.equal((await tabs()).length, priorCount, 'the notice does not open a tab');
+    assert(await js(() => document.querySelector('.download-feedback-label')?.textContent.includes('下载已开始')), 'the toolbar shows start text');
+    await writeWindowCapture(join(tmpdir(), 'pibrowser-download-feedback-start.png'), window);
+    slowResponse.end('done');
+    await until('actual completion replaces start feedback', () => feedbackIs('completed', '下载完成：report-three.txt'));
+    assert(await js(() => document.querySelector('.download-feedback-label')?.textContent.includes('下载完成')), 'completion is visible in the toolbar');
+    assert(await sourceFocused(), 'download completion keeps focus in the page');
+    await writeWindowCapture(join(tmpdir(), 'pibrowser-download-feedback-complete.png'), window);
+
+    await js(() => {
+      const button = document.querySelector('.download-feedback');
+      button.focus();
+      if (document.activeElement !== button) throw new Error('download feedback could not be focused');
+      button.click();
+    });
+    await until('the feedback opens downloads and focuses search', async () => await visible() &&
+      await js((selector) => document.activeElement?.matches(selector), search));
+    await js((id) => window.piBrowser.tabs.activate(id), page.id);
+    await until('the source is visible again after viewing feedback', () => native.getVisible());
+
+    for (const name of ['one', 'two', 'pending']) native.webContents.downloadURL(`${origin}/${name}`);
     const records = () => js(() => window.piBrowser.downloads.list());
     const priorDiagnostics = diagState;
     diagState = async () => `${await priorDiagnostics()} requests=${JSON.stringify(requested)} downloads=${JSON.stringify(await records())}`;
@@ -468,7 +502,7 @@ async function verifyDownloadsTab(window, js, profile) {
         return rows.filter((row) => row.state === 'completed').length === 3 && rows.some((row) => row.state === 'progressing');
       });
     } finally { diagState = priorDiagnostics; }
-    assert.equal((await tabs()).length, priorCount, 'downloading does not take over the current tab');
+    assert.equal((await tabs()).find((tab) => tab.active)?.id, page.id, 'downloading does not take over the current tab');
     await until('the browser menu trigger shows the download count', () => js(() => document.querySelector('.browser-menu-trigger .downloads-badge')?.textContent === '1'));
     await chooseBrowserMenu(window, js, 'downloads', true);
     await until('download tab takes focus and hides the native page', async () => !native.getVisible() && await visible() &&
@@ -519,15 +553,30 @@ async function verifyDownloadsTab(window, js, profile) {
       return rail && surface.left === rail.getBoundingClientRect().right && surface.right === innerWidth && list.scrollWidth === list.clientWidth;
     }));
     await writeWindowCapture(join(tmpdir(), 'pibrowser-downloads-narrow-dark.png'), window);
-    menuItem('查看', '显示垂直标签页').click();
     await js(() => document.querySelector('.downloads-clear').click());
     await until('clear all skips downloads still in progress', async () => {
       const rows = await records();
       return rows.length === 1 && rows[0].state === 'progressing';
     });
     assert.equal(await readFile(join(fixtureDir, 'report-two.txt'), 'utf8'), 'downloaded content');
+    window.setContentSize(540, 650);
+    await until('the window reaches the compact toolbar width', () => js(() =>
+      innerWidth === 540 && document.querySelector('.rail-slot-fixed')?.offsetWidth === 220));
     await js(() => document.querySelector('button[title="取消下载"]').click());
     await until('live download can still be cancelled', async () => (await records())[0]?.state === 'cancelled');
+    await until('cancelled download has its own feedback', () => feedbackIs('cancelled', '下载已取消：正在下载.txt'));
+    assert(await js(() => {
+      const button = document.querySelector('.download-feedback');
+      const menu = document.querySelector('.browser-menu-trigger');
+      const bounds = button.getBoundingClientRect();
+      const label = button.querySelector('.download-feedback-label');
+      return matchMedia('(prefers-color-scheme: dark)').matches && bounds.right <= menu.getBoundingClientRect().left &&
+        label.textContent === '下载已取消' && label.getBoundingClientRect().right <= bounds.right &&
+        document.querySelector('.omnibox input').clientWidth > 0;
+    }), 'feedback keeps its status text visible beside the omnibox at a compact width in dark mode');
+    await writeWindowCapture(join(tmpdir(), 'pibrowser-download-feedback-dark.png'), window);
+    window.setContentSize(730, 650);
+    menuItem('查看', '显示垂直标签页').click();
     await js(() => document.querySelector('.downloads-clear').click());
     await until('empty download history is shown', () => js(() => document.querySelector('.downloads-empty')?.textContent.includes('暂无下载记录')));
     menuItem('文件', '关闭标签页').click();
@@ -538,7 +587,9 @@ async function verifyDownloadsTab(window, js, profile) {
     await until('Back from typed downloads returns to its native page', async () => !(await visible()) && native.getVisible());
     await js(() => window.piBrowser.tabs.forward());
     await until('Forward restores the internal page', async () => await visible() && !native.getVisible());
-    console.log('PASS: downloads tab opens from toolbar, menu and address; reuses tabs, restores native page, groups and filters downloads, copies and removes records without deleting files, and fits both tab layouts');
+    await until('the notice goes away without leaving an empty toolbar button', () =>
+      js(() => !document.querySelector('.download-feedback')), Math.max(6500, untilTimeoutMs));
+    console.log('PASS: download feedback announces start, completion and cancellation, keeps page focus and opens downloads; the download tab reuses tabs, restores the native page, groups and filters records, and fits both tab layouts');
   } finally {
     if (await js(() => Boolean(document.querySelector('.rail-slot-fixed')))) menuItem('查看', '显示垂直标签页').click();
     window.setContentSize(...oldSize);
@@ -1497,6 +1548,48 @@ async function verifyModelSwitcher(window, js, settingsFile) {
     await until("typing a URL over the panel tab dismisses the Agent panel like Tabbit", async () =>
       (await listTabs()).find((tab) => tab.active).url === "https://tabs.example/replaced" &&
       await js(() => document.getElementById("agent-sidebar").hidden));
+
+    // On an ordinary page, navigate with the sidebar already open. The model menu must stay out
+    // of the native page, including when the narrow toolbar wraps the trigger onto the left.
+    await click(".chat-toggle");
+    await until("the right AI sidebar is open", () => js(() => document.querySelector(".panel-resizer")?.getAttribute("aria-valuenow") === "360" &&
+      document.querySelector(".sidebar").offsetWidth === 360));
+    const url = "https://tabs.example/model-switcher";
+    await setInput(".omnibox input", url);
+    await key("Enter");
+    const page = () => window.contentView.children.find((view) => isPageView(window)(view) && view.getVisible() && view.webContents.getURL() === url);
+    await until("the URL loads beside the open AI sidebar", async () => Boolean(page()) && await js(() =>
+      document.querySelector(".sidebar").offsetWidth === 360 && !document.querySelector(".agent-panel").inert));
+
+    const themeBefore = nativeTheme.themeSource;
+    try {
+      for (const [width, theme] of [[360, "dark"], [280, "light"], [560, "dark"]]) {
+        nativeTheme.themeSource = theme;
+        await js((width) => window.piBrowser.shell.setPanelWidth(width), width);
+        await until(`sidebar settles at ${width}px in ${theme}`, () => js((width, theme) =>
+          document.querySelector(".sidebar").offsetWidth === width && matchMedia(`(prefers-color-scheme: ${theme})`).matches, width, theme));
+        window.webContents.focus();
+        await click("#agent-model-switcher");
+        await until("the sidebar model menu opens", () => js(() => Boolean(document.querySelector('#agent-model-switcher-menu [role="option"]'))));
+        const { x, width: pageWidth } = page().getBounds();
+        const geometry = await js(() => {
+          const sidebar = document.querySelector(".sidebar").getBoundingClientRect();
+          const menu = document.querySelector("#agent-model-switcher-menu").getBoundingClientRect();
+          const trigger = document.querySelector("#agent-model-switcher").getBoundingClientRect();
+          return { sidebar: sidebar.toJSON(), menu: menu.toJSON(), trigger: trigger.toJSON() };
+        });
+        assert(geometry.menu.left >= Math.max(x + pageWidth, geometry.sidebar.left) && geometry.menu.right <= geometry.sidebar.right,
+          `the ${width}px sidebar contains the entire model menu beside the native page: ${JSON.stringify(geometry)}`);
+        await until("the sidebar model menu opens upward", () => js(() =>
+          document.querySelector("#agent-model-switcher-menu").getBoundingClientRect().bottom <= document.querySelector("#agent-model-switcher").getBoundingClientRect().top));
+        await key("Escape");
+        await until("Escape closes the sidebar menu and returns focus", () => js(() =>
+          !document.querySelector("#agent-model-switcher-menu") && document.activeElement?.id === "agent-model-switcher"));
+      }
+    } finally {
+      nativeTheme.themeSource = themeBefore;
+      await js(() => window.piBrowser.shell.setPanelWidth(360));
+    }
   } finally {
     session.fromPartition("persist:pibrowser-main").protocol.unhandle("https");
   }
@@ -1738,7 +1831,7 @@ async function verifyProjectSelection(window, js, profile) {
     // A selection refocuses the composer (AgentPanel's focus contract); the cleared draft lands there.
     await until("keyboard activation of the clear × unbinds the project and focuses the composer", () => js((trigger) =>
       document.querySelector(trigger)?.textContent === "选择项目" && document.activeElement?.classList.contains("composer-editor") === true &&
-      Boolean(document.querySelector(".agent-panel.new-tab.empty")) && !document.querySelector(".background-note"), trigger));
+      Boolean(document.querySelector(".agent-panel.new-tab.empty")), trigger));
 
     await click(trigger);
     await js((id) => document.querySelector(`.project-switcher [role="option"][data-value="${CSS.escape(id)}"]`)?.click(), saved.projects[0].id);
@@ -1763,14 +1856,11 @@ async function verifyProjectSelection(window, js, profile) {
     await until("the history column opens with the conversation actions", () => js(() =>
       Boolean(document.querySelector('.history-head button[aria-label="新对话"]'))));
     await click('.history-head button[aria-label="新对话"]');
-    await until("a new conversation opens while the locked one runs in the background", () => js((trigger) => {
+    await until("a new conversation opens with an unlocked project picker", () => js((trigger) => {
       const button = document.querySelector(trigger);
-      return Boolean(document.querySelector(".agent-panel.new-tab.empty")) &&
-        document.querySelector(".background-note")?.textContent.includes("1 个会话在后台回复") &&
-        button && !button.disabled;
+      return Boolean(document.querySelector(".agent-panel.new-tab.empty") && button && !button.disabled);
     }, trigger));
     window.webContents.send("agent:event", "project-1", { kind: "done", id: 1, text: "完成", sessionFile: "project-session-1.jsonl" });
-    await until("finishing the old task clears only the background indicator", () => js(() => !document.querySelector(".background-note") && Boolean(document.querySelector(".agent-panel.new-tab.empty"))));
     // The column's exit animation keeps .history-column mounted briefly after the 新对话 click;
     // wait it out so the next section starts from a collapsed sidebar.
     await until("the history column collapses behind the new conversation", () => js(() => !document.querySelector(".history-column")));
@@ -4153,7 +4243,6 @@ async function verifyParallelConversations(window, js, until) {
   const thread = () => js(() => ({
     taskId: document.querySelector(".agent-thread").dataset.taskId ?? null,
     text: [...document.querySelectorAll(".entry.agent:not(.error) .md")].map((node) => node.textContent.trim()),
-    background: document.querySelector(".background-note")?.textContent ?? "",
   }));
   const submit = async (text) => {
     await js(composerSet, COMPOSER, text);
@@ -4167,7 +4256,7 @@ async function verifyParallelConversations(window, js, until) {
   await js(() => document.querySelector(".sidebar-toggle").click());
   await until("the sidebar opens", () => js(() => Boolean(document.querySelector(".history-column"))));
   await js(() => document.querySelector('.history-head button[aria-label="新对话"]').click());
-  await until("new conversation opens an empty thread", async () => { const t = await thread(); return t.taskId === null && t.text.length === 0 && t.background.includes("1 个会话在后台回复"); });
+  await until("new conversation opens an empty thread", async () => { const t = await thread(); return t.taskId === null && t.text.length === 0; });
   const b = await submit("第二个会话");
   assert.notEqual(a, b, "each conversation gets its own task");
   send(a, { kind: "text_delta", delta: "A 的" });
@@ -4178,6 +4267,8 @@ async function verifyParallelConversations(window, js, until) {
   send(b, { kind: "message", text: "B 的回复" });
   await until("only the active conversation's text is on screen", async () => JSON.stringify((await thread()).text) === JSON.stringify(["B 的回复"]));
   assert(await js(() => !document.querySelector(".agent-log").textContent.includes("A 的回复")), "the background conversation never leaks into the active thread");
+  await until("the history column closes behind the new conversation", () => js(() => !document.querySelector(".history-column")));
+  assert(await js(() => !document.querySelector(".agent-thread").textContent.includes("个会话在后台回复")), "the active thread has no background reply banner");
   await js(() => document.querySelector(".sidebar-toggle").click());
   await until("history lists the running conversations", () => js(() => {
     const rows = [...document.querySelectorAll(".history-column .history-item.live")];
@@ -4201,7 +4292,7 @@ async function verifyParallelConversations(window, js, until) {
   const liveTitles = () => js(() => [...document.querySelectorAll(".history-column .history-item.live")].map((row) => row.textContent));
   await until("the finished conversation leaves the running list", async () => { const rows = await liveTitles(); return rows.length === 1 && rows[0].includes("第一个会话"); });
   send(a, { kind: "done", id: 1, text: "仍在继续", sessionFile: "a.jsonl" });
-  await until("nothing is left running", async () => (await liveTitles()).length === 0 && !(await thread()).background);
+  await until("nothing is left running", async () => (await liveTitles()).length === 0 && (await thread()).taskId === null);
   await js(() => document.querySelector('.history-head button[aria-label="收起侧边栏"]').click());
   await until("history column closes", () => js(() => !document.querySelector(".history-column")));
   await until("collapsing the sidebar returns focus to the page's toggle", () => js(() =>
@@ -4276,7 +4367,7 @@ async function verifyPerTabConversations(window, js, until) {
   await until("the conversation returns with its tab", () => js(() => document.querySelector(".agent-log").textContent.includes("B 页的回复") &&
     document.querySelector(".agent-thread").dataset.taskId === "synthetic-per-tab"));
   send("synthetic-per-tab", { kind: "done", id: 9, text: "B 页的回复", sessionFile: "per-tab.jsonl" });
-  await until("the conversation settles", () => js(() => !document.querySelector(".background-note")));
+  await until("the conversation settles", () => js(() => document.querySelector(".agent-thread").dataset.taskId === undefined));
   console.log("PASS: conversations belong to tabs - an untouched blank tab keeps its default state and each tab shows its own conversation");
 }
 

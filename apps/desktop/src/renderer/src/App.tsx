@@ -13,7 +13,7 @@ import type { ModelSelectionView } from "./ModelSwitcher";
 import { BookmarksBar } from "./BookmarksBar";
 import { TrafficLights } from "./TrafficLights";
 import { AuthPrompt } from "./AuthPrompt";
-import { DownloadsPage, useActiveDownloadCount } from "./Downloads";
+import { DownloadFeedbackButton, DownloadsPage, useActiveDownloadCount } from "./Downloads";
 import { FindBar } from "./FindBar";
 import { HistoryDrawer } from "./HistoryDrawer";
 import { HistoryPage } from "./HistoryPage";
@@ -566,6 +566,7 @@ export function App({ productPlugins, workbenchPages }: { productPlugins: readon
             onClick={() => setPluginError("")}><span role="alert">{pluginError}</span><ToolbarIcon kind="close" /></button>}
           {captureError && <button type="button" className="nav capture-trigger-error" title={captureError} aria-label={captureError}
             onClick={() => setCaptureError("")}><span role="alert">{captureError}</span><ToolbarIcon kind="close" /></button>}
+          <DownloadFeedbackButton onOpen={openDownloads} />
           {!newTabSurface && !internalActive ? <button
             ref={chatTrigger}
             type="button"

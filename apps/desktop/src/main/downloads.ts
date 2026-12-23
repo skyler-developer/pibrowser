@@ -4,11 +4,12 @@
 import { app, type Session } from "electron";
 import { existsSync, mkdirSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import { isActiveDownload, type DownloadEntry, type DownloadState } from "../shared/ipc";
+import { isActiveDownload, type DownloadEntry, type DownloadFeedback, type DownloadState } from "../shared/ipc";
 
 const MAX_ROWS = 50;
 /** How long a chosen save waits for its download before it is dropped. */
 const CHOSEN_SAVE_TTL = 60_000;
+type PublishFeedback = (feedback: DownloadFeedback) => void;
 
 export class DownloadManager {
   private readonly rows = new Map<number, DownloadEntry>();
@@ -20,21 +21,22 @@ export class DownloadManager {
   private readonly chosenSaves = new Map<number, { url: string; path: string; at: number }>();
 
   /** Attaches to a session; call for every session the app creates (main and temporary windows). */
-  attach(session: Session): void {
-    session.on("will-download", (_event, item: Electron.DownloadItem, contents: Electron.WebContents) => {
-      const chosen = this.chosenSaves.get(contents.id);
-      if (chosen && Date.now() - chosen.at >= CHOSEN_SAVE_TTL) this.chosenSaves.delete(contents.id);
+  attach(session: Session, feedbackFor: (webContentsId: number) => PublishFeedback | undefined): void {
+    session.on("will-download", (_event, item, contents) => {
+      const publish = contents ? feedbackFor(contents.id) : undefined;
+      const chosen = contents && this.chosenSaves.get(contents.id);
       // getURL is the final address after redirects; the chain starts with the requested one.
-      if (chosen && Date.now() - chosen.at < CHOSEN_SAVE_TTL && item.getURLChain().includes(chosen.url)) {
+      if (chosen && Date.now() - chosen.at >= CHOSEN_SAVE_TTL) {
         this.chosenSaves.delete(contents.id);
-        mkdirSync(dirname(chosen.path), { recursive: true });
-        this.startTracking(item, chosen.path);
+      } else if (chosen && item.getURLChain().includes(chosen.url)) {
+        this.chosenSaves.delete(contents.id);
+        this.startTracking(item, chosen.path, publish);
         return;
       }
       // Another download from the page goes to Downloads and leaves the chosen save for its own.
       // The system Downloads folder, like Chrome's default. getPath follows the OS redirect (OneDrive,
       // localised folder names) instead of assuming ~/Downloads exists.
-      this.startTracking(item, unusedPath(join(app.getPath("downloads"), item.getFilename())));
+      this.startTracking(item, unusedPath(join(app.getPath("downloads"), item.getFilename())), publish);
     });
   }
 
@@ -62,7 +64,7 @@ export class DownloadManager {
     return name.replace(/[/\\:*?"<>|]/g, "-") || "download";
   }
 
-  private startTracking(item: Electron.DownloadItem, target: string): void {
+  private startTracking(item: Electron.DownloadItem, target: string, publish?: PublishFeedback): void {
     const id = this.nextId++;
     const row: DownloadEntry = {
       id,
@@ -87,14 +89,16 @@ export class DownloadManager {
     };
     item.on("updated", update);
     item.once("done", (_e, state) => {
-      row.state = state === "completed" ? "completed" : state === "cancelled" ? "cancelled" : "interrupted";
+      row.state = state;
       row.savePath = item.getSavePath();
       this.items.delete(id);
       this.trim();
       this.notify();
+      publish?.({ state: row.state, filename: basename(row.savePath || target) });
     });
     this.trim();
     this.notify();
+    publish?.({ state: "started", filename: basename(target) });
   }
 
   list(): DownloadEntry[] {

@@ -372,12 +372,16 @@ export function AddressBar({ active, tabs, showFullUrls, bookmarked, onToggleBoo
 
   const zoom = active?.zoomPercent ?? 100;
 
-  // A resize moves the omnibox without a React render of the rows, so the view is placed again.
-  const [windowWidth, setWindowWidth] = useState(0);
+  // Toolbar changes such as download feedback can resize the field without a window resize.
+  const [omniboxWidth, setOmniboxWidth] = useState(0);
   useEffect(() => {
-    const resized = () => setWindowWidth(window.innerWidth);
-    window.addEventListener("resize", resized);
-    return () => window.removeEventListener("resize", resized);
+    const element = omnibox.current;
+    if (!element) return;
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry) setOmniboxWidth(entry.contentRect.width);
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
   }, []);
   const popupShown = useRef(false);
   useEffect(() => {
@@ -400,7 +404,7 @@ export function AddressBar({ active, tabs, showFullUrls, bookmarked, onToggleBoo
       draft: draft ?? "",
       bounds: { x: box.left, y: box.bottom + 6, width: box.width },
     }).catch(() => undefined);
-  }, [open, list, rows.version, highlighted, draft, windowWidth]);
+  }, [open, list, rows.version, highlighted, draft, omniboxWidth]);
   // Pointer reports arrive between renders, so they are resolved against the latest rows and handlers.
   const latest = useRef({ list, rowsVersion: rows.version, choose, removeRow, switchTab });
   useEffect(() => { latest.current = { list, rowsVersion: rows.version, choose, removeRow, switchTab }; });
