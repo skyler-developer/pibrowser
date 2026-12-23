@@ -6,19 +6,21 @@
 //   --out      固定跑次文件名（配合 --resume 续跑断点）
 //   --resume   载入上次跑次文件，已记录用例跳过（--force 强制重跑）
 //   超时失败自动重跑一次并标 stability，避免把首跑环境抖动计入能力对比。
+//   c18 的必需公网来源不可访问时记为 BLOCKED；网络恢复后可 --resume 重跑。
 // 前提: PI 浏览器 dev 已运行（pnpm dev 或 --launch），local 模式可用，.env 有 DEEPSEEK_API_KEY。
 import { execSync } from "node:child_process";
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, watch } from "node:fs";
 import { createServer } from "node:http";
 import { join, dirname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { failureSnapshot, findPiBrowserSession, launchPiBrowserDev, loadResume, piBrowserSessionMetrics, resumeKey, selectCases } from "./lib.mjs";
+import { failureSnapshot, findPiBrowserSession, launchPiBrowserDev, loadResume, piBrowserSessionMetrics, probeResearchSource, resumeKey, selectCases, unresolvedBlocks } from "./lib.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const EVAL = join(HERE, "..");
 const ROOT = join(EVAL, "..");
 const PAGES_DIR = join(ROOT, "apps/desktop/verify/pages");
 const OUT = join(process.env.HOME, "Downloads", "PI 浏览器");
+const RESEARCH_SOURCE = "https://blog.chromium.org/2013/04/blink-rendering-engine-for-chromium.html";
 
 const pw = await import(pathToFileURL(join(ROOT, "node_modules/.pnpm/playwright@1.65.1/node_modules/playwright/index.js")).href);
 const chromium = pw.chromium ?? pw.default.chromium;
@@ -146,6 +148,30 @@ async function openAgentTab() {
 }
 const results = (page) => page.$$eval(".entry.result", (els) => els.map((e) => e.textContent.trim()));
 const reply = (page) => page.$$eval(".entry.agent", (els) => els.at(-1)?.textContent.trim() ?? "");
+
+async function researchBlockReason() {
+  const networkError = await probeResearchSource(RESEARCH_SOURCE);
+  if (!networkError) return null;
+  // Electron may use a system proxy the Node process does not. Confirm in the shell before skipping.
+  const browserError = await ui.evaluate(async (source) => {
+    const tabs = window.piBrowser.tabs;
+    const opened = await tabs.create(source);
+    try {
+      const deadline = Date.now() + 8_000;
+      while (Date.now() < deadline) {
+        const tab = (await tabs.list()).find(({ id }) => id === opened.id);
+        if (!tab) throw new Error("c18 的公网探测标签页已关闭");
+        if (tab.navigationError) return tab.navigationError.code;
+        if (!tab.loading && /^https?:/i.test(tab.url)) return null;
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      return null;
+    } finally {
+      await tabs.close(opened.id);
+    }
+  }, RESEARCH_SOURCE);
+  return browserError ? `${RESEARCH_SOURCE} 无法访问（公网请求 ${networkError}，PIB ${browserError}）` : null;
+}
 
 async function expandTools(page) {
   await page.evaluate(async () => {
@@ -963,9 +989,23 @@ for (let rep = 1; rep <= repeat; rep++) {
       console.log(`SKIP  ${c.id} (resumed)`);
       continue;
     }
+    const started = Date.now();
     let record;
     let wedged = false;
     try {
+      if (c.id === "c18") {
+        const detail = await withDeadline(researchBlockReason(), 25_000, "c18 公网探测");
+        if (detail) {
+          const blocked = {
+            id: c.id, rep, level: c.level, name: c.name, ok: false,
+            blockedBy: "external-source", seconds: null, toolCalls: null, detail,
+          };
+          appendFileSync(jsonOut, JSON.stringify(blocked) + "\n");
+          summary.push(blocked);
+          console.log(`BLOCKED ${c.id} ${detail}`);
+          continue;
+        }
+      }
       const outcome = await withDeadline(
         (async () => {
           let res = await runOnce(c);
@@ -986,13 +1026,13 @@ for (let rep = 1; rep <= repeat; rep++) {
       );
       record = outcome.record;
     } catch (error) {
-      record = { ok: false, detail: String(error?.message ?? error).slice(0, 200), seconds: (timeoutMs * 2 + 120_000) / 1000, tools: [], reply: "", line: "-", error: String(error?.message ?? error) };
+      record = { ok: false, detail: String(error?.message ?? error).slice(0, 200), seconds: (Date.now() - started) / 1000, tools: [], reply: "", line: "-", error: String(error?.message ?? error) };
       wedged = true;
     }
     if (wedged || (record.error ?? "").includes("WEDGED_STOP")) {
       // Abort even when CDP still answers: a runOnce that overran its deadline may still be live
       // inside the shell and would interleave with the next case. Resume on a fresh instance.
-      console.error(`FATAL ${c.id}: driver deadline hit; aborting so --resume can restart.`);
+      console.error(`FATAL ${c.id}: ${record.detail}; aborting so --resume can restart.`);
       appendFileSync(jsonOut, JSON.stringify({ id: c.id, rep, level: c.level, name: c.name, ok: false, wedged: true, seconds: record.seconds, tools: 0, toolCalls: null, contaminated: null, stability: null, snapshot: null, browserJsRuns: null, effectMissing: null, detail: record.detail }) + "\n");
       httpServer.close();
       process.exit(2);
@@ -1010,12 +1050,14 @@ for (let rep = 1; rep <= repeat; rep++) {
 // results accumulate per-run records via appendFileSync
 
 console.log(`\n结果已写入 ${jsonOut}`);
-const pass = summary.filter((s) => s.ok).length;
-const avg = (summary.reduce((a, s) => a + s.seconds, 0) / summary.length).toFixed(1);
+const evaluated = summary.filter((record) => !record.wedged && !record.blockedBy);
+const pass = evaluated.filter((record) => record.ok).length;
+const avg = evaluated.length ? `${(evaluated.reduce((a, s) => a + s.seconds, 0) / evaluated.length).toFixed(1)}s` : "—";
 const contaminated = summary.filter((s) => s.contaminated).map((s) => s.id);
-const clean = summary.filter((s) => !s.contaminated);
-const browserJsRuns = clean.reduce((a, s) => a + (s.browserJsRuns ?? 0), 0);
-const effectMissing = clean.reduce((a, s) => a + (s.effectMissing ?? 0), 0);
-console.log(`PI 浏览器: ${pass}/${summary.length} passed, avg ${avg}s` + (effectMissing ? `, effectMissing=${effectMissing}/${browserJsRuns}` : "") + (contaminated.length ? `, contaminated (excluded from capability comparison): ${contaminated.join(",")}` : ""));
+const clean = evaluated.filter((record) => !record.contaminated);
+const browserJsRuns = clean.reduce((sum, record) => sum + (record.browserJsRuns ?? 0), 0);
+const effectMissing = clean.reduce((sum, record) => sum + (record.effectMissing ?? 0), 0);
+const blocked = unresolvedBlocks(summary).length;
+console.log(`PI 浏览器: ${pass}/${evaluated.length} passed, avg ${avg}` + (blocked ? `, ${blocked} blocked` : "") + (effectMissing ? `, effectMissing=${effectMissing}/${browserJsRuns}` : "") + (contaminated.length ? `, contaminated (excluded from capability comparison): ${contaminated.join(",")}` : ""));
 httpServer.close();
-process.exit(pass === summary.length ? 0 : 1);
+process.exit(pass !== evaluated.length ? 1 : blocked ? 2 : 0);

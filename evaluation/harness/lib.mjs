@@ -44,6 +44,21 @@ export function readRunFile(path) {
   return records;
 }
 
+/** Probe a required public source with a bounded GET. Unexpected errors belong to the driver. */
+export async function probeResearchSource(url, timeoutMs = 8_000) {
+  let response;
+  try {
+    response = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
+  } catch (error) {
+    if (error.name === "TimeoutError") return "请求超时";
+    const code = error.cause?.code;
+    if (code) return code;
+    throw error;
+  }
+  void response.body?.cancel().catch(() => {});
+  return response.ok ? null : `HTTP ${response.status}`;
+}
+
 // Paths an evaluation agent must not touch. A hit means the case result is contaminated:
 // the agent may know the expected outcome, so it cannot count toward capability comparison.
 // The repo checkout path is listed explicitly because local-mode bash/file tools can read it
@@ -306,10 +321,17 @@ export function failureSnapshot({ runDir, caseId, record, extra }) {
  */
 export function loadResume(outFile, repeat = 1) {
   const records = readRunFile(outFile);
-  // Wedged rows are infrastructure aborts (driver deadline + dead CDP), not case outcomes; the
-  // case must rerun on resume instead of being skipped as done.
-  const resumable = records.filter((r) => !r.wedged);
+  // Driver aborts and unavailable external sources can be retried on resume.
+  const resumable = records.filter((r) => !r.wedged && !r.blockedBy);
   return { doneIds: resumable.map((r) => resumeKey(r.id, r.rep ?? 1, repeat)), records };
+}
+
+/** Only the latest block for an unfinished case and repeat remains actionable. */
+export function unresolvedBlocks(records) {
+  const keyOf = ({ id, rep }) => resumeKey(id, rep ?? 1, 2);
+  const completed = new Set(records.filter((r) => !r.wedged && !r.blockedBy).map(keyOf));
+  const blocked = new Map(records.filter((r) => r.blockedBy).map((r) => [keyOf(r), r]));
+  return [...blocked].filter(([key]) => !completed.has(key)).map(([, record]) => record);
 }
 
 const mean = (xs) => xs.reduce((a, b) => a + b, 0) / xs.length;
@@ -317,15 +339,13 @@ const meanOrNull = (xs) => (xs.length ? mean(xs) : null);
 
 /**
  * Fold a run file's records into per-case and overall numbers for the ledger. Contaminated records
- * are left out entirely, as in every capability comparison. Pass rate counts every remaining
+ * and infrastructure blocks are left out. Pass rate counts every remaining
  * record; the seconds and toolCalls arrays hold passing records only, because a failed
  * run's duration measures the timeout, not the task. Overall means average the per-case means,
  * so every case weighs the same whatever its number of records.
  */
 export function aggregateRun(records) {
-  // Wedged rows are driver aborts (deadline + dead run), not case outcomes; counting them would
-  // dilute pass rate and runs the same way --resume would have double-counted the case.
-  const kept = records.filter((r) => !r.contaminated && !r.wedged);
+  const kept = records.filter((r) => !r.contaminated && !r.wedged && !r.blockedBy);
   const byCase = new Map();
   for (const r of kept) {
     const entry = byCase.get(r.id) ?? { id: r.id, runs: 0, passes: 0, seconds: [], toolCalls: [], browserJsRuns: 0, effectMissing: 0 };
@@ -335,8 +355,7 @@ export function aggregateRun(records) {
       entry.seconds.push(Number(r.seconds));
       if (Number.isFinite(r.toolCalls)) entry.toolCalls.push(r.toolCalls);
     }
-    // The effect gate counters are observational, so failed runs count too; only contaminated
-    // and wedged rows drop out, as with every other metric above.
+    // The effect gate counters are observational, so failed runs count too.
     if (Number.isFinite(r.browserJsRuns)) entry.browserJsRuns += r.browserJsRuns;
     if (Number.isFinite(r.effectMissing)) entry.effectMissing += r.effectMissing;
     byCase.set(r.id, entry);

@@ -153,6 +153,7 @@ open -na "<App>.app" --args --remote-debugging-port=9333 \
 - **effect 声明门观测（PI 浏览器单侧诊断指标）**：`piBrowserSessionMetrics` 同时统计 `browserJsRuns`（browser_js 中 action 缺省或为 run 的调用，即必须声明 effect 的路径）与 `effectMissing`（其中未携带 effect: read/mutate 的调用数）；每用例记录落 `browserJsRuns`/`effectMissing`，汇总行与 aggregateRun 均携带，漏传率 = effectMissing/browserJsRuns。用途：观测各模型漏传 `effect` 被 fail-loud 门拒绝的频率，为主提示词或工具 schema 是否需要另行强化提供数字依据（参照产品 ADR 0018 第 5 条；effect 门不设默认值是故意的安全决策，不因漏传率高低而改变）。注意这是 PI 浏览器单侧指标，参考产品侧无对应字段，不进入跨产品对比。
 - **失败证据快照**：任一用例 FAIL 时自动落 `evaluation/evidence/runs/<跑次名>/failures/<case>.json`：原始 record、代理侧 trace（session 文件路径、uiTools）、开放页面 URL、交付目录文件清单（Tabbit 侧另有 session 目录清单与 checker 搜索过的候选路径）。目的：把坑 7 的「能力失败 vs 判定口径错配」区分变成离线可判，不必重跑。快照不复制 wire body（坑 6 红线）。
 - **断点续跑**：`--out FILE` 固定跑次文件；被杀后 `--resume FILE` 续跑，已记录用例跳过（截断的末行容忍）；`--force` 全量重跑（历史行仍保留在文件里）。
+- **DOCX 调研的公网前置检查**：`c18` 从 Chromium、Mozilla MDN 和 WebKit 官方页面取证。PI 浏览器侧先探测 Chromium 的 Blink 发布公告。直连失败时用 PIB 临时标签页复核，以识别仅浏览器可用的系统代理。两处探测都失败时记录 `BLOCKED` 和 `blockedBy: "external-source"`，继续运行其他用例，续跑时重新检查该用例。DOCX 文件生成由 `tools/agent-prompt-e2e.test.mjs` 中的本地会话测试独立覆盖。
 - **就绪探针与自动拉起**：`run-pibrowser.mjs --launch`：先按 debug-port 文件与全部 Electron 监听端口探测壳 UI（避免与他人实例冲突、port 文件陈旧时不再盲目 spawn），无健康实例才 `pnpm dev`，含「0 页面闪退重试一次」与就绪超时报错；日志落 `/tmp/pibrowser-dev-eval.log`。
 - **mitm 守卫**：`run-tabbit.mjs` 启动时检查 8080（`--mitm-port` 可改）：在听的 mitmdump 直接复用（抓包已开）；陌生进程占用则报错不杀；无抓包时 toolCalls/contaminated 口径缺失并在汇总提示。
 
@@ -196,7 +197,7 @@ node evaluation/harness/ledger.mjs show
 3. 单个用例的差值只用于归因，不单独构成判定：3 轮下，单个用例靠偶然越过自身波动是常态（模拟中每天约有 80% 的概率出现至少一个这样的用例）。
 4. 每例只有 1 轮通过时无法估计波动，无变化判定记为 `unreliable`。
 5. 判定共四种：`improved`、`no_change`、`regressed`、`unreliable`。
-6. 被标记为上下文污染的跑次不参与判定，与能力对比剔除污染跑次的口径一致。
+6. 上下文污染、驱动中断和公网依赖受阻的记录保留在跑次文件中，台账统计使用其余已执行的用例。对比结果时单列受阻的用例和原因。
 
 `ledger.mjs add` 默认按上述规则自动判定；`--status` 只用于人工改判，并在改动描述里写明原因。
 

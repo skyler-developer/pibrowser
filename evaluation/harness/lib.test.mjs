@@ -3,11 +3,12 @@
 
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-const { aggregateRun, compareRuns, compareStatistics, failureSnapshot, findPiBrowserSession, loadResume, piBrowserSessionMetrics, resumeKey, selectCases, wireWindowMetrics } = await import("./lib.mjs");
+const { aggregateRun, compareRuns, compareStatistics, failureSnapshot, findPiBrowserSession, loadResume, piBrowserSessionMetrics, probeResearchSource, resumeKey, selectCases, wireWindowMetrics } = await import("./lib.mjs");
 
 function tempDir() {
   return mkdtempSync(join(tmpdir(), "pibrowser-eval-lib-"));
@@ -179,14 +180,38 @@ test("loadResume returns records and ids, ignoring a truncated last line", () =>
   rmSync(dir, { recursive: true, force: true });
 });
 
-test("loadResume excludes wedged rows from doneIds so the case reruns", () => {
+test("loadResume retries driver aborts and blocked sources while retaining their evidence", () => {
   const dir = tempDir();
   const file = join(dir, "run.jsonl");
-  writeFileSync(file, JSON.stringify({ id: "c1", ok: true }) + "\n" + JSON.stringify({ id: "c2", ok: false, wedged: true, detail: "driver deadline" }) + "\n");
-  const { doneIds, records } = loadResume(file);
-  assert.deepEqual(doneIds, ["c1"]);
-  assert.equal(records.length, 2);
+  writeFileSync(file, [
+    { id: "c1", rep: 1, ok: true },
+    { id: "c2", rep: 1, ok: false, wedged: true, detail: "driver deadline" },
+    { id: "c18", rep: 1, ok: false, blockedBy: "external-source" },
+    { id: "c18", rep: 2, ok: false, blockedBy: "external-source" },
+    { id: "c18", rep: 1, ok: true },
+  ].map((record) => JSON.stringify(record)).join("\n") + "\n");
+  const { doneIds, records } = loadResume(file, 2);
+  assert.deepEqual(doneIds, ["c1#1", "c18#1"]);
+  assert.equal(records.length, 5);
   rmSync(dir, { recursive: true, force: true });
+});
+
+test("the research source preflight distinguishes a reachable page, HTTP failure and timeout", async () => {
+  const server = createServer((req, res) => {
+    assert.equal(req.method, "GET");
+    if (req.url === "/slow") return;
+    res.writeHead(req.url === "/wiki" ? 200 : 503).end("source");
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const origin = "http://127.0.0.1:" + server.address().port;
+    assert.equal(await probeResearchSource(origin + "/wiki"), null);
+    assert.equal(await probeResearchSource(origin + "/unavailable"), "HTTP 503");
+    assert.equal(await probeResearchSource(origin + "/slow", 30), "请求超时");
+  } finally {
+    server.close();
+    server.closeAllConnections();
+  }
 });
 
 test("failureSnapshot writes a json file and returns its path", () => {
@@ -235,9 +260,10 @@ test("aggregateRun drops contaminated records, counts the rest for pass rate and
     { id: "c2", ok: true, seconds: 30, toolCalls: 1 },
     { id: "c3", ok: true, seconds: 5, toolCalls: null }, // no wire calls: time counts, calls do not
     { id: "c4", ok: false, wedged: true, seconds: 420, toolCalls: null }, // driver abort: not a case outcome
+    { id: "c18", ok: false, blockedBy: "external-source", seconds: null, toolCalls: null },
   ];
   const summary = aggregateRun(records);
-  assert.equal(summary.cases.length, 3); // the wedged record does not create a case
+  assert.equal(summary.cases.length, 3);
   assert.equal(summary.cases[0].id, "c1");
   assert.equal(summary.cases[0].runs, 2);
   assert.equal(summary.cases[0].passes, 2);

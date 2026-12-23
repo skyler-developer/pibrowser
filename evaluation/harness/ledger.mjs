@@ -9,7 +9,7 @@
 import { execSync } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { aggregateRun, compareRuns, compareStatistics, readRunFile } from "./lib.mjs";
+import { aggregateRun, compareRuns, compareStatistics, readRunFile, unresolvedBlocks } from "./lib.mjs";
 
 const EVAL = join(import.meta.dirname, "..");
 const ROOT = join(EVAL, "..");
@@ -35,6 +35,12 @@ function rows() {
 const fixed = (v, digits) => (v === null || v === undefined ? "" : Number.isFinite(v) ? v.toFixed(digits) : v > 0 ? "inf" : "-inf");
 const best = (rows, key) => rows.filter((r) => r[key] !== "").reduce((a, b) => (!a || Number(b[key]) < Number(a[key]) ? b : a), null);
 
+function printBlocks(label, records) {
+  for (const { id, rep, blockedBy, detail } of unresolvedBlocks(records)) {
+    console.log(`BLOCKED ${label} ${id}#${rep ?? 1} [${blockedBy}] ${detail ?? ""}`.trimEnd());
+  }
+}
+
 function printComparison(baseline, after, stats) {
   console.log(`\n${"case".padEnd(6)} ${"base pass".padEnd(11)} ${"after pass".padEnd(11)} ${"base s (min-max)".padStart(17)} ${"after s".padStart(9)} ${"base calls".padStart(11)} ${"after calls".padStart(12)}`);
   const present = (x, render) => (x?.meanSeconds === null || x?.meanSeconds === undefined ? "-" : render(x));
@@ -48,14 +54,16 @@ function printComparison(baseline, after, stats) {
   }
   const one = (v) => (v === null ? "-" : v.toFixed(1));
   const pct = (v) => (v === null ? "-" : `${(v * 100).toFixed(1)}%`);
-  console.log(`overall  pass ${pct(baseline.passRate)} -> ${pct(after.passRate)}, mean seconds ${one(baseline.meanSeconds)} -> ${one(after.meanSeconds)}, mean tool calls ${fixed(baseline.meanToolCalls, 2)} -> ${fixed(after.meanToolCalls, 2)}`);
+  console.log(`overall  pass ${pct(baseline.passRate)} -> ${pct(after.passRate)}, mean seconds ${one(baseline.meanSeconds)} -> ${one(after.meanSeconds)}, mean tool calls ${fixed(baseline.meanToolCalls, 2)} -> ${fixed(after.meanToolCalls, 2)} (${after.cases.length} shared cases)`);
   console.log(`statistics beyond noise (threshold 2.5; negative = better): seconds ${fixed(stats.time.t, 2)}, tool calls ${fixed(stats.calls.t, 2)}`);
 }
 
 if (command === "add" && target) {
   const existing = rows();
   const against = flag("against") ?? "";
-  const summary = aggregateRun(readRunFile(target));
+  const records = readRunFile(target);
+  const summary = aggregateRun(records);
+  printBlocks("current", records);
   if (!summary.runs) throw new Error(`跑次文件没有记录: ${target}`);
   const git = (c) => execSync(c, { cwd: ROOT, encoding: "utf8" }).trim();
   const commit = flag("commit") && flag("commit") !== "auto" ? flag("commit") : `${git("git rev-parse --short HEAD")}${git("git status --porcelain") ? "+dirty" : ""}`;
@@ -64,11 +72,17 @@ if (command === "add" && target) {
   if (against) {
     const base = existing.find((r) => r.id === against);
     if (!base) throw new Error(`台账里没有 ${against}`);
-    const baseline = aggregateRun(readRunFile(join(runsDir, base.run)));
+    const baselineRecords = readRunFile(join(runsDir, base.run));
+    const baseline = aggregateRun(baselineRecords);
     if (!baseline.runs) throw new Error(`基线 ${against} 的跑次文件缺失或没有记录: ${join(runsDir, base.run)}`);
-    stats = compareStatistics(baseline, summary);
-    printComparison(baseline, summary, stats);
-    status ??= compareRuns(baseline, summary);
+    printBlocks("baseline", baselineRecords);
+    const baselineIds = new Set(baseline.cases.map(({ id }) => id));
+    const sharedIds = new Set(summary.cases.map(({ id }) => id).filter((id) => baselineIds.has(id)));
+    const comparableBaseline = aggregateRun(baselineRecords.filter(({ id }) => sharedIds.has(id)));
+    const comparableAfter = aggregateRun(records.filter(({ id }) => sharedIds.has(id)));
+    stats = compareStatistics(comparableBaseline, comparableAfter);
+    printComparison(comparableBaseline, comparableAfter, stats);
+    status ??= sharedIds.size ? compareRuns(comparableBaseline, comparableAfter) : "unreliable";
     console.log(`verdict: ${status}`);
   } else {
     status ??= "baseline";

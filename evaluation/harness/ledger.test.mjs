@@ -80,6 +80,35 @@ test("a case that stops passing is a regression even when the rest got faster", 
   rmSync(dir, { recursive: true, force: true });
 });
 
+test("comparisons report outstanding blocks and aggregate only shared cases", () => {
+  const { ledger, dir } = evidenceDir();
+  const shared = repeats("c1", [8, 12, 10], 2);
+  const base = writeRun(dir, "base.jsonl", [...shared, ...repeats("c18", [90, 100, 110], 10)]);
+  const after = writeRun(dir, "after.jsonl", [
+    { id: "c1", rep: 1, ok: false, blockedBy: "external-source", detail: "recovered" },
+    ...shared,
+    { id: "c18", rep: 1, ok: false, blockedBy: "external-source", detail: "old probe" },
+    { id: "c18", rep: 1, ok: false, blockedBy: "external-source", detail: "HTTP 503" },
+  ]);
+  try {
+    assert.equal(run(["add", base, "--ledger", ledger, "--commit", "base123"]).status, 0);
+    const compared = run(["add", after, "--ledger", ledger, "--against", "L-001", "--commit", "abc1234"]);
+    assert.equal(compared.status, 0, compared.stderr);
+    assert.ok(compared.stdout.includes("BLOCKED current c18#1 [external-source] HTTP 503"));
+    assert.doesNotMatch(compared.stdout, /recovered|old probe/);
+    assert.ok(compared.stdout.includes("mean seconds 10.0 -> 10.0, mean tool calls 2.00 -> 2.00 (1 shared cases)"));
+    assert.match(compared.stdout, /verdict: no_change/);
+    assert.equal(ledgerRows(ledger).rows[1].runs, "3");
+
+    const disjoint = writeRun(dir, "disjoint.jsonl", repeats("c29", [4, 5, 6], 4));
+    const incomparable = run(["add", disjoint, "--ledger", ledger, "--against", "L-001", "--commit", "abc1234"]);
+    assert.equal(incomparable.status, 0, incomparable.stderr);
+    assert.match(incomparable.stdout, /verdict: unreliable/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("without --commit the row records the checked-out head", () => {
   const { ledger, dir } = evidenceDir();
   const result = run(["add", writeRun(dir, "base.jsonl", repeats("c1", [10, 22, 13], 3)), "--ledger", ledger]);
