@@ -1,23 +1,55 @@
 # PI 浏览器（pibrowser）
 
-开源的 AI 原生主浏览器（对标 Tabbit）：你描述目标，它带着你的登录态完成跨网页与本地文件的任务，并交付可下载的结果。
-
 [![GitHub release](https://img.shields.io/github/v/release/skyler-developer/pibrowser.svg)](https://github.com/skyler-developer/pibrowser/releases/latest) [![Downloads](https://img.shields.io/github/downloads/skyler-developer/pibrowser/total.svg)](https://github.com/skyler-developer/pibrowser/releases)
 
-> 命名：对外产品名是 **PI 浏览器**；仓库与代码标识统一用词干 `pibrowser`（包作用域 `@pibrowser/*`、JS 标识符 `piBrowser`、内部协议 `pibrowser://`、应用 ID `com.pibrowser.*`）。旧代号 OpenAgentBrowser / `oab` 已退役。
+## 产品介绍
 
-- 独立浏览器：Electron，不是 Chrome 的附属控制器
-- 模型自由：纯 BYOK，直连各厂商接口，不经过任何项目服务器
-- 本地优先：会话、截图、产物默认留在本机
-- 开源可审计：Apache-2.0
+**PI 浏览器**是一款基于 PI Agent 构建的开源 AI 原生浏览器，支持 PI 生态。你只需描述目标，PI 浏览器就能在你的浏览器环境中完成任务，沿用已有的登录状态，无需重新登录。
+
+在本机模式下，PI 浏览器可以修改本地项目、按需求文档验证网页功能，也可以读取网页数据并整理成邮件。
+
+## 产品亮点
+
+1. **浏览器即执行环境**。Agent 能快速读取页面内容，在同一浏览器环境中跨页面操作，从理解目标到交付结果，完成整个任务。
+2. **支持 PI 生态**。你可以在本机模式下使用 PI 的扩展和技能，按需为 Agent 添加工具和能力。
+3. **Coding-first 执行范式**。Agent 通过编写和运行代码操作网页，可以在一次脚本执行中组合跨页导航、页面操作和结果校验。
+4. **本地存储，模型 BYOK**。浏览器数据保存在本地。你使用自己的 API Key 直接连接所选的模型服务。
+
+## 本机模式演示
+
+### 本地开发 · 改完源码，左侧预览自动更新
+
+在右侧对话中让 PI 为徒步网站新增难度筛选。源码保存后，左侧预览自动更新，切换筛选时路线列表和数量随之变化。
+
+![PI 修改本地项目源码，预览自动更新并展示难度筛选](.github/readme-demos/01-live-development.gif)
+
+<details>
+<summary>功能验收 · 按需求文档测试商城</summary>
+
+PI 读取验收需求，操作购物车并提交测试订单，发现小计恰好为 ¥99 时仍收取 ¥8 运费。
+
+![PI 按需求文档测试购物车和下单流程，发现包邮边界问题](.github/readme-demos/02-functional-testing.gif)
+
+</details>
+
+<details>
+<summary>发送邮件 · 把产品周报发到测试邮箱</summary>
+
+PI 读取产品周报的样例指标，写成邮件并发送到本地测试邮箱。页面显示送达回执。
+
+![PI 读取产品周报、填写邮件并确认测试邮箱收到邮件](.github/readme-demos/03-email-delivery.gif)
+
+</details>
 
 ## 当前状态
 
-M0 技术验证已完成，当前处于 MVP 迭代。产品已具备基础浏览、登录态持久化、会话历史、BYOK 模型配置和本地交付；对话模式只读，本机模式使用任务专属浏览器执行。当前实现、限制与验证入口见 [`ARCHITECTURE.md`](ARCHITECTURE.md)；M0 基准结果是历史记录，不代表当前版本已重跑。
+项目目前处于 MVP 迭代阶段，已具备基础浏览、登录态持久化、会话历史、BYOK 模型配置和本地交付。对话模式只读，本机模式使用任务专属浏览器执行。
 
-## 下载安装
+## 快速开始
 
-安装包由 CI 打包并发布在 GitHub Releases，无需自己构建：
+### 1. 下载安装
+
+选择适合你系统的安装包。
 
 | 平台 | 直链下载 | 说明 |
 |---|---|---|
@@ -28,29 +60,25 @@ M0 技术验证已完成，当前处于 MVP 迭代。产品已具备基础浏览
 - [Nightly 构建](https://github.com/skyler-developer/pibrowser/releases/tag/nightly)：main 分支最新构建，每日自动更新，随时被覆盖，仅供尝鲜
 - 安装包未做商用代码签名：macOS 为 ad-hoc 签名，首次打开若被 Gatekeeper 拦截，在「系统设置 → 隐私与安全性」点「仍要打开」；Windows 首次运行会弹 SmartScreen，点「更多信息 → 仍要运行」
 
-## 开发环境
+### 2. 配置模型
 
-- **Node 24.x**：版本由根目录 `.nvmrc` 钉定，进入项目目录后执行 `nvm use`。若你的环境把 `NVM_NODEJS_ORG_MIRROR` 指向了镜像，安装 Node 前请取消该变量。
-- **pnpm**：由 corepack 提供，版本由根 `package.json` 的 `packageManager` 钉定。首次使用前执行 `corepack enable`；corepack 不读项目 `.npmrc` 的 registry，若你的用户级 npm 配置了镜像，先执行 `export COREPACK_NPM_REGISTRY=https://registry.npmjs.org`
-- **依赖源**：一律走官方源，由根目录 `.npmrc` 固定；Electron 二进制从 GitHub 官方发布下载
-- **模型 Key**：启动后在「设置」页选择 pi 内置供应商与模型，或添加 OpenAI / Anthropic 兼容自定义端点；Key 按供应商经系统钥匙串加密保存在本机。自定义模型可自动获取或手动添加，本地端点可无 Key。验证脚本从环境变量 `DEEPSEEK_API_KEY` 读取，可复制 `.env.example` 为 `.env` 填入
+打开 PI 浏览器，进入「设置 → AI 与 Agent」，选择模型供应商和模型，填入你自己的 API Key。首次使用推荐选择 DeepSeek 模型。你也可以添加 OpenAI 或 Anthropic 兼容端点。
 
-## 常用命令
+### 3. 试一个任务
 
-| 命令 | 作用 |
-|---|---|
-| `pnpm install` | 安装依赖并下载 Electron 二进制 |
-| `pnpm dev` | 启动开发模式（Vite 开发服务器 + Electron） |
-| `pnpm build` / `pnpm typecheck` / `pnpm lint` / `pnpm test` | 构建、类型检查、lint、仓库测试（含包边界规则） |
+打开一个网页，在 Agent 输入框里描述你想完成的事，比如「总结这篇文章，列出三个要点」。
 
-完整的源码地图与进程模型见 [`ARCHITECTURE.md`](ARCHITECTURE.md)。
+## 未来规划
 
-## 文档
+1. **基于 Chromium fork 构建 PI 浏览器**。让用户从现有浏览器无感迁移，延续原有的浏览习惯。
+2. **以 PI 浏览器为入口，打造面向移动端的 personal Agent**。让 Agent 理解你的目标、偏好和工作习惯，在手机与电脑之间延续任务，协调不同应用完成多步骤工作，并自动处理重复的日常事务。
 
-当前实现见 [`ARCHITECTURE.md`](ARCHITECTURE.md)，界面视觉与动效见 [`DESIGN.md`](DESIGN.md)，界面变更见 [UI 与交互规范](docs/reference/ui-interaction-guidelines.md)。
+## 开发与贡献
 
-PRD、ADR、执行计划、调研与任务模板均随 Git 分发在 `docs/` 下（均已逐份通过公开边界复查）；少数含内部信息的文档与全部非 Markdown 过程材料由 `.gitignore` 排除在仓库外。文档地图见 [docs/README.md](docs/README.md)。
+- **从源码运行。** 项目使用 Node.js 24 和 pnpm。克隆仓库后，按源码地图中的命令安装依赖并启动桌面应用。[开发命令](ARCHITECTURE.md#commands)
+- **反馈问题或提出建议。** 欢迎在 GitHub Issues 报告 Bug 或分享使用场景。报告 Bug 时，请附上 PI 浏览器版本、操作系统和复现步骤。[GitHub Issues](https://github.com/skyler-developer/pibrowser/issues)
+- **提交改动。** 欢迎提交 Pull Request。开发前可查阅源码地图和协作约定，提交前请运行 `pnpm typecheck`、`pnpm lint` 和 `pnpm test`。[源码地图](ARCHITECTURE.md) · [协作约定](AGENTS.md)
 
-## 参与协作
+更多开发文档见 [文档地图](docs/README.md)。
 
-AI Coding Agent 从根目录 [`AGENTS.md`](AGENTS.md) 开始阅读。
+PI 浏览器以 Apache-2.0 许可证开源。[许可证](LICENSE)
