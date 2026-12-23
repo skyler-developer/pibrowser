@@ -343,6 +343,23 @@ async function main() {
   assert.equal(pageEntry?.claimable, false, "the open task's page is in use");
   assert.match(pageEntry?.reason ?? "", /another task/);
 
+  // Start the idle clock while the remaining CLI checks run. Use the product’s 90-second
+  // timeout to verify release through the socket, main process and renderer together.
+  const idleRun = {
+    type: "request", command: "nodejs", id: 36, task: "Idle", effect: "mutate", requestId: "idle-page",
+    code: `await page.goto(${JSON.stringify(base + "/idle.html")}, { waitUntil: "domcontentloaded" }); return "idle-page";`,
+  };
+  const idleReceipt = await cliCommand(endpoint, idleRun);
+  assert.equal(idleReceipt.value, "idle-page");
+  const idleTab = (await tabs()).find((tab) => tab.url === base + "/idle.html");
+  assert.ok(idleTab?.taskOperating, "an open CLI task marks its tab as operating");
+  assert.ok(idleReceipt.recovery.retainedTabIds.includes(idleTab.id));
+  const idleTabSelector = `[data-tab-id="${idleTab.id}"]`;
+  const idleTabOperating = () => window.webContents.executeJavaScript(
+    `document.querySelector(${JSON.stringify(idleTabSelector)})?.classList.contains("operating")`,
+  );
+  await waitFor("idle task tab displays its operating mark", idleTabOperating);
+
   // 3. nodejs (mutate, request-id idempotent): the same id replays the same receipt.
   const mutation = { type: "request", command: "nodejs", task: "Verify", effect: "mutate", requestId: "mut-1", code: "return 'mutated';" };
   const mutate = await cliCommand(endpoint, { ...mutation, id: 3 });
@@ -378,7 +395,22 @@ async function main() {
   // Unknown tasks refuse with the business error, not a crash.
   await assert.rejects(() => cliCommand(endpoint, { type: "request", command: "resume", id: 9, task: "Nope" }), /No CLI task/);
 
-  console.log("PASS external agent CLI: endpoint.json + token-gated local socket (unix socket or named pipe), diagnose/nodejs(run+mutate+idempotent replay)/resume/receipt/finish, hidden viewport, popup opener, artifacts, fetchPage, worker recovery, business refusals after finish");
+  const expired = await waitFor("idle CLI task releases its tab", async () => {
+    const state = await cliCommand(endpoint, { type: "request", command: "diagnose", id: 37 });
+    if (state.tasks.includes(idleRun.task)) return false;
+    return state;
+  }, 100_000);
+  const retained = expired.tabs.find((tab) => tab.tabId === idleTab.id);
+  assert.equal(retained?.url, idleTab.url, "expiry keeps the original page open");
+  assert.equal(retained.claimable, true, "expiry makes the retained tab claimable again");
+  await waitFor("retained tab loses its operating mark", async () => (await idleTabOperating()) === false);
+  const idleJournal = join(profile, "cli-tasks", idleRun.task, "browser-receipts.jsonl");
+  const savedIdleJournal = readFileSync(idleJournal, "utf8");
+  assert.deepEqual(await cliCommand(endpoint, { ...idleRun, id: 38 }), idleReceipt);
+  assert.equal(readFileSync(idleJournal, "utf8"), savedIdleJournal, "reopening the expired name replays the receipt without running the script");
+  assert.equal((await cliCommand(endpoint, { type: "request", command: "finish", id: 39, task: idleRun.task })).value, "task-finished");
+
+  console.log("PASS external agent CLI: endpoint.json + token-gated local socket (unix socket or named pipe), diagnose/nodejs(run+mutate+idempotent replay)/resume/receipt/finish, hidden viewport, popup opener, artifacts, fetchPage, worker recovery, idle expiry releases tabs and keeps receipts");
 }
 
 main().then(() => 0, (error) => { console.error(error); return 1; }).then(async (code) => {

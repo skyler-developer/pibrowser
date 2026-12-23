@@ -12,6 +12,7 @@ import { test } from "node:test";
 register("./ts-resolve.mjs", import.meta.url);
 
 const { BrowserRepl } = await import("../packages/agent-core/src/browser-repl.ts");
+const { emptyBrowserEvidence } = await import("../packages/agent-core/src/browser-evidence.ts");
 const taskTransport = { send: () => {}, close: () => {}, inventory: async () => ({ status: "ok", tabs: [] }) };
 
 test("a CLI task lifecycle: open (implicit), run a read, query the receipt, finish keeps ids queryable", async () => {
@@ -60,6 +61,79 @@ test("the CLI journal lands in the name-keyed directory the shell assigns", asyn
     assert.equal(typeof entries[0].id, "string");
     await repl.finish();
   } finally {
+    rmSync(taskDir, { recursive: true, force: true });
+  }
+});
+
+test("a CLI task with no scripts expires 90 seconds after opening", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const taskDir = mkdtempSync(join(tmpdir(), "pib-cli-no-script-"));
+  const finished = t.mock.fn();
+  const repl = new BrowserRepl({ taskDir, taskTransport, finishOnIdle: true, onFinish: finished });
+  try {
+    t.mock.timers.tick(89_999);
+    assert.equal(finished.mock.callCount(), 0);
+    await repl.inventory();
+    t.mock.timers.tick(1);
+    assert.throws(() => repl.run({ code: "return 1", effect: "read" }), /task has finished/);
+    await repl.finish();
+    assert.equal(finished.mock.callCount(), 1);
+  } finally {
+    await repl.finish();
+    rmSync(taskDir, { recursive: true, force: true });
+  }
+});
+
+test("a CLI task expires only after its running and queued scripts settle", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const taskDir = mkdtempSync(join(tmpdir(), "pib-cli-idle-"));
+  const finished = t.mock.fn();
+  const repl = new BrowserRepl({ taskDir, taskTransport, finishOnIdle: true, onFinish: finished });
+  const first = Promise.withResolvers();
+  const second = Promise.withResolvers();
+  const secondStarted = Promise.withResolvers();
+  // Hold script execution while the real serial queue, receipts and idle timer run.
+  t.mock.method(repl, "execute", (_code, _scope, _deadline, id) => {
+    if (id === "first") return first.promise;
+    secondStarted.resolve();
+    return second.promise;
+  });
+  const result = { ...emptyBrowserEvidence(), status: "ok", value: 42 };
+  try {
+    t.mock.timers.tick(89_999);
+    const firstRun = { code: "return 42", effect: "mutate", request_id: "first", wait_ms: 0 };
+    const secondRun = { code: "return 42", effect: "read", request_id: "second", wait_ms: 0 };
+    await repl.run(firstRun);
+    await repl.run(secondRun);
+    t.mock.timers.tick(90_000);
+    assert.equal((await repl.query({ request_id: "first", wait_ms: 0 })).status, "running");
+    assert.equal((await repl.query({ request_id: "second", wait_ms: 0 })).status, "queued");
+    assert.equal(finished.mock.callCount(), 0);
+
+    first.resolve(result);
+    await secondStarted.promise;
+    t.mock.timers.tick(90_000);
+    assert.equal((await repl.query({ request_id: "second", wait_ms: 0 })).status, "running");
+    assert.equal(finished.mock.callCount(), 0);
+
+    second.resolve(result);
+    await repl.query({ request_id: "second" });
+    await repl.queue;
+    t.mock.timers.tick(89_999);
+    assert.equal((await repl.query({ request_id: "second", wait_ms: 0 })).status, "ok");
+    assert.equal(finished.mock.callCount(), 0);
+    t.mock.timers.tick(1);
+    assert.throws(() => repl.run({ code: "return 3", effect: "read" }), /task has finished/);
+    await repl.finish();
+    assert.equal(finished.mock.callCount(), 1);
+
+    const reopened = new BrowserRepl({ taskDir, taskTransport });
+    assert.deepEqual(await reopened.run(firstRun), { ...result, request_id: "first" });
+    await reopened.finish();
+  } finally {
+    first.resolve(result);
+    second.resolve(result);
+    await repl.finish();
     rmSync(taskDir, { recursive: true, force: true });
   }
 });

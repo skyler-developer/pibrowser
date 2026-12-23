@@ -51,6 +51,8 @@ interface ReplOptions {
   signal?: AbortSignal;
   onTrace?(event: BrowserTrace): void;
   onFinish?(): void;
+  /** External CLI tasks expire as a whole when idle. Panel prompts only recycle their worker. */
+  finishOnIdle?: boolean;
 }
 
 export interface BrowserRun {
@@ -81,7 +83,7 @@ const DEFAULT_WAIT_MS = 20_000;
 const MAX_WAIT_MS = 200_000;
 const DEFAULT_DEADLINE_MS = 120_000;
 const MAX_DEADLINE_MS = 600_000;
-const IDLE_WORKER_MS = 90_000;
+const IDLE_TIMEOUT_MS = 90_000;
 const JOURNAL_FILE = "browser-receipts.jsonl";
 const REQUEST_ID = /^[a-zA-Z0-9._-]{1,128}$/;
 
@@ -212,8 +214,8 @@ function validateRequestId(value: unknown): asserts value is string {
   if (typeof value !== "string" || !REQUEST_ID.test(value)) throw new Error("Invalid request_id (use 1–128 letters, digits, dots, underscores or hyphens).");
 }
 
-/** Owns one prompt's serial execution thread and on-disk idempotency journal. Waiting, execution and
- * worker lifetime are separate: an aborted wait or idle worker can never terminate or replay a call. */
+/** Owns one browser task's serial execution thread and on-disk idempotency journal. Waiting,
+ * execution and idle cleanup are separate: an aborted wait or idle timer never interrupts a call. */
 export class BrowserRepl {
   private readonly file: string;
   private readonly options: ReplOptions;
@@ -255,6 +257,7 @@ export class BrowserRepl {
     for (const entry of [...this.journal.values()]) {
       if (!entry.result) this.append({ ...entry, at: new Date().toISOString(), result: recoveredTransportResult(entry.phase) });
     }
+    if (options.finishOnIdle) this.scheduleIdle();
   }
 
   setReceiptHandler(handler: (receipt: ReplReceipt) => void): void {
@@ -346,10 +349,12 @@ export class BrowserRepl {
 
   private scheduleIdle(): void {
     clearTimeout(this.idle);
-    if (this.closed || this.active.size || !this.worker) return;
+    if (this.closed || this.active.size || (!this.worker && !this.options.finishOnIdle)) return;
     this.idle = setTimeout(() => {
-      if (!this.active.size && !this.closed) void this.stopWorker();
-    }, IDLE_WORKER_MS).unref();
+      if (this.active.size || this.closed) return;
+      const cleanup = this.options.finishOnIdle ? this.finish() : this.stopWorker();
+      void cleanup?.catch((error: unknown) => console.warn("[browser-repl] Idle cleanup failed:", error));
+    }, IDLE_TIMEOUT_MS).unref();
   }
 
   private publish(call: ActiveCall): void {

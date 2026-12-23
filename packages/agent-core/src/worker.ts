@@ -520,11 +520,19 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
       // from a separate negative space so they never collide with prompt ids in the replays map.
       try {
         mkdirSync(msg.taskDir, { recursive: true });
-        const repl = new BrowserRepl({ taskDir: msg.taskDir, onFinish: () => send({ type: "task.browser.finish", id: msg.id }), taskTransport: {
-          send: (connection, scope, message) => send({ type: "task.browser.command", id: msg.id, connection, scope, message }),
-          inventory: (scope) => requestInventory(msg.id, scope),
-          close: (connection) => send({ type: "task.browser.close", id: msg.id, connection }),
-        } });
+        const repl = new BrowserRepl({
+          taskDir: msg.taskDir,
+          finishOnIdle: true,
+          onFinish: () => {
+            replays.delete(msg.id);
+            send({ type: "task.browser.finish", id: msg.id });
+          },
+          taskTransport: {
+            send: (connection, scope, message) => send({ type: "task.browser.command", id: msg.id, connection, scope, message }),
+            inventory: (scope) => requestInventory(msg.id, scope),
+            close: (connection) => send({ type: "task.browser.close", id: msg.id, connection }),
+          },
+        });
         replays.set(msg.id, repl);
         send({ type: "cli.task.result", id: msg.id, callId: msg.callId, receipt: { status: "ok", value: "task-opened" } });
       } catch (error) {
@@ -548,7 +556,6 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
       }));
     } else if (msg.type === "cli.task.finish") {
       answerCli(msg, (repl) => repl.finish().then(() => {
-        replays.delete(msg.id);
         send({ type: "cli.task.result", id: msg.id, callId: msg.callId, receipt: { status: "ok", value: "task-finished" } });
       }));
     } else if (msg.type === "prompt") {

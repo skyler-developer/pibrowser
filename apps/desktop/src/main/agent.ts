@@ -133,7 +133,7 @@ export class AgentProcess {
   private nextRequestId = 1;
   /** External CLI tasks (ADR 0028): task name -> CLI task state. Ids are negative so they never
    * collide with prompt ids in the worker's replays map. */
-  private readonly cliTasks = new Map<string, { id: number; browser: TaskBrowser; taskDir: string }>();
+  private readonly cliTasks = new Map<string, { id: number; taskDir: string }>();
   /** Names whose openCliTask is between its check and its cliTasks.set(); reserves the name. */
   private readonly openingCliTasks = new Set<string>();
   private nextCliTaskId = -1;
@@ -610,7 +610,7 @@ export class AgentProcess {
         if (taskFrameSent) this.orphanReceiptDirs.add(taskDir);
         throw error;
       }
-      this.cliTasks.set(task, { id, browser, taskDir });
+      this.cliTasks.set(task, { id, taskDir });
     } finally {
       this.openingCliTasks.delete(task);
     }
@@ -649,15 +649,9 @@ export class AgentProcess {
     return this.cliRequest(task, (id, callId) => ({ type: "cli.task.query", id, callId, requestId, ...(waitMs !== undefined ? { waitMs } : {}) }));
   }
 
-  /** Finishes an open CLI task: releases the REPL thread, keeps tabs and receipts. */
-  async finishCliTask(task: string): Promise<unknown> {
-    const result = await this.cliRequest(task, (id, callId) => ({ type: "cli.task.finish", id, callId }));
-    const entry = this.cliTasks.get(task);
-    if (entry) {
-      this.releaseTaskBrowser(entry.id);
-      this.cliTasks.delete(task);
-    }
-    return result;
+  /** The worker sends task.browser.finish before replying, just as it does on idle expiry. */
+  finishCliTask(task: string): Promise<unknown> {
+    return this.cliRequest(task, (id, callId) => ({ type: "cli.task.finish", id, callId }));
   }
 
   /** The CLI task map for the bridge: names and liveness. */
@@ -837,6 +831,14 @@ export class AgentProcess {
   private releaseTaskBrowser(id: number): void {
     this.taskBrowsers.get(id)?.finish();
     this.taskBrowsers.delete(id);
+    if (id >= 0) return;
+    // An old task's finish must never remove a new task opened under the same name.
+    for (const [task, entry] of this.cliTasks) {
+      if (entry.id === id) {
+        this.cliTasks.delete(task);
+        break;
+      }
+    }
   }
 
   private progress(id: number) {
