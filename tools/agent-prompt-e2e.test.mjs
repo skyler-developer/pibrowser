@@ -5,18 +5,18 @@
 // provider is contacted. Run with: pnpm test
 
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { register } from "node:module";
+import { createRequire, register } from "node:module";
 import { test } from "node:test";
 import { deflateSync } from "node:zlib";
 
 // agent-core's internal imports use .js specifiers (the tsc build maps them to .ts); plain Node
 // needs this hook, so the import of the session factory stays dynamic.
 register("./ts-resolve.mjs", import.meta.url);
-const { createBrowserAgentSession, LOCAL_PROMPT, CHAT_PROMPT, withRuntimeInfo } = await import("../packages/agent-core/src/index.ts");
+const { createBrowserAgentSession, createDeliverableTools, LOCAL_PROMPT, CHAT_PROMPT, withRuntimeInfo } = await import("../packages/agent-core/src/index.ts");
 
 test("local prompt explains task pages, Playwright canvas guidance and mutation replay", () => {
   assert.doesNotMatch(LOCAL_PROMPT, /(^|\n)NaN(\n|$)|page_keyboard_type|page_scroll/);
@@ -182,10 +182,10 @@ function openaiReasoningText(reasoning, text) {
   return `${chunks.map((c) => `data: ${JSON.stringify(c)}\n\n`).join("")}data: [DONE]\n\n`;
 }
 
-function openaiToolCall() {
+function openaiToolCall(name, args) {
   const chunks = [
-    { id: "chatcmpl-test", object: "chat.completion.chunk", choices: [{ index: 0, delta: { role: "assistant", tool_calls: [{ index: 0, id: "call-echo", type: "function", function: { name: "echo", arguments: "" } }] }, finish_reason: null }] },
-    { id: "chatcmpl-test", object: "chat.completion.chunk", choices: [{ index: 0, delta: { tool_calls: [{ index: 0, function: { arguments: JSON.stringify({ text: "帮我回声" }) } }] }, finish_reason: null }] },
+    { id: "chatcmpl-test", object: "chat.completion.chunk", choices: [{ index: 0, delta: { role: "assistant", tool_calls: [{ index: 0, id: "call-" + name, type: "function", function: { name, arguments: "" } }] }, finish_reason: null }] },
+    { id: "chatcmpl-test", object: "chat.completion.chunk", choices: [{ index: 0, delta: { tool_calls: [{ index: 0, function: { arguments: JSON.stringify(args) } }] }, finish_reason: null }] },
     { id: "chatcmpl-test", object: "chat.completion.chunk", choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }], usage: { prompt_tokens: 5, completion_tokens: 9, total_tokens: 14, prompt_tokens_details: { cached_tokens: 0 }, completion_tokens_details: { reasoning_tokens: 0 } } },
   ];
   return `${chunks.map((chunk) => `data: ${JSON.stringify(chunk)}\n\n`).join("")}data: [DONE]\n\n`;
@@ -269,7 +269,7 @@ function pngSize(buffer) {
 const TINY_PNG = png(2, 2);
 const TINY_IMAGE = { type: "image", mimeType: "image/png", data: TINY_PNG.toString("base64") };
 
-async function newSession({ api, authStyle, apiKey, script, providerId, input }) {
+async function newSession({ api, authStyle, apiKey, script, providerId, input, extensions, tools = ["echo"] }) {
   const { server, requests } = scriptedServer(script);
   const baseUrl = await listen(server);
   // The OpenAI SDK appends /chat/completions to the base; Anthropic's appends /v1/messages.
@@ -292,10 +292,10 @@ async function newSession({ api, authStyle, apiKey, script, providerId, input })
     },
     apiKey,
     systemPrompt: "You are a web browser agent.",
-    extensions: [echoExtension],
-    tools: ["echo"],
+    extensions: extensions?.(cwd) ?? [echoExtension],
+    tools,
   });
-  return { session, requests, server, close: () => session.dispose() };
+  return { session, requests, server, cwd, close: () => session.dispose() };
 }
 
 function checkCompletion(session, expected) {
@@ -333,7 +333,7 @@ test("openai-completions: one tool call runs the tool and the loop continues", a
   const { session, requests, close, server } = await newSession({
     ...openaiBase,
     apiKey: "sk-openai-e2e",
-    script: [openaiToolCall(), openaiText(REPLY.openai)],
+    script: [openaiToolCall("echo", { text: "帮我回声" }), openaiText(REPLY.openai)],
   });
   try {
     await session.prompt("调用 echo 工具");
@@ -347,6 +347,43 @@ test("openai-completions: one tool call runs the tool and the loop continues", a
   } finally {
     close();
     server.close();
+  }
+});
+
+test("a scripted local session delivers a readable DOCX with headings, a table and sources", async () => {
+  const path = "report/browser-engines.docx";
+  const title = "Browser engines";
+  const source = "https://example.test/engine-notes";
+  const files = [];
+  const { session, requests, close, server, cwd } = await newSession({
+    ...openaiBase,
+    apiKey: "docx-test-key",
+    extensions: (workspaceDir) => [createDeliverableTools({ workspaceDir, onFile: (file) => files.push(file) })],
+    tools: ["create_docx"],
+    script: [openaiToolCall("create_docx", { path, title, blocks: [
+      { type: "heading", level: 1, text: "Blink" },
+      { type: "table", header: ["Engine", "Maintainer"], rows: [["Blink", "Chromium"]] },
+      { type: "heading", level: 1, text: "Sources" },
+      { type: "bullets", items: [source] },
+    ] }), openaiText("DONE")],
+  });
+  try {
+    await session.prompt("Write a Word report from the supplied notes.");
+    checkCompletion(session, "DONE");
+    assert.equal(requests.length, 2);
+    assert.match(JSON.stringify(requests[1].body.messages), /docx written to/);
+    const target = join(cwd, path);
+    assert.deepEqual(files, [target]);
+    // Resolve the ZIP reader that the DOCX writer already depends on.
+    const agentRequire = createRequire(new URL("../packages/agent-core/package.json", import.meta.url));
+    const { unzipSync, strFromU8 } = createRequire(agentRequire.resolve("docx"))("fflate");
+    const xml = strFromU8(unzipSync(readFileSync(target))["word/document.xml"]);
+    assert.match(xml, /<w:tbl>/);
+    for (const text of [title, "Blink", "Maintainer", "Chromium", "Sources", source]) assert.ok(xml.includes(text), text);
+  } finally {
+    close();
+    server.close();
+    rmSync(cwd, { recursive: true, force: true });
   }
 });
 
