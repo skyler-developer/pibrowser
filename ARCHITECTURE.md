@@ -430,9 +430,26 @@ caller `tools/ui-language.test.mjs` holds the `PENDING` file list.
 
 `tools/boundary-rules.test.mjs` lints deliberate violations and asserts each rule fires exactly once, so a rule cannot be silently weakened.
 
+## Development setup
+
+- Use Node 24, as pinned in `.nvmrc`. With `nvm`, run `nvm use` from the repository root. If you need to install Node and `NVM_NODEJS_ORG_MIRROR` points to a mirror, unset it before running `nvm install`.
+- Corepack provides the pnpm version pinned in `package.json`. If your user-level npm registry points to a mirror, run `export COREPACK_NPM_REGISTRY=https://registry.npmjs.org` before Corepack downloads pnpm. The repository's `.npmrc` pins dependency downloads to the official npm registry, and Electron binaries come from GitHub's official releases.
+
+Enable pnpm and start the app from the repository root.
+
+```sh
+corepack enable
+pnpm install
+pnpm dev
+```
+
+Choose a provider and model in the app's **Settings**. See [User data and settings](#user-data-and-settings) for custom endpoints, model discovery and encrypted API key storage.
+
+For `pnpm verify:pi`, set `DEEPSEEK_API_KEY` in the environment or copy [`.env.example`](.env.example) to `.env` in the repository root and fill in the key.
+
 ## Commands
 
-Run from the repository root with Node 24 (`.nvmrc`) and the pnpm version pinned in `package.json`.
+Run these commands from the repository root after [setting up the development environment](#development-setup).
 
 | Command | What it does |
 |---|---|
@@ -444,7 +461,7 @@ Run from the repository root with Node 24 (`.nvmrc`) and the pnpm version pinned
 | `pnpm typecheck` | Type-checks packages and both shell tsconfigs |
 | `pnpm lint` | ESLint over the whole repo, including boundary rules |
 | `pnpm test` | Repository tests under `tools/` (`node --test`), including package-boundary checks |
-| `pnpm verify:pi` | Phase 1 check: pi embedded with defaults off, against a real model (needs `DEEPSEEK_API_KEY` in `.env`) |
+| `pnpm verify:pi` | Verifies pi with defaults off against a real model using `DEEPSEEK_API_KEY` ([setup](#development-setup)) |
 | `pnpm verify:project-context` | Keyless check of project rule-file injection (ADR 0031): load order across the ancestor chain, `AGENTS.override.md` > `AGENTS.md` > `CLAUDE.md` precedence, agentDir exclusion, end-to-end `<project_context>` rendering and that pi's own context-file discovery stays off |
 | `pnpm verify:chrome-import` | Built shell with a disposable profile and a synthetic Chrome directory named by `PI_BROWSER_CHROME_USER_DATA_DIR` and a cookie key named by `PI_BROWSER_CHROME_COOKIE_KEY` (never the user's own): the first-launch import offer and its focus trap, the settings section's preview and report, a second import adding nothing, the bookmarks bar's folder, overflow and context menus, and cookies written into the session |
 | `pnpm verify:plugins` | Production Electron checks for Chrome-style bundled tab groups, native menu validation, default-view fallback and sandboxed command plugins |

@@ -18,6 +18,8 @@
 /docs/research/tabbit/90-*.md
 # 根目录截图（界面验收等过程材料），仅本地
 /screenshots/
+# 宣传草稿与素材，仅本地
+/pi-browser-promo/
 
 # ---- 外部参考仓库（克隆的第三方项目，仅本地参考）----
 /references/
