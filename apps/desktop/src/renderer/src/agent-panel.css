@@ -140,9 +140,9 @@
   100% { transform: translateY(0) rotate(360deg); }
 }
 .agent-panel.new-tab .agent-input { border: 0; background: var(--agent-composer); backdrop-filter: var(--agent-composer-blur); box-shadow: var(--agent-composer-rim-top), var(--agent-composer-rim-bottom); }
-/* Tabbit's empty new-tab card is at most 824px wide and 120px tall (a 64px editor row over a 56px
-   toolbar padded by 12px), radius 24 (2026-12-17 CDP, B-045). */
-.agent-panel.new-tab.empty .agent-input { min-height: 120px; padding: 0; gap: 0; border-radius: 24px; }
+/* Tabbit's new-tab card is at most 824px wide and 120px tall (a 64px editor row over a 56px
+   toolbar padded by 12px), radius 20 (2026-12-25 Tabbit 2.2.28.0 CDP; 24 in 2.0.50, B-045/B-069). */
+.agent-panel.new-tab.empty .agent-input { min-height: 120px; padding: 0; gap: 0; border-radius: 20px; }
 .agent-panel.new-tab .agent-input .composer { flex: 1; min-height: 64px; max-height: min(260px, 32vh); padding: 12px 4px 0 12px; font-size: 14px; line-height: 24px; }
 .agent-panel.new-tab .agent-input .composer-editor { min-height: 50px; max-height: min(260px, 32vh); font-size: 14px; line-height: 24px; color: light-dark(#000000, #ffffff); }
 .agent-panel.new-tab.empty .agent-input .composer-placeholder { top: 14px; left: 14px; right: 6px; font-size: 14px; line-height: 24px; }
@@ -177,7 +177,7 @@
 
 /* The session surface's composer: a fully rounded frame, the input on top and one pill toolbar under
    it, at the reference panel's compact size. */
-.agent-panel.new-tab:not(.empty) .agent-input { min-height: 0; padding: 12px 4px 12px 12px; border-radius: 24px; }
+.agent-panel.new-tab:not(.empty) .agent-input { min-height: 0; padding: 12px 4px 12px 12px; border-radius: 20px; }
 .agent-panel.new-tab:not(.empty) .agent-input .composer,
 .agent-panel.new-tab:not(.empty) .agent-input .composer-editor { min-height: 50px; max-height: min(260px, 32vh); padding: 0; font-size: 14px; line-height: 24px; }
 .agent-panel.new-tab:not(.empty) .agent-input .composer-placeholder { top: 0; left: 0; right: 0; font-size: 14px; line-height: 24px; }
