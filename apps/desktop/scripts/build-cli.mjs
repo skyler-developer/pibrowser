@@ -31,5 +31,6 @@ await build({
   },
 });
 
+await import("./build-cli-pipe.mjs");
 cpSync(join(repo, "packages", "cli", "skill"), skillOut, { recursive: true });
 console.log("bundled out/cli/pibrowser-cli.js and out/skill");

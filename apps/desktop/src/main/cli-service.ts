@@ -4,10 +4,12 @@
 // injects, keeping the main process a thin orchestrator. No business logic lives here.
 
 import { timingSafeEqual } from "node:crypto";
-import { createServer, type Server, type Socket } from "node:net";
+import { createServer, type Server } from "node:net";
+import type { Duplex } from "node:stream";
 import { join } from "node:path";
 import type { CliFrame } from "@pibrowser/agent-core/cli";
 import { createControlChannel, ENDPOINT_DIR, ENDPOINT_FILE, removeEndpoint, writeEndpoint } from "./cli-endpoint";
+import { WindowsCliPipe } from "./windows-cli-pipe";
 import { validateClaims, validateEffect, validateTaskName } from "./cli-validate";
 
 /** A frame longer than this is refused and its connection closed. Frames stay small except for
@@ -26,10 +28,12 @@ export interface CliServiceOptions {
   userData: string;
   browserPid: number;
   delegate: CliServiceDelegate;
+  cliDir?: string;
+  onFailure?: (error: Error) => void;
 }
 
 interface ConnectionState {
-  socket: Socket;
+  socket: Duplex;
   buffer: string;
   authed: boolean;
 }
@@ -37,7 +41,7 @@ interface ConnectionState {
 export class CliService {
   private readonly options: CliServiceOptions;
   private readonly connections = new Set<ConnectionState>();
-  private server?: Server;
+  private server?: Server | WindowsCliPipe;
   private closeChannel?: () => void;
   private starting?: Promise<void>;
   private cancelStart?: () => void;
@@ -63,12 +67,18 @@ export class CliService {
   private async listen(): Promise<void> {
     const channel = createControlChannel();
     this.closeChannel = channel.close;
-    const server = createServer((socket) => this.accept(socket));
+    const accept = (socket: Duplex) => this.accept(socket);
+    const server = channel.transport === "named_pipe" ? new WindowsCliPipe(accept, this.options.cliDir) : createServer(accept);
     this.server = server;
     try {
       await new Promise<void>((resolve, reject) => {
         this.cancelStart = () => reject(new Error("CLI control plane stopped before listening"));
-        server.once("error", reject);
+        server.on("error", (error: Error) => {
+          if (this.server !== server) return;
+          if (!this.token) return reject(error);
+          this.stop();
+          this.options.onFailure?.(error);
+        });
         server.listen(channel.address, resolve);
       });
       if (this.server !== server) throw new Error("CLI control plane stopped before publishing its endpoint");
@@ -84,7 +94,7 @@ export class CliService {
 
   private token = "";
 
-  private accept(socket: Socket): void {
+  private accept(socket: Duplex): void {
     const state: ConnectionState = { socket, buffer: "", authed: false };
     this.connections.add(state);
     socket.on("data", (chunk: string) => this.onData(state, chunk));

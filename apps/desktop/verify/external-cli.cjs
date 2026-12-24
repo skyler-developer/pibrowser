@@ -90,6 +90,34 @@ function cliCommand(endpoint, frame) {
   });
 }
 
+// Use the Windows SMB redirector against this host only. The control must accept
+// a connection, otherwise a disabled SMB service could make this a false pass.
+async function verifyLocalPipe(address) {
+  const { createServer: createPipe } = require("node:net");
+  const { randomUUID } = require("node:crypto");
+  const control = "\\\\.\\pipe\\pibrowser-control-" + randomUUID();
+  const server = createPipe((client) => client.destroy());
+  const openViaSmb = (path) => new Promise((resolve, reject) => {
+    const client = connect(path.replace("\\\\.\\", "\\\\127.0.0.1\\"));
+    const timer = setTimeout(() => client.destroy(new Error("SMB connection timed out")), 5000);
+    client.once("close", () => clearTimeout(timer));
+    client.once("error", reject);
+    client.once("connect", () => {
+      client.destroy();
+      resolve();
+    });
+  });
+  await new Promise((resolve, reject) => server.once("error", reject).listen(control, resolve));
+  try {
+    await openViaSmb(control);
+    await assert.rejects(openViaSmb(address), (error) => error.code === "EPERM" || error.code === "EACCES",
+      "Windows must deny the SMB open before any CLI frame is sent");
+    console.log("PASS: SMB control opened; Windows denied the CLI pipe at connect time");
+  } finally {
+    server.close();
+  }
+}
+
 async function main() {
   const server = createServer((req, res) => {
     if (req.url === "/vault-note.txt") {
@@ -153,6 +181,9 @@ async function main() {
   assert.ok(endpoint.token.length > 20);
   assert.equal(endpoint.browserPid, process.pid);
 
+  const checkSmb = WINDOWS && process.env.PI_BROWSER_VERIFY_SMB === "1";
+  if (checkSmb) await verifyLocalPipe(endpoint.address);
+
   // 0. the app-managed launcher is installed and runs the bundled CLI with Electron in Node mode.
   const launcher = join(profile, "bin", LAUNCHER_NAME);
   await waitFor("CLI launcher installed", () => existsSync(launcher));
@@ -162,6 +193,8 @@ async function main() {
   // Async: the browser is this process, so a blocking child wait would stall its control plane.
   const viaLauncher = await execLauncher(launcher, ["diagnose"], { env: { ...process.env, PI_BROWSER_USER_DATA: profile } });
   assert.ok(Array.isArray(JSON.parse(viaLauncher.stdout).tabs), viaLauncher.stdout.slice(0, 200));
+  // A local connection replaces the listening instance. Verify its successor too.
+  if (checkSmb) await verifyLocalPipe(endpoint.address);
   const ensured = await execLauncher(launcher, ["ensure-running"], { env: { ...process.env, PI_BROWSER_USER_DATA: profile } });
   assert.deepEqual(JSON.parse(ensured.stdout), { ready: true, started: false, browserPid: process.pid });
 

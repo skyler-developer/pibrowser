@@ -32,8 +32,9 @@ function client(address) {
     socket.on("error", reject);
   });
   let buffer = "";
+  socket.setEncoding("utf8");
   socket.on("data", (chunk) => {
-    buffer += chunk.toString("utf8");
+    buffer += chunk;
     let index;
     while ((index = buffer.indexOf("\n")) >= 0) {
       const line = buffer.slice(0, index);
@@ -361,4 +362,64 @@ test("stopping during start leaves the restarted service's endpoint intact", asy
   await c.connected;
   c.send({ type: "hello", token });
   assert.deepEqual(await c.next(), { type: "hello.result", ok: true });
+});
+
+test("Windows refuses to publish a CLI endpoint without the local-only helper", { skip: !WINDOWS }, async (t) => {
+  const userData = tempUserData();
+  const service = new CliService({ userData, browserPid: process.pid, cliDir: userData, delegate: { handle: async () => ({}) } });
+  t.after(() => {
+    service.stop();
+    rmSync(userData, { recursive: true, force: true });
+  });
+  await assert.rejects(service.start(), { code: "ENOENT" });
+  assert.equal(existsSync(service.endpointFile), false);
+});
+
+test("Windows withdraws the endpoint after helper exit and can restart", { skip: !WINDOWS, timeout: 10000 }, async (t) => {
+  const userData = tempUserData();
+  const { promise: failed, resolve: onFailure } = Promise.withResolvers();
+  const service = new CliService({ userData, browserPid: process.pid, onFailure, delegate: { handle: async () => ({}) } });
+  t.after(() => {
+    service.stop();
+    rmSync(userData, { recursive: true, force: true });
+  });
+  await service.start();
+  const first = readEndpoint(userData);
+  // EOF simulates losing the parent stream without stopping the service itself.
+  service.server.child.stdin.end();
+  assert.match((await failed).message, /helper exited/);
+  assert.equal(existsSync(service.endpointFile), false);
+  await service.start();
+  const next = readEndpoint(userData);
+  assert.notEqual(next.address, first.address);
+  assert.notEqual(next.token, first.token);
+  const c = client(next.address);
+  await c.connected;
+  c.send({ type: "hello", token: next.token });
+  assert.equal((await c.next()).ok, true);
+  c.end();
+});
+
+test("concurrent clients keep separate authentication and multi-chunk responses", { timeout: 10000 }, async (t) => {
+  const userData = tempUserData();
+  const text = "文".repeat(80000);
+  const service = new CliService({ userData, browserPid: process.pid, delegate: { handle: async () => text } });
+  t.after(() => {
+    service.stop();
+    rmSync(userData, { recursive: true, force: true });
+  });
+  await service.start();
+  const { address, token } = readEndpoint(userData);
+  const a = client(address);
+  const b = client(address);
+  await Promise.all([a.connected, b.connected]);
+  a.send({ type: "hello", token });
+  assert.equal((await a.next()).ok, true);
+  a.send({ type: "request", command: "diagnose", id: 1 });
+  b.send({ type: "request", command: "diagnose", id: 2 });
+  const [allowed, denied] = await Promise.all([a.next(), b.next()]);
+  assert.equal(denied.error, "CLI_UNAUTHORIZED");
+  assert.equal(allowed.result, text);
+  a.end();
+  b.end();
 });

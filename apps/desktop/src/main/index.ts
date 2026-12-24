@@ -475,6 +475,11 @@ export class ShellApp {
     if (this.cli) return;
     removeEndpoint(this.userData);
     const service = new CliService({
+      cliDir: this.cliDirectory(),
+      onFailure: (error) => {
+        if (this.cli === service) this.cli = undefined;
+        console.error("[cli] local listener stopped:", error);
+      },
       userData: this.userData,
       browserPid: process.pid,
       delegate: new CliBridge({ shells: () => [...this.shells.values()].filter((shell) => !shell.temporary && !shell.win.isDestroyed()).map((shell) => ({ agent: shell.agent })) }),
@@ -488,13 +493,15 @@ export class ShellApp {
     }
   }
 
+  private cliDirectory(): string {
+    return app.isPackaged ? join(process.resourcesPath, "cli") : join(dirname(fileURLToPath(import.meta.url)), "..", "cli");
+  }
+
   /** Best-effort refresh of the launcher (~/.local/bin/pibrowser-cli, or .cmd on Windows); a failure never blocks the browser. */
   private ensureCliLauncher(): void {
     const mainDir = dirname(fileURLToPath(import.meta.url));
-    const bundled = join(mainDir, "..", "cli", "pibrowser-cli.js");
-    const entry = app.isPackaged
-      ? join(process.resourcesPath, "cli", "pibrowser-cli.js")
-      : existsSync(bundled) ? bundled : resolve(mainDir, "../../../../packages/cli/bin/pibrowser-cli.mjs");
+    const bundled = join(this.cliDirectory(), "pibrowser-cli.js");
+    const entry = app.isPackaged || existsSync(bundled) ? bundled : resolve(mainDir, "../../../../packages/cli/bin/pibrowser-cli.mjs");
     // Packaged: the app executable starts the browser directly. Development: Electron needs the app directory.
     const appPath = app.isPackaged ? undefined : resolve(mainDir, "../..");
     try {

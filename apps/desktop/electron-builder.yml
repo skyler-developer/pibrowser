@@ -11,6 +11,7 @@ directories:
 files:
   - out/**
   - "!out/cli/**"
+  - "!out/test-cli/**"
   - "!out/skill/**"
   - package.json
 extraResources:
