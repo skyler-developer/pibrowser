@@ -1,14 +1,33 @@
-# PI Browser (pibrowser)
+<p align="center">
+  <img src="apps/desktop/src/renderer/src/assets/product-logo.png" width="96" height="96" alt="PI Browser logo">
+</p>
 
-English · [简体中文](README.zh-CN.md)
+<h1 align="center">PI Browser</h1>
 
-[![GitHub release](https://img.shields.io/github/v/release/skyler-developer/pibrowser.svg)](https://github.com/skyler-developer/pibrowser/releases/latest) [![Downloads](https://img.shields.io/github/downloads/skyler-developer/pibrowser/total.svg)](https://github.com/skyler-developer/pibrowser/releases)
+<p align="center"><strong>An open-source, AI-native browser built on the Pi agent SDK</strong></p>
 
-**PI Browser** is an open-source, AI-native browser built on the Pi agent SDK. Describe what you want done. The agent can work across websites using your existing sign-ins, read and edit local files, and save the results on your device.
+<p align="center">
+  Describe what you want done. The agent can work across websites using your existing sign-ins, read and edit local files, and save the results on your device.
+</p>
 
-In our evaluations, PI Browser outperformed Tabbit, ego-lite, and Dia on several tasks.
+<p align="center">
+  <a href="https://github.com/skyler-developer/pibrowser/releases/latest"><img src="https://img.shields.io/github/v/release/skyler-developer/pibrowser.svg" alt="GitHub release"></a>
+  <a href="https://github.com/skyler-developer/pibrowser/releases"><img src="https://img.shields.io/github/downloads/skyler-developer/pibrowser/total.svg" alt="Downloads"></a>
+</p>
+
+<p align="center">
+  <a href="#quick-start">Download</a> ·
+  <a href="docs/README.md">Documentation</a> ·
+  <a href="README.zh-CN.md">简体中文</a>
+</p>
+
+<p align="center">
+  <img src=".github/readme-demos/product-screenshot.png" width="800" alt="The agent introduces PI Browser in a full-screen New Tab conversation">
+</p>
 
 ## Highlights
+
+In our evaluations, PI Browser outperformed Tabbit, ego-lite, and Dia on several tasks.
 
 1. 🌐 **Work directly in the browser.** The agent reads pages and acts across tabs in the same browser session, from gathering information to delivering a result.
 2. 🧩 **Extend the agent with Pi.** In Local mode, use Pi extensions and skills to add tools and capabilities. [Pi SDK](https://github.com/earendil-works/pi)

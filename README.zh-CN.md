@@ -1,14 +1,29 @@
-# PI 浏览器（pibrowser）
+<p align="center">
+  <img src="apps/desktop/src/renderer/src/assets/product-logo.png" width="96" height="96" alt="PI 浏览器 Logo">
+</p>
 
-[English](README.md) · 简体中文
+<h1 align="center">PI 浏览器</h1>
 
-[![GitHub release](https://img.shields.io/github/v/release/skyler-developer/pibrowser.svg)](https://github.com/skyler-developer/pibrowser/releases/latest) [![Downloads](https://img.shields.io/github/downloads/skyler-developer/pibrowser/total.svg)](https://github.com/skyler-developer/pibrowser/releases)
+<p align="center"><strong>基于 Pi Agent SDK 构建的开源 AI 原生浏览器</strong></p>
 
-## 产品介绍
+<p align="center">
+  描述你想完成的任务，Agent 就能沿用你的登录状态跨网页操作、读写本地文件，并把结果保存在你的设备上。
+</p>
 
-**PI 浏览器**是一款基于 PI Agent 构建的开源 AI 原生浏览器，支持 PI 生态。你只需描述目标，PI 浏览器就能在你的浏览器环境中完成任务，沿用已有的登录状态，无需重新登录。
+<p align="center">
+  <a href="https://github.com/skyler-developer/pibrowser/releases/latest"><img src="https://img.shields.io/github/v/release/skyler-developer/pibrowser.svg" alt="GitHub 发布版本"></a>
+  <a href="https://github.com/skyler-developer/pibrowser/releases"><img src="https://img.shields.io/github/downloads/skyler-developer/pibrowser/total.svg" alt="下载量"></a>
+</p>
 
-在多项任务评测中，PI 浏览器的表现优于 Tabbit、ego-lite、Dia 等多款 AI 浏览器。
+<p align="center">
+  <a href="#快速开始">下载</a> ·
+  <a href="docs/README.md">文档</a> ·
+  <a href="README.md">English</a>
+</p>
+
+<p align="center">
+  <img src=".github/readme-demos/product-screenshot.png" width="800" alt="PI 浏览器全屏新标签页中的「简要介绍PI Browser」对话">
+</p>
 
 ## 产品亮点
 
