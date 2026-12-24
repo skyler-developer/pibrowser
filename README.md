@@ -27,7 +27,7 @@
 
 ## Highlights
 
-In our evaluations, PI Browser outperformed Tabbit, ego-lite, and Dia on several tasks.
+In our evaluations, PI Browser outperformed other browser-use products on several tasks.
 
 1. 🌐 **Work directly in the browser.** The agent reads pages and acts across tabs in the same browser session, from gathering information to delivering a result.
 2. 🧩 **Extend the agent with Pi.** In Local mode, use Pi extensions and skills to add tools and capabilities. [Pi SDK](https://github.com/earendil-works/pi)
