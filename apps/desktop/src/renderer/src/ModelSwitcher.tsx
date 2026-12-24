@@ -103,6 +103,7 @@ export function ModelSwitcher({ id, view, disabled, onOpenSettings, onSave, onEr
       id={id}
       className="model-switcher"
       disabled={disabled}
+      disabledReason={t("任务运行中，结束后可切换模型", "A task is running; you can switch models once it finishes")}
       forceUp
       searchable={false}
       listLabel={t("可选模型", "Available models")}
