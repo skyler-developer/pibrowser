@@ -271,10 +271,8 @@ html[data-window-controls="overlay"][data-tab-layout="vertical"] .rail {
   box-shadow: inset 0 -1px var(--line);
 }
 
-/* While the address bar shows suggestions, the drag regions take the click that closes them (Chrome
-   closes the dropdown on a click in the tab strip or the toolbar's empty space). */
-body.omnibox-editing .topbar,
-body.omnibox-editing .top-tabs-slot,
+/* Empty chrome takes the click that leaves the address bar, even before suggestions appear. */
+body:has(.omnibox .input:focus) :is(.topbar, .top-tabs-slot),
 body:has(.browser-menu-trigger[aria-expanded="true"]) :is(.topbar, .top-tabs-slot) {
   -webkit-app-region: no-drag;
 }

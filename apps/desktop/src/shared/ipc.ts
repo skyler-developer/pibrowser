@@ -1072,7 +1072,7 @@ export interface ShellApi {
    * to the suggestions view and the main process has returned it to the shell; "background" means the
    * same for the view of a background tab the address bar just opened; "other" means elsewhere. */
   resolveOmniboxBlur(): Promise<"popup" | "background" | "other">;
-  /** The main process closes the suggestions when a page takes focus or the window is hidden. */
+  /** The main process dismissed the suggestions or the user pressed the active native page. */
   onOmniboxPopupDismiss(listener: () => void): () => void;
   /** ⌘,: open the settings tab. */
   onOpenSettings(listener: () => void): () => void;

@@ -120,7 +120,7 @@ export interface TabManagerOptions {
   /** Where each tab's console messages are logged (ADR 0025). */
   consoleLog: ConsoleLog;
   /** Called when a tab's page is pressed or takes keyboard focus, so the shell can close what it shows over it. */
-  onPageInteract: () => void;
+  onPageInteract: (pressedActivePage: boolean) => void;
   /** Closes the owning window after its final tab is gone, matching Chrome. */
   onEmpty: () => void;
   /** Chrome extension API tracking is restricted to the persistent main session by the shell. */
@@ -486,9 +486,9 @@ export class TabManager {
       this.notify();
       this.onVisitIfLoaded(tab);
     });
-    view.webContents.on("focus", () => this.options.onPageInteract());
+    view.webContents.on("focus", () => this.options.onPageInteract(false));
     view.webContents.on("before-mouse-event", (_event, input: Electron.MouseInputEvent) => {
-      if (input.type === "mouseDown" || input.type === "contextMenu") this.options.onPageInteract();
+      if (input.type === "mouseDown" || input.type === "contextMenu") this.options.onPageInteract(this.activeId === id);
       if (this.activeId === id && (input.type === "mouseMove" || input.type === "mouseLeave")) {
         this.options.onPagePointer?.(id, { type: input.type === "mouseMove" ? "move" : "leave", x: input.x, y: input.y, modifiers: input.modifiers });
       }

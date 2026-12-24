@@ -109,6 +109,23 @@ export function AddressBar({ active, tabs, showFullUrls, bookmarked, translation
     setSelected(null);
     setDismissed(false);
   }, [context]);
+  const pendingBlur = useRef<ReturnType<typeof window.piBrowser.shell.resolveOmniboxBlur> | null>(null);
+  const dismissEdit = useCallback(() => {
+    input.current?.blur();
+    pendingBlur.current = null;
+    setDraft(null);
+  }, [setDraft]);
+  const resolveBlur = useCallback(() => {
+    // The input and the window can both report the same native focus transfer.
+    if (pendingBlur.current) return;
+    const request = window.piBrowser.shell.resolveOmniboxBlur().catch(() => "other" as const);
+    pendingBlur.current = request;
+    void request.then((where) => {
+      if (pendingBlur.current !== request) return;
+      pendingBlur.current = null;
+      if (where === "other") dismissEdit();
+    });
+  }, [dismissEdit]);
   /** Set on focus; the layout effect selects all once the full-URL value has committed. Selecting
    * inside the focus handler is too early: React re-renders with the full URL afterwards and moves
    * the caret to the end, so typing would append instead of replace. */
@@ -449,24 +466,24 @@ export function AddressBar({ active, tabs, showFullUrls, bookmarked, translation
     });
     return () => { hover(); remove(); chooseRow(); switchRow(); };
   }, []);
-  // As in Chrome, the dropdown closes when the window loses focus (a click on the page, another app)
-  // or when the main process reports that a page took focus; the address bar shows the page URL again.
   useEffect(() => {
-    if (!open) return;
-    const close = () => setDraft(null);
-    const left = () => {
-      void window.piBrowser.shell.resolveOmniboxBlur().then((where) => { if (where === "other") close(); }).catch(close);
+    const outside = (event: PointerEvent) => {
+      if (document.activeElement === input.current && event.target instanceof Node && !omnibox.current?.contains(event.target)) dismissEdit();
     };
+    const left = () => {
+      if (document.activeElement === input.current) resolveBlur();
+    };
+    document.addEventListener("pointerdown", outside, true);
     window.addEventListener("blur", left);
-    const off = window.piBrowser.shell.onOmniboxPopupDismiss(close);
-    return () => { window.removeEventListener("blur", left); off(); };
-  }, [open, setDraft]);
-  // The tab strip and the toolbar's empty space are window-drag regions that get no click events; while
-  // the suggestions show they take the click, so clicking there closes the dropdown as in Chrome.
-  useEffect(() => {
-    document.body.classList.toggle("omnibox-editing", open);
-    return () => document.body.classList.remove("omnibox-editing");
-  }, [open]);
+    const off = window.piBrowser.shell.onOmniboxPopupDismiss(() => {
+      if (document.activeElement === input.current || pendingBlur.current) dismissEdit();
+    });
+    return () => {
+      document.removeEventListener("pointerdown", outside, true);
+      window.removeEventListener("blur", left);
+      off();
+    };
+  }, [dismissEdit, resolveBlur]);
 
   return (
     <div className="address">
@@ -568,6 +585,7 @@ export function AddressBar({ active, tabs, showFullUrls, bookmarked, translation
             }}
             onKeyDown={onKeyDown}
             onFocus={() => {
+              pendingBlur.current = null;
               // The address bar taking the keyboard closes the bubble so the prompt makes room for typing. (Chrome
               // goes further and drops the request once the user types; the shell keeps it behind the chip.)
               permissionPromptStore.dismissBubble();
@@ -585,9 +603,7 @@ export function AddressBar({ active, tabs, showFullUrls, bookmarked, translation
               // A press in the suggestions view moves native keyboard focus to it without a related
               // target; the main process tells that apart from a page click and returns focus to the shell.
               if (event.relatedTarget === null && edit?.context === context) {
-                void window.piBrowser.shell.resolveOmniboxBlur().then((where) => {
-                  if (where === "other") setDraft(null);
-                }).catch(() => setDraft(null));
+                resolveBlur();
                 return;
               }
               setDraft(null);

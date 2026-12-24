@@ -299,10 +299,10 @@ drops pointer reports that name a superseded row set). A press in the dropdown m
 its view; `shell.resolveOmniboxBlur` tells the shell whether the address bar's blur was that (focus is
 returned to the shell and editing continues), a background tab the address bar just opened taking the
 native focus as its view attaches (the shell returns focus and the edit outlives the bounce), or a click
-elsewhere (the dropdown closes). Like Chrome, the
-dropdown also closes when a page is pressed or takes focus (`TabManagerOptions.onPageInteract` →
-`shell.onOmniboxPopupDismiss`) or the shell window loses focus, and the title-bar drag regions take
-clicks while it is open (`body.omnibox-editing`) so a click on empty chrome closes it.
+elsewhere (editing ends). A press on the active native page (`TabManagerOptions.onPageInteract` →
+`shell.onOmniboxPopupDismiss`) or outside the address bar in the shell ends editing and restores
+the displayed page URL, even before suggestions appear. The title-bar drag regions accept clicks
+while the address input is focused so empty chrome also dismisses editing.
 
 The link under the pointer is drawn as Chrome's status bubble, in a third view of the same kind
 (`--pibrowser-status-bubble`, `apps/desktop/src/main/status-bubble.ts`; renderer `StatusBubble.tsx`). The main

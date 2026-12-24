@@ -1030,12 +1030,12 @@ export class ShellApp {
       },
       networkLog,
       consoleLog,
-      onPageInteract: () => {
+      onPageInteract: (pressedActivePage) => {
         shellRecord.pageMenuRequest = undefined;
         shellRecord.browserMenu?.close();
         shellRecord.translate?.closePanel();
         shellRecord.translate?.dismissSelection();
-        this.dismissOmniboxPopup(shellRecord);
+        this.dismissOmniboxPopup(shellRecord, pressedActivePage);
       },
       onPageScroll: () => {
         shellRecord.translate?.pageScrolled();
@@ -1569,10 +1569,10 @@ export class ShellApp {
     if (!owner.win.isDestroyed()) popup.view.setVisible(false);
   }
 
-  /** A press on a page, or a page taking focus, means the user clicked it or moved on, as in Chrome:
-   * the dropdown closes and the shell restores the page URL in the address bar. */
-  private dismissOmniboxPopup(owner: Shell): void {
-    if (!owner.omniboxPopup?.state) return;
+  /** A press on the active page ends address editing even if there are no suggestions. A native
+   * focus event by itself can come from a background view attaching and only dismisses open suggestions. */
+  private dismissOmniboxPopup(owner: Shell, pressedActivePage = false): void {
+    if (!pressedActivePage && !owner.omniboxPopup?.state) return;
     this.hideOmniboxPopup(owner);
     if (!owner.win.isDestroyed()) owner.win.webContents.send(IPC.SHELL_OMNIBOX_POPUP_DISMISS);
   }

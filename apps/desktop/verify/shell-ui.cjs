@@ -5027,8 +5027,10 @@ async function verifyOmniboxSuggestions(window, js) {
       await js(() => document.querySelector(".omnibox input").value === "pibrowser"));
 
     await type("oa");
-    const closed = (label) => until(label, async () => !suggestionView()?.getVisible() &&
-      await js(() => document.querySelector(".omnibox input").getAttribute("aria-expanded") === "false" && document.querySelector(".omnibox input").value !== "oa"));
+    const restored = (value) => js((value) => {
+      const input = document.querySelector(".omnibox input");
+      return document.activeElement !== input && input.getAttribute("aria-expanded") === "false" && input.value === value;
+    }, value);
     const reopen = async () => {
       await type("oa");
       await until("suggestions reopen once the text changes", async () => suggestionView()?.getVisible());
@@ -5050,10 +5052,34 @@ async function verifyOmniboxSuggestions(window, js) {
       return null;
     });
     assert(blank, "the chrome has an empty spot to click");
-    assert.equal(await js((selector) => getComputedStyle(document.querySelector(selector)).getPropertyValue("-webkit-app-region"), blank.selector), "no-drag",
-      "drag regions take clicks while the suggestions show");
-    window.webContents.sendInputEvent({ type: "mouseDown", button: "left", clickCount: 1, x: blank.x, y: blank.y });
-    window.webContents.sendInputEvent({ type: "mouseUp", button: "left", clickCount: 1, x: blank.x, y: blank.y });
+    const clickChrome = () => {
+      window.webContents.sendInputEvent({ type: "mouseDown", button: "left", clickCount: 1, x: blank.x, y: blank.y });
+      window.webContents.sendInputEvent({ type: "mouseUp", button: "left", clickCount: 1, x: blank.x, y: blank.y });
+    };
+    const clickPage = () => {
+      page.webContents.sendInputEvent({ type: "mouseDown", button: "left", clickCount: 1, x: 20, y: pageBounds.height - 20 });
+      page.webContents.sendInputEvent({ type: "mouseUp", button: "left", clickCount: 1, x: 20, y: pageBounds.height - 20 });
+    };
+    const dragRegion = () => js((selector) => getComputedStyle(document.querySelector(selector)).getPropertyValue("-webkit-app-region"), blank.selector);
+    await js(() => document.querySelector(".omnibox input").blur());
+    await until("the address bar exits editing before the click-away checks", async () => !(await focusedInput()) && !suggestionView()?.getVisible() && await dragRegion() === "drag");
+    const defaultAddress = await js(() => document.querySelector(".omnibox input").value);
+    const closed = (label) => until(label, async () => !suggestionView()?.getVisible() && await restored(defaultAddress));
+    const focusAddress = async () => {
+      window.webContents.focus();
+      await js(() => document.querySelector(".omnibox input").focus());
+      await until("the address bar is focused without suggestions", async () => await focusedInput() && !suggestionView()?.getVisible());
+    };
+    await focusAddress();
+    assert.equal(await dragRegion(), "no-drag", "empty chrome takes clicks even before typing");
+    clickChrome();
+    await closed("clicking empty chrome blurs the address bar before typing");
+    await focusAddress();
+    clickPage();
+    await closed("clicking the native page blurs the address bar before typing");
+    await focusAddress();
+    await reopen();
+    clickChrome();
     await closed("clicking an empty chrome area closes the suggestions and restores the page URL");
     assert.equal(await js((selector) => getComputedStyle(document.querySelector(selector)).getPropertyValue("-webkit-app-region"), blank.selector), "drag",
       "the window can be dragged again once the suggestions are closed");
@@ -5063,8 +5089,7 @@ async function verifyOmniboxSuggestions(window, js) {
     assert.equal(await js(() => document.querySelector(".omnibox input").value), "oa", "a visit matching inside its address does not fill the field");
     await reopen();
     // A press on the page reaches the main process before the page, which reports it to the shell.
-    page.webContents.sendInputEvent({ type: "mouseDown", button: "left", clickCount: 1, x: 20, y: pageBounds.height - 20 });
-    page.webContents.sendInputEvent({ type: "mouseUp", button: "left", clickCount: 1, x: 20, y: pageBounds.height - 20 });
+    clickPage();
     await closed("a click on the page closes the suggestions");
 
     await reopen();
