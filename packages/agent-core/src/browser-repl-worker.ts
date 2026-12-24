@@ -491,7 +491,14 @@ async function evaluate({ code, requestId, source: original }: RunMessage): Prom
       void hostCommand("PI_BROWSER.cursor.clear", {}).catch(() => {});
     }
   }
-  const evidence = mark && collector ? collector.finish(mark, repl?.context.page as Page | undefined) : emptyBrowserEvidence();
+  let evidence = emptyBrowserEvidence();
+  try {
+    if (mark && collector) evidence = collector.finish(mark, repl?.context.page as Page | undefined);
+  } catch (error) {
+    // The script already ran and its result is definitive; losing the evidence must not turn the
+    // receipt into a missing result that the host only settles at its deadline.
+    console.error(`browser-repl: could not collect page evidence: ${(error as Error | null)?.message ?? String(error)}`);
+  }
   if (activeRequestId === requestId) activeRequestId = undefined;
   return { ...result, ...evidence } as ReplResult;
 }
@@ -521,5 +528,15 @@ port.on("message", (message: RunMessage | { type: "cdp"; message: object }) => {
       return;
     }
     transport.onmessage?.(message.message);
-  } else void evaluate(message).then((result) => port.postMessage({ type: "result", result }));
+  } else {
+    void evaluate(message).then(
+      (result) => port.postMessage({ type: "result", result }),
+      (error: unknown) => {
+        // A rejected run must answer the host with an error result; otherwise the host waits for
+        // its deadline and reports the script as uncertain even though it never produced a result.
+        const text = (error as Error | null)?.message ?? String(error);
+        port.postMessage({ type: "result", result: { status: "error", message: withBrowserErrorHint(text), ...emptyBrowserEvidence() } });
+      },
+    );
+  }
 });

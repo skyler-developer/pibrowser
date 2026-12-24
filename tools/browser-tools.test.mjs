@@ -43,11 +43,30 @@ test("The chat browser tool rejects extension frames before reading content", as
     frameLocator: () => ({
       locator: (selector) => {
         assert.equal(selector, ":root");
-        return { evaluate: async () => "chrome-extension:" };
+        return { evaluate: async () => extensionUrl };
       },
     }),
   });
   await assert.rejects(tool.execute("call", { action: "read", frame: ["iframe"] }), /isolated from Agent tools/);
+});
+
+test("The chat browser tool rejects a frame on a blocked site before reading content", async () => {
+  let read = false;
+  const tool = toolForPage(
+    "https://example.com/",
+    {
+      frameLocator: () => ({
+        locator: (selector) => {
+          assert.equal(selector, ":root");
+          return { evaluate: async () => "https://blocked.example:8443/embed" };
+        },
+      }),
+      locator: () => ({ first: () => ({ innerText: async () => { read = true; return "secret"; } }) }),
+    },
+    ["blocked.example"],
+  );
+  await assert.rejects(tool.execute("call", { action: "read", frame: ["iframe"] }), /blocked\.example is on the user's list/);
+  assert.equal(read, false, "must not read inside the blocked frame");
 });
 
 test("The chat browser tool refuses an already open extension document", async () => {

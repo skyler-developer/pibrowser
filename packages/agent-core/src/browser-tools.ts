@@ -71,8 +71,10 @@ async function resolveTarget(host: BrowserToolsHost, input: ToolInput): Promise<
   let scope: Page | FrameLocator = page;
   for (const selector of input.frame ?? []) {
     scope = scope.frameLocator(selector);
-    const protocol = await scope.locator(":root").evaluate((element) => element.ownerDocument.location?.protocol);
-    if (protocol === "chrome-extension:") throw new Error(EXTENSION_ISOLATION_ERROR);
+    // A frame is a document of its own: the isolation and blocklist rules apply to it, not only
+    // to the page around it.
+    const href = await scope.locator(":root").evaluate((element) => element.ownerDocument.location?.href ?? "");
+    assertAllowedUrl(host, href);
   }
   return { page, scope };
 }
