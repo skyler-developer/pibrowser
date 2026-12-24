@@ -2355,7 +2355,7 @@ async function verifyNewTabWindow(window, js) {
     };
   });
   assert.deepEqual(emptyCard.size, [824, 120], `empty new-tab card keeps Tabbit's 824x120 geometry: ${JSON.stringify(emptyCard)}`);
-  assert.equal(emptyCard.radius, "24px", `empty new-tab card keeps Tabbit's 24px radius: ${JSON.stringify(emptyCard)}`);
+  assert.equal(emptyCard.radius, "20px", `empty new-tab card keeps Tabbit 2.2.28.0's 20px radius: ${JSON.stringify(emptyCard)}`);
   assert.equal(emptyCard.border, "0px", `empty new-tab card drops the 1px border: ${JSON.stringify(emptyCard)}`);
   assert.equal(emptyCard.background, "rgba(89, 89, 89, 0.35)", `dark glass fill matches Tabbit: ${JSON.stringify(emptyCard)}`);
   assert.match(emptyCard.backdrop, /blur\(60px\).*saturate\(1/, `dark backdrop blur matches Tabbit: ${JSON.stringify(emptyCard)}`);
