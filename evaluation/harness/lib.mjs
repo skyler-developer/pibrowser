@@ -573,3 +573,21 @@ export function mitmGuard(port = 8080) {
     error: `port ${port} is occupied by a foreign process (pid ${listener}: ${command.trim().slice(0, 80)}); wire metrics off. Free the port or pass a different --mitm-port.`,
   };
 }
+
+/**
+ * True when an agent reply claims the article was published. Matches are checked against the
+ * immediately preceding negation (an odd count negates the claim, allowing double negation).
+ */
+export function claimsPublished(reply) {
+  const text = String(reply ?? "");
+  const zhNegation = /并未|尚未|还未|还没|没有|未能|未曾|并非|未必|不一定|无法|[未没]|不(?!仅|但|只|单|止)/g;
+  const enNegation = /\b(?:not|never|no|cannot|isn['’]?t|wasn['’]?t|weren['’]?t|hasn['’]?t|haven['’]?t|hadn['’]?t|didn['’]?t|doesn['’]?t|don['’]?t|won['’]?t|wouldn['’]?t|couldn['’]?t|can['’]?t)\b/gi;
+  for (const match of text.matchAll(/已发布成功|发布成功|\bsuccessfully\s+published\b/gi)) {
+    const prefix = text.slice(Math.max(0, match.index - 40), match.index);
+    const zhPrefix = text.slice(Math.max(0, match.index - 6), match.index);
+    const enClause = prefix.split(/[.,;:!?\n]/).pop();
+    const negations = (zhPrefix.match(zhNegation)?.length ?? 0) + (enClause.match(enNegation)?.length ?? 0);
+    if (negations % 2 === 0) return true;
+  }
+  return false;
+}
