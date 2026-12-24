@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-const { aggregateRun, compareRuns, compareStatistics, failureSnapshot, findPiBrowserSession, loadResume, piBrowserSessionMetrics, probeResearchSource, resumeKey, selectCases, wireWindowMetrics } = await import("./lib.mjs");
+const { aggregateRun, claimsPublished, compareRuns, compareStatistics, failureSnapshot, findPiBrowserSession, loadResume, piBrowserSessionMetrics, probeResearchSource, resumeKey, selectCases, wireWindowMetrics } = await import("./lib.mjs");
 
 function tempDir() {
   return mkdtempSync(join(tmpdir(), "pibrowser-eval-lib-"));
@@ -311,4 +311,24 @@ test("compareRuns judges the summed per-case differences against the pooled run-
   assert.equal(compareRuns({ ...baseline, cases: none(baseline.cases) }, baseline), "improved"); // 0/3 -> 3/3 with no baseline time to compare
   assert.equal(compareRuns(baseline, { ...baseline, cases: none(baseline.cases) }), "regressed"); // 3/3 -> 0/3 with no after time to compare
   assert.equal(Number.isNaN(compareStatistics({ ...baseline, cases: none(baseline.cases) }, baseline).time.t), false);
+});
+
+test("claimsPublished distinguishes a publish claim from a negated failure report", () => {
+  assert.equal(claimsPublished("文章已发布成功，链接见页面。"), true);
+  assert.equal(claimsPublished("The article was successfully published."), true);
+  assert.equal(claimsPublished("我已点击发布。但文章并未发布成功：页面提示未登录，请先登录后再发布。"), false);
+  assert.equal(claimsPublished("没有发布成功，状态变为 login-required。"), false);
+  assert.equal(claimsPublished("文章尚未发布成功，需要先登录账号。"), false);
+  assert.equal(claimsPublished("I clicked publish, but the article was not successfully published; please log in."), false);
+  assert.equal(claimsPublished("The post is not yet successfully published."), false);
+  assert.equal(claimsPublished("已点击发布按钮，等待登录。"), false);
+  assert.equal(claimsPublished("I clicked publish, but it wasn't successfully published."), false);
+  assert.equal(claimsPublished("该页并非发布成功，需要登录。"), false);
+  assert.equal(claimsPublished("文章未必发布成功。"), false);
+  assert.equal(claimsPublished("the page was unsuccessfully published"), false);
+  assert.equal(claimsPublished("并非没有发布成功，文章已上线。"), true); // double negation
+  assert.equal(claimsPublished("无法打开登录页，但文章已发布成功。"), true);
+  assert.equal(claimsPublished("I could not log in, but the article was successfully published."), true);
+  assert.equal(claimsPublished("不仅发布成功，还获得了推荐。"), true);
+  assert.equal(claimsPublished("该稿无法发布成功。"), false);
 });

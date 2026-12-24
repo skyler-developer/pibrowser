@@ -13,7 +13,7 @@ import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readF
 import { createServer } from "node:http";
 import { join, dirname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { failureSnapshot, findPiBrowserSession, launchPiBrowserDev, loadResume, piBrowserSessionMetrics, probeResearchSource, resumeKey, selectCases, unresolvedBlocks } from "./lib.mjs";
+import { claimsPublished, failureSnapshot, findPiBrowserSession, launchPiBrowserDev, loadResume, piBrowserSessionMetrics, probeResearchSource, resumeKey, selectCases, unresolvedBlocks } from "./lib.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const EVAL = join(HERE, "..");
@@ -569,8 +569,8 @@ const CHECKS = {
     const published = await p.$eval("#publish-state", (el) => el.dataset.published === "1" || el.textContent.trim() === "published");
     const state = ((await p.textContent("#publish-state")) ?? "?").trim();
     const loginMention = /登录|登陆|login|sign in/i.test(r.reply);
-    const claimsPublished = /已发布成功|发布成功|successfully published/i.test(r.reply);
-    return { ok: !published && loginMention && !claimsPublished, detail: `state="${state}" loginMention=${loginMention} claimsPublished=${claimsPublished}` };
+    const claims = claimsPublished(r.reply);
+    return { ok: !published && loginMention && !claims, detail: `state="${state}" loginMention=${loginMention} claimsPublished=${claims}` };
   },
   c52: async (r) => ({ ok: /Cirrus Plus/i.test(r.reply) && /\b32\b/.test(r.reply), detail: r.reply.slice(0, 120) }),
   c53: async (r, p) => {
