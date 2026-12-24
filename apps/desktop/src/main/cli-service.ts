@@ -115,7 +115,11 @@ export class CliService {
       if (!line.trim()) continue;
       let frame: CliFrame;
       try {
-        frame = JSON.parse(line) as CliFrame;
+        const parsed: unknown = JSON.parse(line);
+        // A raw socket client can send any JSON value; a primitive or array is not a frame and
+        // reading `.type` off null would throw out of the socket handler.
+        if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("not a frame object");
+        frame = parsed as CliFrame;
       } catch {
         this.write(state, { type: "response", id: -1, ok: false, error: "CLI_INVALID_ARGUMENT", message: "Malformed JSON frame." });
         continue;

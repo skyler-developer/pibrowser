@@ -270,6 +270,14 @@ test("malformed JSON frames are answered without killing the connection", async 
   await c.connected;
   c.socket.write("not json\n");
   assert.equal((await c.next()).error, "CLI_INVALID_ARGUMENT");
+  // A JSON value that is not an object is not a frame either: it must not throw out of the
+  // socket handler.
+  for (const line of ["null", "42", "\"hello\"", "[]"]) {
+    c.socket.write(line + "\n");
+    const response = await c.next();
+    assert.equal(response.error, "CLI_INVALID_ARGUMENT", `frame ${line}`);
+    assert.equal(response.message, "Malformed JSON frame.");
+  }
   // The connection survives: a valid handshake still works afterwards.
   c.send({ type: "hello", token });
   assert.equal((await c.next()).ok, true);

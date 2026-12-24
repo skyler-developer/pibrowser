@@ -186,6 +186,13 @@ export class ScheduledTasks {
   stop(id: unknown): void {
     const task = this.get(id);
     const active = this.active;
+    if (!this.pending.get(task.id)?.length && active?.id !== task.id) return;
+    // A stopped schedule resumes with its next future window: the windows that queued up while
+    // the run was active go with it, and startsAfter lands after now so an occurrence whose window
+    // is still open does not start as soon as the cancelled run settles.
+    this.pending.delete(task.id);
+    this.replace({ ...task, startsAfter: this.now() });
+    this.wake();
     if (active?.id !== task.id || active.outcome || active.stopRequested) return;
     active.stopRequested = true;
     if (active.taskId) this.deps.cancel(active.taskId);

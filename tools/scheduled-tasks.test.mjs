@@ -218,6 +218,35 @@ test("a stop requested while the task is starting is delivered once its id is kn
   assert.equal(tasks.list()[0].runs[0].outcome, "cancelled");
 });
 
+test("stopping a running schedule drops the windows that queued behind it", async (t) => {
+  const { open, clock, started, cancelled } = fixture(t);
+  const tasks = open();
+  tasks.start();
+  tasks.save(null, {
+    ...schedule,
+    end: { kind: "count", count: 3 },
+    windows: ["10:00", "10:10", "10:20"].map((start) => ({ start, end: start.slice(0, -1) + "5" })),
+  });
+  for (const at of ["10:00", "10:10", "10:20", "10:21"]) {
+    clock("2027-01-04T" + at);
+    tasks.wake();
+    await settle();
+    assert.deepEqual(started, [schedule.name]);
+  }
+  const [queued] = tasks.list();
+  assert.equal(queued.queued, true, "the 10:20 window is waiting behind the 10:00 run");
+  tasks.stop(queued.id);
+  assert.deepEqual(cancelled, ["run-1"]);
+  // Settling the cancelled run inside the 10:20 window must not start the window it waited in.
+  tasks.finish("run-1", "cancelled");
+  await settle();
+  assert.deepEqual(started, [schedule.name], "no queued window starts after the stop");
+  const [stopped] = tasks.list();
+  assert.equal(stopped.queued, false);
+  assert.equal(stopped.status, "active");
+  assert.equal(stopped.nextAt, time("2027-01-05T10:00"), "the schedule resumes at its next future window");
+});
+
 test("invalid input never replaces saved tasks; an unreadable store is moved aside", (t) => {
   const { open, file } = fixture(t);
   const tasks = open();
