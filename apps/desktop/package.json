@@ -9,7 +9,7 @@
   "main": "out/main/index.js",
   "scripts": {
     "predev": "node scripts/dev-app-name.mjs",
-    "dev": "electron-vite dev",
+    "dev": "node scripts/build-cli-pipe.mjs && electron-vite dev",
     "build": "electron-vite build && node scripts/build-cli.mjs",
     "dist:mac": "electron-builder --mac",
     "dist:win": "electron-builder --win",

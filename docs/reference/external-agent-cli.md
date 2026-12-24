@@ -4,7 +4,8 @@
 
 ## 通道与凭据
 
-- PI 浏览器主进程启动时创建随机本地控制通道（macOS / Linux 为 `0700` 临时目录下的 unix socket；Windows 为每次启动随机命名的 named pipe `\\.\pipe\pibrowser-<hex32>`）与每次启动新生成的 token。Windows named pipe 没有文件系统条目，因此不创建/清理临时目录；随机管道名与 token 共同作为访问控制，端点文件位于当前用户的 Electron 用户数据目录（`%APPDATA%\PI 浏览器\LocalAgent\endpoint.json`）。
+- PI 浏览器主进程启动时创建随机本地控制通道（macOS / Linux 为 `0700` 临时目录下的 unix socket；Windows 为每次启动随机命名的 named pipe `\\.\pipe\pibrowser-<hex32>`）与每次启动新生成的 token。Windows named pipe 没有文件系统条目，因此不创建/清理临时目录；随机管道名区分实例，token 用于应用层鉴权，端点文件位于当前用户的 Electron 用户数据目录（`%APPDATA%\PI 浏览器\LocalAgent\endpoint.json`）。
+- Windows 的每个管道实例在创建时启用 `PIPE_REJECT_REMOTE_CLIENTS`。仅本机连接可进入 token 校验。辅助进程不可用时不发布端点，启动后异常退出则撤下端点。见 [ADR 0039](../adr/0039-windows-local-cli-pipe.md)。
 - 端点元数据写用户数据目录 `LocalAgent/endpoint.json`（macOS/Linux `0600`，每次启动轮换）：
 
 ```json
@@ -103,6 +104,15 @@ Windows 上 `address` 为 `\\.\pipe\pibrowser-<hex32>`、`transport` 为 `"named
 - 安装显式：设置页开关（默认关）只管控制面启停；Skill 包经 `pibrowser-cli skill install`；不自动铺宿主目录，卸载拒绝删非托管同名目录。
 
 ## 验证
+
+Windows x64 构建、开发和单测使用系统自带的 .NET Framework 4.x 编译器构建 `local-cli-pipe.exe`。安装包已包含该文件。
+
+在允许本机 SMB 回环的 Windows 测试机上，PowerShell 中执行以下命令。测试先确认同一条 SMB 路径能打开普通临时管道，再要求 CLI 管道在连接时返回拒绝访问。实际启动器执行 `diagnose` 后还会复测新实例。若对照管道无法打开，测试失败，不视为通过。
+
+```powershell
+$env:PI_BROWSER_VERIFY_SMB = "1"
+pnpm verify:external-cli
+```
 
 - 单测：`pnpm test`（cli-service / cli-protocol / pibrowser-cli / cli-task / cli-skill / cli-install / browser-error-hints 七组）。
 - 端到端：`pnpm verify:external-cli`（真实 Electron 壳 + 本地控制通道（unix socket / Windows named pipe）+ 命令全链路，覆盖启动器安装与运行、ensure-running、隐藏任务页点击、popup、artifact 写入、动态 import、orphan rejection、同任务并发帧与跨调用变量生命周期、Playwright 错误 Hint 与轻量 diagnose，无需模型与 Key）。

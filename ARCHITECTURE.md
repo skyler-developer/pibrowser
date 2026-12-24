@@ -43,6 +43,8 @@ apps/desktop/            Electron shell
                          popover host (arrow, press ripple, label chip) that never takes a click
     cli-service.ts       external Agent CLI control plane (ADR 0028): one token-gated local socket (unix socket
                          or Windows named pipe), framing and routing to an injected delegate; no business logic
+    windows-cli-pipe.ts  Windows stream adapter for LocalCliPipe.cs (ADR 0039). The helper is built by
+                         scripts/build-cli-pipe.mjs into out/cli and shipped via extraResources.
     cli-bridge.ts        CliService delegate: diagnose from the tab registry, task commands via AgentProcess
     cli-calls.ts         host-side call-id registry correlating CLI task frames: a late result from an
                          interrupted or still-running call never settles a newer frame of the same task

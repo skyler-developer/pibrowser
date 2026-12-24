@@ -107,9 +107,17 @@ test("reveal accepts only the delivery root or registered project directories", 
   // A symlink inside a project must not let the renderer reveal a file outside the roots.
   const outside = join(root, "outside.txt");
   writeFileSync(outside, "secret");
-  symlinkSync(outside, join(a, "link.txt"));
-  assert.equal(await allowedRevealPath(join(a, "link.txt"), roots), null);
-  symlinkSync(b, join(a, "linked-dir"));
+  let fileLink = true;
+  try {
+    symlinkSync(outside, join(a, "link.txt"));
+  } catch (error) {
+    // Standard Windows users may only create junctions. Still exercise a real file across the boundary.
+    if (process.platform !== "win32" || error.code !== "EPERM") throw error;
+    fileLink = false;
+    writeFileSync(join(b, "secret.txt"), "secret");
+  }
+  if (fileLink) assert.equal(await allowedRevealPath(join(a, "link.txt"), roots), null);
+  symlinkSync(b, join(a, "linked-dir"), process.platform === "win32" ? "junction" : "dir");
   assert.equal(await allowedRevealPath(join(a, "linked-dir", "secret.txt"), roots), null);
 });
 
