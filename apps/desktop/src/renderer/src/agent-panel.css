@@ -355,6 +355,7 @@
 .message-time { flex: none; white-space: nowrap; color: var(--muted); font-size: 12px; line-height: 16px; }
 .entry.agent { align-self: stretch; padding: 0 8px; background: none; font-size: 15px; line-height: 26px; }
 .entry.agent .md > * + * { margin-top: 8px; }
+.entry.agent.process { color: var(--muted); }
 .entry.agent.error, .entry.result.error { color: var(--danger); }
 .entry.mode { align-self: stretch; padding: 0 8px; color: var(--muted); font-size: 12px; line-height: 16px; text-align: left; }
 .entry.result { display: flex; align-items: center; justify-content: flex-start; gap: 7px; padding: 0 8px; color: var(--muted); font-size: 12px; line-height: 16px; font-variant-numeric: tabular-nums; }
@@ -502,7 +503,7 @@
 .agent-tail { flex: none; height: 16px; }
 
 /* Execution steps are lightweight disclosure rows, not another stack of cards. */
-.tool-group { flex: none; min-width: 0; }
+.tool-group, .tool-stage { flex: none; min-width: 0; }
 .tool-block { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; padding: 4px 0; border-radius: 8px; color: var(--muted); font-size: 13px; line-height: 20px; text-align: left; }
 .tool-block:hover { color: var(--fg); }
 .tool-group-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); }
@@ -523,6 +524,8 @@
 [aria-expanded="true"] > .caret { transform: none; }
 .entry.tool { padding: 0; margin: 0; color: var(--muted); font-size: 12px; line-height: 18px; white-space: normal; }
 .tool-block { min-height: 34px; padding: 4px 0; font-size: 12px; }
+.tool-block.tool-stage-label { min-height: 28px; padding: 0; font-size: 14px; }
+.tool-stage-label .panel-icon { flex: none; width: 14px; height: 14px; }
 .tool-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* An execution node: a pill toggle hugging its content (glyph, what ran, its state, how long, a
    chevron that turns over), then one inset block holding the command, its return and the exit code.
@@ -705,7 +708,8 @@
 /* Quick project/model switchers: settings searchable selects restyled as quiet panel controls. Menus
 share the panel's surface tokens; the model menu opens upward (forceUp), the project dialog below
 the chip and flips up only where the panel runs out of room. */
-.model-switcher, .project-switcher { width: auto; flex: 0 1 auto; align-self: center; min-width: 0; max-width: 100%; }
+.model-switcher { flex: none; width: 32px; align-self: center; }
+.project-switcher { width: auto; flex: 0 1 auto; align-self: center; min-width: 0; max-width: 100%; }
 /* The project strip sits ABOVE the input card (Tabbit's composer header, B-013): a transparent row
 on the panel background 6px above the card — not inside it. Unselected a full
 foreground "选择项目" entry (Tabbit CDP: 28px, 999px radius, 0 8px padding, 13px/20px, 14px folder
@@ -736,21 +740,15 @@ its icon with no × to show. */
 .composer-project-row:hover .composer-project-clear:not(:disabled),
 .composer-project-clear:focus-visible { opacity: 1; pointer-events: auto; }
 .composer-project-clear:not(:disabled):hover { color: var(--fg); }
-/* The trigger stays content-sized while the bar has room, but must follow the switcher's shrunken
-   width instead of overflowing it: a button's `width: auto` is shrink-to-fit, so without `width:
-   100%` a long model name spills over the token counter next to it. */
 .model-switcher .settings-select-trigger, .project-switcher .settings-select-trigger { width: 100%; max-width: 100%; min-width: 0; border: 0; background: none; color: var(--agent-suggestion-text); }
-/* Tabbit's model trigger (2.0.50 live CDP, both the new-tab page and the side panel): a 32px pill
-   with 13px/60% text, sharing the toolbar's 32px control height with the mode segment. */
-.model-switcher .settings-select-trigger { height: 32px; min-height: 32px; padding: 0 6px 0 8px; border-radius: 999px; gap: 4px; font-size: 13px; line-height: 20px; }
+.model-switcher .settings-select-trigger { display: grid; place-items: center; height: 32px; min-height: 32px; padding: 0; border-radius: 50%; }
+.model-switcher-icon { display: block; }
 .project-switcher .settings-select-trigger { min-height: 24px; padding: 3px 4px; border-radius: 7px; font-size: 11px; line-height: 16px; gap: 3px; }
 .model-switcher .settings-select-trigger:not(:disabled):hover, .model-switcher.open .settings-select-trigger { background: var(--agent-hover); color: var(--agent-suggestion-text); }
 .agent-panel.new-tab .model-switcher.open .settings-select-trigger,
 .agent-panel.new-tab .model-switcher.open .settings-select-trigger:hover { background: var(--agent-suggestion-fill); color: var(--fg); }
 .project-switcher .settings-select-trigger:not(:disabled):hover, .project-switcher.open .settings-select-trigger { background: var(--agent-hover); color: var(--fg); }
 .model-switcher.open .settings-select-trigger, .project-switcher.open .settings-select-trigger { border-color: transparent; }
-.model-switcher .settings-select-caret, .project-switcher .settings-select-caret { width: 14px; height: 14px; }
-.model-switcher .settings-select-caret svg, .project-switcher .settings-select-caret svg { width: 10px; height: 10px; }
 .model-switcher .settings-select-menu, .project-switcher .settings-select-menu { width: min(340px, calc(100cqw - 28px)); max-width: min(340px, calc(100cqw - 28px)); border-color: var(--agent-line); border-radius: 15px; background: var(--agent-popover); box-shadow: var(--shadow-pop); }
 /* The project dropdown follows Tabbit 2.1.39.0's dialog (live CDP 2026-12-18, B-056): 304px wide,
    28px radius, opening below the chip; single-line 32px rows and a pill search field inside. */
@@ -788,10 +786,8 @@ its icon with no × to show. */
 .project-switcher .settings-select-footer-icon { display: grid; place-items: center; flex: none; opacity: .5; }
 .project-switcher .settings-select-footer-icon .panel-icon { width: 16px; height: 16px; }
 .model-switcher .settings-select-search { border-color: var(--agent-control-line); background: var(--agent-inset); }
-/* The switcher uses no accent highlight: the caret's turn marks the open state, a neutral border marks
-where typing goes, and the check mark alone marks the current model. */
-.model-switcher.open .settings-select-caret { color: var(--muted); }
 .model-switcher .settings-select-search:focus-within { outline: none; border-color: var(--muted); }
+/* The check mark identifies the selected model when its row is idle. */
 .model-switcher .settings-select-option[aria-selected="true"]:not(:hover):not(.active) { background: transparent; }
 .model-switcher .settings-select-option[aria-selected="true"] .settings-select-option-copy strong { color: var(--fg); }
 .model-switcher .settings-select-check { color: var(--fg); }
@@ -1060,12 +1056,9 @@ where typing goes, and the check mark alone marks the current model. */
 .agent-panel:not(.new-tab) .composer-actions { margin: 6px 10px 0; }
 .agent-panel:not(.new-tab) .session-bar .session-reference { box-shadow: inset 0 0 0 .5px light-dark(rgb(0 0 0 / 12%), rgb(255 255 255 / 17%)); }
 .agent-panel:not(.new-tab) .session-bar .session-reference:not(:disabled):hover { background: var(--agent-hover); color: var(--agent-toolbar-strong); }
-.agent-panel:not(.new-tab) .model-switcher .settings-select-trigger { height: 32px; min-height: 32px; padding: 0 6px 0 8px; border-radius: 999px; gap: 4px; color: var(--agent-suggestion-text); font-size: 13px; line-height: 20px; }
 .agent-panel:not(.new-tab) .model-switcher .settings-select-trigger:not(:disabled):hover { background: var(--agent-hover); color: var(--agent-suggestion-text); }
 .agent-panel:not(.new-tab) .model-switcher.open .settings-select-trigger,
 .agent-panel:not(.new-tab) .model-switcher.open .settings-select-trigger:hover { background: var(--agent-suggestion-fill); color: var(--fg); }
-.agent-panel:not(.new-tab) .model-switcher .settings-select-caret,
-.agent-panel:not(.new-tab) .model-switcher .settings-select-caret svg { width: 14px; height: 14px; }
 /* Position against the full-width input card so the menu cannot extend under the native page.
    The trigger still anchors the menu when there is enough room. */
 .agent-panel:not(.new-tab) .model-switcher { position: static; }

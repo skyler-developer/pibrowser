@@ -100,6 +100,8 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
     providerOverride: { provider: ModelProviderSettings; apiKey: string } | null;
     /** Batched streaming channels: reply text (`text_delta`) and thinking text (`thinking_delta`). */
     deltas: Record<"text" | "thinking", { buffer: string; timer: NodeJS.Timeout | null }>;
+    /** The active assistant message has started streaming a tool call. */
+    textPhase?: "commentary";
     /** Goal mode (ADR 0029), local conversations only; null in chat mode. */
     goal: GoalMode | null;
     /** The next inline reference number in the current goal, including steered messages. */
@@ -233,8 +235,8 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
     });
   }
 
-  // Chat keeps a fixed read-only allowlist. Local omits `tools` instead: pi then enables its built-ins
-  // plus every registered tool, which is what lets tools from discovered extensions work (ADR 0032).
+  // Chat keeps a fixed read-only allowlist. Local omits `tools` instead: the session factory selects
+  // the platform shell and pi enables every registered tool, including discovered extensions (ADR 0032).
   const CHAT_TOOLS = [CHAT_BROWSER_TOOL, "read"];
 
   /** Drops one in-memory session. The mode-switch reopen in `open` uses this directly: it
@@ -265,7 +267,8 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
     if (channel.timer) clearTimeout(channel.timer);
     channel.timer = null;
     if (!channel.buffer) return;
-    event({ kind: kind === "text" ? "text_delta" : "thinking_delta", delta: channel.buffer }, conversation.promptId);
+    event(kind === "text" ? { kind: "text_delta", delta: channel.buffer, phase: conversation.textPhase }
+      : { kind: "thinking_delta", delta: channel.buffer }, conversation.promptId);
     channel.buffer = "";
   };
   const queueDelta = (conversation: Conversation, kind: "text" | "thinking", delta: string) => {
@@ -395,10 +398,15 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
           }
         } else if (e.type === "message_start" && e.message.role === "assistant") {
           streamedThinkingIndex = undefined;
+          conversation.textPhase = undefined;
         } else if (e.type === "message_update") {
           const stream = e.assistantMessageEvent;
           if (stream?.type === "text_delta" && stream.delta) queueDelta(conversation, "text", stream.delta);
-          else if (stream?.type === "thinking_delta" && stream.delta && (stream.contentIndex === streamedThinkingIndex || stream.delta.trim())) {
+          else if (stream?.type === "toolcall_start" && !conversation.textPhase) {
+            conversation.textPhase = "commentary";
+            if (conversation.deltas.text.buffer) flushDeltas(conversation, "text");
+            else emit({ kind: "text_delta", delta: "", phase: "commentary" });
+          } else if (stream?.type === "thinking_delta" && stream.delta && (stream.contentIndex === streamedThinkingIndex || stream.delta.trim())) {
             streamedThinkingIndex = stream.contentIndex;
             queueDelta(conversation, "thinking", stream.delta);
           } else if (stream?.type === "thinking_end" && stream.contentIndex === streamedThinkingIndex) {
@@ -411,12 +419,17 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
         } else if (e.type === "message_end" && e.message.role === "assistant") {
           flushDeltas(conversation, "text");
           flushDeltas(conversation, "thinking");
-          const blocks = (e.message.content as { type: string; text?: string; thinking?: string }[] | undefined);
+          const blocks = e.message.content;
           // Thinking precedes the reply in the stream, so its node is emitted before the message event.
-          const thinking = blocks?.filter((c) => c.type === "thinking").map((c) => c.thinking ?? "").join("");
+          const thinking = blocks.filter((c) => c.type === "thinking").map((c) => c.thinking).join("");
           if (streamedThinkingIndex !== undefined || thinking?.trim()) emit({ kind: "thinking", text: thinking ?? "" });
-          const text = blocks?.filter((c) => c.type === "text").map((c) => c.text ?? "").join("");
-          if (text) emit({ kind: "message", text });
+          const text = blocks.filter((c) => c.type === "text").map((c) => c.text).join("");
+          if (text) {
+            const { stopReason } = e.message;
+            const finished = stopReason === "stop" || stopReason === "length";
+            const phase = finished && !blocks.some((block) => block.type === "toolCall") ? "final_answer" : "commentary";
+            emit({ kind: "message", text, phase });
+          }
           // Assistant messages carry the provider's token counts; the panel shows a running total (A4).
           const usage = e.message.usage;
           if (usage) {

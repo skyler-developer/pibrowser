@@ -5,6 +5,7 @@ import { app, type Session } from "electron";
 import { existsSync, mkdirSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { isActiveDownload, type DownloadEntry, type DownloadFeedback, type DownloadState } from "../shared/ipc";
+import { downloadFileName, safeFileName } from "./file-name";
 
 const MAX_ROWS = 50;
 /** How long a chosen save waits for its download before it is dropped. */
@@ -37,7 +38,7 @@ export class DownloadManager {
       // Another download from the page goes to Downloads and leaves the chosen save for its own.
       // The system Downloads folder, like Chrome's default. getPath follows the OS redirect (OneDrive,
       // localised folder names) instead of assuming ~/Downloads exists.
-      this.startTracking(item, unusedPath(join(app.getPath("downloads"), item.getFilename())), publish);
+      this.startTracking(item, unusedPath(join(app.getPath("downloads"), safeFileName(item.getFilename()))), publish);
     });
   }
 
@@ -53,16 +54,7 @@ export class DownloadManager {
 
   /** The name a save dialog offers for a web address: its last path segment, or "download". */
   static fileNameOf(url: string): string {
-    let name = "";
-    if (/^https?:/i.test(url)) {
-      try {
-        name = decodeURIComponent(new URL(url).pathname.split("/").pop() ?? "");
-      } catch {
-        // An invalid percent escape: the raw last segment is used.
-        name = (url.split(/[?#]/)[0] ?? "").split("/").pop() ?? "";
-      }
-    }
-    return name.replace(/[/\\:*?"<>|]/g, "-") || "download";
+    return downloadFileName(url);
   }
 
   private startTracking(item: Electron.DownloadItem, target: string, publish?: PublishFeedback): void {

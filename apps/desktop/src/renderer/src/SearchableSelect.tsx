@@ -53,7 +53,7 @@ export interface SearchableFooterAction {
   onSelect: () => void;
 }
 
-export function SearchableSelect({ id, value, options, onChange, describedBy, disabled = false, disabledReason, searchable = true, searchPlaceholder, listLabel, emptyText = t("无匹配项", "No matches"), loadingText = t("正在加载…", "Loading…"), status = "ready", onRetry, footerActions, selectedLabel, className, forceUp = false, note, leading }: {
+export function SearchableSelect({ id, value, options, onChange, describedBy, disabled = false, disabledReason, searchable = true, searchPlaceholder, listLabel, emptyText = t("无匹配项", "No matches"), loadingText = t("正在加载…", "Loading…"), status = "ready", onRetry, footerActions, selectedLabel, className, forceUp = false, note, leading, triggerIcon }: {
   id: string;
   value: string;
   options: ReadonlyArray<SearchableOption>;
@@ -84,6 +84,8 @@ export function SearchableSelect({ id, value, options, onChange, describedBy, di
   note?: string;
   /** Icon rendered before the value inside the trigger (the project chip's folder). */
   leading?: ReactNode;
+  /** Icon-only trigger content. The value label still names the control and its tooltip. */
+  triggerIcon?: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   const [up, setUp] = useState(false);
@@ -100,7 +102,7 @@ export function SearchableSelect({ id, value, options, onChange, describedBy, di
    * spurious scroll events caused by the menu changing the body's overflow. */
   const openScrollTop = useRef(0);
 
-  const selected = options.find((option) => option.value === value);
+  const label = options.find((option) => option.value === value)?.label ?? selectedLabel ?? value;
   const normalizedQuery = searchable ? query.trim().toLocaleLowerCase() : "";
   const filtered = useMemo(() => filterSearchableOptions(options, normalizedQuery), [options, normalizedQuery]);
 
@@ -296,16 +298,21 @@ export function SearchableSelect({ id, value, options, onChange, describedBy, di
         aria-controls={open ? (searchable ? `${id}-menu` : `${id}-list`) : undefined}
         aria-describedby={describedBy}
         aria-activedescendant={searchable ? undefined : activeDescendant}
-        title={disabled && disabledReason ? disabledReason : selected ? selected.label : (selectedLabel ?? value)}
+        aria-label={triggerIcon ? label : undefined}
+        title={disabled && disabledReason ? disabledReason : label}
         disabled={disabled}
         onClick={() => (open ? close(true) : openMenu())}
         onKeyDown={onTriggerKeyDown}
       >
-        {leading ? <span className="settings-select-leading" aria-hidden="true">{leading}</span> : null}
-        <span className="settings-select-value">{selected ? selected.label : (selectedLabel ?? value)}</span>
-        <span className="settings-select-caret" aria-hidden="true">
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="m6 9 6 6 6-6" /></svg>
-        </span>
+        {triggerIcon ? <span className="settings-select-leading" aria-hidden="true">{triggerIcon}</span> : (
+          <>
+            {leading ? <span className="settings-select-leading" aria-hidden="true">{leading}</span> : null}
+            <span className="settings-select-value">{label}</span>
+            <span className="settings-select-caret" aria-hidden="true">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="m6 9 6 6 6-6" /></svg>
+            </span>
+          </>
+        )}
       </button>
       {open ? (
         <div id={`${id}-menu`} className="settings-select-menu settings-searchable-menu" ref={menuRef}>

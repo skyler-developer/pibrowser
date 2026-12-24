@@ -47,7 +47,10 @@ const server = createServer((req, res) => {
       const user = body.messages.findLast((message) => message.role === "user")?.content;
       const intent = (typeof user === "string" ? user : user?.find((part) => part.type === "text")?.text)?.split("\n", 1)[0];
       const turn = body.messages.filter((message) => message.role === "tool").length;
-      const call = (request_id, code) => stream(res, { tool_calls: [{ index: 0, id: `call-${request_id}`, type: "function", function: { name: "browser_js", arguments: JSON.stringify({ effect: "read", request_id, code }) } }] }, "tool_calls");
+      const call = (request_id, code) => stream(res, {
+        content: "Checking the fixture page.",
+        tool_calls: [{ index: 0, id: `call-${request_id}`, type: "function", function: { name: "browser_js", arguments: JSON.stringify({ effect: "read", request_id, code }) } }],
+      }, "tool_calls");
       if (intent === "open-task-pages" && turn === 0) {
         return call("open-pages", `
           const a = await context.newPage(); await a.goto(${JSON.stringify(base + "/work?n=1")});
@@ -94,6 +97,11 @@ async function main() {
       try { console.error("receipts", readFileSync(join(profile, "tasks", task, "browser-receipts.jsonl"), "utf8").slice(-2500)); } catch { console.error("no browser receipts"); }
     }
     assert.equal(outcome, "done", `task ${fixturePrompt} outcome ${outcome}`);
+    if (!REAL) {
+      const messages = readFileSync(join(profile, "tasks", task, "task.jsonl"), "utf8").trim().split("\n")
+        .map((line) => JSON.parse(line)).filter((event) => event.kind === "message");
+      assert.deepEqual(messages.map(({ phase }) => phase), ["commentary", "final_answer"], "the real agent records the phase of a tool-preface and the answer");
+    }
   };
   assert.equal((await layout()).tabLayout, TAB_LAYOUT, "the tab layout under test is applied");
 

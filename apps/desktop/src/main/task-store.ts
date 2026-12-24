@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { CONVERSATION_TITLE_MAX, type AgentEvent, type AgentMode, type ConversationDetail, type ConversationSummary, type HistoryForkBoundary, type ProjectRef, type PromptImage, type TaskMeta, type TaskOutcome } from "../shared/ipc";
+import { safeFileName } from "./file-name";
 import { attachmentFor } from "./prompt-images";
 import { parsePromptReferences } from "./prompt-references";
 
@@ -146,7 +147,7 @@ const eventSchema = z.discriminatedUnion("kind", [
     method: z.string().optional(), durationMs: z.number().optional(),
   }) }),
   loggedEvent("sources", { sources: z.array(z.strictObject({ url: z.string(), title: z.string() })) }),
-  loggedEvent("message", { text: z.string() }),
+  loggedEvent("message", { text: z.string(), phase: z.enum(["commentary", "final_answer"]).optional() }),
   loggedEvent("thinking", { text: z.string() }),
   loggedEvent("blocked", { callId: z.string(), host: z.string() }),
   loggedEvent("file", { path: z.string() }),
@@ -232,11 +233,14 @@ export class TaskStore {
    * outside letters, digits, underscores, dots and dashes turns into a dash, and leading/trailing
    * dots and dashes are stripped so `.` or `..` can never name the directory above `cli-tasks`.
    * The caller has already validated the name as a non-empty string of at most 200 characters. */
-  cliReceiptDirectory(task: string): string {
+  cliReceiptDirectory(task: string, platform: NodeJS.Platform = process.platform): string {
     const safe = task.replace(/[^\w.-]+/g, "-").replace(/^[.-]+|[.-]+$/g, "") || "task";
     // Two distinct names can sanitise to the same segment ("a b" and "a/b"): when the name had to
-    // be rewritten, a short digest of the original keeps their receipt journals apart.
-    const unique = safe === task ? safe : `${safe}-${createHash("sha256").update(task).digest("hex").slice(0, 8)}`;
+    // be rewritten, a short digest of the original keeps their receipt journals apart. Windows also
+    // hashes case-bearing and device names; plain lower-case names keep their readable paths.
+    const portable = platform === "win32" ? safeFileName(safe) : safe;
+    const needsDigest = portable !== task || (platform === "win32" && /[A-Z]/.test(portable));
+    const unique = needsDigest ? `${portable}-${createHash("sha256").update(task).digest("hex").slice(0, 8)}` : portable;
     return join(this.userData, "cli-tasks", unique);
   }
 

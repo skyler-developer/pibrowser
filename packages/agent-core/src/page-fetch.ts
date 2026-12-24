@@ -2,8 +2,9 @@
 // origin, without relying on Playwright download events that this CDP connection does not emit.
 
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
-import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { Page } from "@pibrowser/browser-adapter";
+import { normalizePathSegment } from "./path-utils.js";
 
 /** Largest response fetchPage accepts, in bytes; callers may pass a smaller maxBytes. */
 export const PAGE_FETCH_MAX_BYTES = 8 * 1024 * 1024;
@@ -161,8 +162,9 @@ function prepareSavePath(raw: string | undefined, artifactsDir: string): string 
   if (!rel || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
     throw new Error("fetchPage savePath must stay inside the task artifact directory; use artifactPath(name).");
   }
-  if (existsSync(target)) throw new Error(`fetchPage refuses to overwrite existing file ${raw}; use a fresh name.`);
-  return target;
+  const safeTarget = join(root, ...rel.split(sep).map((segment) => normalizePathSegment(segment)));
+  if (existsSync(safeTarget)) throw new Error(`fetchPage refuses to overwrite existing file ${raw}; use a fresh name.`);
+  return safeTarget;
 }
 
 function baseResult(reply: PageFetchReply): PageFetchResult {

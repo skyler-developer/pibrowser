@@ -28,7 +28,7 @@ function runLauncher(path, args) {
 test("installCliLauncher writes an executable managed launcher that forwards args", (t) => {
   const root = mkdtempSync(join(tmpdir(), "pib-cli-install-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
-  const binDir = join(root, "with 'quotes' and spaces 中文");
+  const binDir = join(root, "with 'quotes' ! and spaces 中文");
   const entry = join(root, "fake 入口's.mjs");
   writeFileSync(entry, "console.log(process.argv.slice(2).join('|'));\n");
   const result = installCliLauncher({ executable: process.execPath, entry, binDir });
@@ -96,6 +96,7 @@ test("launcherScriptWindows writes a UTF-8 .cmd that forwards args and keeps the
   const entry = "C:\\Users\\me\\AppData\\Local\\Programs\\PI 浏览器\\resources\\cli\\pibrowser-cli.js";
   const script = launcherScriptWindows(executable, entry);
   assert.ok(script.startsWith("@echo off\r\n"));
+  assert.ok(script.includes("setlocal DisableDelayedExpansion"), "exclamation marks in paths are literal even under cmd /v:on");
   assert.ok(script.includes(CLI_MARKER));
   assert.ok(script.includes("chcp 65001>nul"));
   assert.ok(script.includes('set "ELECTRON_RUN_AS_NODE=1"'));

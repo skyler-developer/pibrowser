@@ -6,7 +6,7 @@ const { execFile, spawnSync } = require("node:child_process");
 const { promisify } = require("node:util");
 const { createServer } = require("node:http");
 const { connect } = require("node:net");
-const { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync, rmSync } = require("node:fs");
+const { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync, existsSync, rmSync } = require("node:fs");
 const { tmpdir } = require("node:os");
 const { join } = require("node:path");
 const { setTimeout: delay } = require("node:timers/promises");
@@ -32,6 +32,16 @@ function spawnLauncher(launcher, args, options = {}) {
 function execLauncher(launcher, args, options = {}) {
   const command = launcherCommand(launcher, args);
   return execFileAsync(command.file, command.args, { encoding: "utf8", ...command.options, ...options });
+}
+
+function cliJournal(task) {
+  const root = join(profile, "cli-tasks");
+  const direct = join(root, task, "browser-receipts.jsonl");
+  if (existsSync(direct)) return direct;
+  // Windows adds a digest to case-bearing/device names so they cannot collide on its filesystem.
+  const candidates = readdirSync(root).filter((entry) => entry.startsWith(`${task}-`)).map((entry) => join(root, entry, "browser-receipts.jsonl"));
+  assert.equal(candidates.length, 1, `one journal directory belongs to ${task}`);
+  return candidates[0];
 }
 
 const profile = mkdtempSync(join(tmpdir(), "pibrowser-external-cli-"));
@@ -418,7 +428,7 @@ async function main() {
     "commands after finish name a task that is gone"
   );
 
-  const journal = join(profile, "cli-tasks", mutation.task, "browser-receipts.jsonl");
+  const journal = cliJournal(mutation.task);
   const lines = readFileSync(journal, "utf8").trimEnd().split("\n");
   const reopened = await cliCommand(endpoint, { ...mutation, id: 32 });
   assert.deepEqual(reopened, mutate, "reopening a named task reads its terminal receipt from disk");
@@ -437,7 +447,7 @@ async function main() {
   assert.equal(retained?.url, idleTab.url, "expiry keeps the original page open");
   assert.equal(retained.claimable, true, "expiry makes the retained tab claimable again");
   await waitFor("retained tab loses its operating mark", async () => (await idleTabOperating()) === false);
-  const idleJournal = join(profile, "cli-tasks", idleRun.task, "browser-receipts.jsonl");
+  const idleJournal = cliJournal(idleRun.task);
   const savedIdleJournal = readFileSync(idleJournal, "utf8");
   assert.deepEqual(await cliCommand(endpoint, { ...idleRun, id: 38 }), idleReceipt);
   assert.equal(readFileSync(idleJournal, "utf8"), savedIdleJournal, "reopening the expired name replays the receipt without running the script");

@@ -39,12 +39,12 @@ interface ChromeExtensionEntry {
 }
 
 /** Where Chrome keeps its profiles on this platform, or null when Chrome is not installed. */
-export function chromeUserDataDir(home = homedir(), platform = process.platform): string | null {
+export function chromeUserDataDir(home = homedir(), platform = process.platform, env: NodeJS.ProcessEnv = process.env): string | null {
   // Verification scripts name a synthetic directory so they never read the user's own Chrome profile.
-  const override = process.env.PI_BROWSER_CHROME_USER_DATA_DIR;
+  const override = env.PI_BROWSER_CHROME_USER_DATA_DIR;
   if (override) return existsSync(join(override, "Local State")) ? override : null;
   const dir = platform === "darwin" ? join(home, "Library", "Application Support", "Google", "Chrome")
-    : platform === "win32" ? join(home, "AppData", "Local", "Google", "Chrome", "User Data")
+    : platform === "win32" ? join(env.LOCALAPPDATA || join(home, "AppData", "Local"), "Google", "Chrome", "User Data")
       : platform === "linux" ? join(home, ".config", "google-chrome")
         : null;
   return dir && existsSync(join(dir, "Local State")) ? dir : null;

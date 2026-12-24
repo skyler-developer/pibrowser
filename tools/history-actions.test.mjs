@@ -486,6 +486,13 @@ test("a CLI task name always becomes one directory directly under cli-tasks", ()
     const rewritten = store.cliReceiptDirectory("Read example").slice(root.length + 1);
     assert.match(rewritten, /^Read-example-[0-9a-f]{8}$/, "a rewritten name gains a digest of the original");
     assert.notEqual(store.cliReceiptDirectory("a b"), store.cliReceiptDirectory("a/b"), "distinct names that sanitise alike get distinct directories");
+    const windowsCon = store.cliReceiptDirectory("CON", "win32");
+    assert.match(windowsCon.slice(root.length + 1), /^_CON-[0-9a-f]{8}$/, "Windows never uses a reserved device name as the directory");
+    assert.match(store.cliReceiptDirectory("con.txt", "win32").slice(root.length + 1), /^_con\.txt-[0-9a-f]{8}$/,
+      "a reserved stem with an extension needs a safe prefix");
+    assert.notEqual(store.cliReceiptDirectory("Research", "win32"), store.cliReceiptDirectory("research", "win32"), "Windows paths do not collide by letter case");
+    assert.equal(store.cliReceiptDirectory("research", "win32"), join(root, "research"), "an ordinary Windows task keeps the path used by existing journals");
+    assert.equal(store.cliReceiptDirectory("research", "linux"), join(root, "research"), "other platforms keep the readable safe path");
   } finally {
     rmSync(userData, { recursive: true, force: true });
   }

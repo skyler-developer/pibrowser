@@ -6,6 +6,7 @@
 
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { isPathInside, normalizePathSegment } from "./path-utils.js";
 import { Document, HeadingLevel, Packer, Paragraph, Table, TableCell, TableRow, TextRun } from "docx";
 import ExcelJS from "exceljs";
 import type { ExtensionFactory, ToolDefinition } from "@earendil-works/pi-coding-agent";
@@ -47,8 +48,10 @@ const asXlsxInput = (input: unknown): XlsxInput => input as XlsxInput;
 /** Resolves a path inside the deliverables directory and creates its parent folder. */
 export async function resolveDeliverablePath(workspaceDir: string, requested: string): Promise<string> {
   const root = path.resolve(workspaceDir);
-  const target = path.resolve(root, requested);
-  if (target !== root && !target.startsWith(root + path.sep)) throw new Error(`path must be inside ${root}: ${requested}`);
+  const resolved = path.resolve(root, requested);
+  if (!isPathInside(root, resolved)) throw new Error(`path must be inside ${root}: ${requested}`);
+  const local = path.relative(root, resolved);
+  const target = local ? path.join(root, ...local.split(path.sep).map((segment) => normalizePathSegment(segment))) : resolved;
   await mkdir(path.dirname(target), { recursive: true });
   return target;
 }

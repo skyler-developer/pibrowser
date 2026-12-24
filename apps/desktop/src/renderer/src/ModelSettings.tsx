@@ -192,7 +192,7 @@ export function ModelSettings({ view, draft, updateDraft, onViewPatch }: {
       setKeyNotice({ tone: "success", text: t("Key 已加密保存（尚未向提供商验证）。", "The key is encrypted and saved (not yet verified with the provider).") });
       applyKeyState(id, true);
     } else {
-      setKeyNotice({ tone: "error", text: t("系统钥匙串不可用，Key 未保存。", "The system keychain is unavailable; the key was not saved.") });
+      setKeyNotice({ tone: "error", text: t("系统安全存储不可用，Key 未保存。", "Operating-system secure storage is unavailable; the key was not saved.") });
     }
     setKeyBusy(false);
   };
@@ -290,10 +290,10 @@ export function ModelSettings({ view, draft, updateDraft, onViewPatch }: {
   };
 
   const keyDescription = keyChainUnavailable
-    ? t("系统钥匙串不可用：Key 无法加密保存。仅 DeepSeek 支持开发环境变量回退，其他供应商需先恢复钥匙串。", "The system keychain is unavailable: keys cannot be encrypted and saved. Only DeepSeek can fall back to a development environment variable; other providers need the keychain restored first.")
+    ? t("系统安全存储不可用：Key 无法加密保存。仅 DeepSeek 支持开发环境变量回退，其他供应商需先恢复系统安全存储。", "Operating-system secure storage is unavailable: keys cannot be encrypted and saved. Only DeepSeek can fall back to a development environment variable; other providers need secure storage restored first.")
     : customProvider
       ? t("Key 只用于该自定义端点，本地服务可以不填。保存不会向端点发起验证请求。", "The key is used only for this custom endpoint and is optional for local services. Saving does not send a verification request to the endpoint.")
-      : t("Key 由系统钥匙串加密保存，只用于该供应商。输入新 Key 会替换已有 Key；保存不会向供应商发起验证请求。", "The key is encrypted in the system keychain and used only for this provider. A new key replaces the existing one; saving does not send a verification request to the provider.");
+      : t("Key 由系统安全存储加密保存，只用于该供应商。输入新 Key 会替换已有 Key；保存不会向供应商发起验证请求。", "The key is encrypted with operating-system secure storage and used only for this provider. A new key replaces the existing one; saving does not send a verification request to the provider.");
 
   const selectedModelLabel = models.find((model) => model.id === draft.selectedModel.modelId)?.name ?? draft.selectedModel.modelId;
   const selectedProviderLabel = customProvider?.name ?? catalogProvider?.name ?? providerId;
@@ -336,7 +336,7 @@ export function ModelSettings({ view, draft, updateDraft, onViewPatch }: {
       <SettingRow
         id="settings-api-key"
         title={t("API Key", "API key")}
-        badge={<span className={`settings-badge ${keyChainUnavailable ? "warn" : hasKey ? "ok" : "warn"}`}>{keyChainUnavailable ? t("钥匙串不可用", "Keychain unavailable") : hasKey ? t("已设置", "Set") : t("未设置", "Not set")}</span>}
+        badge={<span className={`settings-badge ${keyChainUnavailable ? "warn" : hasKey ? "ok" : "warn"}`}>{keyChainUnavailable ? t("安全存储不可用", "Secure storage unavailable") : hasKey ? t("已设置", "Set") : t("未设置", "Not set")}</span>}
         description={keyDescription}
         stacked
       >

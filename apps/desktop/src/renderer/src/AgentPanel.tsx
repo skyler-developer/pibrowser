@@ -1,12 +1,12 @@
 import { forwardRef, useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { DEFAULT_AGENT_MODE, MAX_PROMPT_IMAGES, MAX_PROMPT_REFERENCES, type AgentMode, type AgentState, type AreaCaptureResult, type ConversationDetail, type ModelSelectionUpdate, type ProjectRef, type PromptImage, type PromptReference, type TabSummary } from "../../shared/ipc";
 import { t } from "./ui-text";
-import { IS_MAC } from "./platform";
+import { CAPTURE_SHORTCUT, IS_MAC } from "./platform";
 import { resolveInput } from "../../shared/address";
 import { copyText, Markdown } from "./Markdown";
 import { Composer, segmentsHtml, segmentsMarkup, type ComposerHandle, type ComposerImage, type ComposerKeyContext, type ComposerReference, type ComposerValue } from "./Composer";
 import { conversations, type QueuedPrompt } from "./conversations";
-import { BROWSER_RUNNING_LABEL, formatClock, formatDuration, formatTokens, MODE_LABEL, OUTCOME_LABEL, recentOutput, runLabel, runningStatusLabel, runsOf, STAGE_LABEL, stageStatusLabel, stepKind, TASK_RUNNING_LABEL, taskReplies, toolCommand, toolStatusLabel, type Entry, type StepKind } from "./agent-entries";
+import { BROWSER_RUNNING_LABEL, conversationRows, formatClock, formatDuration, formatTokens, isVisibleStep, MODE_LABEL, OUTCOME_LABEL, recentOutput, runLabel, runningStatusLabel, runsOf, STAGE_LABEL, stageStatusLabel, stepKind, TASK_RUNNING_LABEL, taskReplies, toolCommand, toolStatusLabel, type ConversationRow, type Entry, type StageRow, type StepKind } from "./agent-entries";
 import { imageOnlyText } from "./image-only-text";
 import { modelAcceptsImages, resolveModelName, useModelCatalog } from "./ModelCatalogClient";
 import { ModelSwitcher, type ModelSelectionView } from "./ModelSwitcher";
@@ -75,29 +75,6 @@ function userCapsulesView(chips: UserChip[], text: string) {
   );
 }
 
-type Block = { kind: "single"; entry: Entry } | { kind: "tools"; key: number; entries: Entry[] };
-
-/** Consecutive step rows collapse into one 执行步骤 block, so long tasks read as a few summaries
- * instead of a wall of rows (Tabbit's aggregation; finished groups close themselves). Tool calls and
- * browser receipts are both steps of the same task: a receipt never gets a card of its own. */
-function groupEntries(entries: Entry[]): Block[] {
-  const blocks: Block[] = [];
-  let tools: Entry[] = [];
-  const flush = () => {
-    if (tools.length) blocks.push({ kind: "tools", key: tools[0]!.key, entries: tools });
-    tools = [];
-  };
-  for (const entry of entries) {
-    if (entry.kind === "tool" || entry.kind === "browser") tools.push(entry);
-    else {
-      flush();
-      blocks.push({ kind: "single", entry });
-    }
-  }
-  flush();
-  return blocks;
-}
-
 /** 11px file badge: the extension (or a generic glyph) instead of an emoji icon. */
 function fileBadge(name: string): string {
   const ext = /\.([a-z0-9]{1,5})$/i.exec(name)?.[1];
@@ -116,6 +93,7 @@ function hostOf(url: string): string {
 /** The glyph a node's toggle leads with, by what the call does; anything unknown reads as a page. */
 const TOOL_ICON: Record<string, PanelIconName> = {
   bash: "terminal",
+  powershell: "terminal",
   read: "file",
   write: "file",
   edit: "file",
@@ -181,6 +159,7 @@ export const AgentPanel = forwardRef<
   const active = useSyncExternalStore(conversations.subscribe, conversations.active);
   const activeId = useSyncExternalStore(conversations.subscribe, conversations.activeId);
   const entries = active.entries;
+  const rows = useMemo(() => conversationRows(entries, active.running), [entries, active.running]);
   const [state, setState] = useState<AgentState | null>(null);
   const [actionPending, setActionPending] = useState<"submit" | "reset" | "mode" | "search" | "open" | null>(null);
   const [stopPending, setStopPending] = useState(false);
@@ -233,8 +212,7 @@ export const AgentPanel = forwardRef<
   const catalog = useModelCatalog();
   // Footer placeholder before a task announces its actual model: the current default selection.
   const defaultModelName = modelView ? resolveModelName(catalog.providers, modelView.customProviders, modelView.selectedModel) : "";
-  /** Per-node disclosure overrides; a node without one follows its own state: open while it runs,
-   * closed once it has finished, so a finished task collapses back to a scannable list. */
+  /** Per-node disclosure overrides for tools and reasoning. */
   const [nodeOverrides, setNodeOverrides] = useState<ReadonlyMap<number, boolean>>(new Map());
   /** Nodes showing a return in full instead of its recent tail; empty means every node shows the tail. */
   const [fullOutputs, setFullOutputs] = useState<ReadonlySet<number>>(new Set());
@@ -263,7 +241,7 @@ export const AgentPanel = forwardRef<
   const screenshotPending = useRef(false);
   const [capturingScreenshot, setCapturingScreenshot] = useState(false);
   const screenshotLabel = t("截图对话", "Screenshot Chat");
-  const screenshotShortcut = navigator.platform.includes("Mac") ? "⌥⌘E" : "Ctrl+Alt+E";
+  const screenshotShortcut = CAPTURE_SHORTCUT.text;
   const screenshotAvailable = variant === "sidebar" && Boolean(activeTab && !activeTab.navigationError);
   /** Each conversation owns its unsubmitted editor content; switching tabs never leaks a draft. */
   const drafts = useRef(new Map<string, ReturnType<ComposerHandle["snapshot"]>>());
@@ -578,7 +556,7 @@ export const AgentPanel = forwardRef<
 
   // Live elapsed time for running tool rows.
   useEffect(() => {
-    if (!entries.some((entry) => entry.kind === "tool" && entry.running)) return;
+    if (!entries.some((entry) => entry.running && (entry.kind === "tool" || entry.kind === "browser"))) return;
     const timer = window.setInterval(() => setNow(Date.now()), 250);
     return () => window.clearInterval(timer);
   }, [entries]);
@@ -691,7 +669,13 @@ export const AgentPanel = forwardRef<
     : null;
   const showRunningDot = statusText === TASK_RUNNING_LABEL || statusText === BROWSER_RUNNING_LABEL;
   const needle = query.trim().toLowerCase();
-  const visible = useMemo(() => (needle ? entries.filter((entry) => entry.text.toLowerCase().includes(needle)) : entries), [entries, needle]);
+  const matches = useMemo(() => needle ? new Set(entries.filter((entry) => entry.text.toLowerCase().includes(needle)).map((entry) => entry.key)) : null, [entries, needle]);
+  const visibleRows = useMemo(() => matches ? rows.flatMap<ConversationRow>((row) => {
+    if (row.kind === "execution") return [];
+    if (row.kind === "entry") return matches.has(row.entry.key) ? [row] : [];
+    const steps = row.entries.filter((entry) => matches.has(entry.key));
+    return steps.length ? [{ ...row, entries: steps, showSummary: !steps.some(isVisibleStep) }] : [];
+  }) : rows, [matches, rows]);
 
   useEffect(() => {
     if (!suggests || !tabId) return;
@@ -1406,7 +1390,10 @@ export const AgentPanel = forwardRef<
     return list;
   }, [modelView, catalog.providers]);
 
-  const renderEntry = (entry: Entry) => {
+  const openGroups = new Set(rows.flatMap((row) => row.kind === "execution" && (groupOverrides.get(row.key) ?? row.running) ? [row.key] : []));
+  const groupIsOpen = (key: number) => openGroups.has(key);
+
+  const renderEntry = (entry: Entry, groupKey?: number) => {
     switch (entry.kind) {
       case "user": {
         // The user row is a right-aligned column: the bubble, then its meta line (time + actions).
@@ -1437,11 +1424,12 @@ export const AgentPanel = forwardRef<
       }
       case "agent": {
         const model = (entry.model ?? active.model)?.modelName ?? (defaultModelName || "未配置模型");
-        const turn = replyPrompts.get(entry.key);
+        const process = groupKey !== undefined || entry.phase === "commentary";
+        const turn = groupKey === undefined ? replyPrompts.get(entry.key) : undefined;
         const canForkTurn = canFork(turn?.prompt);
         const canRegenerateTurn = canRegenerate(turn?.prompt);
         return (
-          <div key={entry.key} className={`entry agent ${entry.error ? "error" : ""} ${entry.streaming ? "streaming" : ""}`} aria-busy={entry.streaming || undefined}>
+          <div key={entry.key} className={`entry agent ${process ? "process" : ""} ${entry.error ? "error" : ""} ${entry.streaming ? "streaming" : ""}`} aria-busy={entry.streaming || undefined}>
             <Markdown text={entry.text} />
             {(() => {
               // Citation row (B-018/B-036): the pages this turn explicitly referenced.
@@ -1602,7 +1590,7 @@ export const AgentPanel = forwardRef<
   };
 
   /** One step of the task: a browser receipt row, or an execution node with its three blocks. */
-  const renderStep = (entry: Entry) => {
+  const renderStep = (entry: Entry, autoOpen: boolean) => {
     if (entry.kind === "browser") {
       // A browser receipt is a step of the task: one quiet pill row whose state text and dot carry
       // the outcome. Issue codes, outcome and recovery details stay in the task receipts in the
@@ -1610,16 +1598,14 @@ export const AgentPanel = forwardRef<
       return (
         <div key={entry.key} className={`entry tool browser-step ${entry.error ? "error" : ""} ${entry.running ? "running" : ""}`} data-receipt-status={entry.receiptStatus}>
           <div className="tool-block browser-step-head">
-            <span className={`dot ${entry.running ? "spin" : entry.error ? "fail" : entry.receiptStatus === "uncertain" || entry.incomplete ? "review" : "ok"}`} aria-hidden />
+            <span className={`dot ${entry.running ? "spin" : entry.error ? "fail" : entry.receiptAttention || entry.receiptStatus === "uncertain" || entry.incomplete ? "review" : "ok"}`} aria-hidden />
             <span className="tool-text">{`浏览器任务 · ${entry.incomplete ? "已结束" : entry.text}`}</span>
           </div>
         </div>
       );
     }
-    // An execution node: a pill toggle (what ran, its state, how long), then one inset block with
-    // the command, its return and the exit code. It opens while it runs and closes itself when the
-    // call finishes.
-    const open = nodeOverrides.get(entry.key) ?? Boolean(entry.running);
+    // The chat stream opens a running command. Local tasks keep the command details on demand.
+    const open = nodeOverrides.get(entry.key) ?? (autoOpen && Boolean(entry.running));
     const command = toolCommand(entry.input);
     const returned = entry.running ? "等待命令返回…" : entry.output || (entry.incomplete ? "（未收到返回）" : "（无返回）");
     const elapsed = entry.running ? now - (entry.startedAt ?? now) : entry.durationMs ?? 0;
@@ -1649,6 +1635,55 @@ export const AgentPanel = forwardRef<
             {entry.exitCode === undefined ? null : <p className="tool-exit">{`退出码 ${entry.exitCode}`}</p>}
           </div>
         ) : null}
+      </div>
+    );
+  };
+
+  const renderStage = (stage: StageRow) => {
+    const autoOpen = Boolean(stage.chat);
+    const steps = stage.entries.filter(isVisibleStep);
+    const runs = runsOf(steps, (entry) => entry.kind === "browser" ? `receipt:${entry.key}` : entry.tool ?? "");
+    const renderRuns = () => runs.map((run) => {
+      if (run.entries.length === 1) return renderStep(run.entries[0]!, autoOpen);
+      const open = runOverrides.get(run.key) ?? (autoOpen && run.entries.some((entry) => entry.running));
+      return (
+        <div key={run.key} className="tool-run">
+          <button type="button" className="tool-toggle tool-run-head" onClick={() => flip(setRunOverrides, run.key, open)} aria-expanded={open} title="展开/收起同类操作">
+            <span className="tool-toggle-main">
+              <PanelIcon name={TOOL_ICON[run.bucket] ?? "page"} />
+              <span className="tool-title">{runLabel(run.bucket, run.entries.length)}</span>
+            </span>
+            <PanelIcon name="down" />
+          </button>
+          {open ? <div className="tool-run-body">{run.entries.map((entry) => renderStep(entry, autoOpen))}</div> : null}
+        </div>
+      );
+    });
+    const open = stageOverrides.get(stage.key) ?? (autoOpen && stage.entries.some((entry) => entry.running));
+    const kinds = [...new Set(stage.entries.map(stepKind))];
+    const title = kinds.map((kind) => STAGE_LABEL[kind]).join("、");
+    const state = stageStatusLabel(stage.entries);
+    return (
+      <div key={`stage-${stage.key}`} className="tool-stage">
+        {stage.showSummary && steps.length ? (
+          <>
+            <button type="button" className="tool-toggle tool-stage-head" onClick={() => flip(setStageOverrides, stage.key, open)} aria-expanded={open} title={title}>
+              <span className="tool-toggle-main">
+                <PanelIcon name={STAGE_ICON[kinds[0] ?? "other"]} />
+                <span className="tool-title">{title}</span>
+                {state ? <span className="tool-state">{state}</span> : null}
+              </span>
+              <PanelIcon name="down" />
+            </button>
+            {open ? <div className="tool-stage-body">{renderRuns()}</div> : null}
+          </>
+        ) : stage.showSummary ? (
+          <div className="tool-block tool-stage-label">
+            <PanelIcon name={STAGE_ICON[kinds[0] ?? "other"]} />
+            <span className="tool-title" title={title}>{title}</span>
+            {state ? <span className="tool-state">{state}</span> : null}
+          </div>
+        ) : renderRuns()}
       </div>
     );
   };
@@ -1710,13 +1745,13 @@ export const AgentPanel = forwardRef<
             spellCheck={false}
           />
           <span className="hint" aria-live="polite">
-            {needle ? `${visible.length} 条匹配` : ""}
+            {matches ? `${matches.size} 条匹配` : ""}
           </span>
         </div>
       ) : null}
       <div className="agent-thread" data-task-id={active.taskId ?? undefined}>
         <div className="agent-log" role="region" aria-label="对话内容" tabIndex={0} ref={listRef} onScroll={onScroll}>
-          {needle && visible.length === 0 ? (
+          {matches?.size === 0 ? (
             <div className="agent-no-match">
               <p>没有匹配的对话内容</p>
               <button className="chip" onClick={() => { setQuery(""); searchInputRef.current?.focus(); }}>清除搜索</button>
@@ -1747,72 +1782,21 @@ export const AgentPanel = forwardRef<
               ))}
             </div>
           ) : null}
-          {groupEntries(visible).map((block) => {
-            if (block.kind === "single") return renderEntry(block.entry);
-            const groupRunning = block.entries.some((entry) => entry.running);
-            const open = groupOverrides.get(block.key) ?? groupRunning;
-            const startedAt = Math.min(...block.entries.map((entry) => entry.startedAt ?? now));
-            const totalMs = block.entries.reduce((sum, entry) => sum + (entry.durationMs ?? 0), 0);
-            const elapsed = groupRunning ? now - startedAt : totalMs;
-            // A failed or unconfirmed step states that on its own row; the turn row does not repeat it.
-            const state = groupRunning ? "执行中" : "";
-            const stages = runsOf(block.entries, stepKind);
+          {visibleRows.map((row) => {
+            if (row.kind !== "execution") {
+              if (!matches && row.groupKey !== undefined && !groupIsOpen(row.groupKey)) return null;
+              return row.kind === "stage" ? renderStage(row) : renderEntry(row.entry, row.groupKey);
+            }
+            const open = groupIsOpen(row.key);
+            const elapsed = row.running ? Math.max(0, now - (row.startedAt ?? now)) : row.durationMs;
             return (
-              <div key={`group-${block.key}`} className="tool-group" aria-live="off">
-                <button type="button" className="tool-toggle tool-group-head" onClick={() => flip(setGroupOverrides, block.key, open)} aria-expanded={open} title="展开/收起执行步骤">
+              <div key={`group-${row.key}`} className="tool-group">
+                <button type="button" className="tool-toggle tool-group-head" onClick={() => flip(setGroupOverrides, row.key, open)} aria-expanded={open} title="展开/收起执行步骤">
                   <span className="tool-group-title">执行步骤</span>
-                  {state ? <span className="tool-state">{state}</span> : null}
+                  {row.running ? <span className="tool-state">执行中</span> : null}
                   <PanelIcon name="down" />
-                  <span className="tool-group-duration" aria-live="off">{`用时 ${formatDuration(elapsed)}`}</span>
+                  {elapsed === undefined ? null : <span className="tool-group-duration" aria-live="off">{`用时 ${formatDuration(elapsed)}`}</span>}
                 </button>
-                {open ? (
-                  <div className="tool-group-body">
-                    {stages.map((stage) => {
-                      const kind = stage.bucket as StepKind;
-                      const stageOpen = stageOverrides.get(stage.key) ?? stage.entries.some((entry) => entry.running);
-                      const stageState = stageStatusLabel(stage.entries);
-                      // Tabbit's step tree shows no receipt row (2026-12-14 CDP, B-038) and a receipt
-                      // that completed leaves no trace there. A failed, unconfirmed or unended receipt
-                      // keeps its own state row so its state word appears once, on the step row
-                      // (PRD §10 item 56); each receipt is its own row, never run-grouped.
-                      const steps = stage.entries.filter((entry) => entry.kind !== "browser" || entry.error || entry.incomplete || entry.receiptStatus === "uncertain");
-                      const runs = runsOf(steps, (entry) => entry.kind === "browser" ? `receipt:${entry.key}` : entry.tool ?? "");
-                      return (
-                        <div key={`stage-${stage.key}`} className="tool-stage">
-                          <button type="button" className="tool-toggle tool-stage-head" onClick={() => flip(setStageOverrides, stage.key, stageOpen)} aria-expanded={stageOpen} title="展开/收起阶段">
-                            <span className="tool-toggle-main">
-                              <PanelIcon name={STAGE_ICON[kind] ?? "page"} />
-                              <span className="tool-title">{STAGE_LABEL[kind] ?? STAGE_LABEL.other}</span>
-                              {stageState ? <span className="tool-state">{stageState}</span> : null}
-                            </span>
-                            <PanelIcon name="down" />
-                          </button>
-                          {stageOpen ? (
-                            <div className="tool-stage-body">
-                              {runs.map((run) => {
-                                // One call of its kind needs no row of its own; the node is the row.
-                                if (run.entries.length === 1) return renderStep(run.entries[0]!);
-                                const runOpen = runOverrides.get(run.key) ?? run.entries.some((entry) => entry.running);
-                                return (
-                                  <div key={`run-${run.key}`} className="tool-run">
-                                    <button type="button" className="tool-toggle tool-run-head" onClick={() => flip(setRunOverrides, run.key, runOpen)} aria-expanded={runOpen} title="展开/收起同类操作">
-                                      <span className="tool-toggle-main">
-                                        <PanelIcon name={run.bucket === "browser" ? "globe" : TOOL_ICON[run.bucket] ?? "page"} />
-                                        <span className="tool-title">{runLabel(run.bucket, run.entries.length)}</span>
-                                      </span>
-                                      <PanelIcon name="down" />
-                                    </button>
-                                    {runOpen ? <div className="tool-run-body">{run.entries.map(renderStep)}</div> : null}
-                                  </div>
-                                );
-                              })}
-                            </div>
-                          ) : null}
-                        </div>
-                      );
-                    })}
-                  </div>
-                ) : null}
               </div>
             );
           })}
@@ -2075,7 +2059,7 @@ export const AgentPanel = forwardRef<
                 type="button"
                 className="bar-pill session-screenshot"
                 aria-label={screenshotLabel}
-                aria-keyshortcuts={navigator.platform.includes("Mac") ? "Alt+Meta+E" : "Alt+Control+E"}
+                aria-keyshortcuts={CAPTURE_SHORTCUT.aria}
                 title={screenshotLabel}
                 data-tooltip-shortcut={screenshotShortcut}
                 aria-busy={capturingScreenshot}

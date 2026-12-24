@@ -18,7 +18,7 @@ export interface BrowserToolsHost {
 }
 
 /** pi's built-in computer tools, enabled only in local mode. */
-export const COMPUTER_TOOL_NAMES = ["bash", "read", "write", "edit"] as const;
+export const COMPUTER_TOOL_NAMES = ["bash", "powershell", "read", "write", "edit"] as const;
 
 /** The single browser tool of chat mode (ADR 0024). */
 export const CHAT_BROWSER_TOOL = "browser";

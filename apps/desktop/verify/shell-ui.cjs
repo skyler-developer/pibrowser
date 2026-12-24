@@ -103,8 +103,17 @@ async function main() {
     await writeFile(settingsFile, JSON.stringify({ workspaceDir, chromeImportPromptDismissed: true }));
     const { window, js } = await launchShell(profile);
     const only = process.env.PI_BROWSER_VERIFY_ONLY;
-    if (only && !["model", "downloads", "history", "shell", "newtab", "visual", "omnibox", "browser-menu", "projects", "tooltip", "tabs"].includes(only)) throw new Error(`Unknown PI_BROWSER_VERIFY_ONLY: ${only}`);
+    if (only && !["model", "downloads", "history", "shell", "newtab", "visual", "omnibox", "browser-menu", "projects", "tooltip", "tabs", "execution"].includes(only)) throw new Error(`Unknown PI_BROWSER_VERIFY_ONLY: ${only}`);
     if (only === "model") await verifyModelSwitcher(window, js, settingsFile);
+    else if (only === "execution") {
+      await verifyExecutionFolding(window, js);
+      await js(() => window.piBrowser.tabs.create());
+      await until("a fresh log for scrolling", () => js(() => Boolean(document.querySelector(".agent-panel.new-tab.empty"))));
+      window.webContents.debugger.attach("1.3");
+      try { await verifyAgentScrolling(window, js); }
+      finally { window.webContents.debugger.detach(); }
+      console.log("PASS: command details and Markdown scroll independently in the Agent panel");
+    }
     else if (only === "omnibox") await verifyOmniboxSuggestions(window, js);
     else if (only === "downloads") await verifyDownloadsTab(window, js, profile);
     else if (only === "history") await verifyHistoryTab(window, js);
@@ -136,6 +145,7 @@ async function main() {
       await verifyProjectSelection(window, js, profile);
       await verifyTooltips(window, js);
       await verifyShellUi(window, js);
+      await verifyExecutionFolding(window, js);
       await verifyOmniboxSuggestions(window, js);
       await verifyThemeRestart(settingsFile);
       await verifyNewTabWindow(window, js);
@@ -234,7 +244,7 @@ async function verifyTooltips(window, js) {
         return Boolean(result);
       });
       assert.equal(result.text, "截图对话");
-      assert.equal(result.shortcut, process.platform === "darwin" ? "⌥⌘E" : "Ctrl+Alt+E");
+      assert.equal(result.shortcut, process.platform === "darwin" ? "⌥⌘E" : "Ctrl+Shift+E");
       assert.equal(result.top, true);
       assert.deepEqual(result.size, [28, "10px", "6px 9px", "12px", "500", "16px"]);
       assert.deepEqual(result.colors, ["rgb(26, 26, 26)", "rgb(255, 255, 255)"]);
@@ -1019,7 +1029,7 @@ async function verifySettingsExperience(window, js, settingsFile) {
   await js(() => [...document.querySelectorAll(".settings-key-editor button")].find((button) => button.textContent.includes("保存 Key"))?.click());
   await until("key save reports storage without claiming verification", () => js(() => {
     const notice = document.querySelector('[data-setting-row="settings-api-key"] .settings-notice')?.textContent ?? "";
-    return notice.length > 0 && !notice.includes("验证成功") && (notice.includes("已加密保存") || notice.includes("钥匙串不可用"));
+    return notice.length > 0 && !notice.includes("验证成功") && (notice.includes("已加密保存") || notice.includes("安全存储不可用"));
   }));
   if (await js(() => (document.querySelector('[data-setting-row="settings-api-key"] .settings-notice')?.textContent ?? "").includes("已加密保存"))) {
     assert(await js(() => document.querySelector("#settings-api-key").value === ""), "a saved key never echoes back");
@@ -1122,7 +1132,7 @@ async function verifySettingsExperience(window, js, settingsFile) {
 }
 
 // The composer's model quick switcher (ExecPlan 模型供应商目录 阶段 E): it lists only runnable
-// models and opens upward with search and keyboard support, saves through settings.save, keeps the
+// models and opens upward with keyboard support, saves the selection, keeps the
 // previous selection on a failed save, opens the settings page from its pinned footer, and shows
 // the model each task actually announced instead of the current default. The prompt handler is
 // stubbed, so no real model or key is involved.
@@ -1137,7 +1147,23 @@ async function verifyModelSwitcher(window, js, settingsFile) {
     input.focus();
   }, selector, value);
   const readSettings = async () => JSON.parse(await readFile(settingsFile, "utf8"));
-  const switcher = () => js(() => ({ label: document.querySelector("#agent-model-switcher")?.textContent ?? "", value: document.querySelector("#agent-model-switcher")?.dataset.value ?? "" }));
+  const switcher = () => js(() => {
+    const trigger = document.querySelector("#agent-model-switcher");
+    const icon = trigger?.querySelector(".model-switcher-icon");
+    return {
+      label: trigger?.getAttribute("aria-label"),
+      icon: icon?.naturalWidth ? new URL(icon.src).hash : "",
+      iconOnly: trigger?.textContent === "" && !trigger.querySelector(".settings-select-caret"),
+    };
+  });
+  const tooltipView = () => window.contentView.children.find((child) => child.webContents?.getURL().includes("view=shell-tooltip"));
+  const tooltipText = () => tooltipView()?.webContents.executeJavaScript('document.querySelector(".tooltip")?.textContent ?? ""');
+  const switcherCenter = () => js(() => {
+    const rect = document.querySelector("#agent-model-switcher").getBoundingClientRect();
+    return { x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height / 2) };
+  });
+  const hoverDebugger = window.webContents.debugger;
+  const moveTo = (target) => hoverDebugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseMoved", x: target.x, y: target.y });
   // The model control must stay readable: focusable, and naming the model in its accessible name.
   const footer = () => js(() => {
     const trigger = document.querySelector(".message-footer .model-trigger");
@@ -1148,12 +1174,15 @@ async function verifyModelSwitcher(window, js, settingsFile) {
   // providers are always listed, key or not, so switching between them needs no stored key.
   await js(() => window.piBrowser.settings.save({ customProviders: [
     { id: "custom-a", name: "验证网关甲", baseUrl: "http://127.0.0.1:9/v1", api: "openai-completions", models: [{ id: "model-a", name: "Alpha Model" }] },
-    { id: "custom-b", name: "验证网关乙", baseUrl: "http://127.0.0.1:9/v1", api: "openai-completions", models: [{ id: "model-b", name: "Beta Model" }] },
+    { id: "custom-b", name: "验证网关乙", baseUrl: "http://127.0.0.1:9/v1", api: "openai-completions", models: [{ id: "anthropic/claude-sonnet-4", name: "Claude Sonnet 4 through the test gateway" }] },
   ] }));
   window.setContentSize(1280, 800);
   await js(() => window.piBrowser.tabs.create());
   await until("new-tab composer shows the model switcher", () => js(() => Boolean(document.querySelector(".agent-panel.new-tab.empty #agent-model-switcher"))));
-  await until("the trigger shows the default model's short name", async () => (await switcher()).label === "DeepSeek Flash");
+  await until("the trigger shows only the DeepSeek icon and names the model for assistive technology", async () => {
+    const trigger = await switcher();
+    return trigger.iconOnly && trigger.icon === "#deepseek" && trigger.label === "DeepSeek Flash";
+  });
 
   // The menu lists only runnable models: the keyless default stays with an explicit badge, the
   // custom endpoint appears, the note explains the timing, and the manage action stays pinned.
@@ -1167,8 +1196,8 @@ async function verifyModelSwitcher(window, js, settingsFile) {
     const options = [...menu.querySelectorAll("[role='option']")];
     const selected = options.find((option) => option.dataset.value === "deepseek\ndeepseek-flash");
     const alpha = options.find((option) => option.dataset.value === "custom-a\nmodel-a");
-    const beta = options.find((option) => option.dataset.value === "custom-b\nmodel-b");
-    return Boolean(selected && alpha && beta) &&
+    const beta = options.find((option) => option.dataset.value === "custom-b\nanthropic/claude-sonnet-4");
+    return Boolean(selected && alpha) && beta?.querySelector("strong")?.textContent === "Claude Sonnet 4 through the test gateway" &&
       selected.querySelector(".settings-chip")?.textContent === "未设置 Key" &&
       selected.getAttribute("aria-selected") === "true" &&
       menu.textContent.includes("用于之后发送的消息") &&
@@ -1209,14 +1238,34 @@ async function verifyModelSwitcher(window, js, settingsFile) {
     const trigger = document.querySelector("#agent-model-switcher");
     const active = document.querySelector('#agent-model-switcher-menu [role="option"].active');
     const named = trigger?.getAttribute("aria-activedescendant") ? document.getElementById(trigger.getAttribute("aria-activedescendant")) : null;
-    return active?.dataset.value === "custom-b\nmodel-b" && Boolean(trigger?.getAttribute("aria-activedescendant")) && named === active;
+    return active?.dataset.value === "custom-b\nanthropic/claude-sonnet-4" && Boolean(trigger?.getAttribute("aria-activedescendant")) && named === active;
   }));
   await key("Enter");
   await until("keyboard selection saves the new default", async () => {
     const saved = await readSettings();
-    return saved.selectedModel.providerId === "custom-b" && saved.selectedModel.modelId === "model-b" &&
-      saved.modelByProvider["custom-b"] === "model-b" && (await switcher()).label === "Beta Model";
+    const trigger = await switcher();
+    return saved.selectedModel.providerId === "custom-b" && saved.selectedModel.modelId === "anthropic/claude-sonnet-4" &&
+      saved.modelByProvider["custom-b"] === "anthropic/claude-sonnet-4" &&
+      trigger.iconOnly && trigger.icon === "#claude" && trigger.label === "Claude Sonnet 4 through the test gateway";
   });
+
+  // Check the native tooltip with a real pointer, using a long name to exercise the full label.
+  const attachedForHover = !hoverDebugger.isAttached();
+  try {
+    if (attachedForHover) hoverDebugger.attach("1.3");
+    await js(() => document.activeElement?.blur());
+    await moveTo({ x: 2, y: 2 });
+    await until("the native tooltip renderer is ready", () => tooltipView()?.webContents.executeJavaScript('document.body.classList.contains("shell-tooltip-view")'));
+    const point = await switcherCenter();
+    await until("hovering the Claude icon shows the full model name", async () => {
+      await moveTo(point);
+      return await tooltipText() === "Claude Sonnet 4 through the test gateway";
+    });
+    await moveTo({ x: 2, y: 2 });
+    await until("moving away hides the model name tooltip", () => !tooltipView().getVisible());
+  } finally {
+    if (attachedForHover && hoverDebugger.isAttached()) hoverDebugger.detach();
+  }
 
   // A failed save keeps the previous selection on screen and in the file, with a retryable error.
   // settings.json is written through tmp+rename, so a read-only file no longer blocks the save
@@ -1231,7 +1280,7 @@ async function verifyModelSwitcher(window, js, settingsFile) {
     await until("a failed save reports a retryable error and keeps the selection", async () => {
       const saved = await readSettings();
       return await js(() => (document.querySelector(".agent-action-error")?.textContent ?? "").includes("模型切换保存失败")) &&
-        (await switcher()).label === "Beta Model" && saved.selectedModel.providerId === "custom-b";
+        (await switcher()).icon === "#claude" && saved.selectedModel.providerId === "custom-b";
     });
   } finally {
     await rm(tempSettings, { recursive: true, force: true });
@@ -1240,8 +1289,9 @@ async function verifyModelSwitcher(window, js, settingsFile) {
   await js(() => [...document.querySelectorAll("#agent-model-switcher-menu [role='option']")].find((option) => option.dataset.value === "custom-a\nmodel-a").click());
   await until("retrying the same selection saves it", async () => {
     const saved = await readSettings();
+    const trigger = await switcher();
     return saved.selectedModel.providerId === "custom-a" && saved.selectedModel.modelId === "model-a" &&
-      (await switcher()).label === "Alpha Model";
+      trigger.iconOnly && trigger.icon === "#model" && trigger.label === "Alpha Model";
   });
   await until("the successful retry clears the error report", () => js(() => !document.querySelector(".agent-action-error")));
 
@@ -1333,7 +1383,7 @@ async function verifyModelSwitcher(window, js, settingsFile) {
     const trigger = document.querySelector("#agent-model-switcher");
     const statusRow = document.querySelector('.agent-status-row[role="status"]');
     return {
-      label: trigger.textContent,
+      label: trigger.getAttribute("aria-label"),
       expanded: trigger.getAttribute("aria-expanded"),
       menuOpen: Boolean(document.querySelector("#agent-model-switcher-menu")),
       statusTextOnly: Boolean(statusRow) && statusRow.textContent === statusRow.querySelector(".agent-status")?.textContent,
@@ -1344,32 +1394,19 @@ async function verifyModelSwitcher(window, js, settingsFile) {
   // The disabled trigger still says why: a real pointer over it draws the shell tooltip with the
   // reason. A scroll that cannot move the trigger keeps the tooltip; a scroll of an element that
   // holds it hides the tooltip; moving away gives the title back.
-  const reason = "任务运行中，结束后可切换模型";
+  const reason = "Alpha Model\n任务运行中，结束后可切换模型";
   assert.equal(await js(() => document.querySelector("#agent-model-switcher").getAttribute("title")), reason);
-  const reasonTooltip = () => window.contentView.children.find((child) => child.webContents?.getURL().includes("view=shell-tooltip"));
-  const reasonTipText = async () => {
-    const view = reasonTooltip();
-    if (!view) return null;
-    return await view.webContents.executeJavaScript('document.querySelector(".tooltip")?.textContent ?? ""');
-  };
-  const hoverDebugger = window.webContents.debugger;
   const attachedHere = !hoverDebugger.isAttached();
   try {
     if (attachedHere) hoverDebugger.attach("1.3");
-    await until("shell tooltip's native view loads", () => Boolean(reasonTooltip()));
-    await until("shell tooltip's renderer has mounted", () => reasonTooltip().webContents.executeJavaScript('document.body.classList.contains("shell-tooltip-view")'));
-    const point = await js(() => {
-      const rect = document.querySelector("#agent-model-switcher").getBoundingClientRect();
-      return { x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height / 2) };
-    });
-    const moveTo = (target) => hoverDebugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseMoved", x: target.x, y: target.y });
+    const point = await switcherCenter();
     const hoverUntilShown = (label) => until(label, async () => {
       await moveTo(point);
-      return await reasonTipText() === reason;
+      return await tooltipText() === reason;
     });
     const awayUntilRestored = (label) => until(label, async () => {
       await moveTo({ x: 2, y: 2 });
-      return (await reasonTipText()) !== reason &&
+      return (await tooltipText()) !== reason &&
         await js((expected) => document.querySelector("#agent-model-switcher").getAttribute("title") === expected, reason);
     });
     await hoverUntilShown("hovering the disabled switcher shows why it is disabled");
@@ -1378,19 +1415,19 @@ async function verifyModelSwitcher(window, js, settingsFile) {
     // for real, so following the tail does not shift the composer under the parked pointer.
     assert(await js(() => Boolean(document.querySelector(".agent-log")?.dispatchEvent(new Event("scroll")))), "the conversation log takes a scroll event");
     await new Promise((resolve) => setTimeout(resolve, 200));
-    assert.equal(await reasonTipText(), reason, "scrolling the conversation log keeps the reason tooltip");
+    assert.equal(await tooltipText(), reason, "scrolling the conversation log keeps the reason tooltip");
     // The same scroll conceals the tooltip once the anchor itself has moved, since a placed tooltip
     // would then point at the wrong place. The shift keeps the trigger under the parked pointer.
     await js(() => { document.querySelector("#agent-model-switcher").closest(".agent-input").style.transform = "translateY(12px)"; });
     await js(() => document.querySelector(".agent-log").dispatchEvent(new Event("scroll")));
-    await until("a scroll that moved the anchor hides the tooltip", async () => (await reasonTipText()) !== reason);
+    await until("a scroll that moved the anchor hides the tooltip", async () => (await tooltipText()) !== reason);
     await js(() => { document.querySelector("#agent-model-switcher").closest(".agent-input").style.transform = ""; });
     await awayUntilRestored("moving the pointer away gives the title back");
     await hoverUntilShown("hovering again shows the reason");
     await awayUntilRestored("moving the pointer away hides a shown tooltip and gives the title back");
     await hoverUntilShown("hovering once more shows the reason");
     await js(() => document.querySelector("#agent-model-switcher").closest(".agent-input")?.dispatchEvent(new Event("scroll")));
-    await until("a scroll of the element that holds the trigger hides the tooltip", async () => (await reasonTipText()) !== reason);
+    await until("a scroll of the element that holds the trigger hides the tooltip", async () => (await tooltipText()) !== reason);
     await awayUntilRestored("moving the pointer away gives the title back after the holding element scrolled");
   } finally {
     if (attachedHere && hoverDebugger.isAttached()) hoverDebugger.detach();
@@ -1406,7 +1443,7 @@ async function verifyModelSwitcher(window, js, settingsFile) {
   window.webContents.send("agent:event", multiTaskId, { kind: "done", id: 99, text: "只有一个 400，接下来排查", sessionFile: "" });
   await until("the finished task shows one footer under its last reply", async () => {
     const replies = await multiReplies();
-    return replies.filter((el) => el.footers).length === 1 && replies[1].model.includes("任务模型 multi");
+    return replies.filter((el) => el.footers).length === 1 && replies.at(-1)?.model.includes("任务模型 multi");
   });
   await until("a finished conversation re-enables the switcher without reopening its menu", () => js(() => {
     const trigger = document.querySelector("#agent-model-switcher");
@@ -1492,52 +1529,36 @@ async function verifyModelSwitcher(window, js, settingsFile) {
   // which verify:task-browser covers on the host side.
   sendReceipt({ kind: "done", id: 100, text: "", sessionFile: "", completion: "needs-handoff" });
   await until("receipt rows read as quiet state lines without evidence text", () => js(() => {
-    // The step tree is collapsed once the task is over, so a reader opens it level by level.
-    document.querySelector('.tool-group-head[aria-expanded="false"]')?.click();
-    for (const head of document.querySelectorAll('.tool-stage-head[aria-expanded="false"], .tool-run-head[aria-expanded="false"]')) head.click();
     const log = document.querySelector(".agent-log");
     const result = [...document.querySelectorAll(".entry.result")].at(-1);
-    // A completed receipt renders no tree row (B-038, Tabbit alignment); a problem receipt renders its own step row.
-    // A needs-handoff turn gets no result row, so the last result row stays the previous turn's.
-    return log?.textContent.includes("浏览了网页") && log.textContent.includes("已完成") &&
+    // Handoff keeps the stage inline. The last result row still belongs to the previous turn.
+    return log?.textContent.includes("浏览了网页") &&
       !result?.textContent.includes("需要接管") &&
       !log.textContent.includes("NAVIGATION_HTTP_ERROR") &&
       !log.textContent.includes("浏览器任务 · 完成") &&
       !log.textContent.includes("保留 1 个标签") && !log.textContent.includes("[object Object]");
   }));
-  // Open every collapsed group one at a time — a lone receipt after the turn ends forms its own
-  // group, and its stage head only exists once that group's body renders.
-  for (let opened = true; opened;) {
-    opened = await js(() => {
-      const head = document.querySelector('.tool-group-head[aria-expanded="false"]');
-      head?.click();
-      return Boolean(head);
-    });
-  }
   await js(() => {
     for (const head of document.querySelectorAll('.tool-stage-head[aria-expanded="false"], .tool-run-head[aria-expanded="false"]')) head.click();
   });
   await until("problem receipts render their own step rows", () => js(() => document.querySelectorAll(".browser-step").length > 0));
   const receiptState = await js(() => {
     // A completed receipt renders no tree row (B-038); a failed, unconfirmed or unended receipt is
-    // its own step row carrying the state word once (PRD §10 item 56). Turn and stage rows never
-    // repeat a step's failure or uncertainty: the stage holding a problem receipt shows no state
-    // word of its own, and a group head only ever reads 执行中.
+    // its own step row carrying the state word once (PRD §10 item 56). The stage holding a problem
+    // receipt shows no state word of its own.
     const steps = [...document.querySelectorAll(".browser-step")];
-    const groupStates = [...document.querySelectorAll(".tool-group-head")].map((head) => head.querySelector(".tool-state")?.textContent ?? "");
     const problemStageStates = [...document.querySelectorAll(".tool-stage")]
       .filter((stage) => [...stage.querySelectorAll(".browser-step")].some((step) => step.textContent.includes("结果待核对")))
       .map((stage) => stage.querySelector(".tool-stage-head .tool-state")?.textContent ?? "");
     return {
       texts: steps.map((step) => step.textContent),
       completedRow: steps.some((step) => step.textContent.includes("完成")),
-      groupStates,
       problemStageStates,
       stray: document.querySelectorAll(".agent-log > .entry.browser").length,
     };
   });
   assert(receiptState.texts.filter((text) => text.includes("结果待核对")).length === 1 && receiptState.texts.some((text) => text.includes("已结束")) &&
-    !receiptState.completedRow && receiptState.groupStates.every((state) => state === "" || state === "执行中") &&
+    !receiptState.completedRow &&
     receiptState.problemStageStates.length > 0 && receiptState.problemStageStates.every((state) => state === "") && receiptState.stray === 0,
   `problem receipts surface once on their own step rows and completed ones stay out of the tree: ${JSON.stringify(receiptState)}`);
 
@@ -1626,7 +1647,6 @@ async function verifyModelSwitcher(window, js, settingsFile) {
           if (width === 360) {
             await until("receipt detail tree expands", () => js(() => {
               // Idempotent: the tree may already be open from the evidence assertion above.
-              document.querySelector('.tool-group-head[aria-expanded="false"]')?.click();
               for (const head of document.querySelectorAll('.tool-stage-head[aria-expanded="false"], .tool-run-head[aria-expanded="false"]')) head.click();
               const steps = [...document.querySelectorAll(".browser-step")];
               return steps.length > 0 && steps.every((step) => step.getBoundingClientRect().height > 0);
@@ -3162,6 +3182,8 @@ async function verifyTabInteractions(window, js) {
     // The hover lands on a page that finished loading: Chromium clears the hovered link while a
     // navigation in the page is still settling, which would reset the bubble the fake event below starts.
     await until("the hovered tab finished loading", async () => !((await tabs()).find((tab) => tab.id === hovered.id))?.loading);
+    // Park the pointer away from the bubble before checking its docked position.
+    viewOf(hovered).webContents.emit("before-mouse-event", {}, { type: "mouseMove", x: 10, y: 10 });
     viewOf(hovered).webContents.emit("update-target-url", null, "https://tabs.example/hovered");
     // The page area is narrow at this point, so the URL may be elided in the middle; it always starts with its origin.
     await until("the hovered link is shown", () => bubbleJs(() => {
@@ -3842,6 +3864,8 @@ async function verifyShellUi(window, js) {
     const idleMode = modes.querySelector('.bar-pill[aria-pressed="false"]');
     const indicator = getComputedStyle(modes, "::before");
     const model = panel.querySelector(".model-switcher .settings-select-trigger");
+    const modelRect = model.getBoundingClientRect();
+    const modelIcon = model.querySelector(".model-switcher-icon");
     const S = (element) => getComputedStyle(element);
     return parseFloat(S(sidebar).borderLeftWidth) === 0 &&
       S(panel).backgroundColor === (dark ? "rgb(35, 35, 36)" : "rgb(244, 244, 246)") &&
@@ -3861,7 +3885,9 @@ async function verifyShellUi(window, js) {
       indicator.backgroundColor === (dark ? "rgba(255, 255, 255, 0.12)" : "rgba(255, 255, 255, 0.55)") &&
       S(activeMode).backgroundColor === "rgba(0, 0, 0, 0)" && S(activeMode).color === (dark ? "rgba(255, 255, 255, 0.75)" : "rgba(0, 0, 0, 0.75)") &&
       S(idleMode).color === (dark ? "rgba(255, 255, 255, 0.45)" : "rgba(0, 0, 0, 0.45)") &&
-      Math.round(model.getBoundingClientRect().height) === 32 && S(model).fontSize === "13px" && S(model).padding === "0px 6px 0px 8px" && S(model).borderRadius === "999px";
+      Math.round(modelRect.width) === 32 && Math.round(modelRect.height) === 32 && S(model).borderRadius === "50%" &&
+      Boolean(model.getAttribute("aria-label")) && model.textContent === "" && modelIcon?.naturalWidth > 0 &&
+      modelIcon.width === 16 && modelIcon.height === 16;
   }), "the right AI panel matches Tabbit's surface, header, composer, editor, reference, segmented modes and model trigger");
 
   const search = '.agent-head button[aria-label="搜索对话"]';
@@ -4612,6 +4638,114 @@ async function verifyNavigationError(page, js) {
     await page.webContents.loadFile(join(__dirname, "pages", "tab-a.html"));
   }
   console.log("PASS: failed navigation address, retry, and native Back/Forward history");
+}
+
+async function verifyExecutionFolding(window, js) {
+  await js(() => window.piBrowser.agent.setMode("local"));
+  await js(() => window.piBrowser.tabs.create());
+  await until("blank local session", () => js(() => Boolean(document.querySelector(".agent-panel.new-tab.empty"))));
+  let count = 0;
+  const promptHandler = ipcMain._invokeHandlers.get("agent:prompt");
+  ipcMain.removeHandler("agent:prompt");
+  ipcMain.handle("agent:prompt", () => `execution-fold-${++count}`);
+  const submit = async (text) => {
+    await js(composerSet, COMPOSER, text);
+    await until("execution prompt can send", () => js(() => document.querySelector("button.send[aria-label='发送']")?.disabled === false));
+    const id = `execution-fold-${count + 1}`;
+    await js(() => document.querySelector("button.send[aria-label='发送']").click());
+    await until("execution task attached", () => js((id) => document.querySelector(".agent-thread")?.dataset.taskId === id, id));
+    return (event) => window.webContents.send("agent:event", id, event);
+  };
+  const head = ".tool-group-head";
+  const final = "## 核对结论\n\n- 第一项\n- 第二项";
+  const source = "回合中的过程说明";
+  const start = (callId, tool) => ({ kind: "tool", phase: "start", callId, tool, input: JSON.stringify({ path: callId }) });
+  const end = (callId, tool, exitCode = 0) => ({ kind: "tool", phase: "end", callId, tool, exitCode, durationMs: 300, output: "返回内容" });
+  try {
+    const send = await submit("分组检查");
+    const sources = [{ url: "https://example.test/source", title: "引用的核对页面" }];
+    send({ kind: "sources", sources });
+    send({ kind: "thinking", text: "计划先读两个文件" });
+    send({ kind: "message", phase: "commentary", text: source });
+    send(start("first", "read"));
+    await until("the running timeline shows the prose and the tool with its details closed", () => js((source) =>
+      document.querySelector(".agent-log").textContent.includes(source) &&
+      !document.querySelector(".tool-group-head") &&
+      document.querySelector('.entry.tool[data-tool="read"] button')?.getAttribute("aria-expanded") === "false", source));
+    send(end("first", "read"));
+    send(start("second", "read"));
+    send(end("second", "read"));
+    send(start("before-steer", "bash"));
+    send({ kind: "steered", queueId: "execution-steer", text: "继续核对" });
+    send(end("before-steer", "bash", 7));
+    send({ kind: "message", phase: "commentary", text: "追问后的说明" });
+    send(start("after-steer", "bash"));
+    send(end("after-steer", "bash"));
+    send({ kind: "file", path: join(tmpdir(), "fold-result.txt") });
+    send({ kind: "text_delta", delta: final });
+    await until("the streamed answer stays visible and both process segments collapse", () => js((head, source) => {
+      const log = document.querySelector(".agent-log");
+      const groups = [...log.querySelectorAll(head)];
+      const answer = log.querySelector(".entry.agent.streaming");
+      return groups.length === 2 && groups.every((group) => group.getAttribute("aria-expanded") === "false") &&
+        !log.textContent.includes(source) && !log.textContent.includes("追问后的说明") && !log.querySelector(".tool-stage") &&
+        Boolean(answer) && !answer.querySelector(".message-footer") && answer.querySelector("h2")?.textContent === "核对结论" &&
+        answer.querySelectorAll("li").length === 2 && answer.querySelector(".source-chip")?.textContent === "引用的核对页面" &&
+        log.querySelector(".file-card .file-name")?.textContent === "fold-result.txt";
+    }, head, source));
+    send({ kind: "message", phase: "final_answer", text: final });
+    send({ kind: "done", id: 1, text: final, sessionFile: "" });
+    await until("the settled group shows one turn duration and the final reply has its footer", () => js(() =>
+      document.querySelectorAll(".tool-group-duration").length === 1 && Boolean(document.querySelector(".agent-log .message-footer"))));
+    await js(() => document.querySelector(".sidebar-toggle")?.click());
+    await until("session history reveals the search action", () => js(() => Boolean(document.querySelector('.history-head button[aria-label="搜索对话"]'))));
+    await js(() => document.querySelector('.history-head button[aria-label="搜索对话"]').click());
+    await until("the conversation search is ready", () => js(() => Boolean(document.querySelector(".agent-search input"))));
+    await js((text) => {
+      const input = document.querySelector(".agent-search input");
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, text);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    }, source);
+    await until("search reveals the matching folded commentary", () => js((text) =>
+      document.querySelector(".agent-log .entry.agent.process")?.textContent.trim() === text &&
+      document.querySelector(".agent-search .hint")?.textContent === "1 条匹配" && !document.querySelector(".tool-group-head"), source));
+    await js(() => document.querySelector(".agent-search input").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+    await until("closing search restores both folded segments", () => js(() => !document.querySelector(".agent-search") &&
+      document.querySelectorAll('.tool-group-head[aria-expanded="false"]').length === 2));
+
+    await js(() => document.querySelector(".tool-group-head").focus());
+    window.webContents.sendInputEvent({ type: "keyDown", keyCode: "Space" });
+    window.webContents.sendInputEvent({ type: "keyUp", keyCode: "Space" });
+    await until("keyboard opening reveals only its own segment in order", () => js((source) => {
+      const log = document.querySelector(".agent-log");
+      const text = log.textContent;
+      const stage = log.querySelector(".tool-stage-head");
+      const groups = [...log.querySelectorAll(".tool-group-head")];
+      return groups[0]?.getAttribute("aria-expanded") === "true" && groups[1]?.getAttribute("aria-expanded") === "false" &&
+        document.activeElement === groups[0] && stage?.textContent.includes("读取了文件、运行了命令") &&
+        text.indexOf(source) < text.indexOf("读取了文件、运行了命令") && text.indexOf("读取了文件、运行了命令") < text.indexOf("继续核对");
+    }, source));
+    await js(() => document.querySelector(".tool-stage-head").click());
+    await until("repeated operations and the failed command are drillable", () => js(() =>
+      document.querySelector(".tool-run-head")?.textContent.includes("读取文件 ×2") &&
+      document.querySelector('.entry.tool[data-tool="bash"] .tool-state')?.textContent === "失败"));
+    await js(() => document.querySelector('.entry.tool[data-tool="bash"] button').click());
+    await until("the failed command retains its exit code", () => js(() => document.querySelector(".tool-exit")?.textContent === "退出码 7"));
+
+    const stop = await submit("停止检查");
+    stop({ kind: "message", phase: "commentary", text: "停止前的说明" });
+    stop(start("unfinished", "write"));
+    stop({ kind: "cancelled", id: 2, sessionFile: "" });
+    await until("stopping retains the timeline and incomplete command", () => js(() => {
+      const log = document.querySelector(".agent-log");
+      return log.querySelectorAll(".tool-group-head").length === 2 && log.textContent.includes("停止前的说明") &&
+        log.textContent.includes("已暂停生成") && [...log.querySelectorAll(".tool-stage-head")].some((button) => button.textContent.includes("修改了文件"));
+    }));
+    console.log("PASS: local execution timeline, streaming fold, steered sections, search, sources, files, keyboard disclosure, failed and stopped commands");
+  } finally {
+    ipcMain.removeHandler("agent:prompt");
+    ipcMain.handle("agent:prompt", promptHandler);
+  }
 }
 
 async function verifyAgentScrolling(window, js) {

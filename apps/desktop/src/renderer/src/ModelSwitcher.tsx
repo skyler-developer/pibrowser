@@ -7,6 +7,7 @@ import { t } from "./ui-text";
 
 import { useMemo, useRef } from "react";
 import type { CustomProviderConfig, ModelSelectionUpdate } from "../../shared/ipc";
+import modelIconsUrl from "./assets/model-icons.svg?no-inline";
 import { resolveModelName, useModelCatalog } from "./ModelCatalogClient";
 import { SearchableSelect, type SearchableOption } from "./SearchableSelect";
 
@@ -16,6 +17,91 @@ export interface ModelSelectionView {
   modelByProvider: Record<string, string>;
   customProviders: CustomProviderConfig[];
   hasApiKeys: Record<string, boolean>;
+}
+
+const MODEL_ICONS: ReadonlyMap<string, string> = new Map([
+  ["claude", "claude"],
+  ["deepseek", "deepseek"],
+  ["doubao", "doubao"],
+  ["gemini", "gemini"],
+  ["gemma", "gemma"],
+  ["glm", "zai"],
+  ["gpt", "openai"],
+  ["grok", "grok"],
+  ["hunyuan", "hunyuan"],
+  ["kimi", "kimi"],
+  ["ling", "ling"],
+  ["llama", "meta"],
+  ["minimax", "minimax"],
+  ["mimo", "xiaomimimo"],
+  ["mistral", "mistral"],
+  ["ministral", "mistral"],
+  ["codestral", "mistral"],
+  ["magistral", "mistral"],
+  ["muse", "meta"],
+  ["nemotron", "nvidia"],
+  ["o1", "openai"],
+  ["o3", "openai"],
+  ["o4", "openai"],
+  ["qwen", "qwen"],
+  ["qwq", "qwen"],
+]);
+
+const PROVIDER_ICONS: ReadonlyMap<string, string> = new Map([
+  ["ant-ling", "ling"],
+  ["anthropic", "claude"],
+  ["baseten", "baseten"],
+  ["cerebras", "cerebras"],
+  ["dashscope", "qwen"],
+  ["deepseek", "deepseek"],
+  ["fireworks", "fireworks"],
+  ["gemini-openai", "gemini"],
+  ["github-copilot", "copilot"],
+  ["google", "gemini"],
+  ["groq", "groq"],
+  ["huggingface", "huggingface"],
+  ["kimi-coding", "kimi"],
+  ["lmstudio", "lmstudio"],
+  ["meta", "meta"],
+  ["minimax", "minimax"],
+  ["minimax-cn", "minimax"],
+  ["mistral", "mistral"],
+  ["moonshot", "kimi"],
+  ["moonshotai", "kimi"],
+  ["moonshotai-cn", "kimi"],
+  ["nvidia", "nvidia"],
+  ["ollama", "ollama"],
+  ["openai", "openai"],
+  ["opencode", "opencode"],
+  ["opencode-go", "opencode"],
+  ["openrouter", "openrouter"],
+  ["perplexity", "perplexity"],
+  ["qwen-token-plan", "qwen"],
+  ["qwen-token-plan-cn", "qwen"],
+  ["qwen-token-plan-individual", "qwen"],
+  ["qwen-token-plan-individual-cn", "qwen"],
+  ["siliconflow", "siliconcloud"],
+  ["together", "together"],
+  ["vercel-ai-gateway", "vercel"],
+  ["volcengine-ark", "doubao"],
+  ["xai", "grok"],
+  ["xiaomi", "xiaomimimo"],
+  ["xiaomi-token-plan-ams", "xiaomimimo"],
+  ["xiaomi-token-plan-cn", "xiaomimimo"],
+  ["xiaomi-token-plan-sgp", "xiaomimimo"],
+  ["zai", "zai"],
+  ["zai-coding-cn", "zai"],
+  ["zhipu", "zai"],
+]);
+
+function modelIconId(selection: ModelSelectionView["selectedModel"] | undefined, label: string): string {
+  if (!selection) return "model";
+  // Gateways and local runtimes can expose several vendors. Match the model's family first, even
+  // when the ID is namespaced (e.g. anthropic/claude-sonnet-4) or an alias has a recognizable label.
+  const model = selection.modelId.toLowerCase().split("/").at(-1) ?? "";
+  const family = /^(o[134](?![\da-z])|[a-z]+)/.exec(model)?.[0] ?? "";
+  const labelFamily = /^(o[134](?![\da-z])|[a-z]+)/.exec(label.trim().toLowerCase())?.[0] ?? "";
+  return MODEL_ICONS.get(family) ?? MODEL_ICONS.get(labelFamily) ?? PROVIDER_ICONS.get(selection.providerId) ?? "model";
 }
 
 /** Option values pair provider and model ids; a newline separator never appears in either id. */
@@ -95,6 +181,8 @@ export function ModelSwitcher({ id, view, disabled, onOpenSettings, onSave, onEr
   };
 
   const selectedLabel = view ? resolveModelName(catalog.providers, view.customProviders, view.selectedModel) || t("选择模型", "Choose a model") : t("选择模型", "Choose a model");
+  const icon = modelIconId(view?.selectedModel, selectedLabel);
+  const disabledReason = t("任务运行中，结束后可切换模型", "A task is running; you can switch models once it finishes");
   // A catalog failure still leaves custom endpoints pickable; only a missing settings view blocks.
   const status = !view ? "loading" : catalog.status === "error" && view.customProviders.length > 0 ? "ready" : catalog.status;
 
@@ -103,12 +191,13 @@ export function ModelSwitcher({ id, view, disabled, onOpenSettings, onSave, onEr
       id={id}
       className="model-switcher"
       disabled={disabled}
-      disabledReason={t("任务运行中，结束后可切换模型", "A task is running; you can switch models once it finishes")}
+      disabledReason={`${selectedLabel}\n${disabledReason}`}
       forceUp
       searchable={false}
       listLabel={t("可选模型", "Available models")}
       value={view ? optionValue(view.selectedModel.providerId, view.selectedModel.modelId) : ""}
       selectedLabel={selectedLabel}
+      triggerIcon={<img className="model-switcher-icon" src={`${modelIconsUrl}#${icon}`} alt="" width={16} height={16} draggable={false} />}
       options={options}
       onChange={choose}
       status={status}
