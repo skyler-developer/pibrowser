@@ -236,6 +236,53 @@ async function main() {
 
     // Mixed-language content can be translated even when the document declares the target language.
     const tab = await openTab(`${base}/page`);
+    try {
+      let targets;
+      for (const [width, theme, layout] of [[1160, "light", "horizontal"], [640, "dark", "vertical"]]) {
+        window.setContentSize(width, 760);
+        nativeTheme.themeSource = theme;
+        await js((tabLayout) => window.piBrowser.settings.save({ tabLayout }), layout);
+        await until("the address bar follows the window size, theme, and tab layout", () => js((width, theme, layout) =>
+          innerWidth === width && matchMedia("(prefers-color-scheme: " + theme + ")").matches &&
+          document.documentElement.dataset.tabLayout === layout, width, theme, layout));
+        targets = await js(() => {
+          const pill = document.querySelector(".omnibox");
+          const field = pill.querySelector(".input").getBoundingClientRect();
+          const box = pill.getBoundingClientRect();
+          const buttons = [pill.querySelector(".star"), pill.querySelector(".translation-trigger")];
+          return buttons.map((button, index) => {
+            const rect = button.getBoundingClientRect();
+            const x = Math.round(rect.left + rect.width / 2);
+            const y = Math.round(rect.top + rect.height / 2);
+            const previous = index === 0 ? field : buttons[index - 1].getBoundingClientRect();
+            return {
+              x, y,
+              fits: rect.left >= previous.right && rect.right <= box.right &&
+                rect.top >= box.top && rect.bottom <= box.bottom && rect.width >= 24 && rect.height >= 24,
+              hit: button.contains(document.elementFromPoint(x, y)),
+            };
+          });
+        });
+        assert(targets.every(({ fits, hit }) => fits && hit), "omnibox actions fit and are individually clickable in " + layout + " layout");
+      }
+      const clickTarget = ({ x, y }) => {
+        window.webContents.sendInputEvent({ type: "mouseDown", x, y, button: "left", clickCount: 1 });
+        window.webContents.sendInputEvent({ type: "mouseUp", x, y, button: "left", clickCount: 1 });
+      };
+      window.webContents.focus();
+      clickTarget(targets[0]);
+      await until("the bookmark button saves the current page", () => js(() => document.querySelector(".omnibox .star").getAttribute("aria-pressed") === "true"));
+      clickTarget(targets[0]);
+      await until("the bookmark button removes the current page", () => js(() => document.querySelector(".omnibox .star").getAttribute("aria-pressed") === "false"));
+      clickTarget(targets[1]);
+      await until("clicking the separate translation button opens its panel", async () =>
+        bubbleView()?.getVisible() && await bubbleJs(() => Boolean(document.querySelector(".translation-popup"))));
+      await js(() => window.piBrowser.translation.closePanel());
+    } finally {
+      window.setContentSize(1160, 760);
+      nativeTheme.themeSource = originalTheme;
+      await js(() => window.piBrowser.settings.save({ tabLayout: "horizontal" }));
+    }
     assert.equal(await blocks(tab.contents), 0, "nothing is translated yet");
     clickItem(await rightClick(tab.contents, 6, 6), isPageTranslate, "翻译");
 

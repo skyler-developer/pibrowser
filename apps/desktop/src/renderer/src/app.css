@@ -304,10 +304,38 @@ body:has(.browser-menu-trigger[aria-expanded="true"]) :is(.topbar, .top-tabs-slo
 /* ---- omnibox ---- */
 .omnibox {
   min-width: 0;
-  position: relative;
   flex: 1;
   display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-right: 4px;
+  border-radius: 999px;
+  background: light-dark(#f1f3f4, #202124);
 }
+
+.omnibox:hover { background: light-dark(#e9ecef, #28292c); }
+.omnibox:has(.input:focus-visible) {
+  background: var(--panel);
+  outline: 2px solid var(--accent-ink);
+  outline-offset: -2px;
+}
+
+.omnibox-field {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  overflow: clip;
+}
+
+.omnibox-actions {
+  display: flex;
+  flex: none;
+  gap: 4px;
+}
+
+.omnibox-actions > .nav { border-radius: 50%; }
+.omnibox-actions > .nav:focus-visible { outline-offset: -2px; }
 
 /* Omnibox suggestions (D4) fill their own native view, stacked above the page (see OmniboxSuggestions).
  * Chrome's single-line rows, measured on Tabbit: 38px rows, a 30px highlight pill, the engine or
@@ -546,11 +574,10 @@ body:has(.browser-menu-trigger[aria-expanded="true"]) :is(.topbar, .top-tabs-slo
 
 .omnibox .input {
   height: 32px;
-  border-color: transparent;
-  background: light-dark(#f1f3f4, #202124);
+  border: 0;
+  background: transparent;
 }
-.omnibox .input:hover { background: light-dark(#e9ecef, #28292c); }
-.omnibox .input:focus-visible { background: var(--panel); }
+.omnibox .input:focus-visible { outline: none; }
 
 /* ---- right sidebar: agent panel ---- */
 .sidebar {
@@ -1192,8 +1219,6 @@ body.permission-popup-view,
 html:has(body.permission-popup-view),
 body.permission-popup-view #root { background: transparent; }
 
-.omnibox .translation-trigger { flex: none; width: 24px; height: 24px; }
-.translation-trigger.on { color: var(--accent-ink); background: var(--accent-soft); }
 .translate-bubble { width: min(100vw, 320px); color: var(--fg); background: var(--panel); font: 13px/20px system-ui, sans-serif; }
 .translate-bubble:focus { outline: none; }
 .translate-bubble p { margin: 0; }
@@ -1403,18 +1428,14 @@ body.permission-popup-view #root { background: transparent; }
   background: light-dark(#f0f0f2, #3f3f46);
 }
 
-/* ---- omnibox actions: site info on the left, bookmark star on the right ---- */
-.omnibox .site-trigger,
-.omnibox .star {
+/* ---- site info inside the address field ---- */
+.omnibox .site-trigger {
   position: absolute;
+  left: 4px;
   top: 50%;
   transform: translateY(-50%);
   width: 24px;
   height: 24px;
-}
-
-.omnibox .site-trigger {
-  left: 4px;
   border-radius: 50%;
   background: transparent;
 }
@@ -1422,23 +1443,8 @@ body.permission-popup-view #root { background: transparent; }
 
 .omnibox .site-trigger:focus-visible { outline-offset: -2px; }
 
-.omnibox .star {
-  right: 4px;
-  width: 26px;
-  height: 26px;
-  font-size: 14px;
-}
-
-.omnibox .input {
-  padding-right: 34px;
-}
-
 .site-trigger + .input {
   padding-left: 36px;
-}
-
-.star.on {
-  color: var(--accent);
 }
 
 /* ---- agent panel: resizer, tool blocks, search, empty state, model/token foot (A1–A5) ---- */
@@ -1517,7 +1523,7 @@ body.panel-dragging { cursor: col-resize; user-select: none; }
 }
 .nav:not(:disabled):not([aria-disabled="true"]):active, .chat-toggle:active,
 .bookmark:active { background: var(--pressed); }
-.nav.on, .nav.star.on, .suggest-row.on { color: var(--accent-ink); background: var(--accent-soft); }
+.nav.on, .suggest-row.on { color: var(--accent-ink); background: var(--accent-soft); }
 .strip-actions .nav.on { color: var(--fg); background: var(--hover); }
 .suggest-row.on { color: var(--fg); background: var(--hover); }
 .strip-actions { flex: none; align-items: center; }

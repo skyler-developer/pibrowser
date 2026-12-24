@@ -499,128 +499,132 @@ export function AddressBar({ active, tabs, showFullUrls, bookmarked, translation
         <Icon name="reload" />
       </button>
       <div className="omnibox" ref={omnibox}>
-        {host && !permissionVisible ? (
-          <button
-            className={`nav site-trigger ${siteOpen ? "on" : ""}`}
-            title={secure ? t("连接安全", "Connection is secure") : t("连接不安全", "Connection is not secure")}
-            ref={siteTrigger}
-            onClick={() => {
-              const bounds = input.current?.getBoundingClientRect();
-              if (!active || !bounds) return;
-              setZoomContext(null);
-              void window.piBrowser.shell.toggleSiteInfo(active.id, url, bounds.left, bounds.bottom + 4).catch(() => undefined);
+        <div className="omnibox-field">
+          {host && !permissionVisible ? (
+            <button
+              className={`nav site-trigger ${siteOpen ? "on" : ""}`}
+              title={secure ? t("连接安全", "Connection is secure") : t("连接不安全", "Connection is not secure")}
+              ref={siteTrigger}
+              onClick={() => {
+                const bounds = input.current?.getBoundingClientRect();
+                if (!active || !bounds) return;
+                setZoomContext(null);
+                void window.piBrowser.shell.toggleSiteInfo(active.id, url, bounds.left, bounds.bottom + 4).catch(() => undefined);
+              }}
+              aria-label={t("网站信息", "Site information")}
+              aria-haspopup="dialog"
+              aria-expanded={siteOpen}
+            >
+              {secure ? <TuneIcon /> : <Icon name="warning" />}
+            </button>
+          ) : null}
+          {permissionVisible && permission.request ? (
+            <button
+              type="button"
+              className={`permission-chip ${permission.confirmation ? `confirmation ${permission.confirmation === "deny" ? "blocked" : ""}` : permission.collapsed ? "collapsed" : ""}`}
+              title={permission.confirmation ? t("打开站点信息", "Open site info") : chipText(permission.request.kinds, permission.request.permission)}
+              aria-haspopup="dialog"
+              aria-expanded={permission.bubbleOpen}
+              onMouseEnter={() => permissionPromptStore.hover()}
+              onClick={(event) => {
+                // A confirmed decision opens the site info, Chrome's path to a site's permissions; a waiting request toggles its bubble.
+                if (!permission.confirmation) {
+                  permissionPromptStore.toggleBubble();
+                  return;
+                }
+                const bounds = event.currentTarget.getBoundingClientRect();
+                if (active) void window.piBrowser.shell.toggleSiteInfo(active.id, url, bounds.left, bounds.bottom + 4).catch(() => undefined);
+              }}
+            >
+              <PermissionIcon kind={primaryKind(permission.request.kinds)} />
+              <span className="permission-chip-text">{permission.confirmation ? confirmationText(permission.confirmation) : chipText(permission.request.kinds, permission.request.permission)}</span>
+            </button>
+          ) : null}
+          <input
+            ref={input}
+            className="input"
+            value={value}
+            role="combobox"
+            aria-label={t("搜索或输入网址", "Search or enter address")}
+            aria-autocomplete="both"
+            aria-expanded={open}
+            autoComplete="off"
+            onChange={(event) => {
+              const native = event.nativeEvent as InputEvent;
+              setInlineAllowed(!composition.current && native.inputType === "insertText" && event.target.selectionStart === event.target.value.length);
+              setDraft(event.target.value);
             }}
-            aria-label={t("网站信息", "Site information")}
-            aria-haspopup="dialog"
-            aria-expanded={siteOpen}
-          >
-            {secure ? <TuneIcon /> : <Icon name="warning" />}
-          </button>
-        ) : null}
-        {permissionVisible && permission.request ? (
-          <button
-            type="button"
-            className={`permission-chip ${permission.confirmation ? `confirmation ${permission.confirmation === "deny" ? "blocked" : ""}` : permission.collapsed ? "collapsed" : ""}`}
-            title={permission.confirmation ? t("打开站点信息", "Open site info") : chipText(permission.request.kinds, permission.request.permission)}
-            aria-haspopup="dialog"
-            aria-expanded={permission.bubbleOpen}
-            onMouseEnter={() => permissionPromptStore.hover()}
-            onClick={(event) => {
-              // A confirmed decision opens the site info, Chrome's path to a site's permissions; a waiting request toggles its bubble.
-              if (!permission.confirmation) {
-                permissionPromptStore.toggleBubble();
+            onCompositionStart={(event) => {
+              composition.current = true;
+              setComposing(true);
+              setInlineAllowed(false);
+              setDraft(event.currentTarget.value);
+            }}
+            onCompositionEnd={(event) => {
+              composition.current = false;
+              setComposing(false);
+              setInlineAllowed(false);
+              setDraft(event.currentTarget.value);
+            }}
+            onKeyDown={onKeyDown}
+            onFocus={() => {
+              // The address bar taking the keyboard closes the bubble so the prompt makes room for typing. (Chrome
+              // goes further and drops the request once the user types; the shell keeps it behind the chip.)
+              permissionPromptStore.dismissBubble();
+              void window.piBrowser.translation.closePanel().catch(() => undefined);
+              // Focus returning from the suggestions view keeps the draft; a fresh focus shows the full URL.
+              const resuming = edit?.context === context;
+              selectPending.current = !resuming;
+              setInlineAllowed(false);
+              setZoomContext(null);
+              if (!resuming) setDraft(active?.url === "about:blank" ? "" : active?.url ?? "");
+            }}
+            onBlur={(event) => {
+              composition.current = false;
+              setComposing(false);
+              // A press in the suggestions view moves native keyboard focus to it without a related
+              // target; the main process tells that apart from a page click and returns focus to the shell.
+              if (event.relatedTarget === null && edit?.context === context) {
+                void window.piBrowser.shell.resolveOmniboxBlur().then((where) => {
+                  if (where === "other") setDraft(null);
+                }).catch(() => setDraft(null));
                 return;
               }
-              const bounds = event.currentTarget.getBoundingClientRect();
-              if (active) void window.piBrowser.shell.toggleSiteInfo(active.id, url, bounds.left, bounds.bottom + 4).catch(() => undefined);
+              setDraft(null);
             }}
+            onContextMenu={(event) => {
+              event.preventDefault();
+              void window.piBrowser.shell.popupOmniboxMenu();
+            }}
+            placeholder={t("搜索或输入网址", "Search or enter address")}
+            spellCheck={false}
+          />
+        </div>
+        <div className="omnibox-actions">
+          <button
+            className={`nav star ${bookmarked ? "on" : ""}`}
+            title={bookmarked ? t(`取消收藏（${MOD_KEY}D）`, `Remove bookmark (${MOD_KEY}D)`) : t(`收藏此页（${MOD_KEY}D）`, `Bookmark this page (${MOD_KEY}D)`)}
+            aria-label={t("收藏此页", "Bookmark this page")}
+            aria-pressed={bookmarked}
+            disabled={url.startsWith("about:") || !url || Boolean(internalPageForUrl(url))}
+            onClick={onToggleBookmark}
           >
-            <PermissionIcon kind={primaryKind(permission.request.kinds)} />
-            <span className="permission-chip-text">{permission.confirmation ? confirmationText(permission.confirmation) : chipText(permission.request.kinds, permission.request.permission)}</span>
+            <Icon name="star" filled={bookmarked} />
           </button>
-        ) : null}
-        <input
-          ref={input}
-          className="input"
-          value={value}
-          role="combobox"
-          aria-label={t("搜索或输入网址", "Search or enter address")}
-          aria-autocomplete="both"
-          aria-expanded={open}
-          autoComplete="off"
-          onChange={(event) => {
-            const native = event.nativeEvent as InputEvent;
-            setInlineAllowed(!composition.current && native.inputType === "insertText" && event.target.selectionStart === event.target.value.length);
-            setDraft(event.target.value);
-          }}
-          onCompositionStart={(event) => {
-            composition.current = true;
-            setComposing(true);
-            setInlineAllowed(false);
-            setDraft(event.currentTarget.value);
-          }}
-          onCompositionEnd={(event) => {
-            composition.current = false;
-            setComposing(false);
-            setInlineAllowed(false);
-            setDraft(event.currentTarget.value);
-          }}
-          onKeyDown={onKeyDown}
-          onFocus={() => {
-            // The address bar taking the keyboard closes the bubble so the prompt makes room for typing. (Chrome
-            // goes further and drops the request once the user types; the shell keeps it behind the chip.)
-            permissionPromptStore.dismissBubble();
-            void window.piBrowser.translation.closePanel().catch(() => undefined);
-            // Focus returning from the suggestions view keeps the draft; a fresh focus shows the full URL.
-            const resuming = edit?.context === context;
-            selectPending.current = !resuming;
-            setInlineAllowed(false);
-            setZoomContext(null);
-            if (!resuming) setDraft(active?.url === "about:blank" ? "" : active?.url ?? "");
-          }}
-          onBlur={(event) => {
-            composition.current = false;
-            setComposing(false);
-            // A press in the suggestions view moves native keyboard focus to it without a related
-            // target; the main process tells that apart from a page click and returns focus to the shell.
-            if (event.relatedTarget === null && edit?.context === context) {
-              void window.piBrowser.shell.resolveOmniboxBlur().then((where) => {
-                if (where === "other") setDraft(null);
-              }).catch(() => setDraft(null));
-              return;
-            }
-            setDraft(null);
-          }}
-          onContextMenu={(event) => {
-            event.preventDefault();
-            void window.piBrowser.shell.popupOmniboxMenu();
-          }}
-          placeholder={t("搜索或输入网址", "Search or enter address")}
-          spellCheck={false}
-        />
-        {active && translationAllowed ? <button
-          ref={translationTrigger}
-          type="button"
-          className={`nav translation-trigger ${translationPanel === active.id ? "on" : ""}`}
-          aria-label={t("翻译此页", "Translate this page")}
-          title={translationPanel === active.id ? undefined : t("翻译此页", "Translate this page")}
-          aria-haspopup="dialog"
-          aria-expanded={translationPanel === active.id}
-          onClick={(event) => {
-            const anchor = event.currentTarget.getBoundingClientRect();
-            void window.piBrowser.translation.togglePanel(active.id, anchor.right + 12, anchor.bottom + 4).catch(() => undefined);
-          }}
-        ><TranslationIcon /></button> : null}
-        <button
-          className={`nav star ${bookmarked ? "on" : ""}`}
-          title={bookmarked ? t(`取消收藏（${MOD_KEY}D）`, `Remove bookmark (${MOD_KEY}D)`) : t(`收藏此页（${MOD_KEY}D）`, `Bookmark this page (${MOD_KEY}D)`)}
-          aria-label={t("收藏此页", "Bookmark this page")}
-          aria-pressed={bookmarked}
-          disabled={url.startsWith("about:") || !url || Boolean(internalPageForUrl(url))}
-          onClick={onToggleBookmark}
-        >
-          <Icon name="star" filled={bookmarked} />
-        </button>
+          {active && translationAllowed ? <button
+            ref={translationTrigger}
+            type="button"
+            className={`nav translation-trigger ${translationPanel === active.id ? "on" : ""}`}
+            aria-label={t("翻译此页", "Translate this page")}
+            title={translationPanel === active.id ? undefined : t("翻译此页", "Translate this page")}
+            aria-haspopup="dialog"
+            aria-expanded={translationPanel === active.id}
+            onClick={(event) => {
+              const anchor = event.currentTarget.getBoundingClientRect();
+              void window.piBrowser.translation.togglePanel(active.id, anchor.right, anchor.bottom + 4).catch(() => undefined);
+            }}
+          ><TranslationIcon /></button> : null}
+        </div>
       </div>
       {zoom !== 100 || zoomOpen || zoomFocused ? (
         <button ref={zoomTrigger} onFocus={() => setZoomFocused(true)} onBlur={() => setZoomFocused(false)} className={`nav zoom-chip ${zoomOpen ? "on" : ""}`} onClick={() => setZoomContext(zoomOpen ? null : context)} title={t("缩放", "Zoom")}
