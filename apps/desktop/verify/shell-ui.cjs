@@ -1331,13 +1331,14 @@ async function verifyModelSwitcher(window, js, settingsFile) {
   await until("the running conversation disables the model switcher", () => js(() => document.querySelector("#agent-model-switcher")?.disabled));
   assert.deepEqual(await js(() => {
     const trigger = document.querySelector("#agent-model-switcher");
+    const statusRow = document.querySelector('.agent-status-row[role="status"]');
     return {
       label: trigger.textContent,
       expanded: trigger.getAttribute("aria-expanded"),
       menuOpen: Boolean(document.querySelector("#agent-model-switcher-menu")),
-      hint: document.querySelector('.agent-status-row[role="status"] .agent-status-hint')?.textContent,
+      statusTextOnly: Boolean(statusRow) && statusRow.textContent === statusRow.querySelector(".agent-status")?.textContent,
     };
-  }), { label: "Alpha Model", expanded: "false", menuOpen: false, hint: "运行中无法切换模型" });
+  }), { label: "Alpha Model", expanded: "false", menuOpen: false, statusTextOnly: true });
   await click("#agent-model-switcher");
   assert(await js(() => !document.querySelector("#agent-model-switcher-menu")), "clicking the disabled switcher cannot open its menu");
   // The two replies of this task, in order; earlier tasks of the conversation stay out of the count.
@@ -1355,7 +1356,7 @@ async function verifyModelSwitcher(window, js, settingsFile) {
   });
   await until("a finished conversation re-enables the switcher without reopening its menu", () => js(() => {
     const trigger = document.querySelector("#agent-model-switcher");
-    return trigger && !trigger.disabled && trigger.getAttribute("aria-expanded") === "false" && !document.querySelector(".agent-status-hint");
+    return trigger && !trigger.disabled && trigger.getAttribute("aria-expanded") === "false";
   }));
 
   // Browser receipts stay visible across tab switches as one quiet state row per receipt.

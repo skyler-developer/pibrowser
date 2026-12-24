@@ -1835,11 +1835,6 @@ export const AgentPanel = forwardRef<
               {showRunningDot ? <span className="agent-status-dot" aria-hidden="true" /> : null}
               {statusText}
             </span>
-            {running ? (
-              <span className="agent-status-hint">
-                {t("运行中无法切换模型", "Model switching is unavailable while running")}
-              </span>
-            ) : null}
           </div>
         ) : null}
         {actionError ? <p className="agent-action-error" role="alert">{actionError}</p> : null}
