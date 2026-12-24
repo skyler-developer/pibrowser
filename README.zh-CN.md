@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/skyler-developer/pibrowser/releases/tag/v0.6.0"><img src="https://img.shields.io/badge/release-v0.6.0-blue" alt="GitHub 发布版本 v0.6.0"></a>
+  <a href="https://github.com/skyler-developer/pibrowser/releases/tag/v0.7.0"><img src="https://img.shields.io/badge/release-v0.7.0-blue" alt="GitHub 发布版本 v0.7.0"></a>
   <a href="https://github.com/skyler-developer/pibrowser/releases"><img src="https://img.shields.io/github/downloads/skyler-developer/pibrowser/total.svg" alt="下载量"></a>
 </p>
 
