@@ -5,7 +5,7 @@ import { BrowserWindow, Menu, MenuItem, WebContentsView, app, clipboard, dialog,
 import http from "node:http";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve, sep } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { AgentMode, AgentSettings } from "@pibrowser/agent-core";
 import type { ProductMenuItem, ProductMenuRequest } from "@pibrowser/plugin-sdk";
@@ -59,10 +59,12 @@ import { readChromeCookieKey } from "./chrome-keychain";
 import { resolveDiscoverRequest } from "./discovery-request";
 import { DownloadManager } from "./downloads";
 import { HistoryStore } from "./history-store";
+import { safeFileName } from "./file-name";
 import { replayFileName, replayHtml } from "./replay-export-file";
 import { safeStorageKeyEncryption } from "./keychain";
 import { SettingsStore, isThemePreference, loadDevEnv, resolveAgentProvider, type AppSettings } from "./settings";
 import { SerializedQueue } from "./serialized-queue";
+import { isManagedSessionFilePath } from "./session-file";
 import { clampHistoryColumnWidth } from "../shared/history-column";
 import { HOME_URL, TabManager, type PageContextMenu } from "./tabs";
 import { StatusBubble } from "./status-bubble";
@@ -1874,7 +1876,7 @@ export class ShellApp {
 
   /** Save As…: the page as one HTML file where the user chooses (Chromium's complete-page save). */
   private async savePageAs(shell: Shell, wc: WebContents): Promise<void> {
-    const name = `${wc.getTitle().replace(/[/\\:*?"<>|]/g, "-") || "page"}.html`;
+    const name = `${safeFileName(wc.getTitle(), "page")}.html`;
     const { canceled, filePath } = await dialog.showSaveDialog(shell.win, { defaultPath: join(app.getPath("downloads"), name) });
     if (canceled || !filePath || wc.isDestroyed()) return;
     try {
@@ -2172,9 +2174,7 @@ export class ShellApp {
   /** True for `.jsonl` session files directly under the agent session directory tree; the only
    * paths delete/fork are ever allowed to touch outside userData. */
   private isManagedSessionFile(path: string): boolean {
-    const root = resolve(join(this.agentDir, "sessions"));
-    const target = resolve(path);
-    return target !== root && target.startsWith(root + sep) && target.endsWith(".jsonl");
+    return isManagedSessionFilePath(this.agentDir, path);
   }
 
   /** Task ids every window's agent process is executing right now. */

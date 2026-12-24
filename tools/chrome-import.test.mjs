@@ -92,6 +92,20 @@ test("profiles come from Local State and an absent Chrome is reported as not ins
   assert.equal(reader.chromeUserDataDir(dir, "win32"), null);
 });
 
+test("Windows Chrome discovery follows a redirected LOCALAPPDATA directory", () => {
+  const root = mkdtempSync(join(tmpdir(), "pibrowser-chrome-redirect-"));
+  try {
+    const local = join(root, "redirected-local");
+    const userData = join(local, "Google", "Chrome", "User Data");
+    mkdirSync(userData, { recursive: true });
+    writeFileSync(join(userData, "Local State"), "{}");
+    assert.equal(reader.chromeUserDataDir(join(root, "unused-home"), "win32", { LOCALAPPDATA: local }), userData);
+    assert.equal(reader.chromeUserDataDir(join(root, "unused-home"), "win32", {}), null);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("bookmarks keep the bar at the root and other folders as folders, dropping non-http pages", () => {
   const tree = reader.readChromeBookmarks(join(chromeDir(), "Default"));
   assert.deepEqual(tree.map((item) => item.kind === "folder" ? `folder:${item.title}` : item.url), [

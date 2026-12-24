@@ -14,7 +14,8 @@ import { test } from "node:test";
 // agent-core's internal imports use .js specifiers (the tsc build maps them to .ts); plain Node
 // needs this hook, so the import of the session factory stays dynamic.
 register("./ts-resolve.mjs", import.meta.url);
-const { createBrowserAgentSession } = await import("../packages/agent-core/src/index.ts");
+const { createBrowserAgentSession, isPathInside, normalizePathSegment, platformToolModifiers } = await import("../packages/agent-core/src/index.ts");
+const { SessionManager } = await import("../packages/agent-core/src/fork-session.ts");
 
 function openaiCustom(id) {
   return {
@@ -42,6 +43,26 @@ const BASE = {
   tools: [],
 };
 
+test("path containment follows Windows case and drive rules", () => {
+  assert.equal(isPathInside(String.raw`C:\Work`, String.raw`c:\work\reports\result.docx`, "win32"), true);
+  assert.equal(isPathInside(String.raw`C:\Work`, String.raw`C:\Work-sibling\result.docx`, "win32"), false);
+  assert.equal(isPathInside(String.raw`C:\Work`, String.raw`D:\Work\result.docx`, "win32"), false);
+  assert.equal(isPathInside(String.raw`\\server\share\work`, String.raw`\\SERVER\SHARE\work\result.docx`, "win32"), true);
+  assert.equal(isPathInside("/work", "/Work/result.docx", "darwin"), false);
+  assert.equal(isPathInside("/work", "/work/result.docx", "darwin"), true);
+});
+
+test("task artifact segments avoid Windows device names and trailing dots or spaces", () => {
+  assert.equal(normalizePathSegment("CON", "win32"), "_CON");
+  assert.equal(normalizePathSegment("COM1.txt", "win32"), "_COM1.txt");
+  assert.equal(normalizePathSegment("LPT².txt", "win32"), "_LPT².txt");
+  assert.equal(normalizePathSegment("report. ", "win32"), "report");
+  assert.equal(normalizePathSegment("normal-report.txt", "win32"), "normal-report.txt");
+  assert.equal(normalizePathSegment("CON", "darwin"), "CON");
+  assert.throws(() => normalizePathSegment("report:notes.txt", "win32"), /Invalid Windows file name/);
+  assert.throws(() => normalizePathSegment("... ", "win32"), /Invalid Windows file name/);
+});
+
 test("an unknown builtin model is rejected instead of silently defaulted", async () => {
   const { agentDir, cwd } = await newSessionDir();
   await assert.rejects(
@@ -65,6 +86,52 @@ test("a valid builtin model resolves offline and writes nothing to agentDir", as
   });
   assert.ok(session);
   assert.deepEqual(readdirSync(agentDir), []);
+});
+
+test("Windows tool modifiers replace bash with PowerShell without disabling extensions", async () => {
+  const { agentDir, cwd } = await newSessionDir();
+  const session = await createBrowserAgentSession({
+    ...BASE,
+    cwd,
+    agentDir,
+    provider: { id: "deepseek", name: "DeepSeek", model: "deepseek-flash" },
+    tools: platformToolModifiers("win32"),
+    extensions: [(pi) => pi.registerTool({
+      name: "windows_extension_probe",
+      label: "Windows extension probe",
+      description: "Offline tool-selection probe.",
+      parameters: { type: "object", properties: {} },
+      async execute() { return { content: [], details: {} }; },
+    })],
+  });
+  const active = session.getActiveToolNames();
+  assert.ok(active.includes("powershell"));
+  assert.ok(active.includes("windows_extension_probe"), "tool modifiers leave discovered tools enabled");
+  assert.equal(active.includes("bash"), false);
+  assert.deepEqual(active.filter((name) => ["read", "write", "edit"].includes(name)).sort(), ["edit", "read", "write"]);
+  session.dispose();
+});
+
+test("Windows modifiers also replace bash in a restored session loadout", async () => {
+  const { agentDir, cwd } = await newSessionDir();
+  const tools = ["read", "bash", "edit", "write"].map((name) => ({ name, description: name, parameters: { type: "object", properties: {} } }));
+  const sessionManager = SessionManager.inMemory(cwd, undefined, [
+    { type: "session", version: 3, id: "00000000-0000-4000-8000-000000000001", timestamp: "2026-12-24T00:00:00.000Z", cwd },
+    { type: "message", id: "recorded-system", parentId: null, timestamp: "2026-12-24T00:00:01.000Z", message: { role: "system", content: "recorded", toolsAdded: tools, timestamp: 1 } },
+  ]);
+  const session = await createBrowserAgentSession({
+    ...BASE,
+    cwd,
+    agentDir,
+    provider: { id: "deepseek", name: "DeepSeek", model: "deepseek-flash" },
+    tools: platformToolModifiers("win32"),
+    sessionManager,
+  });
+  const active = session.getActiveToolNames();
+  assert.equal(active.includes("bash"), false);
+  assert.equal(active.includes("powershell"), true);
+  assert.deepEqual(active.filter((name) => ["read", "write", "edit"].includes(name)).sort(), ["edit", "read", "write"]);
+  session.dispose();
 });
 
 test("a custom openai-completions provider registers and resolves its model", async () => {

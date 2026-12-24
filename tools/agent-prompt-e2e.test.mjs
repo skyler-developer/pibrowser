@@ -16,7 +16,7 @@ import { deflateSync } from "node:zlib";
 // agent-core's internal imports use .js specifiers (the tsc build maps them to .ts); plain Node
 // needs this hook, so the import of the session factory stays dynamic.
 register("./ts-resolve.mjs", import.meta.url);
-const { createBrowserAgentSession, createDeliverableTools, LOCAL_PROMPT, CHAT_PROMPT, withRuntimeInfo } = await import("../packages/agent-core/src/index.ts");
+const { createBrowserAgentSession, createDeliverableTools, LOCAL_PROMPT, CHAT_PROMPT, platformToolModifiers, withPlatformGuidance, withRuntimeInfo } = await import("../packages/agent-core/src/index.ts");
 
 test("local prompt explains task pages, Playwright canvas guidance and mutation replay", () => {
   assert.doesNotMatch(LOCAL_PROMPT, /(^|\n)NaN(\n|$)|page_keyboard_type|page_scroll/);
@@ -101,6 +101,18 @@ test("withRuntimeInfo fills platform, session-start time and model identity", ()
   assert.match(filled, /session started at \d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC[+-]\d{2}:\d{2} /);
   assert.match(filled, /model deepseek\/deepseek-flash\./);
   assert.ok(!filled.includes("__RUNTIME__"));
+});
+
+test("Windows sessions activate PowerShell and replace POSIX-only shell guidance", () => {
+  assert.deepEqual(platformToolModifiers("win32"), ["+powershell", "-bash"]);
+  assert.equal(platformToolModifiers("darwin"), undefined);
+  assert.equal(platformToolModifiers("linux"), undefined);
+  const prompt = withPlatformGuidance(LOCAL_PROMPT, "win32");
+  assert.match(prompt, /use the powershell tool, not bash/);
+  assert.match(prompt, /Start-Process -PassThru/);
+  assert.match(prompt, /Stop-Process -Id <pid>/);
+  assert.doesNotMatch(prompt, /nohup|kill <pid>|tail\/head/);
+  assert.equal(withPlatformGuidance(LOCAL_PROMPT, "darwin"), LOCAL_PROMPT);
 });
 
 /** Tool calls the echo extension executed, shared per session. */

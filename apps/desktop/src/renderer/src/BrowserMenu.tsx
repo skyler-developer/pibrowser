@@ -3,6 +3,7 @@ import type { BrowserMenuAction, BrowserMenuPopupApi, BrowserMenuState } from ".
 import { ChromeExtensionActions } from "./ChromeExtensions";
 import { PanelIcon, type PanelIconName } from "./PanelIcon";
 import { t } from "./ui-text";
+import { platformShortcuts } from "../../shared/shortcuts";
 
 export function BrowserMenu({ api }: { api: BrowserMenuPopupApi }) {
   const [state, setState] = useState<BrowserMenuState>();
@@ -21,6 +22,7 @@ function BrowserMenuList({ api, state }: { api: BrowserMenuPopupApi; state: Brow
   const previousPanel = useRef(false);
   const activating = useRef(false);
   const shortcuts = state.mac ? { plain: "⌘", shift: "⇧⌘" } : { plain: "Ctrl+", shift: "Ctrl+Shift+" };
+  const pageShortcuts = platformShortcuts(state.mac);
 
   useLayoutEffect(() => {
     const element = surface.current;
@@ -116,8 +118,8 @@ function BrowserMenuList({ api, state }: { api: BrowserMenuPopupApi; state: Brow
         {item("temporary-window", "windows", t("新建临时窗口", "New temporary window"), shortcuts.shift + "N",
           t("关闭后不保留登录状态", "Logins are not kept after it closes"))}
         <div className="browser-menu-divider" role="separator" />
-        {item("history", "history", t("历史记录", "History"), shortcuts.plain + "Y")}
-        {item("downloads", "download", t("下载记录", "Downloads"), shortcuts.shift + "J")}
+        {item("history", "history", t("历史记录", "History"), pageShortcuts.history.text)}
+        {item("downloads", "download", t("下载记录", "Downloads"), pageShortcuts.downloads.text)}
         {extensions ? <button ref={extensionsTrigger} className="browser-menu-row" type="button" role="menuitem" tabIndex={-1} data-menu-action="extensions"
           onClick={() => setExtensionsOpen(true)}>
           <PanelIcon name="puzzle" /><span className="browser-menu-label">{t("扩展", "Extensions")}</span><PanelIcon name="right" />

@@ -1,5 +1,5 @@
 import { t } from "./ui-text";
-import { MOD_KEY, MOD_SHIFT_KEY, SHIFT_MOD_KEY, TAB_CYCLE_KEYS } from "./platform";
+import { DOWNLOADS_SHORTCUT, HISTORY_SHORTCUT, MOD_KEY, MOD_SHIFT_KEY, SHIFT_MOD_KEY, TAB_CYCLE_KEYS } from "./platform";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 import type { AppSettingsUpdate, AppSettingsView, ThemePreference } from "../../shared/ipc";
@@ -42,7 +42,7 @@ const SHORTCUTS: Array<[string, string]> = [
   [`${MOD_KEY}\\`, t("显示 / 隐藏 Agent 面板", "Show / hide the agent panel")],
   [`${MOD_KEY}F / ${MOD_KEY}G`, t("页内查找 / 下一个匹配", "Find in page / next match")],
   [`${MOD_KEY}D / ${SHIFT_MOD_KEY}B`, t("收藏当前页 / 显示书签栏", "Bookmark this page / show the bookmarks bar")],
-  [`${MOD_KEY}Y / ${MOD_SHIFT_KEY}J`, t("历史记录 / 下载内容", "History / downloads")],
+  [`${HISTORY_SHORTCUT.text} / ${DOWNLOADS_SHORTCUT.text}`, t("历史记录 / 下载内容", "History / downloads")],
   [`${MOD_KEY}P`, t("打印", "Print")],
   [`${MOD_KEY}R / ${SHIFT_MOD_KEY}R`, t("刷新 / 硬刷新", "Reload / hard reload")],
   [`${MOD_KEY}[ / ${MOD_KEY}]`, t("后退 / 前进", "Back / forward")],

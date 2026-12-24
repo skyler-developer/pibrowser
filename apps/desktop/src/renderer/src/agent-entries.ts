@@ -13,7 +13,7 @@ export interface Entry {
   kind: "user" | "agent" | "thinking" | "tool" | "mode" | "file" | "result" | "blocked" | "browser";
   text: string;
   /** Only the user row that started a task owns its replay context and fork boundaries. */
-  prompt?: Pick<TaskMeta, "sessionStartId" | "sessionEndId" | "references" | "htmlContent" | "sourceDetached"> & { taskId?: string; mode?: AgentMode };
+  prompt?: Pick<TaskMeta, "sessionStartId" | "sessionEndId" | "references" | "htmlContent" | "sourceDetached" | "outcome" | "endedAt"> & { taskId?: string; mode?: AgentMode };
   /** User rows: data URLs of the images pasted with the prompt, in attachment order. */
   images?: string[];
   /** User rows: the prompt's text form with each image as `@name` where it sat; present only on rows with images. */
@@ -43,12 +43,16 @@ export interface Entry {
   /** Agent rows: text is still streaming in; the caret shows and the final `message` replaces it.
    *  Thinking rows stream the same way, into a 思考过程 node. */
   streaming?: boolean;
+  /** A model message's role in the execution timeline, once the provider response ends. */
+  phase?: Extract<AgentEvent, { kind: "message" }>["phase"];
   /** Agent rows: model that produced this reply, retained when a later turn switches models. */
   model?: TaskModelInfo;
   /** Browser rows: the request id this row tracks; browser-receipt events update the row in place. */
   requestId?: string;
   /** Browser rows: the receipt's status; queued/running keep the row's live dot spinning. */
   receiptStatus?: BrowserReceiptStatus;
+  /** A receipt reported a condition the user may need to act on. */
+  receiptAttention?: "handoff" | "review";
   /** Agent rows: pages this turn explicitly referenced, inlined into the model context; rendered
    *  as the reply's citation row (B-018/B-036, citation-driven). */
   sources?: BrowserSource[];
@@ -65,8 +69,12 @@ export function taskReplies(entries: readonly Entry[]): Map<number, Entry> {
       if (lastReply && prompt) replies.set(lastReply.key, prompt);
       prompt = entry;
       lastReply = undefined;
-    } else if (entry.kind === "agent" && !entry.error) {
-      lastReply = entry;
+    } else {
+      const outcome = prompt?.prompt?.outcome;
+      // A stopped or failed turn still offers the existing answer actions on its last visible text.
+      const interrupted = outcome === "cancelled" || outcome === "failed";
+      if (prompt?.prompt?.mode === "local" && !interrupted && replyBoundary(entry)) lastReply = undefined;
+      if (interrupted ? isAssistantText(entry) : isReply(entry)) lastReply = entry;
     }
   }
   if (lastReply && prompt) replies.set(lastReply.key, prompt);
@@ -112,6 +120,7 @@ export function runningStatusLabel(statuses: Iterable<BrowserReceiptStatus>): st
  * tool name only shows when it has no title yet. */
 export const TOOL_LABEL: Record<string, string> = {
   bash: "运行终端命令",
+  powershell: "运行 PowerShell 命令",
   read: "读取文件",
   write: "写入文件",
   edit: "修改文件",
@@ -233,7 +242,7 @@ export type StepKind = "browse" | "command" | "read" | "write" | "search" | "oth
 export function stepKind(entry: Pick<Entry, "kind" | "tool">): StepKind {
   if (entry.kind === "browser") return "browse";
   const tool = entry.tool ?? "";
-  if (tool === "bash") return "command";
+  if (tool === "bash" || tool === "powershell") return "command";
   if (tool === "read") return "read";
   if (tool === "write" || tool === "edit") return "write";
   if (tool === "web_search") return "search";
@@ -255,7 +264,7 @@ export const STAGE_LABEL: Record<StepKind, string> = {
  * row only, so a stage holding one gets no state word; a stage whose steps all ended well reads 已完成. */
 export function stageStatusLabel(entries: readonly Entry[]): string {
   if (entries.some((entry) => entry.running)) return "执行中";
-  if (entries.some((entry) => entry.error || entry.incomplete || entry.receiptStatus === "uncertain")) return "";
+  if (entries.some((entry) => entry.error || entry.incomplete || entry.receiptAttention || entry.receiptStatus === "uncertain")) return "";
   return "已完成";
 }
 
@@ -269,6 +278,138 @@ export function runsOf<T extends { key: number }>(entries: readonly T[], bucket:
     else runs.push({ key: entry.key, bucket: value, entries: [entry] });
   }
   return runs;
+}
+
+function isToolStep(entry: Entry): boolean {
+  return entry.kind === "tool" || entry.kind === "browser";
+}
+
+function isAssistantText(entry: Entry): boolean {
+  return entry.kind === "agent" && !entry.error && Boolean(entry.text.trim());
+}
+
+function isReply(entry: Entry): boolean {
+  return isAssistantText(entry) && entry.phase !== "commentary";
+}
+
+function replyBoundary(entry: Entry): boolean {
+  return entry.kind === "user" || entry.kind === "tool" || (entry.kind === "browser" && Boolean(entry.running)) ||
+    (entry.kind === "agent" && Boolean(entry.text.trim())) || (entry.kind === "thinking" && Boolean(entry.streaming));
+}
+
+type MessageRow = { kind: "entry"; entry: Entry; groupKey?: number };
+export type StageRow = { kind: "stage"; key: number; entries: Entry[]; groupKey?: number; chat?: boolean; showSummary: boolean };
+type ExecutionRow = { kind: "execution"; key: number; running?: boolean; startedAt?: number; durationMs?: number; chat?: boolean };
+export type ConversationRow = MessageRow | StageRow | ExecutionRow;
+
+function activityRuns(entries: readonly Entry[]) {
+  return runsOf(entries, (entry) => isToolStep(entry) ? "tools" : String(entry.key));
+}
+
+function chatRows(entries: readonly Entry[]): ConversationRow[] {
+  return activityRuns(entries).flatMap<ConversationRow>((run) => {
+    if (run.bucket !== "tools") return [{ kind: "entry", entry: run.entries[0]! }];
+    const running = run.entries.some((entry) => entry.running);
+    const durationMs = running ? undefined : run.entries.reduce((sum, entry) => sum + (entry.durationMs ?? 0), 0);
+    const startedAt = run.entries.reduce((first, entry) => Math.min(first, entry.startedAt ?? Infinity), Infinity);
+    const stages = runsOf(run.entries, stepKind).map<StageRow>((stage) => ({
+      kind: "stage", key: stage.key, entries: stage.entries, groupKey: run.key, chat: true, showSummary: true,
+    }));
+    return [{ kind: "execution", key: run.key, running, startedAt: Number.isFinite(startedAt) ? startedAt : undefined, durationMs, chat: true }, ...stages];
+  });
+}
+
+function needsReview(entry: Entry): boolean {
+  return Boolean(entry.incomplete || entry.receiptAttention === "review" || entry.receiptStatus === "uncertain");
+}
+
+/** Receipts already represented by their command stay in the log and export. A receipt that needs
+ * inspection has its own step row, including while it is still running. */
+export function isVisibleStep(entry: Entry): boolean {
+  return entry.kind === "tool" || (entry.kind === "browser" && Boolean(entry.running || entry.error || entry.receiptAttention || needsReview(entry)));
+}
+
+/** The answer covers the whole task. A steer cuts the display at its user row, with the process
+ * on each side keeping its own disclosure. Until an answer arrives, the timeline reads inline. */
+function localRows(prompt: Entry, entries: readonly Entry[], running: boolean): ConversationRow[] {
+  const outcome = prompt.prompt?.outcome;
+  const tail = entries.findLast(replyBoundary);
+  const canFold = tail && isReply(tail) && !entries.some((entry) => entry.receiptAttention === "handoff") && (running
+    ? tail.streaming || tail.phase === "final_answer"
+    : outcome === "done" || outcome === "done-warnings" || (outcome === "needs-review" && entries.some(needsReview)));
+  const elapsed = prompt.prompt?.endedAt && prompt.at !== undefined ? Date.parse(prompt.prompt.endedAt) - prompt.at : NaN;
+  let durationMs = Number.isFinite(elapsed) && elapsed >= 0 ? elapsed : undefined;
+  const rows: ConversationRow[] = [];
+  const sources = new Map<string, BrowserSource>();
+  let segmentKey = prompt.key;
+  let segment: Entry[] = [];
+
+  const appendSegment = (live: boolean) => {
+    const runs = activityRuns(segment.filter((entry) => entry.kind !== "agent" || entry.text.trim()));
+    const items = runs.map<MessageRow | StageRow>((run, index) => run.bucket === "tools"
+      ? { kind: "stage", key: run.key, entries: run.entries, showSummary: canFold || !live || index < runs.length - 1 || !run.entries.some(isVisibleStep) }
+      : { kind: "entry", entry: run.entries[0]! });
+    const foldable = (row: MessageRow | StageRow) => row.kind === "stage"
+      ? row.entries.every((entry) => !entry.running && !needsReview(entry))
+      : row.entry.kind === "agent" && row.entry !== tail && !row.entry.error;
+    // Keep reasoning as a standalone disclosure in a text-only turn. With execution, it lives
+    // alongside the commentary and command stages that it led to.
+    if (canFold && items.some(foldable)) {
+      rows.push({ kind: "execution", key: segmentKey, durationMs });
+      durationMs = undefined;
+      for (const item of items) {
+        if (!foldable(item) && !(item.kind === "entry" && item.entry.kind === "thinking" && !item.entry.streaming)) continue;
+        item.groupKey = segmentKey;
+        if (item.kind === "entry" && item.entry.sources?.length) {
+          for (const source of item.entry.sources) sources.set(source.url, source);
+          item.entry = { ...item.entry, sources: undefined };
+        }
+      }
+    }
+    rows.push(...items);
+  };
+
+  for (const entry of entries) {
+    if (entry.kind !== "user") {
+      segment.push(entry);
+      continue;
+    }
+    appendSegment(false);
+    rows.push({ kind: "entry", entry });
+    segmentKey = entry.key;
+    segment = [];
+  }
+  appendSegment(running);
+  if (sources.size) {
+    const answer = rows.find((row): row is MessageRow => row.kind === "entry" && row.entry === tail);
+    if (answer) {
+      for (const source of answer.entry.sources ?? []) sources.set(source.url, source);
+      answer.entry = { ...answer.entry, sources: [...sources.values()] };
+    }
+  }
+  return rows;
+}
+
+/** Projects the complete log before applying search, so matches cannot change turn boundaries. */
+export function conversationRows(entries: readonly Entry[], running: boolean): ConversationRow[] {
+  const rows: ConversationRow[] = [];
+  let prompt: Entry | undefined;
+  let body: Entry[] = [];
+  const appendTurn = (live: boolean) => {
+    if (prompt) rows.push({ kind: "entry", entry: prompt });
+    rows.push(...(prompt?.prompt?.mode === "local" ? localRows(prompt, body, live) : chatRows(body)));
+  };
+  for (const entry of entries) {
+    if (entry.prompt) {
+      appendTurn(false);
+      prompt = entry;
+      body = [];
+    } else {
+      body.push(entry);
+    }
+  }
+  appendTurn(running);
+  return rows;
 }
 
 /** A run's title: what the repeated call is, plus how many times it ran. */
@@ -341,8 +482,7 @@ export function entriesFor(event: AgentEvent, key: { current: number }, task: Ta
     case "file":
       return [{ key: ++key.current, kind: "file", text: fileBaseName(event.path), path: event.path }];
     case "tool": {
-      // The row keeps a friendly summary; the raw tool call lives in the always-present detail node
-      // (CSS-hidden when collapsed) so the row stays verifiable and the expansion has real content.
+      // The display label stays short. The expanded details use the original input and output.
       if (event.phase === "start") {
         return [{ key: ++key.current, kind: "tool", text: TOOL_LABEL[event.tool] ?? event.tool, running: true, tool: event.tool, input: event.input, startedAt: Date.now() }];
       }
@@ -353,7 +493,7 @@ export function entriesFor(event: AgentEvent, key: { current: number }, task: Ta
           // The header builds its own state and duration from the fields below, so the row text
           // stays the plain title (it is also what conversation search matches).
           text: TOOL_LABEL[event.tool] ?? event.tool,
-          error: event.isError,
+          error: Boolean(event.isError || (event.exitCode !== undefined && event.exitCode !== 0)),
           tool: event.tool,
           output: event.output,
           durationMs: event.durationMs,
@@ -362,7 +502,7 @@ export function entriesFor(event: AgentEvent, key: { current: number }, task: Ta
       ];
     }
     case "message":
-      return [{ key: ++key.current, kind: "agent", text: event.text.trim(), at: Date.now() }];
+      return [{ key: ++key.current, kind: "agent", text: event.text.trim(), at: Date.now(), phase: event.phase }];
     case "thinking":
       return event.text.trim() ? [{ key: ++key.current, kind: "thinking", text: event.text, at: Date.now() }] : [];
     case "error":
@@ -371,14 +511,19 @@ export function entriesFor(event: AgentEvent, key: { current: number }, task: Ta
         { key: ++key.current, kind: "result", text: outcomeLine(OUTCOME_LABEL.failed, task), error: true },
       ];
     case "browser-receipt": {
+      const handoff = event.issues.some((issue) => issue.code === "AUTHENTICATION_REQUIRED" || issue.code === "SITE_ACCESS_BLOCKED");
+      const running = event.status === "queued" || event.status === "running";
+      const review = event.issues.some((issue) => issue.code === "TARGET_NOT_READY");
+      const receiptAttention = handoff ? "handoff" : review ? "review" : undefined;
       return [{
         key: ++key.current,
         kind: "browser",
-        text: RECEIPT_STATUS_LABEL[event.status],
+        text: receiptLabel(event.status, receiptAttention),
         requestId: event.requestId,
         receiptStatus: event.status,
-        running: event.status === "queued" || event.status === "running",
-        error: event.status === "error",
+        running,
+        error: event.status === "error" && !receiptAttention,
+        receiptAttention,
       }];
     }
     case "done": {
@@ -416,20 +561,38 @@ export function entriesFor(event: AgentEvent, key: { current: number }, task: Ta
   }
 }
 
+/** Tool completion keeps the place, start time and input of the original call. */
+export function finishToolEntry(entry: Entry, ended: Entry): Entry {
+  return { ...entry, running: false, text: ended.text, error: ended.error, output: ended.output, durationMs: ended.durationMs, exitCode: ended.exitCode };
+}
+
+export function settleEntry(entry: Entry): Entry {
+  if (entry.running) return { ...entry, running: false, incomplete: true };
+  return entry.streaming ? { ...entry, streaming: false } : entry;
+}
+
+function receiptLabel(status: BrowserReceiptStatus, attention: Entry["receiptAttention"]): string {
+  if (status === "queued" || status === "running") return RECEIPT_STATUS_LABEL[status];
+  if (attention === "handoff") return OUTCOME_LABEL["needs-handoff"];
+  return RECEIPT_STATUS_LABEL[attention === "review" ? "uncertain" : status];
+}
+
 /** Folds a browser-receipt event into an entry list: the row of the same request id updates in
  * place (queued → running → a terminal status), the first event for a request id starts its row.
  * The live store and the history replay both go through here, so a row is one line per request. */
-export function applyBrowserReceipt(entries: readonly Entry[], event: BrowserReceiptEvent, key: { current: number }): Entry[] {
-  const index = entries.findIndex((entry) => entry.kind === "browser" && entry.requestId === event.requestId);
+export function applyBrowserReceipt(entries: readonly Entry[], event: BrowserReceiptEvent, key: { current: number }, turnStart = entries.findLastIndex((entry) => Boolean(entry.prompt))): Entry[] {
+  const index = entries.findIndex((entry, position) => position > turnStart && entry.kind === "browser" && entry.requestId === event.requestId);
   const fresh = entriesFor(event, key, { startedAt: 0 })[0]!;
   if (index === -1) return [...entries, fresh];
   const previous = entries[index]!;
+  const attention = previous.receiptAttention === "handoff" ? "handoff" : fresh.receiptAttention;
   const updated: Entry = {
     ...previous,
-    text: fresh.text,
+    text: receiptLabel(event.status, attention),
     running: fresh.running,
-    error: fresh.error,
+    error: fresh.error && !attention,
     receiptStatus: fresh.receiptStatus,
+    receiptAttention: attention,
   };
   return entries.map((entry, position) => position === index ? updated : entry);
 }
@@ -444,7 +607,7 @@ export function replayEntries(conversation: ConversationDetail) {
   let model: TaskModelInfo | null = null;
   for (const turn of conversation.turns) {
     const clock: TaskClock = { startedAt: 0 };
-    const inputs = new Map<string, string | undefined>();
+    const starts = new Map<string, number>();
     // The turn's citation row (B-018/B-036): the sources event precedes the reply it annotates.
     let sources: BrowserSource[] = [];
     const turnModel: TaskModelInfo | null = turn.modelId ? {
@@ -453,9 +616,13 @@ export function replayEntries(conversation: ConversationDetail) {
       modelId: turn.modelId,
       modelName: turn.modelName ?? turn.modelId,
     } : null;
-    const { id: taskId, sessionStartId, sessionEndId, references, htmlContent, sourceDetached } = turn;
+    const { id: taskId, sessionStartId, sessionEndId, references, htmlContent, sourceDetached, endedAt } = turn;
+    const terminal = turn.events.findLast((event) => event.kind === "done" || event.kind === "cancelled" || event.kind === "error");
+    const outcome = turn.outcome ?? (terminal?.kind === "done" ? terminal.completion ?? "done"
+      : terminal?.kind === "cancelled" ? "cancelled" : terminal?.kind === "error" ? "failed" : undefined);
+    const turnStart = entries.length;
     entries.push({ key: ++key.current, kind: "user", text: turn.text, at: Date.parse(turn.startedAt),
-      prompt: { taskId, sessionStartId, sessionEndId, references, htmlContent, sourceDetached, mode: turn.mode }, ...(turn.images?.length
+      prompt: { taskId, sessionStartId, sessionEndId, references, htmlContent, sourceDetached, mode: turn.mode, outcome, endedAt }, ...(turn.images?.length
       ? { images: turn.images, ...(turn.imageNames ? { imageNames: turn.imageNames } : {}), ...(turn.markup ? { markup: turn.markup } : {}) }
       // The persisted form marks a capsule turn by its capsule element: a quote-only turn keeps
       // plain text in both live and replayed rows.
@@ -473,7 +640,7 @@ export function replayEntries(conversation: ConversationDetail) {
       if (event.kind === "session" || event.kind === "model" || event.kind === "done" || event.kind === "cancelled") continue;
       if (event.kind === "browser-receipt") {
         // Receipts of one request id fold into one row, exactly as the live store does.
-        entries = applyBrowserReceipt(entries, event, key);
+        entries = applyBrowserReceipt(entries, event, key, turnStart);
         continue;
       }
       if (event.kind === "sources") {
@@ -482,9 +649,16 @@ export function replayEntries(conversation: ConversationDetail) {
       }
       if (event.kind === "tool") {
         if (event.phase === "start") {
-          inputs.set(event.callId, event.input);
+          starts.set(event.callId, entries.length);
+          entries.push(...entriesFor(event, key, clock));
         } else {
-          entries.push(...entriesFor(event, key, clock).map((entry) => ({ ...entry, input: inputs.get(event.callId) })));
+          const index = starts.get(event.callId);
+          if (index === undefined) entries.push(...entriesFor(event, key, clock));
+          else {
+            const ended = entriesFor(event, { current: 0 }, clock)[0]!;
+            entries[index] = finishToolEntry(entries[index]!, ended);
+            starts.delete(event.callId);
+          }
         }
         continue;
       }
@@ -496,6 +670,7 @@ export function replayEntries(conversation: ConversationDetail) {
       // the message closes; an error turn clears it without a reply, so replay skips error entries too.
       if (sources.length && produced.some((entry) => entry.kind === "agent" && !entry.error)) sources = [];
     }
+    for (let index = turnStart + 1; index < entries.length; index++) entries[index] = settleEntry(entries[index]!);
     // The turn's mode, model, outcome and time close the turn, below everything it produced, as the
     // live result line does; showing them above the reply read as a caption on the user's message.
     entries.push({
@@ -504,7 +679,7 @@ export function replayEntries(conversation: ConversationDetail) {
       text: [
         MODE_LABEL[turn.mode],
         turn.modelName,
-        turn.outcome ? OUTCOME_LABEL[turn.outcome] : "未完成",
+        outcome ? OUTCOME_LABEL[outcome] : "未完成",
         new Date(turn.startedAt).toLocaleString(),
       ].filter(Boolean).join(" · "),
     });

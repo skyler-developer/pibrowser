@@ -2,6 +2,7 @@ import { t } from "./ui-text";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { isActiveDownload, type DownloadAction, type DownloadEntry, type DownloadFeedback } from "../../shared/ipc";
 import { PanelIcon, type PanelIconName } from "./PanelIcon";
+import { DOWNLOADS_SHORTCUT } from "./platform";
 
 const FEEDBACK_DURATION_MS = 5000;
 const FEEDBACK_APPEARANCE = {
@@ -10,9 +11,6 @@ const FEEDBACK_APPEARANCE = {
   cancelled: { label: t("下载已取消", "Download cancelled"), icon: "close" },
   interrupted: { label: t("下载失败", "Download failed"), icon: "close" },
 } satisfies Record<DownloadFeedback["state"], { label: string; icon: PanelIconName }>;
-const DOWNLOADS_SHORTCUT = navigator.platform.includes("Mac") ? { key: "Meta+Shift+J", text: "⇧⌘J" }
-  : { key: "Control+Shift+J", text: "Ctrl+Shift+J" };
-
 export function DownloadFeedbackButton({ onOpen }: { onOpen(): void }) {
   const [feedback, setFeedback] = useState<DownloadFeedback>();
   const [expired, setExpired] = useState(false);
@@ -36,7 +34,7 @@ export function DownloadFeedbackButton({ onOpen }: { onOpen(): void }) {
     <span className="download-feedback-live" role="status" aria-atomic="true">{message}</span>
     {current && appearance && <button className="nav download-feedback" type="button" data-state={current.state}
       aria-label={t("打开下载记录", "Open downloads")} title={message}
-      aria-keyshortcuts={DOWNLOADS_SHORTCUT.key} data-tooltip-shortcut={DOWNLOADS_SHORTCUT.text}
+      aria-keyshortcuts={DOWNLOADS_SHORTCUT.aria} data-tooltip-shortcut={DOWNLOADS_SHORTCUT.text}
       onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} onClick={onOpen}>
       <PanelIcon name={appearance.icon} />
       <span className="download-feedback-label" aria-hidden="true">{appearance.label}</span>

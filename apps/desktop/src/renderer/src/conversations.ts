@@ -5,7 +5,7 @@
 // and a tab that never sent one starts on a fresh draft instead of another tab's conversation.
 import type { AgentEvent, AgentMode, ConversationDetail, ProjectRef, TaskOutcome } from "../../shared/ipc";
 import type { BrowserSource, ContextUsage } from "@pibrowser/agent-core";
-import { applyBrowserReceipt, entriesFor, replayEntries, type BrowserReceiptStatus, type Entry, type TaskClock, type TaskModelInfo } from "./agent-entries";
+import { applyBrowserReceipt, entriesFor, finishToolEntry, replayEntries, settleEntry, type BrowserReceiptStatus, type Entry, type TaskClock, type TaskModelInfo } from "./agent-entries";
 
 export type Outcome = TaskOutcome;
 
@@ -112,18 +112,20 @@ function reduce(current: Snapshot, event: AgentEvent): Snapshot {
     case "text_delta": {
       const openKey = snapshot.streamingKey;
       if (openKey === null) {
+        if (!event.delta) break;
         snapshot.streamingKey = ++key.current;
         snapshot.entries = [...snapshot.entries, {
           key: snapshot.streamingKey,
           kind: "agent",
           text: event.delta,
+          phase: event.phase,
           streaming: true,
           at: Date.now(),
           ...(snapshot.model ? { model: snapshot.model } : {}),
           ...(snapshot.pendingSources.length ? { sources: snapshot.pendingSources } : {}),
         }];
       } else {
-        snapshot.entries = snapshot.entries.map((entry) => entry.key === openKey ? { ...entry, text: entry.text + event.delta } : entry);
+        snapshot.entries = snapshot.entries.map((entry) => entry.key === openKey ? { ...entry, text: entry.text + event.delta, phase: event.phase ?? entry.phase } : entry);
       }
       break;
     }
@@ -160,7 +162,7 @@ function reduce(current: Snapshot, event: AgentEvent): Snapshot {
       snapshot.streamingKey = null;
       if (openKey !== null) {
         // A streamed reply keeps the time it started at; a message that never streamed gets one here.
-        snapshot.entries = snapshot.entries.map((entry) => entry.key === openKey ? { ...entry, text: event.text.trim(), streaming: false, at: entry.at ?? Date.now(), ...(snapshot.pendingSources.length && !entry.sources?.length ? { sources: snapshot.pendingSources } : {}) } : entry);
+        snapshot.entries = snapshot.entries.map((entry) => entry.key === openKey ? { ...entry, text: event.text.trim(), phase: event.phase, streaming: false, at: entry.at ?? Date.now(), ...(snapshot.pendingSources.length && !entry.sources?.length ? { sources: snapshot.pendingSources } : {}) } : entry);
         snapshot.pendingSources = [];
         break;
       }
@@ -198,7 +200,7 @@ function reduce(current: Snapshot, event: AgentEvent): Snapshot {
         if (startKey !== undefined) {
           // Replace the "running" row in place so each call is one line; keep the start's detail.
           const ended = entriesFor(event, { current: 0 }, { startedAt: 0 })[0]!;
-          snapshot.entries = snapshot.entries.map((entry) => entry.key === startKey ? { ...entry, text: ended.text, running: false, error: ended.error, output: ended.output, durationMs: ended.durationMs, exitCode: ended.exitCode } : entry);
+          snapshot.entries = snapshot.entries.map((entry) => entry.key === startKey ? finishToolEntry(entry, ended) : entry);
           break;
         }
       }
@@ -215,7 +217,11 @@ function reduce(current: Snapshot, event: AgentEvent): Snapshot {
     case "cancelled":
     case "error": {
       snapshot.outcome = event.kind === "done" ? (event.completion ?? "done") : event.kind === "cancelled" ? "cancelled" : "failed";
-      if (event.sessionEndId) updatePrompt(snapshot, { sessionEndId: event.sessionEndId });
+      updatePrompt(snapshot, {
+        ...(event.sessionEndId ? { sessionEndId: event.sessionEndId } : {}),
+        outcome: snapshot.outcome,
+        endedAt: new Date().toISOString(),
+      });
       snapshot.running = false;
       snapshot.taskId = null;
       snapshot.pendingStarts.clear();
@@ -223,11 +229,7 @@ function reduce(current: Snapshot, event: AgentEvent): Snapshot {
       snapshot.streamingKey = null;
       snapshot.thinkingKey = null;
       snapshot.entries = [
-        ...snapshot.entries.map((entry) => {
-          // The node header derives its state from `incomplete`, so the row text stays the plain title.
-          if (entry.running) return { ...entry, running: false, incomplete: true };
-          return entry.streaming ? { ...entry, streaming: false } : entry;
-        }),
+        ...snapshot.entries.map(settleEntry),
         ...entriesFor(event, key, snapshot.task),
       ];
       break;
@@ -242,6 +244,8 @@ function reduce(current: Snapshot, event: AgentEvent): Snapshot {
       // notice after the task was stopped adds no row, matching the "not sent" error shown.
       snapshot.queue = snapshot.queue.filter((item) => item.id !== event.queueId);
       if (snapshot.running) {
+        // Pi can accept a steer while the current assistant is still streaming. Keep that
+        // message attached to the part of the timeline before the steer.
         if (!snapshot.title) snapshot.title = event.text;
         snapshot.entries = [...snapshot.entries, ...entriesFor(event, key, snapshot.task)];
       }
@@ -267,10 +271,10 @@ function reduce(current: Snapshot, event: AgentEvent): Snapshot {
   return snapshot;
 }
 
-function updatePrompt(snapshot: Snapshot, boundary: Pick<NonNullable<Entry["prompt"]>, "sessionStartId" | "sessionEndId" | "mode">): void {
+function updatePrompt(snapshot: Snapshot, fields: Partial<NonNullable<Entry["prompt"]>>): void {
   if (!snapshot.taskId) return;
   snapshot.entries = snapshot.entries.map((entry) => entry.prompt?.taskId === snapshot.taskId
-    ? { ...entry, prompt: { ...entry.prompt, ...boundary } }
+    ? { ...entry, prompt: { ...entry.prompt, ...fields } }
     : entry);
 }
 

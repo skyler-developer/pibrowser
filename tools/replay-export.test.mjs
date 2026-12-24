@@ -95,6 +95,7 @@ test("the document is self-contained, escaped and carries the turn as the replay
   assert.ok(!html.includes('href="javascript:'), "a javascript: address never becomes a link");
   assert.match(html, /<div class="footer">Local · Test Model · Done · .* · 13\.0 s · 1200 in \/ 345 out tokens · Reports<\/div>/);
   assert.match(html, /<div class="meta">Local · Reports · 1 turn · .* · Test Model · 1200 in \/ 345 out tokens in total · 1 tool calls · Exported .*<\/div>/);
+  assert.match(html, /<details class="steps"><summary>Steps · 2 · 13\.0 s<\/summary>/);
   assert.ok(html.indexOf("class=\"steps\"") < html.indexOf("class=\"agent\""), "the steps come before the reply they led to");
 });
 
@@ -118,7 +119,7 @@ test("browser receipts show their own status once in the export language", () =>
   );
   const { html } = renderReplayHtml(detail);
   const receipts = [...html.matchAll(/<span class="label">Browser task<\/span><span class="status">([^<]+)<\/span>/g)];
-  assert.deepEqual(receipts.map((match) => match[1]), ["Result unverified", "Queued"]);
+  assert.deepEqual(receipts.map((match) => match[1]), ["Result unverified", "No completion result"]);
 });
 
 test("an image that is not a data URL is left out, a data URL with quotes cannot leave its attribute, and a huge output is cut with a marker", () => {

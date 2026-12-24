@@ -17,7 +17,7 @@ const listeners = [];
 globalThis.window = { piBrowser: { agent: { onEvent: (listener) => { listeners.push(listener); return () => {}; } } } };
 
 const { ConversationStore } = await import("../apps/desktop/src/renderer/src/conversations.ts");
-const { replayEntries, runningStatusLabel, taskReplies } = await import("../apps/desktop/src/renderer/src/agent-entries.ts");
+const { conversationRows, replayEntries, runningStatusLabel, taskReplies } = await import("../apps/desktop/src/renderer/src/agent-entries.ts");
 
 const emit = (taskId, event) => { for (const listener of listeners) listener(taskId, event); };
 const receipt = (requestId, status) => ({
@@ -222,6 +222,97 @@ test("live and replayed replies share the task's recorded fork boundaries after 
     const { taskId, sessionStartId, sessionEndId, sourceDetached } = prompt.prompt;
     assert.deepEqual({ taskId, sessionStartId, sessionEndId, sourceDetached }, { taskId: "steered-task", sessionStartId: null, sessionEndId: "end", sourceDetached: true });
   }
+});
+
+test("a local task folds its ordered process when an answer streams and keeps review stages visible", () => {
+  const store = new ConversationStore();
+  const id = store.beginPrompt("分析", [], undefined, "local");
+  const taskId = "local-fold";
+  store.attach(id, taskId);
+  const rows = () => {
+    const snapshot = store.get(id);
+    return conversationRows(snapshot.entries, snapshot.running);
+  };
+  const start = (callId, tool) => ({ kind: "tool", phase: "start", callId, tool, input: callId });
+  const end = (callId, tool, exitCode) => ({ kind: "tool", phase: "end", callId, tool, exitCode, durationMs: 200 });
+  const events = [
+    { kind: "thinking", text: "思考路线" },
+    { kind: "message", phase: "commentary", text: "先读文件" },
+    start("read", "read"), start("bash", "bash"), end("bash", "bash", 7), end("read", "read", 0),
+    { kind: "message", phase: "commentary", text: "再看页面" },
+    receipt("review", "uncertain"),
+  ];
+  for (const event of events) emit(taskId, event);
+  assert.equal(rows().some((row) => row.kind === "execution"), false);
+  emit(taskId, { kind: "text_delta", delta: "暂定说明" });
+  assert.equal(rows().filter((row) => row.kind === "execution").length, 1);
+  emit(taskId, { kind: "text_delta", delta: "", phase: "commentary" });
+  assert.equal(rows().some((row) => row.kind === "execution"), false);
+  const extra = [
+    { kind: "message", phase: "commentary", text: "暂定说明" },
+    start("extra", "read"), end("extra", "read", 0),
+    { kind: "message", phase: "final_answer", text: "## 结论\n\n- 甲\n- 乙" },
+    { kind: "done", id: 1, text: "## 结论\n\n- 甲\n- 乙", sessionFile: "s.jsonl", completion: "needs-review" },
+  ];
+  events.push(...extra);
+  for (const event of extra) emit(taskId, event);
+  const replay = replayEntries({
+    sessionFile: "s.jsonl",
+    turns: [{ id: taskId, text: "分析", mode: "local", startedAt: "2026-12-24T09:00:00.000Z", events }],
+  });
+  for (const view of [rows(), conversationRows(replay.entries, false)]) {
+    const [group] = view.filter((row) => row.kind === "execution");
+    assert.equal(view.filter((row) => row.kind === "execution").length, 1);
+    const inner = view.filter((row) => row.groupKey === group.key);
+    assert.deepEqual(inner.map((row) => row.kind === "stage" ? row.entries.map((entry) => entry.tool) : row.entry.text), [
+      "思考路线", "先读文件", ["read", "bash"], "再看页面", "暂定说明", ["read"],
+    ]);
+    assert.equal(inner[2].entries[1].error, true, "a finished non-zero command still folds");
+    assert.equal(view.find((row) => row.kind === "stage" && row.entries[0].requestId === "review").groupKey, undefined);
+    assert.equal(view.find((row) => row.entry?.phase === "final_answer").entry.text, "## 结论\n\n- 甲\n- 乙");
+  }
+});
+
+test("older local turns keep the last answer, user steers and unresolved tool starts in place", () => {
+  const command = (phase, callId) => ({ kind: "tool", phase, callId, tool: "bash" });
+  const message = (text) => ({ kind: "message", text });
+  const detail = {
+    sessionFile: "s.jsonl",
+    turns: [
+      { id: "t1", mode: "local", text: "无步骤", startedAt: "2026-12-24T09:00:00Z", outcome: "done", events: [message("42")] },
+      { id: "t2", mode: "local", text: "有追问", startedAt: "2026-12-24T09:01:00Z", endedAt: "2026-12-24T09:01:10Z", outcome: "done", events: [
+        message("第一段说明"), command("start", "one"), { kind: "steered", queueId: "q", text: "立即追问" },
+        command("end", "one"), message("第二段说明"), command("end", "two"), message("最终回答"),
+      ] },
+      { id: "t3", mode: "local", text: "停止", startedAt: "2026-12-24T09:02:00Z", outcome: "cancelled", events: [
+        command("start", "unfinished"), { ...message("已输出的部分内容"), phase: "commentary" },
+      ] },
+      { id: "t4", mode: "local", text: "失败", startedAt: "2026-12-24T09:03:00Z", outcome: "failed", events: [
+        command("end", "error"), message("部分结果"), { kind: "error", message: "模型失败" },
+      ] },
+      { id: "t5", mode: "local", text: "等待接管", startedAt: "2026-12-24T09:04:00Z", outcome: "needs-handoff", events: [
+        command("end", "handoff"), message("请登录"),
+      ] },
+      { id: "t6", mode: "local", text: "没有回答", startedAt: "2026-12-24T09:05:00Z", outcome: "done", events: [
+        message("开始检查"), command("end", "no-answer"),
+      ] },
+    ],
+  };
+  const { entries } = replayEntries(detail);
+  const rows = conversationRows(entries, false);
+  const groups = rows.filter((row) => row.kind === "execution");
+  const steer = rows.findIndex((row) => row.entry?.text === "立即追问");
+  const answer = rows.findIndex((row) => row.entry?.text === "最终回答");
+  assert.equal(groups.length, 2);
+  assert.equal(groups[0].durationMs, 10_000);
+  assert.equal(groups[1].durationMs, undefined);
+  assert.ok(rows.indexOf(groups[0]) < steer && steer < rows.indexOf(groups[1]) && rows.indexOf(groups[1]) < answer);
+  assert.equal(rows[answer].groupKey, undefined);
+  assert.equal(rows.find((row) => row.kind === "stage" && row.entries[0].incomplete).groupKey, undefined);
+  assert.ok(rows.some((row) => row.entry?.error && row.entry.text === "模型失败"));
+  const replies = taskReplies(entries);
+  assert.equal(replies.has(entries.find((entry) => entry.text === "开始检查").key), false);
+  assert.equal(replies.get(entries.find((entry) => entry.text === "已输出的部分内容").key)?.prompt.taskId, "t3");
 });
 
 test("history replay restores the model from turn metadata and shows it on the turn line", () => {

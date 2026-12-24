@@ -150,7 +150,9 @@ async function main() {
       const modelName = { "e2e-vision": "E2E Vision", "e2e-text": "E2E Text" }[modelId];
       // The file is written first; the panel's model view follows through IPC, and the composer's
       // image guard reads that view, so wait for the switcher to show the new selection too.
-      await until(`default model becomes ${modelId}`, async () => JSON.parse(readFileSync(settingsFile, "utf8")).selectedModel.modelId === modelId && (await js(() => document.querySelector("#agent-model-switcher").textContent)).includes(modelName));
+      await until(`default model becomes ${modelId}`, async () =>
+        JSON.parse(readFileSync(settingsFile, "utf8")).selectedModel.modelId === modelId &&
+        await js((name) => document.querySelector("#agent-model-switcher")?.getAttribute("aria-label") === name, modelName));
     };
     const waitReplied = () => until("the reply is rendered and the task finished", () => js(() =>
       document.querySelector(".entry.agent:not(.error) .md")?.textContent.trim() === "收到图片" &&
@@ -588,7 +590,7 @@ async function main() {
       const page = window.contentView.children.find((view) => view.webContents?.getURL().includes("capture%20fixture") || view.webContents?.getURL().includes("capture fixture"));
       assert.ok(page, "the original native page view is present");
       page.webContents.focus();
-      page.webContents.sendInputEvent({ type: "keyDown", keyCode: "E", modifiers: ["alt", process.platform === "darwin" ? "meta" : "control"] });
+      page.webContents.sendInputEvent({ type: "keyDown", keyCode: "E", modifiers: process.platform === "darwin" ? ["alt", "meta"] : ["shift", "control"] });
       await until("the shortcut opens capture from the focused native page", () => captureWindow()?.isVisible());
       key(captureWindow(), "Space");
       await until("copy action available", () => captureJs("!!document.querySelector('.capture-copy')"));

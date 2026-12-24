@@ -23,7 +23,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { withRuntimeInfo } from "./prompt.js";
+import { withPlatformGuidance, withRuntimeInfo } from "./prompt.js";
 import type { CustomProviderRuntime, ModelProviderSettings } from "./protocol.js";
 
 export { createChatBrowserTool, CHAT_BROWSER_TOOL, COMPUTER_TOOL_NAMES, type BrowserToolsHost } from "./browser-tools.js";
@@ -35,8 +35,9 @@ export { createGoalMode, goalPromptNote, GOAL_TOOL, type GoalEvent, type GoalOut
 export { salvageInterruptedReply } from "./interrupted-reply.js";
 export { listModelCatalog, EXCLUDED_PROVIDERS } from "./model-catalog.js";
 export { discoverModels, DISCOVER_TIMEOUT_MS } from "./model-discovery.js";
-export { CHAT_PROMPT, LOCAL_PROMPT, networkLogSection, consoleLogSection, withLogSections, withAgentDir, withRuntimeInfo } from "./prompt.js";
+export { CHAT_PROMPT, LOCAL_PROMPT, networkLogSection, consoleLogSection, withLogSections, withAgentDir, withPlatformGuidance, withRuntimeInfo } from "./prompt.js";
 export { loadProjectRuleFiles } from "./project-context.js";
+export { isPathInside, normalizePathSegment } from "./path-utils.js";
 export type {
   BrowserCancellationSource,
   BrowserEvidence,
@@ -127,6 +128,12 @@ export interface BrowserAgentSessionOptions {
   projectContextFiles?: Array<{ path: string; content: string }>;
   /** File-backed to persist the conversation, in-memory otherwise. */
   sessionManager?: SessionManager;
+}
+
+/** Windows uses pi's native PowerShell tool. Modifiers keep discovered extension tools active and
+ * also remove bash from a restored local session's recorded loadout. */
+export function platformToolModifiers(platform: NodeJS.Platform = process.platform): string[] | undefined {
+  return platform === "win32" ? ["+powershell", "-bash"] : undefined;
 }
 
 /** Minimal in-memory credential store; the host owns credential storage, not pi. */
@@ -296,7 +303,7 @@ export async function createBrowserAgentSession(options: BrowserAgentSessionOpti
     ...(projectContextFiles.length > 0
       ? { agentsFilesOverride: () => ({ agentsFiles: projectContextFiles }) }
       : {}),
-    systemPrompt: withRuntimeInfo(options.systemPrompt, { provider: model.provider, modelId: model.id }),
+    systemPrompt: withPlatformGuidance(withRuntimeInfo(options.systemPrompt, { provider: model.provider, modelId: model.id })),
     extensionFactories: options.extensions,
   });
   await resourceLoader.reload();
@@ -309,7 +316,7 @@ export async function createBrowserAgentSession(options: BrowserAgentSessionOpti
     resourceLoader,
     settingsManager,
     sessionManager: options.sessionManager ?? SessionManager.inMemory(options.cwd),
-    tools: options.tools,
+    tools: options.tools ?? platformToolModifiers(),
   });
   return session;
 }

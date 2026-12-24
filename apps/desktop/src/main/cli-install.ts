@@ -66,7 +66,7 @@ function batchValue(value: string): string {
 export function launcherScriptWindows(executable: string, entry: string, appPath?: string): string {
   const lines = [
     "@echo off",
-    "setlocal",
+    "setlocal DisableDelayedExpansion",
     'set "PIB_CP="',
     `for /f "tokens=2 delims=:." %%A in ('chcp') do set "PIB_CP=%%A"`,
     'set "PIB_CP=%PIB_CP: =%"',

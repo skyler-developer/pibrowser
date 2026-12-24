@@ -5,7 +5,7 @@
 // data URLs, and the document carries no script. The shell only saves what this returns.
 import { t } from "./ui-text";
 import type { AgentMode, ConversationDetail, PromptReference, TaskDetail, TaskOutcome } from "../../shared/ipc";
-import { RECEIPT_STATUS_LABEL, replayEntries, toolCommand, type BrowserReceiptStatus, type Entry } from "./agent-entries";
+import { conversationRows, RECEIPT_STATUS_LABEL, replayEntries, toolCommand, type BrowserReceiptStatus, type Entry } from "./agent-entries";
 import { parseBlocks, parseInlineTokens, type Block } from "./markdown-parse";
 
 export interface ReplayExport {
@@ -125,10 +125,6 @@ function stepHtml(entry: Entry): string {
   return `<li class="step browser${entry.error ? " error" : ""}">${head}</li>`;
 }
 
-function isStep(entry: Entry): boolean {
-  return entry.kind === "tool" || entry.kind === "browser" || entry.kind === "file" || entry.kind === "blocked";
-}
-
 const exitLabel = t("退出码", "exit");
 const truncatedLabel = t("输出已截断", "output truncated");
 const thinkingLabel = t("思考过程", "Thinking");
@@ -143,8 +139,10 @@ const receiptStateEnglish: Record<BrowserReceiptStatus, string> = {
 };
 
 /** A step's state word, in the export's language (the panel's own label is Chinese-only for now). */
-function statusLabel(entry: Pick<Entry, "running" | "incomplete" | "error" | "receiptStatus">): string {
+function statusLabel(entry: Pick<Entry, "running" | "incomplete" | "error" | "receiptStatus" | "receiptAttention">): string {
   if (entry.incomplete) return t("未收到完成结果", "No completion result");
+  if (entry.receiptAttention === "handoff") return OUTCOME["needs-handoff"];
+  if (entry.receiptAttention === "review") return t("结果待核对", "Result unverified");
   if (entry.receiptStatus) return t(RECEIPT_STATUS_LABEL[entry.receiptStatus], receiptStateEnglish[entry.receiptStatus]);
   if (entry.running) return t("执行中", "Running");
   if (entry.error) return t("失败", "Failed");
@@ -195,35 +193,38 @@ function entryHtml(entry: Entry): string {
     case "thinking": return `<details class="thinking"><summary>${thinkingLabel}</summary><pre>${escapeHtml(entry.text)}</pre></details>`;
     case "result": return `<div class="result${entry.error ? " error" : ""}">${escapeHtml(entry.text)}</div>`;
     case "mode": return `<div class="goal">${escapeHtml(entry.text)}</div>`;
+    case "file":
+    case "blocked": return `<ol class="step-list">${stepHtml(entry)}</ol>`;
     default: return "";
   }
 }
 
-/** One run of consecutive steps, folded into a collapsible block the way the panel folds a turn's
- * execution steps; it sits where the steps happened, so a reply follows the steps that led to it. */
-function stepsHtml(steps: Entry[]): string {
-  const time = steps.reduce((sum, entry) => sum + (entry.durationMs ?? 0), 0);
-  const summary = t(`执行步骤 · ${steps.length} 步`, `Steps · ${steps.length}`);
-  return `<details class="steps" open><summary>${summary}${time ? ` · ${durationLabel(time)}` : ""}</summary><ol>${steps.map(stepHtml).join("")}</ol></details>`;
-}
-
-/** The turn's rows in order; consecutive steps become one block. */
+/** Reuse the panel's turn boundaries and keep the full tool receipts in the exported replay. */
 function bodyHtml(entries: Entry[]): string {
-  const parts: string[] = [];
-  let steps: Entry[] = [];
-  const flush = () => {
-    if (steps.length) parts.push(stepsHtml(steps));
-    steps = [];
-  };
-  for (const entry of entries) {
-    if (isStep(entry)) steps.push(entry);
-    else {
-      flush();
-      parts.push(entryHtml(entry));
+  const rows = conversationRows(entries, false);
+  type Group = { html: string[]; steps: number; durationMs?: number; open: boolean };
+  const groups = new Map<number, Group>();
+  const parts: Array<string | Group> = [];
+  for (const row of rows) {
+    if (row.kind === "execution") {
+      const group = { html: [], steps: 0, durationMs: row.durationMs, open: Boolean(row.chat) };
+      groups.set(row.key, group);
+      parts.push(group);
+      continue;
     }
+    const html = row.kind === "entry" ? entryHtml(row.entry) : `<ol class="step-list">${row.entries.map(stepHtml).join("")}</ol>`;
+    const group = row.groupKey === undefined ? undefined : groups.get(row.groupKey);
+    if (group) {
+      group.html.push(html);
+      if (row.kind === "stage") group.steps += row.entries.length;
+    } else parts.push(html);
   }
-  flush();
-  return parts.join("");
+  return parts.map((part) => {
+    if (typeof part === "string") return part;
+    const summary = part.steps ? t(`执行步骤 · ${part.steps} 步`, `Steps · ${part.steps}`) : t("执行步骤", "Steps");
+    const time = part.durationMs === undefined ? "" : ` · ${durationLabel(part.durationMs)}`;
+    return `<details class="steps"${part.open ? " open" : ""}><summary>${summary}${time}</summary><div class="steps-body">${part.html.join("")}</div></details>`;
+  }).join("");
 }
 
 function turnHtml(conversation: ConversationDetail, turn: TaskDetail): string {
@@ -262,8 +263,9 @@ header .meta { color: var(--muted); font-size: 12px; line-height: 18px; }
 .refs li { background: var(--content); border-radius: 9999px; padding: 2px 10px; font-size: 12px; }
 a { color: var(--accent); }
 .steps { margin: 0 0 12px; border: 1px solid var(--divider); border-radius: 8px; background: var(--inset); }
-.steps summary { cursor: pointer; padding: 8px 12px; font-size: 13px; color: var(--muted); }
-.steps ol { list-style: none; margin: 0; padding: 0 12px 12px; }
+.steps > summary { cursor: pointer; padding: 8px 12px; font-size: 13px; color: var(--muted); }
+.steps-body { padding: 0 12px 12px; }
+.step-list { list-style: none; margin: 0; padding: 0 0 8px; }
 .step { margin: 8px 0 0; }
 .step-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; font-size: 13px; }
 .step-head .label { font-weight: 500; }

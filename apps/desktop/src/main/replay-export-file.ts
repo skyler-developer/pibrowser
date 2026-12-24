@@ -4,6 +4,8 @@
  * size cap. Electron-free so tools/replay-export.test.mjs covers it; the shell turns a refusal into
  * the message the renderer shows. */
 
+import { safeFileName } from "./file-name";
+
 /** A replay with pasted images inlined can be tens of megabytes; beyond this the export is refused. */
 export const REPLAY_HTML_MAX = 64 * 1024 * 1024;
 /** The stem's cap in UTF-8 bytes: 200 CJK characters would be 600 bytes, past the 255 bytes macOS
@@ -32,7 +34,7 @@ function cutToBytes(text: string, max: number): string {
 export function replayFileName(raw: unknown, fallback: string): string {
   const base = typeof raw === "string" ? raw : "";
   const cleaned = base.normalize("NFC").replace(/[/\\:*?"<>|\u0000-\u001f\u007f]/g, "-").replace(/\s+/g, " ").trim().replace(/^[-.\s]+/, "");
-  const stem = cutToBytes(cleaned.replace(/\.html$/i, "").trim() || fallback, NAME_MAX_BYTES).trim();
+  const stem = safeFileName(cutToBytes(cleaned.replace(/\.html$/i, "").trim() || fallback, NAME_MAX_BYTES).trim(), fallback);
   return `${stem}.html`;
 }
 

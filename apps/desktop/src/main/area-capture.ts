@@ -3,13 +3,12 @@ import { join } from "node:path";
 import { app, BrowserWindow, clipboard, ClipboardItem, desktopCapturer, dialog, screen, systemPreferences, webContents } from "electron";
 import { IPC, MAX_PROMPT_IMAGE_BYTES, type AreaCaptureApi, type AreaCaptureResult } from "../shared/ipc";
 import { t } from "./ui-text";
+import { matchesCaptureShortcut, platformShortcuts } from "../shared/shortcuts";
 
-export const CAPTURE_ACCELERATOR = "Alt+CmdOrCtrl+E";
+export const CAPTURE_ACCELERATOR = platformShortcuts(process.platform === "darwin").capture.accelerator;
 
 export function isCaptureShortcut(input: Electron.Input): boolean {
-  const mac = process.platform === "darwin";
-  return input.type === "keyDown" && input.code === "KeyE" && input.alt && !input.shift &&
-    input.meta === mac && input.control !== mac && !input.isComposing && !input.isAutoRepeat;
+  return matchesCaptureShortcut(input, process.platform === "darwin");
 }
 
 const MAX_CAPTURE_EDGE = 4096;

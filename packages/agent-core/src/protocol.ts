@@ -436,14 +436,16 @@ export type AgentEvent =
    *  turn's reply renders them as its citation row. Pages the task merely navigated never appear
    *  here — they live in the receipt rows. */
   | { kind: "sources"; sources: BrowserSource[] }
-  | { kind: "message"; text: string }
+  /** A settled assistant message. History created before phases were recorded omits phase. */
+  | { kind: "message"; text: string; phase?: "commentary" | "final_answer" }
   /** The assistant turn's thinking (reasoning) text, extracted after the message completed and
    *  emitted before `message`; Tabbit-shaped, it renders as one 思考过程 disclosure node. It is
    *  the settlement of `thinking_delta`, but the pair is not guaranteed: an interrupted turn may
    *  stream without a final `thinking`, and the renderer closes the node on done/cancelled/error. */
   | { kind: "thinking"; text: string }
-  /** Assistant reply text as it streams; transient (never persisted) and superseded by the final `message`. */
-  | { kind: "text_delta"; delta: string }
+  /** Assistant reply text as it streams. An empty delta can mark the current text as commentary
+   *  when a tool call starts streaming. Transient and superseded by the final `message`. */
+  | { kind: "text_delta"; delta: string; phase?: "commentary" }
   /** Thinking text as it streams; transient (never persisted) and superseded by the final `thinking`. */
   | { kind: "thinking_delta"; delta: string }
   /** The current reasoning block stopped streaming; the assistant message may still be in progress. */

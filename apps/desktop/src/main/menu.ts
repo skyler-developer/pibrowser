@@ -6,6 +6,7 @@
 
 import { Menu, app } from "electron";
 import { CAPTURE_ACCELERATOR } from "./area-capture";
+import { platformShortcuts } from "../shared/shortcuts";
 import { t } from "./ui-text";
 
 export interface MenuActions {
@@ -53,6 +54,7 @@ export function buildAppMenu(actions: MenuActions): Menu {
   // The app-name menu and its services/hide roles are macOS-only; Windows gets a File menu with Exit
   // and no app menu, since its name and About already live in the window frame and Help.
   const isMac = process.platform === "darwin";
+  const shortcuts = platformShortcuts(isMac);
   const appMenu: Electron.MenuItemConstructorOptions = {
     label: app.getName(),
     submenu: [
@@ -136,12 +138,12 @@ export function buildAppMenu(actions: MenuActions): Menu {
         { label: t("折叠标签栏", "Collapse Tab Rail"), accelerator: "CmdOrCtrl+Shift+L", enabled: actions.verticalTabs, click: actions.onToggleRail },
         { label: t("切换代理面板", "Toggle Agent Panel"), accelerator: "CmdOrCtrl+\\", click: actions.onTogglePanel },
         { label: t("截图对话", "Screenshot Chat"), accelerator: CAPTURE_ACCELERATOR, click: actions.onCaptureArea },
-        { label: t("显示下一个标签页", "Show Next Tab"), accelerator: "Alt+CmdOrCtrl+Right", click: actions.onNextTab },
-        { label: t("显示上一个标签页", "Show Previous Tab"), accelerator: "Alt+CmdOrCtrl+Left", click: actions.onPreviousTab },
+        { label: t("显示下一个标签页", "Show Next Tab"), accelerator: shortcuts.nextTab.accelerator, click: actions.onNextTab },
+        { label: t("显示上一个标签页", "Show Previous Tab"), accelerator: shortcuts.previousTab.accelerator, click: actions.onPreviousTab },
         { type: "separator" },
         { label: t("始终显示完整网址", "Always Show Full URLs"), type: "checkbox", checked: actions.showFullUrls, click: actions.onToggleShowFullUrls },
         { type: "separator" },
-        { label: t("切换开发者工具", "Toggle Developer Tools"), accelerator: "Alt+CmdOrCtrl+I", click: actions.onDevTools },
+        { label: t("切换开发者工具", "Toggle Developer Tools"), accelerator: shortcuts.devTools.accelerator, click: actions.onDevTools },
       ],
     },
     {
@@ -149,13 +151,13 @@ export function buildAppMenu(actions: MenuActions): Menu {
       submenu: [
         { label: t("后退", "Back"), accelerator: "CmdOrCtrl+[", click: actions.onBack },
         { label: t("前进", "Forward"), accelerator: "CmdOrCtrl+]", click: actions.onForward },
-        { label: t("后退", "Back"), accelerator: "CmdOrCtrl+Left", visible: false, click: actions.onBack },
-        { label: t("前进", "Forward"), accelerator: "CmdOrCtrl+Right", visible: false, click: actions.onForward },
+        { label: t("后退", "Back"), accelerator: shortcuts.back.accelerator, visible: false, click: actions.onBack },
+        { label: t("前进", "Forward"), accelerator: shortcuts.forward.accelerator, visible: false, click: actions.onForward },
         { type: "separator" },
         { label: t("重新打开已关闭的标签页", "Reopen Closed Tab"), accelerator: "CmdOrCtrl+Shift+T", click: actions.onReopenTab },
         { type: "separator" },
-        { label: t("显示完整历史记录", "Show Full History"), accelerator: "CmdOrCtrl+Y", click: actions.onOpenHistory },
-        { label: t("下载内容", "Downloads"), accelerator: "CmdOrCtrl+Shift+J", click: actions.onOpenDownloads },
+        { label: t("显示完整历史记录", "Show Full History"), accelerator: shortcuts.history.accelerator, click: actions.onOpenHistory },
+        { label: t("下载内容", "Downloads"), accelerator: shortcuts.downloads.accelerator, click: actions.onOpenDownloads },
       ],
     },
     {

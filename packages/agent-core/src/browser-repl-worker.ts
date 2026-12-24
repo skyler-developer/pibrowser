@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { normalizePathSegment } from "./path-utils.js";
 import { start as startRepl } from "node:repl";
 import { PassThrough } from "node:stream";
 import { pathToFileURL } from "node:url";
@@ -149,7 +150,7 @@ function joinInside(root: string, name: string, expects: string): string {
       throw new Error(`${expects} expects a file name or a relative path of such names, without absolute paths or '..'.`);
     }
   }
-  return join(root, ...segments);
+  return join(root, ...segments.map((segment) => normalizePathSegment(segment)));
 }
 
 /** Resolves a file name or a relative subdirectory path inside the task's artifact directory. */
