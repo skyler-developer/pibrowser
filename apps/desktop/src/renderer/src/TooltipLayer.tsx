@@ -49,6 +49,8 @@ export function TooltipLayer() {
   const hoverTimer = useRef<number | null>(null);
   /** Whether a tooltip is with the view, so it is told to hide once and only then. */
   const sent = useRef(false);
+  /** Where the anchor was when the tooltip shown for it was placed; null while none is shown. */
+  const placedAt = useRef<{ top: number; left: number } | null>(null);
 
   const publish = useCallback(() => setHeld(current.current ? { ...current.current } : null), []);
 
@@ -196,6 +198,22 @@ export function TooltipLayer() {
     const keyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") conceal();
     };
+    const onScroll = (event: Event) => {
+      // Only a scroller that holds the anchor can detach the tooltip from it; an unrelated scroll
+      // (the conversation log following its tail while a composer control is hovered) leaves the
+      // anchor where it is, so the tooltip and its pending dwell both survive — unless the anchor
+      // itself moved, which would leave a placed tooltip pointing at the wrong place.
+      const entry = current.current;
+      if (!entry) return;
+      const target = event.target;
+      if (target instanceof Node && !target.contains(entry.anchor)) {
+        const placed = placedAt.current;
+        if (!entry.shown || !placed) return;
+        const rect = entry.anchor.getBoundingClientRect();
+        if (Math.abs(rect.top - placed.top) < 1 && Math.abs(rect.left - placed.left) < 1) return;
+      }
+      conceal();
+    };
     document.addEventListener("pointerover", over);
     document.addEventListener("pointerout", out);
     document.addEventListener("focusin", focusIn);
@@ -204,7 +222,7 @@ export function TooltipLayer() {
     // once the pointer or focus enters the element again.
     document.addEventListener("pointerdown", conceal, true);
     document.addEventListener("keydown", keyDown);
-    document.addEventListener("scroll", conceal, true);
+    document.addEventListener("scroll", onScroll, true);
     window.addEventListener("resize", conceal);
     window.addEventListener("blur", conceal);
     // A press inside the tooltip view (main/shell-tooltip.ts) hides the tooltip the same way.
@@ -216,7 +234,7 @@ export function TooltipLayer() {
       document.removeEventListener("focusout", focusOut);
       document.removeEventListener("pointerdown", conceal, true);
       document.removeEventListener("keydown", keyDown);
-      document.removeEventListener("scroll", conceal, true);
+      document.removeEventListener("scroll", onScroll, true);
       window.removeEventListener("resize", conceal);
       window.removeEventListener("blur", conceal);
       offConcealed();
@@ -230,6 +248,7 @@ export function TooltipLayer() {
     const entry = current.current;
     const element = ruler.current;
     if (!held?.shown || !entry || !element) {
+      placedAt.current = null;
       withdraw();
       return;
     }
@@ -241,6 +260,7 @@ export function TooltipLayer() {
     }
     const tip = element.getBoundingClientRect();
     const anchor = entry.anchor.getBoundingClientRect();
+    placedAt.current = { top: anchor.top, left: anchor.left };
     const width = Math.ceil(tip.width);
     const height = Math.ceil(tip.height);
     const preferredSide = entry.anchor.closest(".agent-input") ? "top" : "bottom";

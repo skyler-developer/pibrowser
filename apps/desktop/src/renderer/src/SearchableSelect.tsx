@@ -53,13 +53,15 @@ export interface SearchableFooterAction {
   onSelect: () => void;
 }
 
-export function SearchableSelect({ id, value, options, onChange, describedBy, disabled = false, searchable = true, searchPlaceholder, listLabel, emptyText = t("无匹配项", "No matches"), loadingText = t("正在加载…", "Loading…"), status = "ready", onRetry, footerActions, selectedLabel, className, forceUp = false, note, leading }: {
+export function SearchableSelect({ id, value, options, onChange, describedBy, disabled = false, disabledReason, searchable = true, searchPlaceholder, listLabel, emptyText = t("无匹配项", "No matches"), loadingText = t("正在加载…", "Loading…"), status = "ready", onRetry, footerActions, selectedLabel, className, forceUp = false, note, leading }: {
   id: string;
   value: string;
   options: ReadonlyArray<SearchableOption>;
   onChange: (value: string) => void;
   describedBy?: string;
   disabled?: boolean;
+  /** Why the trigger is disabled; it replaces the value as the trigger's tooltip while disabled. */
+  disabledReason?: string;
   /** `false` leaves out the search field and keeps keyboard navigation on the trigger. */
   searchable?: boolean;
   searchPlaceholder?: string;
@@ -294,7 +296,7 @@ export function SearchableSelect({ id, value, options, onChange, describedBy, di
         aria-controls={open ? (searchable ? `${id}-menu` : `${id}-list`) : undefined}
         aria-describedby={describedBy}
         aria-activedescendant={searchable ? undefined : activeDescendant}
-        title={selected ? selected.label : (selectedLabel ?? value)}
+        title={disabled && disabledReason ? disabledReason : selected ? selected.label : (selectedLabel ?? value)}
         disabled={disabled}
         onClick={() => (open ? close(true) : openMenu())}
         onKeyDown={onTriggerKeyDown}

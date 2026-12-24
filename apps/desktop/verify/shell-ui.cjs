@@ -1341,6 +1341,60 @@ async function verifyModelSwitcher(window, js, settingsFile) {
   }), { label: "Alpha Model", expanded: "false", menuOpen: false, statusTextOnly: true });
   await click("#agent-model-switcher");
   assert(await js(() => !document.querySelector("#agent-model-switcher-menu")), "clicking the disabled switcher cannot open its menu");
+  // The disabled trigger still says why: a real pointer over it draws the shell tooltip with the
+  // reason. A scroll that cannot move the trigger keeps the tooltip; a scroll of an element that
+  // holds it hides the tooltip; moving away gives the title back.
+  const reason = "任务运行中，结束后可切换模型";
+  assert.equal(await js(() => document.querySelector("#agent-model-switcher").getAttribute("title")), reason);
+  const reasonTooltip = () => window.contentView.children.find((child) => child.webContents?.getURL().includes("view=shell-tooltip"));
+  const reasonTipText = async () => {
+    const view = reasonTooltip();
+    if (!view) return null;
+    return await view.webContents.executeJavaScript('document.querySelector(".tooltip")?.textContent ?? ""');
+  };
+  const hoverDebugger = window.webContents.debugger;
+  const attachedHere = !hoverDebugger.isAttached();
+  try {
+    if (attachedHere) hoverDebugger.attach("1.3");
+    await until("shell tooltip's native view loads", () => Boolean(reasonTooltip()));
+    await until("shell tooltip's renderer has mounted", () => reasonTooltip().webContents.executeJavaScript('document.body.classList.contains("shell-tooltip-view")'));
+    const point = await js(() => {
+      const rect = document.querySelector("#agent-model-switcher").getBoundingClientRect();
+      return { x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height / 2) };
+    });
+    const moveTo = (target) => hoverDebugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseMoved", x: target.x, y: target.y });
+    const hoverUntilShown = (label) => until(label, async () => {
+      await moveTo(point);
+      return await reasonTipText() === reason;
+    });
+    const awayUntilRestored = (label) => until(label, async () => {
+      await moveTo({ x: 2, y: 2 });
+      return (await reasonTipText()) !== reason &&
+        await js((expected) => document.querySelector("#agent-model-switcher").getAttribute("title") === expected, reason);
+    });
+    await hoverUntilShown("hovering the disabled switcher shows why it is disabled");
+    // The conversation log scrolls while a task runs; a scroll that cannot move the anchor keeps
+    // the tooltip on screen instead of cancelling it. The event is dispatched rather than scrolled
+    // for real, so following the tail does not shift the composer under the parked pointer.
+    assert(await js(() => Boolean(document.querySelector(".agent-log")?.dispatchEvent(new Event("scroll")))), "the conversation log takes a scroll event");
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    assert.equal(await reasonTipText(), reason, "scrolling the conversation log keeps the reason tooltip");
+    // The same scroll conceals the tooltip once the anchor itself has moved, since a placed tooltip
+    // would then point at the wrong place. The shift keeps the trigger under the parked pointer.
+    await js(() => { document.querySelector("#agent-model-switcher").closest(".agent-input").style.transform = "translateY(12px)"; });
+    await js(() => document.querySelector(".agent-log").dispatchEvent(new Event("scroll")));
+    await until("a scroll that moved the anchor hides the tooltip", async () => (await reasonTipText()) !== reason);
+    await js(() => { document.querySelector("#agent-model-switcher").closest(".agent-input").style.transform = ""; });
+    await awayUntilRestored("moving the pointer away gives the title back");
+    await hoverUntilShown("hovering again shows the reason");
+    await awayUntilRestored("moving the pointer away hides a shown tooltip and gives the title back");
+    await hoverUntilShown("hovering once more shows the reason");
+    await js(() => document.querySelector("#agent-model-switcher").closest(".agent-input")?.dispatchEvent(new Event("scroll")));
+    await until("a scroll of the element that holds the trigger hides the tooltip", async () => (await reasonTipText()) !== reason);
+    await awayUntilRestored("moving the pointer away gives the title back after the holding element scrolled");
+  } finally {
+    if (attachedHere && hoverDebugger.isAttached()) hoverDebugger.detach();
+  }
   // The two replies of this task, in order; earlier tasks of the conversation stay out of the count.
   const multiRepliesSource = `[...document.querySelectorAll(".agent-log .entry.agent:not(.error)")].filter((el) => /^(先看一下当前标签页|只有一个 400)/.test(el.textContent))`;
   const multiReplies = () => js((source) => eval(source).map((el) => ({
@@ -1358,6 +1412,8 @@ async function verifyModelSwitcher(window, js, settingsFile) {
     const trigger = document.querySelector("#agent-model-switcher");
     return trigger && !trigger.disabled && trigger.getAttribute("aria-expanded") === "false";
   }));
+  await until("the re-enabled switcher names its model in the tooltip again", () => js(() =>
+    document.querySelector("#agent-model-switcher")?.getAttribute("title") === "Alpha Model"));
 
   // Browser receipts stay visible across tab switches as one quiet state row per receipt.
   const receiptTaskId = "browser-receipt-ui";
