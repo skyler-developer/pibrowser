@@ -430,6 +430,47 @@ export function App({ productPlugins, workbenchPages }: { productPlugins: readon
     return () => window.removeEventListener("keydown", onEscape);
   }, []);
 
+  useEffect(() => {
+    let pressed: Node | null = null;
+    let pointerFocus: Element | null = null;
+    const clearPointerFocus = () => {
+      pointerFocus?.removeAttribute("data-pointer-focus");
+      pointerFocus = null;
+    };
+    // Chromium can match :focus-visible after a keypress even though the mouse placed the focus.
+    const markPointerFocus = (element: Element | null) => {
+      if (!pressed || !element?.contains(pressed) || !element.closest(".agent-panel, .history")) return;
+      if (element.matches("input, textarea, [contenteditable]")) return;
+      pointerFocus = element;
+      element.setAttribute("data-pointer-focus", "");
+    };
+    const onMouseDown = (event: MouseEvent) => {
+      pressed = event.target instanceof Node ? event.target : null;
+      markPointerFocus(document.activeElement);
+    };
+    const onMouseUp = () => { pressed = null; };
+    const onFocusIn = (event: FocusEvent) => {
+      if (event.target instanceof Element) markPointerFocus(event.target);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      pressed = null;
+      if (event.key === "Tab" && !event.ctrlKey && !event.metaKey && !event.altKey) clearPointerFocus();
+    };
+    document.addEventListener("mousedown", onMouseDown, true);
+    document.addEventListener("mouseup", onMouseUp, true);
+    document.addEventListener("focusin", onFocusIn, true);
+    document.addEventListener("focusout", clearPointerFocus, true);
+    document.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      document.removeEventListener("mousedown", onMouseDown, true);
+      document.removeEventListener("mouseup", onMouseUp, true);
+      document.removeEventListener("focusin", onFocusIn, true);
+      document.removeEventListener("focusout", clearPointerFocus, true);
+      document.removeEventListener("keydown", onKeyDown, true);
+      clearPointerFocus();
+    };
+  }, []);
+
   const openFind = useCallback(() => {
     const existing = document.querySelector<HTMLInputElement>(".findbar input");
     if (existing) { existing.focus(); existing.select(); return; }

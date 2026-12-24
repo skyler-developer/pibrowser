@@ -1001,6 +1001,7 @@ where typing goes, and the check mark alone marks the current model. */
 .agent-panel [aria-disabled="true"], .history [aria-disabled="true"] { cursor: default; }
 .agent-panel button:focus-visible, .history button:focus-visible, .agent-panel input:focus-visible, .agent-panel a:focus-visible, .agent-panel [tabindex="0"]:focus-visible, .history [tabindex="0"]:focus-visible { outline: 2px solid var(--agent-accent); outline-offset: 2px; }
 .agent-log:focus-visible, .history-body:focus-visible { outline-offset: -3px; }
+.agent-panel [data-pointer-focus]:focus-visible, .history [data-pointer-focus]:focus-visible { outline: none; }
 @keyframes history-enter { from { opacity: 0; transform: translateX(10px); } to { opacity: 1; transform: none; } }
 @keyframes history-exit { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateX(8px); } }
 @keyframes history-pop-enter { from { opacity: 0; transform: scale(0.95); } to { opacity: 1; transform: none; } }
