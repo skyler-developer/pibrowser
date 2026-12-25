@@ -76,6 +76,7 @@ export function ProjectPicker({ project, disabled, locked, onSelected, onPending
     // text so typing a directory still finds the project.
     value: entry.id,
     label: entry.name,
+    icon: <PanelIcon name="folder" />,
     keywords: entry.path,
     section: t("最近项目", "Recent projects"),
   }))], [view]);
@@ -170,6 +171,7 @@ export function ProjectPicker({ project, disabled, locked, onSelected, onPending
         // The 2.1.39.0 dialog opens below the chip with a 搜索项目 pill; placement flips up on the
         // sidebar where the card hugs the panel bottom (SearchableSelect's own flip check).
         searchable
+        highlightOnOpen={false}
         searchPlaceholder={t("搜索项目", "Search projects")}
         listLabel={t("项目", "Projects")}
         disabled={disabled || pending || locked}

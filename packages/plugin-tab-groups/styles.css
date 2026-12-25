@@ -174,7 +174,7 @@
   height: 28px;
   margin: 3px 4px;
   padding: 0 3px 0 8px;
-  border: 1px solid var(--group-color);
+  border: 1px solid var(--tab-control-line);
   border-radius: 7px;
   background: var(--tab-panel);
 }
@@ -351,4 +351,5 @@
 .grouped-tab, .grouped-heading, .grouped-actions button {
   transition: background-color var(--tab-motion) ease-out, color var(--tab-motion) ease-out, opacity var(--tab-motion) ease-out;
 }
-.grouped-tabs :is(button, input):focus-visible { outline-offset: -2px; }
+.grouped-tabs button:focus-visible { outline-offset: -2px; }
+.grouped-tabs .grouped-edit input:focus-visible { outline: 2px solid var(--tab-muted); outline-offset: -2px; }

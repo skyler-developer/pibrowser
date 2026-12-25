@@ -693,7 +693,7 @@ export function HistoryDrawer({ variant, currentPageUrl, closing, width, onResiz
           ) : null}
         </div>
         {searchOpen ? (
-        <div className="history-search">
+        <div className="search-pill history-search">
           <PanelIcon name="search" />
           <input
             ref={searchRef}

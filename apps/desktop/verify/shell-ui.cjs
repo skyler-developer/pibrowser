@@ -103,7 +103,7 @@ async function main() {
     await writeFile(settingsFile, JSON.stringify({ workspaceDir, chromeImportPromptDismissed: true }));
     const { window, js } = await launchShell(profile);
     const only = process.env.PI_BROWSER_VERIFY_ONLY;
-    if (only && !["model", "downloads", "history", "shell", "newtab", "visual", "omnibox", "browser-menu", "projects", "tooltip", "tabs", "execution"].includes(only)) throw new Error(`Unknown PI_BROWSER_VERIFY_ONLY: ${only}`);
+    if (only && !["model", "downloads", "history", "shell", "newtab", "visual", "omnibox", "browser-menu", "projects", "tooltip", "tabs", "execution", "quit"].includes(only)) throw new Error(`Unknown PI_BROWSER_VERIFY_ONLY: ${only}`);
     if (only === "model") await verifyModelSwitcher(window, js, settingsFile);
     else if (only === "execution") {
       await verifyExecutionFolding(window, js);
@@ -122,6 +122,7 @@ async function main() {
     else if (only === "projects") await verifyProjectSelection(window, js, profile);
     else if (only === "visual") await verifySurfaceColors(window, js);
     else if (only === "tooltip") await verifyTooltips(window, js);
+    else if (only === "quit") await verifyLastTabClosesWindow(window, js);
     else if (only === "tabs") {
       await verifyBundledTopTabs(window, js);
       await verifyBundledVerticalTabs(js);
@@ -208,10 +209,13 @@ async function verifyTooltips(window, js) {
       await js((width) => window.piBrowser.shell.setPanelWidth(width), width);
       await until(`tooltip layout at ${width}px in ${theme}`, () => js((width, theme) =>
         document.querySelector(".sidebar").offsetWidth === width && matchMedia(`(prefers-color-scheme: ${theme})`).matches, width, theme));
-      window.focus();
-      app.focus({ steal: true });
-      window.webContents.focus();
-      await until("shell renderer is ready for hover", () => window.isFocused() && js(() => document.hasFocus()));
+      await until("shell renderer is ready for hover", async () => {
+        if (window.isFocused() && await js(() => document.hasFocus())) return true;
+        app.focus({ steal: true });
+        window.focus();
+        window.webContents.focus();
+        return false;
+      });
       await move(12, 12);
       let point;
       await until("screenshot button is visible at its center", async () => {
@@ -235,6 +239,14 @@ async function verifyTooltips(window, js) {
       });
       await until(`native tooltip appears above the button at ${width}px in ${theme}`, async () => {
         if (!view.getVisible()) {
+          if (!window.isFocused()) {
+            app.focus({ steal: true });
+            window.focus();
+            window.webContents.focus();
+            await move(12, 12);
+            await move(x, y);
+            return false;
+          }
           // A stray OS mouse event (window activation) can reset hover during the dwell delay;
           // move the pointer back onto the button until the tooltip reaches the native view.
           if (!await js((selector) => document.querySelector(selector)?.matches(":hover") === true, selector)) await move(x, y);
@@ -912,6 +924,15 @@ async function verifySettingsExperience(window, js, settingsFile) {
   // Searchable provider select: Escape closes and returns focus; keyboard search + Enter selects.
   await click("#settings-provider");
   await until("provider catalog loads into the menu", () => js(() => Boolean(document.querySelector('#settings-provider-menu [data-value="anthropic"]'))));
+  await until("provider search uses the same caret-only capsule as project search", () => js(() => {
+    const field = document.querySelector("#settings-provider-menu .settings-select-search");
+    const input = field?.querySelector("input");
+    if (!input || input !== document.activeElement) return false;
+    const style = getComputedStyle(field);
+    return getComputedStyle(input).outlineStyle === "none" &&
+      style.outlineStyle === "none" && style.borderTopWidth === "0px" &&
+      style.borderRadius === "999px" && style.height === "28px";
+  }));
   // Regression: hover caused by programmatic scrolling must not select a new active row, which
   // previously scrolled the list again and produced a stationary-pointer auto-scroll loop.
   const hoverStateBefore = await js(() => ({
@@ -1786,6 +1807,11 @@ async function verifyProjectSelection(window, js, profile) {
   const originalTheme = nativeTheme.themeSource;
   await mkdir(projectDir);
   try {
+    app.focus({ steal: true });
+    window.focus();
+    window.webContents.focus();
+    await until("the shell owns keyboard focus before project selection", async () =>
+      window.isFocused() && await js(() => document.hasFocus()));
     // The project strip renders in local mode only (Tabbit gates it the same way, B-013): switch
     // into 本机 for this section and restore the global mode at the end.
     await click('.agent-panel.new-tab .mode-pills button[aria-label="本机"]');
@@ -1798,6 +1824,8 @@ async function verifyProjectSelection(window, js, profile) {
       const button = document.querySelector(trigger);
       return Boolean(button && !button.disabled && button.textContent === "选择项目");
     }, trigger));
+    await until("mode selection returns focus to the composer before opening project search", () => js(() =>
+      document.activeElement?.matches(".agent-panel.new-tab .composer-editor")));
 
     await click(trigger);
     // B-056 (Tabbit 2.1.39.0): the dropdown is a dialog with a 搜索项目 pill; opening it focuses
@@ -1806,6 +1834,22 @@ async function verifyProjectSelection(window, js, profile) {
       const menu = document.querySelector(".project-switcher .settings-select-menu");
       return Boolean(menu && document.activeElement === menu.querySelector(".settings-select-search input"));
     }, trigger));
+    const searchChrome = () => js(() => {
+      const input = document.querySelector(".project-switcher .settings-select-search input");
+      return [getComputedStyle(input).outlineStyle, getComputedStyle(input.parentElement).outlineStyle,
+        getComputedStyle(input.parentElement).borderTopWidth];
+    });
+    assert.deepEqual(await searchChrome(), ["none", "none", "0px"], "project search shows the caret without a focus ring");
+    const projectSearch = ".project-switcher .settings-select-menu input";
+    await key("Enter");
+    assert.ok(await js((selector) => document.activeElement?.matches(selector) &&
+      !document.activeElement.hasAttribute("aria-activedescendant"), projectSearch), "Enter does not choose an unhighlighted row");
+    await key("ArrowDown");
+    await until("the first Down highlights the first row", () => js((selector) => {
+      const menu = document.querySelector(selector)?.closest(".settings-select-menu");
+      const first = menu?.querySelector('[role="option"], .settings-select-footer button');
+      return Boolean(first?.classList.contains("active") && document.activeElement?.getAttribute("aria-activedescendant") === first.id);
+    }, projectSearch));
     await key("Escape");
     await until("Escape returns focus to the project trigger", () => js((trigger) => document.activeElement === document.querySelector(trigger) && !document.querySelector(".project-switcher .settings-select-menu"), trigger));
 
@@ -1900,15 +1944,21 @@ async function verifyProjectSelection(window, js, profile) {
         menu: rect(menu), radius: getComputedStyle(menu).borderRadius,
         search: rect(search), searchRadius: getComputedStyle(search).borderRadius,
         row: rect(row), rowRadius: getComputedStyle(row).borderRadius,
+        rowIcon: Boolean(row.querySelector(".settings-select-option-icon .panel-icon")),
         rowLineHeight: label.lineHeight,
         footer: rect(footer),
         footerColor: getComputedStyle(footer).color,
         rowColor: label.color,
         footers: footers.map((button) => ({ label: button.textContent.trim(), rect: rect(button), icon: Boolean(button.querySelector(".settings-select-footer-icon .panel-icon")) })),
         footerGap: getComputedStyle(menu.querySelector(".settings-select-footer")).rowGap,
+        footerDivider: getComputedStyle(menu.querySelector(".settings-select-footer"), "::before").height,
+        idleRowHighlighted: row.classList.contains("active"),
         unbindRow: Boolean(menu.querySelector('[data-value="__no_project__"]')),
       };
     });
+    assert(dialogGeometry.rowIcon, "project rows show a folder icon");
+    assert.equal(dialogGeometry.idleRowHighlighted, false, "opening the search does not highlight a project");
+    assert.equal(dialogGeometry.footerDivider, "0.5px", "a hairline separates projects from footer actions");
     assert.equal(Math.round(dialogGeometry.menu[0]), 304, `project dialog keeps Tabbit's 304px width: ${JSON.stringify(dialogGeometry)}`);
     assert.equal(dialogGeometry.radius, "28px", `project dialog keeps Tabbit's 28px radius: ${JSON.stringify(dialogGeometry)}`);
     assert.deepEqual(dialogGeometry.search, [288, 28], `搜索项目 pill keeps Tabbit's 288x28 shape: ${JSON.stringify(dialogGeometry)}`);
@@ -1924,10 +1974,12 @@ async function verifyProjectSelection(window, js, profile) {
     assert.equal(dialogGeometry.unbindRow, false, `the dialog offers no unbind row (Tabbit clears through the chip ×): ${JSON.stringify(dialogGeometry)}`);
     nativeTheme.themeSource = "light";
     await until("project picker light screenshot", () => js(() => matchMedia("(prefers-color-scheme: light)").matches));
+    assert.deepEqual(await searchChrome(), ["none", "none", "0px"]);
     await settle();
     await writeWindowCapture(join(tmpdir(), "pibrowser-project-picker-light.png"), window);
     nativeTheme.themeSource = "dark";
     await until("project picker dark screenshot", () => js(() => matchMedia("(prefers-color-scheme: dark)").matches && Boolean(document.querySelector(".project-switcher .settings-select-menu"))));
+    assert.deepEqual(await searchChrome(), ["none", "none", "0px"]);
     await settle();
     await writeWindowCapture(join(tmpdir(), "pibrowser-project-picker-dark.png"), window);
     nativeTheme.themeSource = originalTheme;
@@ -2804,15 +2856,69 @@ async function verifyLastTabClosesWindow(window, js) {
     const tabs = await window.piBrowser.tabs.list();
     return tabs.length === 1 && tabs[0].id === id;
   }, remaining));
+  const closeTab = Menu.getApplicationMenu().items.find((item) => item.label === "文件")
+    .submenu.items.find((item) => item.label === "关闭标签页");
+  const tabState = () => js(async () => (await window.piBrowser.tabs.list()).map(({ id, url, active }) => ({ id, url, active })));
+  const tabsBeforeQuit = await tabState();
+  const oldSettings = await js(() => window.piBrowser.settings.get());
+  await js(() => window.piBrowser.settings.save({ warnBeforeQuit: true }));
+  const showMessageBox = dialog.showMessageBox;
+  let promptCount = 0;
+  let cancelPrompt;
+  dialog.showMessageBox = (owner, options) => {
+    assert.equal(owner, window, "the quit prompt is modal to the browser window");
+    assert.match(options.message, /^退出 /);
+    promptCount++;
+    return new Promise((resolve) => { cancelPrompt = () => resolve({ response: options.cancelId }); });
+  };
+  try {
+    for (const [label, requestQuit] of [["app quit", () => app.quit()], ["window close", () => window.close()], ["last tab close", () => closeTab.click()]]) {
+      const expectedPromptCount = promptCount + 1;
+      requestQuit();
+      await until(label + " asks for confirmation", () => promptCount === expectedPromptCount);
+      app.quit();
+      assert.equal(promptCount, expectedPromptCount, "repeated quit requests share the pending dialog");
+      cancelPrompt();
+      await new Promise(setImmediate);
+      assert.equal(window.isDestroyed(), false, label + " preserves the window on cancel");
+      assert.deepEqual(await tabState(), tabsBeforeQuit, label + " preserves the tabs");
+    }
+  } finally {
+    dialog.showMessageBox = showMessageBox;
+  }
+  await js((warnBeforeQuit) => window.piBrowser.settings.save({ warnBeforeQuit }), oldSettings.warnBeforeQuit);
+
   let windowAllClosed = false;
   app.once("window-all-closed", () => { windowAllClosed = true; });
   // Closing the last tab destroys the renderer; use the native action so no IPC reply is needed.
-  const closeTab = Menu.getApplicationMenu().items.find((item) => item.label === "文件")
-    .submenu.items.find((item) => item.label === "关闭标签页");
   closeTab.click();
   await until("closing the last tab follows Electron's normal application shutdown path", () =>
     windowAllClosed && window.isDestroyed() && BrowserWindow.getAllWindows().length === 0);
-  console.log("PASS: closing every tab closes the window and triggers application shutdown");
+  if (process.platform === "darwin") {
+    // The harness keeps the process alive, as it would be after a cancelled quit with no windows.
+    app.emit("activate", {}, false);
+    const reopened = BrowserWindow.getAllWindows()[0];
+    assert.ok(reopened?.isVisible(), "Dock activation opens a browser window");
+    await until("the reopened window has a tab", () => reopened.webContents.executeJavaScript(
+      "window.piBrowser?.tabs.list().then((tabs) => tabs.length > 0)",
+    ));
+    reopened.close();
+    await until("the Dock-reopened window is closed", () => reopened.isDestroyed());
+  }
+  app.emit("second-instance", {}, [process.execPath]);
+  const relaunched = BrowserWindow.getAllWindows()[0];
+  assert.ok(relaunched?.isVisible(), "relaunching without a URL recovers a browser window");
+  await until("the relaunched window has a tab", () => relaunched.webContents.executeJavaScript(
+    "window.piBrowser?.tabs.list().then((tabs) => tabs.length > 0)",
+  ));
+  relaunched.minimize();
+  await until("the relaunched window is minimized", () => relaunched.isMinimized());
+  app.emit("second-instance", {}, [process.execPath]);
+  await until("relaunch restores the minimized browser window", () => !relaunched.isMinimized() && relaunched.isVisible());
+  assert.equal(BrowserWindow.getAllWindows().length, 1, "relaunch reuses the existing window");
+  relaunched.close();
+  await until("the relaunched window is closed", () => relaunched.isDestroyed());
+  console.log("PASS: cancelling quit preserves windows and tabs, closing the last tab triggers shutdown, and relaunch restores the browser");
 }
 
 // A page's target=_blank / window.open must become a tab beside the opener, never a second window,
@@ -3110,6 +3216,11 @@ async function verifyTabInteractions(window, js) {
       extra.contentView.children.find((child) => child.webContents?.getURL() === "https://tabs.example/window").webContents.isFocused());
     extra.close();
     await until("the extra window closes", () => openWindows().length === windows);
+    app.focus({ steal: true });
+    window.focus();
+    window.webContents.focus();
+    await until("the original shell regains keyboard focus", async () =>
+      window.isFocused() && await js(() => document.hasFocus()));
 
     // Holding a modifier while pressing Enter in the address bar follows Chrome's keyboard rules.
     const typeAddress = (text, held) => js(([value, keys]) => {

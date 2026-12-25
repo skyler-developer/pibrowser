@@ -2,6 +2,7 @@ import { t } from "./ui-text";
 import { MOD_KEY, SHIFT_MOD_KEY } from "./platform";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FindResult } from "../../shared/ipc";
+import { PanelIcon } from "./PanelIcon";
 
 // Find in page bar (matrix E2): Enter steps forward, Shift-Enter backward, Esc closes.
 // Menu ⌘G / ⇧⌘G use the same query; composition never submits or closes the bar.
@@ -61,43 +62,46 @@ export function FindBar({ top, onClose }: { top: number; onClose(): void }) {
         }
       }}
     >
-      <input
-        ref={input}
-        value={text}
-        aria-label={t("页内查找", "Find in page")}
-        aria-describedby="findbar-status"
-        placeholder={t("页内查找", "Find in page")}
-        spellCheck={false}
-        onCompositionStart={() => {
-          composing.current = true;
-          request.current++;
-          query.current = "";
-          setResult(null);
-          setError("");
-        }}
-        onCompositionEnd={(event) => {
-          composing.current = false;
-          const value = event.currentTarget.value;
-          setText(value);
-          search(value, true);
-        }}
-        onChange={(event) => {
-          const value = event.target.value;
-          setText(value);
-          // React may emit a final change after compositionend; do not search twice.
-          if (!composing.current && value === query.current) return;
-          setResult(null);
-          if (!composing.current) search(value, true);
-        }}
-        onKeyDown={(event) => {
-          if (composing.current || event.nativeEvent.isComposing || event.keyCode === 229) return;
-          if (event.key === "Enter") {
-            event.preventDefault();
-            event.stopPropagation();
-            step(!event.shiftKey);
-          }
-        }}
-      />
+      <label className="search-pill">
+        <PanelIcon name="search" />
+        <input
+          ref={input}
+          value={text}
+          aria-label={t("页内查找", "Find in page")}
+          aria-describedby="findbar-status"
+          placeholder={t("页内查找", "Find in page")}
+          spellCheck={false}
+          onCompositionStart={() => {
+            composing.current = true;
+            request.current++;
+            query.current = "";
+            setResult(null);
+            setError("");
+          }}
+          onCompositionEnd={(event) => {
+            composing.current = false;
+            const value = event.currentTarget.value;
+            setText(value);
+            search(value, true);
+          }}
+          onChange={(event) => {
+            const value = event.target.value;
+            setText(value);
+            // React may emit a final change after compositionend; do not search twice.
+            if (!composing.current && value === query.current) return;
+            setResult(null);
+            if (!composing.current) search(value, true);
+          }}
+          onKeyDown={(event) => {
+            if (composing.current || event.nativeEvent.isComposing || event.keyCode === 229) return;
+            if (event.key === "Enter") {
+              event.preventDefault();
+              event.stopPropagation();
+              step(!event.shiftKey);
+            }
+          }}
+        />
+      </label>
       <span id="findbar-status" className="findbar-count" role="status" aria-live="polite" aria-atomic="true">
         {error || (text ? result ? result.matches === 0 ? t("无匹配", "No matches") : `${result.activeMatch}/${result.matches}` : t("查找中…", "Finding…") : t("输入要查找的文字", "Enter text to find"))}
       </span>
