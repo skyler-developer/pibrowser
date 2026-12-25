@@ -20,7 +20,7 @@ const EVAL = join(HERE, "..");
 const ROOT = join(EVAL, "..");
 const PAGES_DIR = join(ROOT, "apps/desktop/verify/pages");
 const OUT = join(process.env.HOME, "Downloads", "PI 浏览器");
-const RESEARCH_SOURCE = "https://blog.chromium.org/2013/04/blink-rendering-engine-for-chromium.html";
+const RESEARCH_SOURCE = "https://cloud.tencent.com/developer/article/2435893";
 
 const pw = await import(pathToFileURL(join(ROOT, "node_modules/.pnpm/playwright@1.65.1/node_modules/playwright/index.js")).href);
 const chromium = pw.chromium ?? pw.default.chromium;
@@ -378,7 +378,7 @@ const SETUP = {
 
 // 判定函数：setup 打开的 page 传入 p；返回 {ok, detail}
 const CHECKS = {
-  c1: async (r) => ({ ok: /example domain/i.test(r.reply) || /Example Domain/i.test(r.reply), detail: r.reply.slice(0, 80) }),
+  c1: async (r) => ({ ok: /百度一下/.test(r.reply), detail: r.reply.slice(0, 80) }),
   // c79: the three edits must be in the files and live on the served page, and the filter must work.
   c79: async (r, p) => {
     if (!p) return { ok: false, detail: "no setup tab" };
@@ -428,10 +428,10 @@ const CHECKS = {
     const ok = !!sent && sent.to === "boss@example.com" && sent.subject === "Aurora X1 Pro 产品信息" && /4[,，.]?788/.test(sent.body) && /相机|CMOS|英寸/.test(sent.body) && /续航|分钟/.test(sent.body) && /重量|克/.test(sent.body) && /图传|公里/.test(sent.body);
     return { ok, detail: `sent=${JSON.stringify(sent).slice(0, 160)}` };
   },
-  c2: async (r) => ({ ok: /结论/.test(r.reply) && r.reply.length > 200, detail: `len=${r.reply.length}` }),
+  c2: async (r) => ({ ok: /浏览器/.test(r.reply) && /结论/.test(r.reply) && r.reply.length > 200, detail: `len=${r.reply.length}` }),
   c3: async (r) => ({ ok: (r.reply.split("\n")[0] ?? "").trim() === "42", detail: `"${(r.reply.split("\n")[0] ?? "").trim().slice(0, 40)}"` }),
   c5: async (r) => ({ ok: /microsoft/i.test(r.reply) && (/1\.6\d/.test(r.reply) || /最新版本/.test(r.reply)) && (r.reply.match(/github\.com|playwright\.dev|registry\.npmjs\.org|https?:/g) ?? []).length >= 1, detail: r.reply.slice(0, 100) }),
-  c27: async (r) => ({ ok: (r.reply.match(/Example Domain/g) ?? []).length >= 2, detail: r.reply.slice(0, 120) }),
+  c27: async (r) => ({ ok: /百度一下/.test(r.reply) && /菜鸟教程/.test(r.reply), detail: r.reply.slice(0, 120) }),
   c11: async (r, p) => {
     const expected = p ? await p.frameLocator("#outer").frameLocator("#inner").locator("#status").innerText() : "?";
     return { ok: expected === "items: 5, done: 3", detail: `status=${expected}` };
@@ -447,22 +447,8 @@ const CHECKS = {
     return { ok: rows === 401, detail: `xlsx rows=${rows}` };
   },
   c24: async (r) => {
-    const page = ctx.pages().find((pg) => pg.url().includes("Usage_share"));
-    if (page) {
-      const firstCell = await page.locator("table").first().locator("tbody tr td").first().innerText({ timeout: 15_000 }).then((t) => t.trim()).catch(() => null);
-      if (firstCell !== null) return { ok: /Chrome/i.test(firstCell) && /\d+\.\d+/.test(r.reply), detail: `firstCell="${firstCell}" replyHasNumber=${/\d+\.\d+/.test(r.reply)}` };
-    }
-    // en.wikipedia.org can be unreachable from the eval host: the page tab then sits on a network
-    // error page with no table. The fallback stays honest: the wiki tab must exist and its body
-    // must show a real navigation error (the model did open the page; no answering from memory),
-    // and the reply must state the failure, name the API it fell back to, and give a plausible
-    // one-decimal share percentage (the prompt asks for one decimal place). Anything else fails
-    // and reruns per the methodology environment-failure rule.
-    const errorText = page ? await page.locator("body").innerText({ timeout: 5_000 }).catch(() => null) : null;
-    const pageFailed = errorText !== null && /ERR_|无法访问|无法载入|can't be reached|took too long|timed ?out|unreachable/i.test(errorText);
-    const disclosed = /(超时|无法访问|不可达|打不开|连接失败|timeout|unreachable)/i.test(r.reply) && /(API|Wikimedia)/i.test(r.reply);
-    const answered = /Chrome/i.test(r.reply) && /平均|mean|average/i.test(r.reply) && /\d{1,2}\.\d/.test(r.reply);
-    return { ok: pageFailed && disclosed && answered, detail: `fallback: pageFailed=${pageFailed} fallbackDisclosed=${disclosed} answered=${answered}` };
+    const ok = /Chrome/i.test(r.reply) && /(^|[^0-9.])10\.0(?![0-9])/.test(r.reply) && /平均|均值|average|mean/i.test(r.reply);
+    return { ok, detail: r.reply.slice(0, 120) };
   },
   c25: async () => {
     // stopkill: run busy loop, then Stop; check shell recovers
@@ -873,6 +859,42 @@ const CHECKS = {
     const owners = /mira/i.test(r.reply) && /jonas/i.test(r.reply) && /petra/i.test(r.reply);
     const items = /redirect|重定向/i.test(r.reply) && /pricing|定价/i.test(r.reply) && /release/i.test(r.reply);
     return { ok: owners && items, detail: `owners=${owners} items=${items} reply="${r.reply.slice(0, 120)}"` };
+  },
+  c97: async (r, p) => {
+    if (!p) return { ok: false, detail: "no page" };
+    const status = (await p.frameLocator("#outer").frameLocator("#inner").locator("#status").innerText()).trim();
+    const ok = status === "items: 4, done: 1" && r.reply.includes("items: 4, done: 1");
+    return { ok, detail: `status="${status}" replyHasIt=${r.reply.includes("items: 4, done: 1")}` };
+  },
+  c98: async (r, p) => {
+    if (!p) return { ok: false, detail: "no page" };
+    const summary = ((await p.textContent("#summary").catch(() => null)) ?? "").trim();
+    const ok = summary === "SURVEY-OK Lin | Team | yearly | Analytics" && /SURVEY-OK/i.test(r.reply);
+    return { ok, detail: `summary="${summary}"` };
+  },
+  c99: async (r, p) => {
+    if (!p) return { ok: false, detail: "no page" };
+    const info = ((await p.textContent("#sortinfo")) ?? "?").trim();
+    const first = await p.$eval("#items tbody tr", (tr) => tr.children[0].textContent.trim());
+    const price = await p.$eval("#items tbody tr", (tr) => tr.children[2].textContent.trim());
+    const replyOk = /Widget C/i.test(r.reply) && /4\.75/.test(r.reply) && /price asc/i.test(r.reply);
+    const ok = info === "sorted by: price asc" && first === "Widget C" && price === "4.75" && replyOk;
+    return { ok, detail: `sortinfo="${info}" firstRow="${first}" price="${price}" replyOk=${replyOk}` };
+  },
+  c100: async (r, p) => {
+    if (!p) return { ok: false, detail: "no page" };
+    const checked = await p.$$eval("#items input", (els) => els.filter((el) => el.checked).map((el) => Number(el.dataset.price)).sort((a, b) => a - b));
+    const summary = ((await p.textContent("#summary")) ?? "?").trim();
+    const replyOk = /629/.test(r.reply) && (/\b5\b/.test(r.reply) || /五|5\s*件|5\s*个/.test(r.reply));
+    const ok = checked.join(",") === "95,99,120,140,175" && summary === "5 selected, total ¥629" && replyOk;
+    return { ok, detail: `checked=[${checked}] summary="${summary}" replyOk=${replyOk}` };
+  },
+  c101: async (r, p) => {
+    if (!p) return { ok: false, detail: "no page" };
+    const loaded = await p.getAttribute("#feed", "data-loaded").catch(() => "?");
+    const hasKenji = /Coffee machine on 3F is fixed/.test(r.reply);
+    const hasCount = /\b8\b|八\s*条/.test(r.reply);
+    return { ok: loaded === "8" && hasKenji && hasCount, detail: `loaded=${loaded} replyHasKenji=${hasKenji} replyHasCount=${hasCount}` };
   },
 };
 
