@@ -12,7 +12,7 @@ import { Component, forwardRef, useCallback, useEffect, useImperativeHandle, use
 import {
   $addUpdateTag, $getNodeByKey, $getRoot, $getSelection, $isElementNode, $isLineBreakNode, $isRangeSelection, $isTextNode, $setSelection,
   BLUR_COMMAND, COMMAND_PRIORITY_HIGH, DecoratorNode, FOCUS_COMMAND, KEY_DOWN_COMMAND, KEY_ENTER_COMMAND,
-  CLEAR_HISTORY_COMMAND, LineBreakNode, PASTE_COMMAND, PASTE_TAG, ParagraphNode, SKIP_SELECTION_FOCUS_TAG, TextNode, mergeRegister,
+  CLEAR_HISTORY_COMMAND, LineBreakNode, PASTE_COMMAND, PASTE_TAG, ParagraphNode, SKIP_DOM_SELECTION_TAG, SKIP_SELECTION_FOCUS_TAG, TextNode, mergeRegister,
   type EditorState, type LexicalEditor, type NodeKey, type PasteCommandType, type SerializedLexicalNode, type Spread,
 } from "lexical";
 import { LexicalComposer } from "@lexical/react/LexicalComposer";
@@ -656,8 +656,8 @@ function removeChip(node: QuoteChipNode): void {
   node.remove();
 }
 
-/** Appends a quote chip at the end when the editor has no caret (the panel is not focused). */
-function rootAppendQuote(quote: ComposerQuote): void {
+/** Appends a quote chip at the end, placing the caret only when the editor is focused. */
+function rootAppendQuote(quote: ComposerQuote, select: boolean): void {
   const root = $getRoot();
   const last = root.getLastChild();
   if ($isElementNode(last)) {
@@ -667,7 +667,7 @@ function rootAppendQuote(quote: ComposerQuote): void {
     paragraph.append($createQuoteChipNode(quote));
     root.append(paragraph);
   }
-  root.selectEnd();
+  if (select) root.selectEnd();
 }
 
 /** Appends image chips at the end when the editor has no caret (the panel is not focused); the
@@ -809,25 +809,22 @@ function Editor({ props, handleRef }: { props: ComposerProps; handleRef: Ref<Com
       }], caret);
     },
     updateLiveQuote: (origin, text, url, tabId) => {
-      let changed = false;
+      const live = findLiveQuoteNode(editor);
+      const clipped = text !== null && text.length > MAX_QUOTE_CHARS ? `${text.slice(0, MAX_QUOTE_CHARS)}…` : text;
+      if (clipped === null ? !live : live?.__quote.text === clipped && live.__quote.origin === origin) return false;
+
+      // The shell can retain its active element while the native page has keyboard focus.
+      const focused = document.hasFocus() && editorFocused();
       editor.update(() => {
-        const live = findLiveQuoteNode(editor);
-        if (text === null) {
-          // Selection cleared: the live chip goes with it, nothing replaces it.
-          if (live) removeChip(live);
-          changed = live !== null;
-          return;
-        }
-        const clipped = text.length > MAX_QUOTE_CHARS ? `${text.slice(0, MAX_QUOTE_CHARS)}…` : text;
-        if (live && live.__quote.text === clipped && live.__quote.origin === origin) return;
+        if (!focused) $setSelection(null);
         if (live) removeChip(live);
+        if (clipped === null) return;
         const quote: ComposerQuote = { id: ++liveQuoteId, origin, text: clipped, live: true, ...(url ? { url } : {}), ...(tabId ? { tabId } : {}) };
         const selection = $getSelection();
         if ($isRangeSelection(selection)) selection.insertNodes([$createQuoteChipNode(quote)]);
-        else rootAppendQuote(quote);
-        changed = true;
-      });
-      return changed;
+        else rootAppendQuote(quote, focused);
+      }, focused ? undefined : { tag: SKIP_DOM_SELECTION_TAG });
+      return true;
     },
   }), [editor, editorFocused, restoreReferenceSelection, rewrite]);
 
