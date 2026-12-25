@@ -725,10 +725,14 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
         // The citation row joins the log only once pi accepted the message.
         if (references.length) event({ kind: "sources", sources: referenceSources(references) }, request.promptId);
         // Logged so the mid-turn user row replays from the task record like it rendered live.
+        const elementReferences = request.references?.filter((reference) => reference.type === "element")
+          .filter((reference) => references.some((resolved) => resolved.kind === "element" && resolved.element.nodeId === reference.element.nodeId));
         event({
           kind: "steered",
           queueId: request.queueId,
           text: request.text,
+          ...(request.htmlContent ? { htmlContent: request.htmlContent } : {}),
+          ...(elementReferences?.length ? { references: elementReferences } : {}),
           ...(request.images?.length
             ? { images: request.images.map((image) => `data:${image.mimeType};base64,${image.data}`), imageNames: request.images.map((image) => image.name), ...(request.markup ? { markup: request.markup } : {}) }
             : {}),

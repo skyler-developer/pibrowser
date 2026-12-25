@@ -154,7 +154,25 @@ export type AgentPageReference =
   /** Text selected on a page. The page's own text is sent under the same reference. */
   | { type: "selection"; tabId: string; title: string; url: string; text: string };
 
-export type AgentReference = AgentPageReference | { type: "file" | "folder"; path: string };
+export interface AgentElementReference {
+  type: "element";
+  tabId: string;
+  /** Distinguishes the original tab from a reused tab id in another window or launch. */
+  tabInstance: string;
+  title: string;
+  url: string;
+  element: {
+    tag: string;
+    role: string;
+    name: string;
+    region: string;
+    selector: string;
+    match: "attribute" | "semantic" | "node";
+    nodeId: string;
+  };
+}
+
+export type AgentReference = AgentPageReference | AgentElementReference | { type: "file" | "folder"; path: string };
 
 export type TaskBrowserScope = "task" | "source";
 export type TaskCompletion = "done" | "done-warnings" | "needs-handoff" | "needs-review";
@@ -291,6 +309,7 @@ export interface AgentSteer {
   matchReferenceUrls?: boolean;
   /** User's original page at send time, for the same page-context block a prompt carries. */
   sourcePage?: Extract<AgentReference, { type: "webpage" }>;
+  htmlContent?: string;
 }
 
 /** Answer to one `steer`. `ok` false when the prompt already ended or pi refused; the shell then
@@ -477,10 +496,11 @@ export type AgentEvent =
   /** Emitted by the worker once pi accepted a queued follow-up into the running prompt (立即追问).
    * Persisted with the task so the mid-turn user message replays like it rendered live; `images` are
    * data URLs in attachment order. */
-  | { kind: "steered"; queueId: string; text: string; images?: string[]; imageNames?: string[]; markup?: string }
+  | { kind: "steered"; queueId: string; text: string; images?: string[]; imageNames?: string[]; markup?: string; htmlContent?: string; references?: AgentElementReference[] }
   /** Shell-synthetic: the running task was cancelled, so its queued follow-up prompts are dropped
    * with it — the panels remove their first `count` queued items from that conversation. */
-  | { kind: "queued-dropped"; sessionFile: string; count: number };
+  | { kind: "queued-dropped"; sessionFile: string; count: number }
+  | { kind: "queued-element-stale"; sessionFile: string; queueId: string; nodeIds: string[] };
 
 /** Reports session files the worker just dropped from memory (idle release, settings change,
  * stale eviction, the shell's per-file release, or a reopen that dropped the old session and

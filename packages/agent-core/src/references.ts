@@ -4,13 +4,14 @@
 
 import { extractPageContext, type BrowserAdapter } from "@pibrowser/browser-adapter";
 import { safeBrowserText, safeBrowserUrl, type BrowserSource } from "./browser-evidence.js";
-import type { AgentPageReference, AgentReference } from "./protocol.js";
+import type { AgentElementReference, AgentPageReference, AgentReference } from "./protocol.js";
 import { isBlockedHost } from "./site-blocklist.js";
 
 /** One resolved reference, in the order it is rendered. */
 export type ResolvedReference =
   | { kind: "page"; title: string; url: string; markdown: string; recipe?: string }
   | { kind: "selection"; title: string; url: string; text: string }
+  | { kind: "element"; title: string; url: string; element: AgentElementReference["element"] }
   | { kind: "unavailable"; title: string; url: string; reason: string };
 
 export interface ResolveOptions {
@@ -79,14 +80,13 @@ async function readPage(adapter: BrowserAdapter, reference: AgentPageReference, 
   return result ?? { kind: "unavailable", title, url: reference.url, reason: "the page read timed out" };
 }
 
-/** Reads every referenced tab once. A selection yields the selected text followed by the page it was
- * selected on, unless that tab is referenced on its own as well. */
-export async function resolveReferences(adapter: BrowserAdapter, references: readonly AgentPageReference[], options: ResolveOptions = {}): Promise<ResolvedReference[]> {
+/** Reads each referenced page once. An element was already verified in its tab by the shell. */
+export async function resolveReferences(adapter: BrowserAdapter, references: readonly (AgentPageReference | AgentElementReference)[], options: ResolveOptions = {}): Promise<ResolvedReference[]> {
   const resolved: ResolvedReference[] = [];
   const selectionsSeen = new Set<string>();
   // Read explicit pages first so a selection can reuse the same read. For a saved prompt, a tab
   // can satisfy only the reference matching its address, so cache by both fields in that case.
-  const referenceKey = (reference: AgentPageReference) => options.matchUrl ? JSON.stringify([reference.tabId, reference.url]) : reference.tabId;
+  const referenceKey = (reference: AgentPageReference | AgentElementReference) => options.matchUrl ? JSON.stringify([reference.tabId, reference.url]) : reference.tabId;
   const pageByTab = new Map<string, ResolvedReference | null>();
   for (const reference of references) {
     if (options.signal?.aborted) break;
@@ -97,6 +97,15 @@ export async function resolveReferences(adapter: BrowserAdapter, references: rea
   for (const reference of references) {
     if (options.signal?.aborted) break;
     const key = referenceKey(reference);
+    if (reference.type === "element") {
+      const host = URL.parse(reference.url)?.hostname;
+      if (host && !isBlockedHost(host, options.blockedSites ?? [])) {
+        resolved.push({ kind: "element", title: reference.title, url: reference.url, element: reference.element });
+      } else {
+        resolved.push({ kind: "unavailable", title: "Selected element", url: reference.url, reason: "the site is on the blocklist" });
+      }
+      continue;
+    }
     if (reference.type === "selection") {
       if (selectionsSeen.has(key)) continue;
       selectionsSeen.add(key);
@@ -124,6 +133,16 @@ export async function resolveReferences(adapter: BrowserAdapter, references: rea
 export function renderReferences(resolved: readonly ResolvedReference[], first = 1): string {
   if (!resolved.length) return "";
   const blocks = resolved.map((reference, index) => {
+    if (reference.kind === "element") {
+      const { tag, role, name, region, selector, match } = reference.element;
+      const context = { url: safeBrowserUrl(reference.url), title: reference.title, tag, role, name, region, selector };
+      const locatorNote = match === "node"
+        ? " The CSS path is positional. Verify the element again before relying on it after the page changes."
+        : match === "semantic"
+          ? " Use the selector with the role, name, and region to identify the element."
+          : "";
+      return "[" + (first + index) + "] Selected DOM element (verified at send time): " + JSON.stringify(context) + locatorNote;
+    }
     const head = `[${first + index}] `;
     if (reference.kind === "page") return `${head}Page: ${reference.title}\nURL: ${reference.url}${reference.recipe ? `\nSection: ${reference.recipe}` : ""}\n<page>\n${reference.markdown}\n</page>`;
     if (reference.kind === "selection") return `${head}Selected text from ${reference.title} (${reference.url}):\n<selection>\n${reference.text}\n</selection>`;

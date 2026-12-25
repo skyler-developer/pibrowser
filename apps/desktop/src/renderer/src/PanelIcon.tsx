@@ -89,6 +89,7 @@ export const ICON_PATH = {
   edit: ["M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z", "m15 5 4 4"],
   /** Lucide `target`, the composer's goal-mode switch. */
   target: ["M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20Z", "M12 18a6 6 0 1 0 0-12 6 6 0 0 0 0 12Z", "M12 14a2 2 0 1 0 0-4 2 2 0 0 0 0 4Z"],
+  element: ["M13 3H5a2 2 0 0 0-2 2v8", "M3 17v2a2 2 0 0 0 2 2h4", "M17 3h2a2 2 0 0 1 2 2v4", "m11 11 10 4-4 2-2 4-4-10Z"],
   /** Lucide `list`, the selected-text quote chip glyph. */
   list: ["M8 6h13", "M8 12h13", "M8 18h13", "M3 6h.01", "M3 12h.01", "M3 18h.01"],
   /** Lucide `list-end`, the queued-messages header (Tabbit's queue section, 2026-12-17 CDP). */

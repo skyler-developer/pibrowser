@@ -2,6 +2,22 @@ import type { ComponentType, CSSProperties } from "react";
 import type { ProductUiPlugin, ProductUiRegions, Region } from "@pibrowser/plugin-sdk";
 import type { InternalPage } from "../../../shared/ipc";
 import type { PanelIconName } from "../PanelIcon";
+import type { ComposerReference } from "../Composer";
+
+/** The current-page row accepts actions from trusted bundled contributions. */
+export interface PageContextActionProps {
+  tab: { id: string; url: string };
+  active: boolean;
+  begin(status: string): boolean;
+  finish(reference?: ComposerReference, restoreFocus?: boolean): void;
+  reportError(message: string): void;
+}
+
+export interface PageContextActionContribution {
+  id: string;
+  matches(url: string): boolean;
+  View: ComponentType<PageContextActionProps>;
+}
 
 /** Full workbench pages are available to statically bundled providers with host-injected tools. */
 export interface WorkbenchPageProps {

@@ -23,6 +23,12 @@ const attachmentSchema = z.strictObject({
   name: z.string(),
   mimeType: z.string().regex(/^image\/(png|jpeg|gif|webp)$/u),
 });
+const referencesSchema = z.array(z.unknown()).transform((value, ctx) => {
+  try { return parsePromptReferences(value); } catch {
+    ctx.addIssue({ code: "custom", message: "Invalid task references" });
+    return z.NEVER;
+  }
+});
 
 const taskSchema = z.strictObject({
   id: safeId,
@@ -52,12 +58,7 @@ const taskSchema = z.strictObject({
   })).optional(),
   markup: z.string().optional(),
   htmlContent: z.string().optional(),
-  references: z.array(z.unknown()).transform((value, ctx) => {
-    try { return parsePromptReferences(value); } catch {
-      ctx.addIssue({ code: "custom", message: "Invalid task references" });
-      return z.NEVER;
-    }
-  }).optional(),
+  references: referencesSchema.optional(),
 }).refine((task) => (task.outcome === undefined) === (task.endedAt === undefined))
   .refine((task) => !(task.sourceDetached && task.sourceUrl !== undefined));
 type StoredTask = z.output<typeof taskSchema>;
@@ -163,7 +164,11 @@ const eventSchema = z.discriminatedUnion("kind", [
   loggedEvent("cancelled", { id: z.number(), sessionFile: z.string(), sessionEndId: sessionEntryId.optional() }),
   loggedEvent("error", { id: z.number().nullable(), message: z.string(), sessionFile: z.string().optional(), sessionEndId: sessionEntryId.optional() }),
   loggedEvent("queued", { sessionFile: z.string(), queueId: z.string() }),
-  loggedEvent("steered", { queueId: z.string(), text: z.string(), images: stringList.optional(), imageNames: stringList.optional(), markup: z.string().optional() }),
+  loggedEvent("steered", {
+    queueId: z.string(), text: z.string(), images: stringList.optional(), imageNames: stringList.optional(),
+    markup: z.string().optional(), htmlContent: z.string().optional(),
+    references: referencesSchema.transform((references) => references.filter((reference) => reference.type === "element")).optional(),
+  }),
   loggedEvent("queued-dropped", { sessionFile: z.string(), count: z.int().nonnegative() }),
 ]) satisfies z.ZodType<AgentEvent>;
 

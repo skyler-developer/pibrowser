@@ -65,6 +65,7 @@ export {
 } from "./cli-protocol.js";
 export type { CliEndpoint, CliErrorName, CliFrame, CliTransport } from "./cli-protocol.js";
 export type {
+  AgentElementReference,
   AgentEvent,
   AgentFork,
   AgentImage,

@@ -429,6 +429,10 @@
 .user-capsules + .md { margin-top: 6px; }
 .user-capsule-chip { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 1px 8px; border-radius: 999px; background: color-mix(in srgb, var(--agent-accent) 18%, transparent); color: var(--agent-accent); font-size: 12px; font-weight: 500; line-height: 18px; }
 .user-capsule-chip > .panel-icon { width: 14px; height: 14px; color: currentColor; }
+.entry-user-element-flow { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.user-element-chip { display: inline-flex; align-items: center; gap: 4px; max-width: min(100%, 160px); margin-inline: 3px; color: var(--agent-accent); font-size: 13px; font-weight: 500; vertical-align: middle; }
+.user-element-chip > .panel-icon { width: 14px; height: 14px; flex: none; color: currentColor; }
+.user-element-chip > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .user-capsule-selection { background: color-mix(in srgb, var(--fg) 8%, transparent); color: var(--fg); font-weight: 400; }
 .user-capsule-selection { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
@@ -640,9 +644,11 @@
 .agent-page > .panel-icon { width: 14px; height: 14px; color: var(--agent-accent); flex: none; }
 .agent-page-favicon { width: 14px; height: 14px; object-fit: contain; flex: none; }
 .agent-page-title { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--agent-context-fg); font-weight: 600; }
-.agent-page-link { flex: none; display: grid; place-items: center; width: 24px; height: 24px; margin-left: auto; padding: 0; border: none; border-radius: 6px; background: none; color: var(--agent-context-muted); cursor: pointer; }
+.agent-page-link, .agent-page-action { flex: none; display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: none; border-radius: 6px; background: none; color: var(--agent-context-muted); cursor: pointer; }
 .agent-page-link:hover { color: var(--agent-context-fg); background: transparent; }
-.agent-page-link .panel-icon { width: 14px; height: 14px; }
+.agent-page-action:hover { color: var(--agent-context-fg); background: var(--agent-hover); }
+.agent-page-action[aria-pressed="true"] { color: var(--agent-accent); background: color-mix(in srgb, var(--agent-accent) 15%, transparent); }
+.agent-page-link .panel-icon, .agent-page-action .panel-icon { width: 14px; height: 14px; }
 .agent-page-detached { opacity: 0.5; }
 .agent-page-detached .agent-page-title { color: var(--agent-context-muted); }
 .agent-input { position: relative; display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 12px 12px 10px; border: 1px solid var(--agent-composer-border); border-radius: 20px; background: var(--agent-composer); }
@@ -663,6 +669,9 @@
 .composer-reference-name, .composer-reference-extension { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .composer-reference-extension { flex: none; max-width: 50%; }
 .composer-chip-node:has(> .composer-chip-reference) { max-width: 100%; }
+.composer-chip-node:has(> [data-reference-kind="element"]) { max-width: min(calc(100% - 6px), 160px); }
+.composer-chip.composer-chip-reference[data-stale="true"] { color: var(--warning); }
+.composer-reference-stale { flex: none; padding-inline-start: 4px; font-size: 11px; }
 .composer-chip .panel-icon { width: 12px; height: 12px; color: var(--muted); }
 .composer-chip-label { max-width: 160px; overflow: hidden; text-overflow: ellipsis; }
 /* A sent message shows the picture itself in place of the paperclip (Tabbit's echo of pasted images). */

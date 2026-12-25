@@ -10,7 +10,7 @@ import { PermissionPromptView } from "./PermissionPromptView";
 import { ShellTooltipView } from "./ShellTooltipView";
 import { StatusBubble } from "./StatusBubble";
 import { TranslateBubble } from "./TranslateBubble";
-import { productPlugins, workbenchPages } from "./product-plugins";
+import { pageContextActions, productPlugins, workbenchPages } from "./product-plugins";
 
 const root = document.getElementById("root");
 if (!root) throw new Error("missing #root");
@@ -42,6 +42,6 @@ createRoot(root).render(
       : shellTooltip ? <ShellTooltipView />
       : translateBubble ? <TranslateBubble />
       : permissionPopup ? <PermissionPromptView />
-      : <App productPlugins={productPlugins} workbenchPages={workbenchPages} />}
+      : <App productPlugins={productPlugins} workbenchPages={workbenchPages} pageContextActions={pageContextActions} />}
   </StrictMode>,
 );

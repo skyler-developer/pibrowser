@@ -2,6 +2,7 @@
 // Agent event shapes come from the agent package as types only.
 
 import type {
+  AgentElementReference,
   AgentEvent,
   AgentMode,
   AgentSettings,
@@ -562,12 +563,16 @@ export interface PromptImage {
 export const MAX_PROMPT_IMAGES = 9;
 export const MAX_PROMPT_IMAGE_BYTES = 20 * 1024 * 1024;
 
-/** Explicit composer context: a page, selected text, or a local path chosen for the task. */
+/** Explicit composer context: a page, a DOM element, selected text, or a local path. */
 export type PromptReference =
   | { type: "webpage"; tabId: string; title: string; url: string }
   | { type: "selection"; tabId: string; title: string; url: string; text: string }
+  | AgentElementReference
   | { type: "file" | "folder"; path: string };
 
+export type PageElementReference = AgentElementReference;
+export const ELEMENT_REFERENCE_STALE = "element_reference_stale";
+export const ELEMENT_REFERENCE_DETACHED = "element_reference_detached";
 export const MAX_PROMPT_REFERENCES = 10;
 
 /** The provider/model/key selection one prompt runs with when the user regenerates a reply with
@@ -597,14 +602,14 @@ export interface AgentApi {
    * main skips the source-tab capture, so the model sees no sourcePage metadata and a local task
    * borrows no user tab. `queueId` is the renderer's id of a queued follow-up: when the prompt goes
    * behind a running task, the item stays out of the log and its `queued`/`steered` events name it. */
-  prompt(text: string, options?: { conversation?: string; continued?: boolean; projectId?: string | null; images?: PromptImage[]; markup?: string; references?: PromptReference[]; matchReferenceUrls?: boolean; htmlContent?: string; model?: PromptModelSelection; mode?: AgentMode; sourceDetached?: boolean; goal?: boolean; queueId?: string }): Promise<string>;
+  prompt(text: string, options?: { conversation?: string; continued?: boolean; projectId?: string | null; images?: PromptImage[]; markup?: string; references?: PromptReference[]; matchReferenceUrls?: boolean; htmlContent?: string; model?: PromptModelSelection; mode?: AgentMode; sourceDetached?: boolean; goal?: boolean; queueId?: string; afterTaskId?: string }): Promise<string>;
   /** Releases conversations that are not running. */
   reset(): Promise<void>;
   /** Stops the task with this id; other conversations keep running. */
   cancel(taskId: string): Promise<void>;
   /** Withdraws one queued follow-up of the conversation's running task (`conversation` is the
    * session file, `queueId` the renderer's item id). A no-op once it already fired or was dropped. */
-  dequeue(conversation: string, queueId: string): Promise<void>;
+  dequeue(conversation: string, queueId: string): Promise<boolean>;
   /** Adds one queued follow-up to the running task's current turn (立即追问). Rejects when the task
    * already ended or pi refused; the message then stays in the queue. */
   steer(conversation: string, queueId: string): Promise<void>;
@@ -1001,6 +1006,11 @@ export type AreaCaptureResult =
   | { kind: "cancelled" }
   | { kind: "permission" | "unavailable" | "blocked" };
 
+export type PageElementPickResult =
+  | { kind: "element"; reference: PageElementReference }
+  | { kind: "cancelled"; restoreFocus?: true }
+  | { kind: "unavailable" };
+
 export interface AreaCaptureApi {
   snapshot(): Promise<{ dataUrl: string; cursor: { x: number; y: number } } | null>;
   ready(): void;
@@ -1015,6 +1025,8 @@ export type ReplaySaveResult = { saved: false } | { saved: true; path: string };
 export interface ShellApi {
   captureArea(tabId: string): Promise<AreaCaptureResult>;
   onCaptureShortcut(listener: () => void): () => void;
+  pickPageElement(tabId: string, requestId: string): Promise<PageElementPickResult>;
+  cancelPageElementPick(requestId: string, restoreFocus?: boolean): void;
   /** Opens a native picker and returns the chosen paths for this draft. */
   pickReferencePaths(kind: "file" | "folder"): Promise<string[]>;
   /** Saves a replay export (replay-export.ts) where the user chooses: the shell proposes the
@@ -1232,6 +1244,8 @@ export const IPC = {
   STATUS_BUBBLE_POINTER: "status-bubble:pointer",
   SHELL_CAPTURE_AREA: "shell:capture-area",
   SHELL_CAPTURE_SHORTCUT: "shell:capture-shortcut",
+  SHELL_PICK_PAGE_ELEMENT: "shell:pick-page-element",
+  SHELL_CANCEL_PAGE_ELEMENT_PICK: "shell:cancel-page-element-pick",
   AREA_CAPTURE_SNAPSHOT: "area-capture:snapshot",
   AREA_CAPTURE_READY: "area-capture:ready",
   AREA_CAPTURE_COMPLETE: "area-capture:complete",

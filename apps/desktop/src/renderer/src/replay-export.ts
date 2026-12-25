@@ -94,7 +94,7 @@ function referenceHtml(reference: PromptReference): { label: string; url?: strin
 
 /** The user's row: the prompt, the pages or paths it referenced, and the images it carried. */
 function userHtml(entry: Entry): string {
-  const references = entry.prompt?.references ?? [];
+  const references = entry.prompt?.references ?? entry.followUpReferences ?? [];
   const images = (entry.images ?? []).flatMap((image, index) => {
     const name = entry.imageNames?.[index] ?? "image";
     return /^data:image\//i.test(image) ? [`<img src="${escapeHtml(image)}" alt="${escapeHtml(name)}">`] : [];
