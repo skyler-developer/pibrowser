@@ -35,7 +35,10 @@ export const RECIPE_MAX_LINES = 2_000;
 export function domToMarkdown(maxChars: number): string {
   const BLOCK_TAGS = new Set(["ADDRESS", "ARTICLE", "BLOCKQUOTE", "DETAILS", "DIV", "DL", "DT", "DD", "FIELDSET", "FIGCAPTION", "FIGURE", "H1", "H2", "H3", "H4", "H5", "H6", "HR", "LI", "MAIN", "OL", "P", "PRE", "SECTION", "TABLE", "TBODY", "THEAD", "TR", "UL"]);
   const SKIP_TAGS = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "NAV", "ASIDE", "FOOTER", "SVG", "CANVAS", "IFRAME", "TEMPLATE", "FORM", "INPUT", "TEXTAREA", "SELECT", "BUTTON", "OPTION", "IMG", "VIDEO", "AUDIO"]);
-  const root = (document.querySelector("article") || document.querySelector("main") || document.body) as HTMLElement | null;
+  // One article is the page's content (a post, a story); several articles are a list page, where
+  // reading only the first would silently drop every other item, so fall back to main or body.
+  const articles = document.querySelectorAll("article");
+  const root = (articles.length === 1 ? articles[0] : document.querySelector("main") || document.body) as HTMLElement | null;
   if (!root) return "";
   const out: string[] = [];
   const heading = (level: number, text: string) => out.push("", `${"#".repeat(level)} ${text}`);
