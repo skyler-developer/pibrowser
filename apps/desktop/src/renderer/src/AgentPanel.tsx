@@ -1,5 +1,5 @@
 import { forwardRef, useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent } from "react";
-import { DEFAULT_AGENT_MODE, MAX_PROMPT_IMAGES, MAX_PROMPT_REFERENCES, type AgentMode, type AgentState, type AreaCaptureResult, type ConversationDetail, type ModelSelectionUpdate, type ProjectRef, type PromptImage, type PromptReference, type TabSummary } from "../../shared/ipc";
+import { DEFAULT_AGENT_MODE, ELEMENT_REFERENCE_DETACHED, ELEMENT_REFERENCE_STALE, MAX_PROMPT_IMAGES, MAX_PROMPT_REFERENCES, type AgentMode, type AgentState, type AreaCaptureResult, type ConversationDetail, type ModelSelectionUpdate, type ProjectRef, type PromptImage, type PromptReference, type TabSummary } from "../../shared/ipc";
 import { t } from "./ui-text";
 import { CAPTURE_SHORTCUT, IS_MAC } from "./platform";
 import { resolveInput } from "../../shared/address";
@@ -12,7 +12,8 @@ import { modelAcceptsImages, resolveModelName, useModelCatalog } from "./ModelCa
 import { ModelSwitcher, type ModelSelectionView } from "./ModelSwitcher";
 import { PanelIcon, type PanelIconName } from "./PanelIcon";
 import { ProjectPicker } from "./ProjectPicker";
-import { UserImages } from "./UserImages";
+import type { PageContextActionContribution } from "./product-plugin-host/ProductUi";
+import { UserElementReferences, UserImages } from "./UserImages";
 import productLogo from "./assets/product-logo.png";
 
 const SEARCH_MODIFIER = navigator.platform.startsWith("Mac") ? "Meta" : "Control";
@@ -28,6 +29,13 @@ const SEARCH_SUGGEST_DELAY_MS = 250;
 /** How long the chat-mode "still generating" hint stays in the status row (Tabbit's transient toast). */
 const BUSY_HINT_MS = 3_000;
 const BUSY_HINT_TEXT = "正在生成中，请稍后尝试";
+const staleElementText = () => t("无法确认引用的元素。请移除失效引用，再重新点选。", "Couldn't verify the referenced element. Remove the stale reference and pick it again.");
+const detachedElementText = () => t("请恢复当前页引用，或移除元素引用后再发送。", "Restore the current page reference or remove the element references before sending.");
+
+function markStaleReferences(segments: ReturnType<ComposerHandle["snapshot"]>, nodeIds: readonly string[]) {
+  return segments.map((segment) => segment.type === "reference" && segment.reference.type === "element" && nodeIds.includes(segment.reference.element.nodeId)
+    ? { ...segment, reference: { ...segment.reference, stale: true as const } } : segment);
+}
 // Tabbit 2.1.39 侧栏推荐胶囊的原文（2026-12-19 CDP 实测，推荐接口与内置文案）；换行保留，单行预览里按空白折叠。
 const CHAT_SUGGESTIONS = [
 { label: "总结", icon: "summary", prompt: "请阅读当前网页内容，扮演一位高效的信息分析师进行总结。\n请输出：\n1. 核心主旨：用一句话概括这篇文章/页面讲了什么。\n2. 关键要点：提取 3-5 个最重要的信息点，使用无序列表展示。\n3. 结论/建议：如果有，简述作者的结论或对读者的建议。\n要求：语言精炼、客观中立，便于我快速获取信息。" },
@@ -152,8 +160,8 @@ export interface AgentPanelHandle {
 // The sidebar follows the conversation tail only while the reader is at the bottom.
 export const AgentPanel = forwardRef<
   AgentPanelHandle,
-  { activeTab?: TabSummary; modelView: ModelSelectionView | null; onModelSave: (patch: ModelSelectionUpdate) => Promise<void>; onOpenSettings: () => void; variant?: "sidebar" | "newTab"; historyOpen: boolean; onToggleHistory: (trigger: HTMLButtonElement) => void; onPromptSent: () => void; inert?: boolean }
->(function AgentPanel({ activeTab, modelView, onModelSave, onOpenSettings, variant = "sidebar", historyOpen, onToggleHistory, onPromptSent, inert = false }, ref) {
+  { activeTab?: TabSummary; modelView: ModelSelectionView | null; onModelSave: (patch: ModelSelectionUpdate) => Promise<void>; onOpenSettings: () => void; variant?: "sidebar" | "newTab"; historyOpen: boolean; onToggleHistory: (trigger: HTMLButtonElement) => void; onPromptSent: () => void; inert?: boolean; pageContextActions?: readonly PageContextActionContribution[] }
+>(function AgentPanel({ activeTab, modelView, onModelSave, onOpenSettings, variant = "sidebar", historyOpen, onToggleHistory, onPromptSent, inert = false, pageContextActions }, ref) {
   // Entries and usage come from the conversation on screen; other conversations keep recording
   // in the store while the panel shows this one (ADR 0020).
   const active = useSyncExternalStore(conversations.subscribe, conversations.active);
@@ -167,6 +175,9 @@ export const AgentPanel = forwardRef<
   const [actionError, setActionError] = useState("");
   const busyHintTimer = useRef<number | null>(null);
   const [pageDetached, setPageDetached] = useState(false);
+  const [pageAction, setPageAction] = useState<{ id: string; scope: string; status: string } | null>(null);
+  const pageActionRef = useRef<typeof pageAction>(null);
+  const queuedElementDrafts = useRef(new Map<string, { conversationId: string; segments: ReturnType<ComposerHandle["snapshot"]> }>());
   /** Goal mode (ADR 0029): switched on by the user for the next prompt; local mode only. It goes back
    *  off once that prompt was accepted, so every goal is an explicit choice. */
   const [goalMode, setGoalMode] = useState(false);
@@ -245,6 +256,19 @@ export const AgentPanel = forwardRef<
   const screenshotAvailable = variant === "sidebar" && Boolean(activeTab && !activeTab.navigationError);
   /** Each conversation owns its unsubmitted editor content; switching tabs never leaks a draft. */
   const drafts = useRef(new Map<string, ReturnType<ComposerHandle["snapshot"]>>());
+  const draftErrors = useRef(new Map<string, string>());
+  const restoreDraft = useCallback((id: string, segments: ReturnType<ComposerHandle["snapshot"]>, message: string) => {
+    const visible = shownId.current === id && conversations.activeId() === id;
+    const kept = (visible ? composerRef.current?.snapshot() : drafts.current.get(id)) ?? [];
+    const restored = [...segments, ...(segments.length && kept.length ? [{ type: "linebreak" as const }] : []), ...kept];
+    if (visible) {
+      composerRef.current?.restore(restored);
+      setActionError(message);
+    } else {
+      drafts.current.set(id, restored);
+      draftErrors.current.set(id, message);
+    }
+  }, []);
   // Programmatic text changes go to the editor, which reports the draft back through its onChange.
   const inputRef = useRef("");
   const setDraftText = (text: string) => {
@@ -398,7 +422,11 @@ export const AgentPanel = forwardRef<
     const previous = composerRef.current?.snapshot()?.filter((segment) => segment.type !== "quote" || !segment.quote.live);
     if (previous) drafts.current.set(shownId.current, previous);
     shownId.current = id;
+    pageActionRef.current = null;
+    setPageAction(null);
     resetViewState(nextStatus);
+    const error = draftErrors.current.get(id);
+    if (error) { setActionError(error); draftErrors.current.delete(id); }
     setTabPicker(null);
     const saved = drafts.current.get(id);
     if (saved) composerRef.current?.restore(saved);
@@ -517,18 +545,31 @@ export const AgentPanel = forwardRef<
     // Entries are recorded by the conversation store for every conversation; the panel only reacts
     // to the conversation on screen (ADR 0020).
     const offEvent = window.piBrowser.agent.onEvent((taskId, event) => {
+      if (event.kind === "queued-element-stale") {
+        const draft = queuedElementDrafts.current.get(event.queueId);
+        queuedElementDrafts.current.delete(event.queueId);
+        if (draft) restoreDraft(draft.conversationId, markStaleReferences(draft.segments, event.nodeIds), staleElementText());
+        return;
+      }
+      if (event.kind === "queued" || event.kind === "steered") queuedElementDrafts.current.delete(event.queueId);
       // The queued message just fired ("queued"), joined the running turn ("steered") or was
       // dropped with a cancelled task ("queued-dropped"): the previous task's browser phase no
       // longer describes the status line.
       if (event.kind === "queued" || event.kind === "steered" || event.kind === "queued-dropped") {
         setStatus("");
       }
-      if (event.kind === "queued-dropped" && conversations.owns(taskId)) setActionError("任务已停止，排队中的消息未发送。");
+      if (event.kind === "queued-dropped") {
+        for (const [id, draft] of queuedElementDrafts.current) {
+          const snapshot = conversations.get(draft.conversationId);
+          if (snapshot?.sessionFile === event.sessionFile && !snapshot.queue.some((item) => item.id === id)) queuedElementDrafts.current.delete(id);
+        }
+        if (conversations.owns(taskId)) setActionError("任务已停止，排队中的消息未发送。");
+      }
     });
     // Selection on the active tab's page mirrors into the composer's one live quote chip (F1): a
     // new selection replaces it, a cleared selection removes it, nothing is ever sent by itself.
     const offSelection = window.piBrowser.tabs.onSelection((tabId, text, url) => {
-      if (inertRef.current || tabId !== activeTabIdRef.current) return;
+      if (inertRef.current || tabId !== activeTabIdRef.current || pageActionRef.current) return;
       composerRef.current?.updateLiveQuote(hostOf(url) || url, text || null, url, tabId);
     });
     return () => {
@@ -540,7 +581,7 @@ export const AgentPanel = forwardRef<
       offEvent();
       offSelection();
     };
-  }, [initialRetry]);
+  }, [initialRetry, restoreDraft]);
 
   // A conversation that stopped (finished, cancelled or failed) while buffered events were replayed
   // still has to release Stop and show its outcome.
@@ -631,6 +672,17 @@ export const AgentPanel = forwardRef<
   const running = active.running;
   const stickyMode = active.mode;
   const busy = actionPending !== null || state === null || !modeReady || !active.projectReady || projectPending || pickingPaths;
+  const pageActionEnabled = Boolean(pageContextActions?.length && activeTab && !activeTab.navigationError && !activeTab.loading && !activeTab.taskOperating
+    && variant === "sidebar" && !inert && !running && !busy && !pageDetached && (active.mode ?? mode) === "local");
+  const pageActionScope = pageActionEnabled ? JSON.stringify([activeId, activeTab?.id, activeTab?.url]) : "";
+  const pageActionScopeRef = useRef(pageActionScope);
+  pageActionScopeRef.current = pageActionScope;
+  useLayoutEffect(() => {
+    if (pageActionRef.current && pageActionRef.current.scope !== pageActionScope) {
+      pageActionRef.current = null;
+      setPageAction(null);
+    }
+  }, [pageActionScope]);
   /** The conversation's project is fixed from its first send on: the picker serves only empty
    * drafts, so a started conversation never re-points its project (or silently opens a new draft
    * beside the running one) by picking another one. Mirrors `selectProject`'s pristine-draft rule. */
@@ -874,6 +926,10 @@ export const AgentPanel = forwardRef<
     const references: PromptReference[] = snapshot.flatMap((segment): PromptReference[] => {
       if (segment.type === "reference") {
         const item = segment.reference;
+        if (item.type === "element") {
+          const { tabId, tabInstance, url, title, element } = item;
+          return [{ type: "element", tabId, tabInstance, url, title, element }];
+        }
         return ["path" in item ? { type: item.type, path: item.path } : item];
       }
       if (segment.type === "quote" && segment.quote.tabId && segment.quote.url) return [{ type: "selection", tabId: segment.quote.tabId, title: segment.quote.origin, url: segment.quote.url, text: segment.quote.text }];
@@ -885,6 +941,17 @@ export const AgentPanel = forwardRef<
 
   /** Restore the actual editor nodes, including local paths, without replacing new input. */
   const restoreFailedDraft = (conversationId: string, snapshot: ReturnType<ComposerHandle["snapshot"]>, project: ProjectRef | null, error: unknown, fallback: string) => {
+    const reason = error instanceof Error ? error.message : "";
+    if (mounted.current && (reason.includes(ELEMENT_REFERENCE_STALE) || reason.includes(ELEMENT_REFERENCE_DETACHED))) {
+      const match = /element_reference_stale\[([0-9a-f,-]*)\]/i.exec(reason);
+      restoreDraft(conversationId, match ? markStaleReferences(snapshot, match[1]?.split(",") ?? []) : snapshot,
+        reason.includes(ELEMENT_REFERENCE_STALE) ? staleElementText() : detachedElementText());
+      return;
+    }
+    if (mounted.current && reason.includes("上一轮任务已停止")) {
+      restoreDraft(conversationId, snapshot, t("上一轮任务已停止，输入已保留。", "The previous task stopped. Your draft was kept."));
+      return;
+    }
     if (!mounted.current || conversations.activeId() !== conversationId) return;
     const editor = composerRef.current;
     if (editor) {
@@ -917,7 +984,7 @@ export const AgentPanel = forwardRef<
     // Images alone are a valid prompt; their chips serialize as `@name`, which the model, the task
     // record and the conversation's title all see (Tabbit parity).
     const text = typed || (attachments.length ? imageOnlyText(attachments.map((image) => image.name)) : "");
-    if (!text || busy || actionLock.current) return;
+    if (!text || busy || actionLock.current || pageActionRef.current) return;
     if (conversations.sessionRunningElsewhere(active.sessionFile)) {
       setActionError("该会话正在另一个标签中执行任务，请等待完成或先停止后再发送。输入已保留。");
       return;
@@ -933,10 +1000,16 @@ export const AgentPanel = forwardRef<
     // fresh conversation starts with the switch's current position.
     const promptMode = active.mode ?? mode;
     const { markup, references, htmlContent } = draftContext(snapshot);
-    if (promptMode !== "local" && references.some((reference) => "path" in reference)) {
+    const hasElement = references.some((reference) => reference.type === "element");
+    if (snapshot.some((segment) => segment.type === "reference" && segment.reference.type === "element" && segment.reference.stale)) {
+      setActionError(staleElementText());
+      return;
+    }
+    if (promptMode !== "local" && (hasElement || references.some((reference) => "path" in reference))) {
       setActionError(t("请切换到本机模式后发送本地引用。", "Switch to Local mode to send local references."));
       return;
     }
+    if (pageDetached && hasElement) { setActionError(detachedElementText()); return; }
     const promptContext = { references, htmlContent, ...(pageDetached ? { sourceDetached: true as const } : {}) };
     const capsuleMarkup = capsule ? htmlContent : undefined;
     const images: PromptImage[] = attachments.map((image) => ({ name: image.name, mimeType: image.mimeType, data: image.dataUrl.slice(image.dataUrl.indexOf(",") + 1) }));
@@ -960,7 +1033,8 @@ export const AgentPanel = forwardRef<
       }
       actionLock.current = true;
       const queueId = crypto.randomUUID();
-      const conversationId = conversations.enqueuePrompt(queueId, text, draftImages, markup, promptMode, capsuleMarkup, promptContext);
+      const conversationId = conversations.enqueuePrompt(queueId, text, draftImages, markup, promptMode, capsuleMarkup, promptContext, true);
+      if (hasElement) queuedElementDrafts.current.set(queueId, { conversationId, segments: snapshot });
       clearDraft();
       atBottomRef.current = true;
       setAtBottom(true);
@@ -971,9 +1045,18 @@ export const AgentPanel = forwardRef<
         ...(goalMode && promptMode === "local" ? { goal: true } : {}),
         ...sharedOptions,
         queueId,
+        ...(active.taskId ? { afterTaskId: active.taskId } : {}),
       })
-        .then((taskId) => { setGoalMode(false); if (taskId !== "queued") conversations.startQueuedPrompt(conversationId, queueId, taskId); })
+        .then((taskId) => {
+          setGoalMode(false);
+          if (taskId === "queued") conversations.finishQueueSubmission(conversationId, queueId);
+          else {
+            queuedElementDrafts.current.delete(queueId);
+            conversations.startQueuedPrompt(conversationId, queueId, taskId);
+          }
+        })
         .catch((error) => {
+          queuedElementDrafts.current.delete(queueId);
           conversations.dropQueueItem(conversationId, queueId);
           restoreFailedDraft(conversationId, snapshot, project, error, "消息未能加入待发送列表，输入已保留，请重试。");
         })
@@ -1013,9 +1096,11 @@ export const AgentPanel = forwardRef<
   const removeQueued = (item: QueuedPrompt) => {
     const sessionFile = active.sessionFile;
     const conversationId = activeId;
-    if (!sessionFile || item.steering) return;
+    if (!sessionFile || item.steering || item.submitting) return;
     setActionError("");
-    void window.piBrowser.agent.dequeue(sessionFile, item.id).then(() => {
+    void window.piBrowser.agent.dequeue(sessionFile, item.id).then((deleted) => {
+      if (!deleted) return;
+      queuedElementDrafts.current.delete(item.id);
       conversations.dropQueueItem(conversationId, item.id);
     }).catch(() => {
       if (mounted.current) setActionError("删除待发送消息失败，请重试。");
@@ -1027,13 +1112,14 @@ export const AgentPanel = forwardRef<
   const steerQueued = (item: QueuedPrompt) => {
     const sessionFile = active.sessionFile;
     const conversationId = activeId;
-    if (!sessionFile || item.steering) return;
+    if (!sessionFile || item.steering || item.submitting) return;
     setActionError("");
     conversations.setQueueSteering(conversationId, item.id, true);
     void window.piBrowser.agent.steer(sessionFile, item.id).catch((error) => {
       const snapshot = conversations.get(conversationId);
       if (!mounted.current || !snapshot?.queue.some((candidate) => candidate.id === item.id)) return;
       const message = error instanceof Error ? error.message : "";
+      if (message.includes(ELEMENT_REFERENCE_STALE)) return;
       // A second click while the first request is in flight tells the user nothing new; the
       // spinner belongs to that request and must stay until it settles.
       if (message.includes("请稍候")) return;
@@ -1143,15 +1229,17 @@ export const AgentPanel = forwardRef<
     setReferenceIndex(0);
   };
 
-  const addReferences = (items: ComposerReference[]) => {
+  const referenceCount = (editor: ComposerHandle) => editor.snapshot().filter((segment) => segment.type === "reference"
+    || (segment.type === "quote" && segment.quote.tabId && segment.quote.url)).length;
+
+  const addReferences = (items: ComposerReference[], preserveSelectionText = false) => {
     const editor = composerRef.current;
     if (!editor || !items.length) return;
-    const count = editor.snapshot().filter((segment) => segment.type === "reference"
-      || (segment.type === "quote" && segment.quote.tabId && segment.quote.url)).length;
+    const count = referenceCount(editor);
     const room = Math.max(0, MAX_PROMPT_REFERENCES - count);
     if (items.length > room) setActionError(t(`一次最多添加 ${MAX_PROMPT_REFERENCES} 条引用。`, `Add up to ${MAX_PROMPT_REFERENCES} references per message.`));
     else setActionError("");
-    if (room) editor.insertReferences(items.slice(0, room));
+    if (room) editor.insertReferences(items.slice(0, room), { preserveSelectionText });
     else editor.restoreReferenceCaret();
   };
 
@@ -1240,6 +1328,36 @@ export const AgentPanel = forwardRef<
 
   const page = activeTab?.url && activeTab.url !== "about:blank" ? activeTab : undefined;
   const pageTitle = page?.title || page?.url;
+  const visiblePageActions = page && pageActionEnabled ? pageContextActions?.filter((item) => item.matches(page.url)) : undefined;
+  const pageActionStatus = pageAction?.scope === pageActionScope ? pageAction.status : undefined;
+
+  function beginPageAction(id: string, status: string): boolean {
+    const editor = composerRef.current;
+    if (!pageActionEnabled || !editor || pageActionRef.current || actionLock.current || composerComposing) return false;
+    if (referenceCount(editor) >= MAX_PROMPT_REFERENCES) {
+      setActionError(t(
+        "引用已达到上限，请先移除一项。", "The reference limit is reached. Remove a reference first.",
+      ));
+      return false;
+    }
+    editor.rememberReferenceCaret();
+    setTabPicker(null);
+    setActionError("");
+    const action = { id, scope: pageActionScope, status };
+    pageActionRef.current = action;
+    setPageAction(action);
+    return true;
+  }
+
+  function finishPageAction(id: string, reference?: ComposerReference, restoreFocus = false) {
+    const action = pageActionRef.current;
+    if (!action || action.id !== id || action.scope !== pageActionScope || pageActionScopeRef.current !== action.scope
+      || conversations.activeId() !== activeId) return;
+    pageActionRef.current = null;
+    setPageAction(null);
+    if (reference) addReferences([reference], true);
+    else if (restoreFocus) composerRef.current?.restoreReferenceCaret();
+  }
   const newTabEmpty = variant === "newTab" && entries.length === 0;
   // Tabbit shows 新对话 only while there is a conversation to leave: the blank new-tab surface and
   // the blank right panel (no entries, nothing running, no saved session) do not render it.
@@ -1356,9 +1474,13 @@ export const AgentPanel = forwardRef<
         sourceDetached,
       });
       if (taskId !== "queued") conversations.attach(conversationId, taskId);
-    } catch {
+    } catch (error) {
       if (conversationId) conversations.failPrompt(conversationId);
-      if (mounted.current && conversations.activeId() === (conversationId ?? activeId)) setActionError("重新回答失败，请重试。");
+      if (mounted.current && conversations.activeId() === (conversationId ?? activeId)) {
+        setActionError(error instanceof Error && error.message.includes(ELEMENT_REFERENCE_STALE)
+          ? t("原来引用的元素已失效。请回到原网页，重新点选后发送。", "The original element is stale. Return to its page, pick it again, and send a new message.")
+          : "重新回答失败，请重试。");
+      }
     } finally {
       forkLock.current = false;
     }
@@ -1399,11 +1521,14 @@ export const AgentPanel = forwardRef<
         // The user row is a right-aligned column: the bubble, then its meta line (time + actions).
         // A capsule prompt renders as chips (the capsule, then its quoted selections) instead of its text.
         const chips = entry.images?.length ? null : capsuleChips(entry.capsuleMarkup);
+        const elementMarkup = entry.followUpMarkup ?? entry.prompt?.htmlContent;
         return (
           <div key={entry.key} className="entry-row">
             <div className={`entry user ${entry.error ? "error" : ""}`}>
               <div className="user-bubble">
-                {entry.images?.length
+                {elementMarkup?.includes('data-type="element"')
+                  ? <UserElementReferences html={elementMarkup} names={entry.imageNames ?? []} images={entry.images ?? []} />
+                  : entry.images?.length
                   ? <UserImages
                       text={entry.text}
                       markup={entry.markup}
@@ -1851,7 +1976,7 @@ export const AgentPanel = forwardRef<
                     className="agent-queue-advance"
                     title={t("立即追加到当前轮次", "Add to the current turn now")}
                     aria-busy={item.steering || undefined}
-                    disabled={item.steering}
+                    disabled={item.steering || item.submitting}
                     onClick={() => steerQueued(item)}
                   >
                     <PanelIcon name="spinner" />
@@ -1862,7 +1987,7 @@ export const AgentPanel = forwardRef<
                     className="agent-queue-remove"
                     aria-label={t("删除待发送消息", "Delete queued message")}
                     title={t("删除待发送消息", "Delete queued message")}
-                    disabled={item.steering}
+                    disabled={item.steering || item.submitting}
                     onClick={() => removeQueued(item)}
                   >
                     <PanelIcon name="trash" />
@@ -1900,7 +2025,13 @@ export const AgentPanel = forwardRef<
             // local task borrows the source tab, so the button renders in local mode only.
             <div className={`agent-page${pageDetached ? " agent-page-detached" : ""}`} title={page.title && page.title !== page.url ? `${pageTitle}\n${page.url}` : page.url}>
               {page.favicon ? <img className="agent-page-favicon" src={page.favicon} alt="" /> : <PanelIcon name="page" />}
-              <span className="agent-page-title">{pageTitle}</span>
+              <span className="agent-page-title" role="status" aria-live="polite">{pageActionStatus ?? pageTitle}</span>
+              {visiblePageActions?.map(({ id, View }) => (
+                <View key={id + ":" + pageActionScope} tab={page} active={pageAction?.id === id && pageAction.scope === pageActionScope}
+                  begin={(status) => beginPageAction(id, status)}
+                  finish={(reference, restoreFocus) => finishPageAction(id, reference, restoreFocus)}
+                  reportError={(message) => { if (pageActionScopeRef.current === pageActionScope) setActionError(message); }} />
+              ))}
               {promptModeNow === "local" ? (
                 <button
                   type="button"
@@ -2078,7 +2209,7 @@ export const AgentPanel = forwardRef<
                 <PanelIcon name="stop" />
               </button>
             ) : (
-              <button className="send" title={t("发送", "Send")} data-tooltip-shortcut={draftIsUrl ? undefined : "↵"} aria-label={t("发送", "Send")} aria-keyshortcuts={draftIsUrl ? undefined : "Enter"} onClick={submit} disabled={(!draft && !attachments.length) || busy}>
+              <button className="send" title={t("发送", "Send")} data-tooltip-shortcut={draftIsUrl ? undefined : "↵"} aria-label={t("发送", "Send")} aria-keyshortcuts={draftIsUrl ? undefined : "Enter"} onClick={submit} disabled={(!draft && !attachments.length) || busy || !!pageActionStatus}>
                 <PanelIcon name="send" />
               </button>
             )}

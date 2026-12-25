@@ -18,6 +18,7 @@ globalThis.window = { piBrowser: { agent: { onEvent: (listener) => { listeners.p
 
 const { ConversationStore } = await import("../apps/desktop/src/renderer/src/conversations.ts");
 const { conversationRows, replayEntries, runningStatusLabel, taskReplies } = await import("../apps/desktop/src/renderer/src/agent-entries.ts");
+const { renderReplayHtml } = await import("../apps/desktop/src/renderer/src/replay-export.ts");
 
 const emit = (taskId, event) => { for (const listener of listeners) listener(taskId, event); };
 const receipt = (requestId, status) => ({
@@ -222,6 +223,39 @@ test("live and replayed replies share the task's recorded fork boundaries after 
     const { taskId, sessionStartId, sessionEndId, sourceDetached } = prompt.prompt;
     assert.deepEqual({ taskId, sessionStartId, sessionEndId, sourceDetached }, { taskId: "steered-task", sessionStartId: null, sessionEndId: "end", sourceDetached: true });
   }
+});
+
+test("an element in a steered follow-up replays without starting a task or duplicating a receipt", () => {
+  const reference = {
+    type: "element", tabId: "tab-1", tabInstance: "d5f19484-c851-4382-9d2b-1a28d9cf52aa", title: "Save", url: "http://localhost:5173/form",
+    element: { tag: "button", role: "button", name: "Save", region: "General", selector: "#save", match: "attribute", nodeId: "936d6aa3-ebc9-4dc6-aa41-f6e1acc8c495" },
+  };
+  const htmlContent = '<p>接着检查 <pibrowser-reference data-type="element" data-title="Save">@Save</pibrowser-reference></p>';
+  const store = new ConversationStore();
+  const id = store.beginPrompt("原任务", [], undefined, "local");
+  store.attach(id, "original-task");
+  const events = [
+    { kind: "session", mode: "local", sessionFile: "session.jsonl", sessionStartId: null },
+    receipt("request-1", "running"),
+    { kind: "steered", queueId: "q-element", text: "接着检查 @Save", htmlContent, references: [reference] },
+    receipt("request-1", "ok"),
+    { kind: "message", text: "结果", phase: "final_answer" },
+    { kind: "done", id: 1, text: "结果", sessionFile: "session.jsonl", sessionEndId: "end" },
+  ];
+  events.forEach((event) => emit("original-task", event));
+  const detail = {
+    id: "element-conversation", title: "原任务", mode: "local", sessionFile: "session.jsonl",
+    turns: [{ id: "original-task", startedAt: "2026-12-05T10:00:00.000Z", text: "原任务", mode: "local", outcome: "done", sessionStartId: null, sessionEndId: "end", events }],
+  };
+  for (const entries of [store.get(id).entries, replayEntries(detail).entries]) {
+    const next = entries.find((entry) => entry.text === "接着检查 @Save");
+    assert.equal(next.prompt, undefined);
+    assert.equal(next.followUpMarkup, htmlContent);
+    assert.deepEqual(next.followUpReferences, [reference]);
+    assert.equal(taskReplies(entries).get(entries.find((entry) => entry.text === "结果").key)?.prompt.taskId, "original-task");
+    assert.deepEqual(entries.filter((entry) => entry.requestId === "request-1").map((entry) => entry.receiptStatus), ["ok"]);
+  }
+  assert.match(renderReplayHtml(detail).html, /href="http:\/\/localhost:5173\/form"[^>]*>Save<\/a>/);
 });
 
 test("a local task folds its ordered process when an answer streams and keeps review stages visible", () => {

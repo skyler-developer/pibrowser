@@ -50,6 +50,7 @@ export interface ComposerQuote {
 }
 
 export type ComposerReference = Extract<PromptReference, { type: "webpage" }>
+  | (Extract<PromptReference, { type: "element" }> & { stale?: true })
   | (Extract<PromptReference, { path: string }> & { title: string });
 
 /** The draft's plain-text labels and pasted images, plus whether any reference chips are present. */
@@ -89,7 +90,7 @@ export interface ComposerHandle {
   /** Keep the insertion point while the search or system picker holds focus. */
   rememberReferenceCaret(): void;
   restoreReferenceCaret(text?: string): void;
-  insertReferences(references: ComposerReference[]): void;
+  insertReferences(references: ComposerReference[], options?: { preserveSelectionText: boolean }): void;
   /** Keep the draft's insertion point while the screenshot window takes focus. */
   prepareImageInsertion(): (image: PromptImage) => void;
   /** Mirrors the page's live selection as the composer's one live quote chip (F1): a different
@@ -477,16 +478,20 @@ function ReferenceChip({ node }: { node: ReferenceChipNode }) {
   };
   const label = reference.title;
   const path = "path" in reference ? reference.path : reference.url;
-  const icon = reference.type === "folder" ? "folder" : reference.type === "file" ? "file" : "globe";
+  const region = reference.type === "element" ? reference.element.region : "";
+  const stale = reference.type === "element" && reference.stale;
+  const details = [label, region, path, stale ? t("引用已失效，请移除并重新点选。", "This reference is stale. Remove it and pick the element again.") : ""].filter(Boolean).join("\n");
+  const icon = reference.type === "folder" ? "folder" : reference.type === "file" ? "file" : reference.type === "element" ? "element" : "globe";
   const extensionStart = reference.type === "file" ? label.lastIndexOf(".") : -1;
   const extension = extensionStart > 0 ? label.slice(extensionStart) : "";
   return (
-    <span className="composer-chip composer-chip-reference" data-reference-kind={reference.type} title={`${label}\n${path}`}>
+    <span className="composer-chip composer-chip-reference" data-reference-kind={reference.type} data-stale={stale || undefined} title={details}>
       <PanelIcon name={icon} />
       <span className="composer-chip-label">
         <span className="composer-reference-name">{extension ? label.slice(0, extensionStart) : label}</span>
         {extension ? <span className="composer-reference-extension">{extension}</span> : null}
       </span>
+      {stale ? <span className="composer-reference-stale">{t("需重选", "Repick")}</span> : null}
       <button
         type="button"
         className="composer-chip-remove"
@@ -515,7 +520,7 @@ const escapeHtml = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "
  * reference as an `<pibrowser-reference>` element whose data-* attributes carry the tab and page it names,
  * and each selection quote as one of type `selection`. A replay restores chips from these attributes. */
 export function segmentsHtml(segments: ComposerSegment[]): string {
-  const reference = (type: "webpage" | "selection" | "capsule", tabId: string | undefined, url: string | undefined, title: string, text: string, icon = "") => {
+  const reference = (type: "webpage" | "element" | "selection" | "capsule", tabId: string | undefined, url: string | undefined, title: string, text: string, icon = "") => {
     const attributes = [`data-type="${type}"`, `data-tab-id="${escapeHtml(tabId ?? "")}"`, `data-url="${escapeHtml(url ?? "")}"`, `data-title="${escapeHtml(title)}"`, ...(icon ? [`data-icon="${escapeHtml(icon)}"`] : [])].join(" ");
     return `<pibrowser-reference ${attributes}>${escapeHtml(text)}</pibrowser-reference>`;
   };
@@ -526,7 +531,7 @@ export function segmentsHtml(segments: ComposerSegment[]): string {
     if (segment.type === "reference") {
       const item = segment.reference;
       if ("path" in item) return `<pibrowser-reference data-type="${item.type}" data-title="${escapeHtml(item.title)}">@${escapeHtml(item.title)}</pibrowser-reference>`;
-      return reference("webpage", item.tabId, item.url, item.title, `@${item.title}`);
+      return reference(item.type, item.tabId, item.url, item.title, `@${item.title}`);
     }
     if (segment.type === "capsule") return reference("capsule", undefined, undefined, segment.capsule.label, segment.capsule.prompt, segment.capsule.icon);
     return reference("selection", segment.quote.tabId, segment.quote.url, segment.quote.origin, segment.quote.text);
@@ -794,10 +799,12 @@ function Editor({ props, handleRef }: { props: ComposerProps; handleRef: Ref<Com
       });
       editor.focus();
     },
-    insertReferences: (references) => {
+    insertReferences: (references, options) => {
       editor.update(() => {
         const nodes = references.map($createReferenceChipNode);
-        restoreReferenceSelection().insertNodes(nodes);
+        const selection = restoreReferenceSelection();
+        if (options?.preserveSelectionText && !selection.isCollapsed()) selection.anchor.set(selection.focus.key, selection.focus.offset, selection.focus.type);
+        selection.insertNodes(nodes);
         nodes.at(-1)?.selectEnd();
       });
       editor.focus();

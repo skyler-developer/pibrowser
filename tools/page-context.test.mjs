@@ -14,6 +14,7 @@ register("./ts-resolve.mjs", import.meta.url);
 const { resolveReferences, renderLocalReferences, renderReferences, referenceSources } = await import("../packages/agent-core/src/references.ts");
 const { formatBilibili, siteRecipeFor, SITE_RECIPES, extractPageContext, domToMarkdown } = await import("../packages/browser-adapter/src/page-context.ts");
 const { parsePromptReferences, parsePromptHtmlContent, MAX_PROMPT_REFERENCES } = await import("../apps/desktop/src/main/prompt-references.ts");
+const { isDevelopmentPage } = await import("../apps/desktop/src/shared/address.ts");
 
 /** A page stub whose `evaluate` answers by which in-page function it was asked to run. */
 function pageAnswering({ markdown = "", video = null, url = "https://example.com/video/BV1/" }) {
@@ -330,4 +331,28 @@ test("parsePromptHtmlContent bounds the draft's structured form", () => {
   assert.equal(parsePromptHtmlContent("<p>hi</p>"), "<p>hi</p>");
   assert.throws(() => parsePromptHtmlContent(1), /无效的草稿内容/);
   assert.throws(() => parsePromptHtmlContent("x".repeat(100_001)), /无效的草稿内容/);
+});
+
+test("the element picker is restricted to HTTP(S) loopback development addresses", () => {
+  for (const url of ["http://localhost:5173/", "https://127.0.0.1:3000/", "http://[::1]:8000/"]) assert.equal(isDevelopmentPage(url), true, url);
+  for (const url of ["https://localhost.example.com/", "http://192.168.1.5/", "https://localhost@remote.example/", "file://localhost/example", "ws://localhost:4000/"]) assert.equal(isDevelopmentPage(url), false, url);
+});
+
+test("a verified element becomes bounded model context without reading the referenced page", async () => {
+  const nodeId = "6aecc8ce-6dbc-4492-b23d-db67f613334e";
+  const element = { tag: "button", role: "button", name: "Save", region: "Notifications", selector: "[data-testid=notify-save]", match: "attribute", nodeId };
+  const ref = { type: "element", tabId: "tab-1", tabInstance: nodeId, title: "Save", url: "http://localhost:5173/settings?token=hidden", element };
+  const [validated] = parsePromptReferences([{ ...ref, element: { ...element, value: "private" } }]);
+  assert.deepEqual(validated, ref);
+  assert.throws(() => parsePromptReferences([{ ...ref, url: "http://example.com/" }]), /无效的元素引用/);
+  assert.throws(() => parsePromptReferences([{ ...ref, element: { ...element, selector: "x".repeat(1025) } }]), /无效的元素引用/);
+  const adapter = { pageFor: async () => assert.fail("element context must not trigger a full page read") };
+  const resolved = await resolveReferences(adapter, [validated]);
+  const prompt = renderReferences(resolved);
+  assert.match(prompt, /Selected DOM element.*Notifications/);
+  assert.doesNotMatch(prompt, /token=hidden|private|6aecc8ce/);
+  assert.equal(referenceSources(resolved)[0].url, "http://localhost:5173/settings");
+  const blocked = await resolveReferences(adapter, [validated], { blockedSites: ["localhost"] });
+  assert.equal(blocked[0].kind, "unavailable");
+  assert.doesNotMatch(renderReferences(blocked), /notify-save/);
 });

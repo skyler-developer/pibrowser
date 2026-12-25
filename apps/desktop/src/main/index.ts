@@ -41,6 +41,7 @@ import {
 } from "../shared/ipc";
 import { AgentProcess } from "./agent";
 import { AreaCapture, CAPTURE_ACCELERATOR, isCaptureShortcut } from "./area-capture";
+import { PageElementPicker } from "./page-element-picker";
 import { ConversationClaims } from "./conversation-claims";
 import { CliBridge } from "./cli-bridge";
 import { removeControlState, removeEndpoint, writeControlState } from "./cli-endpoint";
@@ -84,7 +85,7 @@ import { PluginHost } from "./plugin-host";
 import { allowedRevealPath, canonicalProjectDirectory, ProjectStore } from "./project-store";
 import { parsePromptImages, parsePromptMarkup } from "./prompt-images";
 import { uiLanguage, t } from "./ui-text";
-import { parsePromptHtmlContent, parsePromptReferences } from "./prompt-references";
+import { isElementPickId, parsePromptHtmlContent, parsePromptReferences } from "./prompt-references";
 import type { PluginAction, PluginResult, PluginView } from "../shared/plugins";
 import type { ScheduleDraft } from "../shared/scheduled-tasks";
 
@@ -184,6 +185,7 @@ interface Shell {
   recordingTranslationShortcut?: boolean;
   tabs: TabManager;
   agent: AgentProcess;
+  elementPicker?: PageElementPicker;
   /** Rail collapse is per-window state, mirrored to the renderer. */
   railCollapsed: boolean;
   /** Agent sidebar visibility (A6); toggled by Cmd-\ or the View menu. */
@@ -827,6 +829,7 @@ export class ShellApp {
     if (shell.panelAnim) clearInterval(shell.panelAnim.timer);
     shell.panelAnim = null;
     shell.panelVisible = !shell.panelVisible;
+    if (!shell.panelVisible) shell.elementPicker?.cancel();
     const { width } = shell.win.getContentBounds();
     const target = shell.panelVisible ? clampPanelWidth(this.settings.panelWidth, maxPanelWidth(width, this.railWidth(shell))) : 0;
     const publish = () => {
@@ -892,6 +895,7 @@ export class ShellApp {
     const contents = tabs.tab(tab.id)?.view.webContents;
     if (!contents || contents.isDestroyed()) return { kind: "unavailable" };
     if (blockedTaskHost(tab.url, this.settings.blockedSites) || blockedTaskHost(contents.getURL(), this.settings.blockedSites)) return { kind: "blocked" };
+    owner.elementPicker?.cancel();
     owner.browserMenu?.close();
     owner.tooltip?.hide();
     const result = await this.areaCapture.open(win);
@@ -1103,7 +1107,9 @@ export class ShellApp {
       requestAuth: (webContentsId, server, realm, answer) => this.requestAuth(webContentsId, server, realm, answer),
       cancelAuth: (webContentsId) => this.cancelAuth(webContentsId),
       taskHostEvent: (webContentsId, event) => this.notifyTaskHostEvent(webContentsId, event),
-      onTargetUrl: (url) => shellRecord.statusBubble?.setUrl(url),
+      onTargetUrl: (url) => {
+        if (!shellRecord.elementPicker?.activeFor(tabs.activeTabId() ?? "")) shellRecord.statusBubble?.setUrl(url);
+      },
       onMainFrameNavigated: (tabId) => {
         if (tabId === tabs.activeTabId()) {
           this.areaCapture.cancel(win);
@@ -1124,6 +1130,7 @@ export class ShellApp {
         if (!shellRecord.win.isDestroyed()) shellRecord.win.webContents.focus();
       },
       onPagePointer: (tabId, event) => {
+        if (shellRecord.elementPicker?.activeFor(tabId)) return;
         if (event.type === "move") {
           shellRecord.statusBubble?.pointerMoved(event.x, event.y);
           shellRecord.translate?.pointerMoved(tabId, event.x, event.y, event.modifiers);
@@ -1131,6 +1138,10 @@ export class ShellApp {
           shellRecord.statusBubble?.pointerLeft();
           shellRecord.translate?.pointerLeft();
         }
+      },
+      interceptPageInput: {
+        mouse: (tabId, input) => shellRecord.elementPicker?.handleMouse(tabId, input) ?? false,
+        key: (tabId, input) => shellRecord.elementPicker?.handleKey(tabId, input) ?? false,
       },
       onSelection: (tabId, text, url) => sendToShell(IPC.TABS_SELECTION, tabId, text, url),
       onTitle: (title) => {
@@ -1140,6 +1151,7 @@ export class ShellApp {
       },
     });
     shellRecord.tabs = tabs;
+    const elementPicker = shellRecord.elementPicker = new PageElementPicker(win, tabs, () => this.settings.blockedSites);
     // macOS hides the native traffic lights in native fullscreen. The renderer draws stand-ins in
     // the strip's clearance, and a blank title keeps the revealed title bar free of the app name.
     const syncLayout = () => {
@@ -1165,6 +1177,7 @@ export class ShellApp {
     // Trackpad Settings is set to "Swipe with two or three fingers".
     win.on("swipe", (_event, direction) => tabs.swipe(direction));
     win.on("blur", () => {
+      elementPicker.cancel();
       shellRecord.pageMenuRequest = undefined;
       shellRecord.browserMenu?.close();
       shellRecord.siteInfo?.close();
@@ -1180,10 +1193,12 @@ export class ShellApp {
         return;
       }
       closing = true;
+      elementPicker.cancel();
       shellRecord.browserMenu?.close();
       shellRecord.siteInfo?.close();
     });
     win.webContents.on("render-process-gone", () => {
+      elementPicker.cancel();
       shellRecord.browserMenu?.close();
       shellRecord.siteInfo?.close();
       this.hideOmniboxPopup(shellRecord);
@@ -1197,6 +1212,7 @@ export class ShellApp {
     });
     win.webContents.on("did-start-navigation", ({ isMainFrame }) => {
       if (isMainFrame) {
+        elementPicker.cancel();
         shellRecord.browserMenu?.close();
         shellRecord.siteInfo?.close();
         shellRecord.tooltip?.hide();
@@ -1220,6 +1236,7 @@ export class ShellApp {
       settings: () => this.agentSettings(),
       tabs,
       tasks: this.tasks,
+      verifyElementReferences: (references, detached) => elementPicker.verifyReferences(references, detached),
       claims: this.conversationClaims,
       claimKey: windowId,
       blockedSites: () => this.settings.blockedSites,
@@ -1294,6 +1311,7 @@ export class ShellApp {
     let focusedInternalContext: string | undefined;
     tabs.onChange(() => {
       if (win.isDestroyed()) return;
+      elementPicker.update();
       const list = tabs.list() satisfies TabSummary[];
       const active = list.find((tab) => tab.active);
       // Chrome drops the bubble at once on a tab switch: the link belonged to the page that was in front.
@@ -2640,6 +2658,20 @@ export class ShellApp {
       if (event.senderFrame !== event.sender.mainFrame) return { kind: "unavailable" };
       return this.captureArea(this.shellFor(event.sender.id), tabId);
     });
+    ipcMain.handle(IPC.SHELL_PICK_PAGE_ELEMENT, (event, tabId: unknown, requestId: unknown) => {
+      if (event.senderFrame !== event.sender.mainFrame || typeof tabId !== "string" || !isElementPickId(requestId)) return { kind: "unavailable" };
+      const owner = this.shellFor(event.sender.id);
+      if (!owner.panelVisible || !owner.win.isFocused() || this.areaCapture.isOpen || !owner.elementPicker) return { kind: "unavailable" };
+      owner.browserMenu?.close();
+      owner.statusBubble?.hide();
+      owner.tooltip?.hide();
+      owner.translate?.dismissSelection();
+      return owner.elementPicker.open(tabId, requestId);
+    });
+    ipcMain.on(IPC.SHELL_CANCEL_PAGE_ELEMENT_PICK, (event, requestId: unknown, restoreFocus: unknown) => {
+      if (event.senderFrame !== event.sender.mainFrame || !isElementPickId(requestId)) return;
+      this.shells.get(event.sender.id)?.elementPicker?.cancel(requestId, restoreFocus === true);
+    });
     ipcMain.handle(IPC.SHELL_TOOLTIP_SHOW, perWindow((s, input) => {
       const state = parseShellTooltipState(input);
       if (!state) console.error("shell tooltip: invalid state from the shell renderer");
@@ -2705,7 +2737,8 @@ export class ShellApp {
     }));
     ipcMain.handle(IPC.AGENT_RESET, perWindow((s) => s.agent.reset()));
     ipcMain.handle(IPC.AGENT_PROMPT, async (event, text, options) => {
-      const { agent } = this.shellFor(event.sender.id);
+      const { agent, elementPicker } = this.shellFor(event.sender.id);
+      elementPicker?.cancel();
       if (options !== undefined && (!options || typeof options !== "object" || Array.isArray(options))) throw new Error("无效的任务选项");
       const raw = (options ?? {}) as Record<string, unknown>;
       if (raw.sourceDetached !== undefined && typeof raw.sourceDetached !== "boolean") throw new Error("无效的页面引用状态");
@@ -2752,6 +2785,7 @@ export class ShellApp {
         ...(raw.goal === true && promptMode === "local" ? { goal: true } : {}),
         // Renderer id of a queued follow-up; opaque and only echoed back on its events.
         ...(typeof raw.queueId === "string" && raw.queueId ? { queueId: raw.queueId } : {}),
+        ...(typeof raw.afterTaskId === "string" && raw.afterTaskId ? { afterTaskId: raw.afterTaskId } : {}),
       };
       return agent.prompt(promptText, { ...promptOptions, source, sourceDetached });
     });
@@ -2799,6 +2833,7 @@ export class ShellApp {
       if (this.settings.defaultMode !== previousMode) for (const shell of this.shells.values()) shell.agent.setMode(this.settings.defaultMode);
       // The settings page can change the tab layout, which moves every window's page area.
       for (const shell of this.shells.values()) {
+        shell.elementPicker?.update();
         shell.tabs.layout();
         shell.translate?.preferencesChanged();
         shell.win.webContents.send(IPC.SHELL_LAYOUT_CHANGED, this.layoutState(shell));

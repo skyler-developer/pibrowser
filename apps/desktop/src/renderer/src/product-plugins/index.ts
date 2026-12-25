@@ -9,10 +9,18 @@ import "@pibrowser/plugin-vertical-tabs/styles.css";
 import { ScheduledTasksPage } from "../ScheduledTasksPage";
 import { TranslationPage } from "../TranslationPage";
 import { t } from "../ui-text";
-import type { WorkbenchPageContribution } from "../product-plugin-host/ProductUi";
+import type { PageContextActionContribution, WorkbenchPageContribution } from "../product-plugin-host/ProductUi";
+import { isDevelopmentPage } from "../../../shared/address";
+import { PageElementAction } from "./PageElementAction";
 
 /** Explicit allowlist of PI 浏览器-bundled plugins; installed plugins do not enter this registry. */
 export const productPlugins: readonly ProductUiPlugin[] = [topTabsPlugin, verticalTabsPlugin, tabGroupsPlugin];
+
+export const pageContextActions: readonly PageContextActionContribution[] = [{
+  id: "page-element-picker",
+  matches: isDevelopmentPage,
+  View: (props) => createElement(PageElementAction, { ...props, api: window.piBrowser.shell }),
+}];
 
 export const workbenchPages: readonly WorkbenchPageContribution[] = [{
   page: "scheduled-tasks",

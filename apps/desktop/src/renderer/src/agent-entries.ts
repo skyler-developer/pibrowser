@@ -21,6 +21,10 @@ export interface Entry {
   /** User rows: a reference-capsule prompt's serialized chips (`<pibrowser-reference>` elements),
    * the same string the task record keeps as `htmlContent`; present only on rows without images. */
   capsuleMarkup?: string;
+  /** Serialized chips in a user follow-up within the current task. */
+  followUpMarkup?: string;
+  /** Verified element references carried by a user follow-up within the current task. */
+  followUpReferences?: TaskMeta["references"];
   /** User rows: file names of the pasted images, in the same order as `images`. */
   imageNames?: string[];
   running?: boolean;
@@ -544,6 +548,8 @@ export function entriesFor(event: AgentEvent, key: { current: number }, task: Ta
         kind: "user",
         text: event.text,
         at: Date.now(),
+        ...(event.htmlContent ? { followUpMarkup: event.htmlContent } : {}),
+        ...(event.references?.length ? { followUpReferences: event.references } : {}),
         ...(event.images?.length ? { images: event.images, ...(event.imageNames?.length ? { imageNames: event.imageNames } : {}), ...(event.markup ? { markup: event.markup } : {}) } : {}),
       }];
     case "text_delta":
@@ -556,6 +562,7 @@ export function entriesFor(event: AgentEvent, key: { current: number }, task: Ta
     case "sources":
     case "queued":
     case "queued-dropped":
+    case "queued-element-stale":
     case "browser-trace":
       return [];
   }

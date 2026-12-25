@@ -4,6 +4,7 @@
 // `@name` where the user pasted it. Without a layout the images lead and the text follows.
 import { ImageChip } from "./ImageChip";
 import { Markdown } from "./Markdown";
+import { PanelIcon } from "./PanelIcon";
 
 type Piece = { type: "text"; text: string } | { type: "image"; index: number };
 
@@ -36,6 +37,29 @@ export function UserImages({ text, markup, names, images }: { text: string; mark
       {splitPrompt(text, markup, names).map((piece, position) => (piece.type === "image"
         ? <ImageChip key={`image-${piece.index}`} name={names[piece.index] ?? ""} src={images[piece.index] ?? ""} preview="natural" thumbnail sent />
         : <div key={`text-${position}`} className="entry-user-text"><Markdown text={piece.text} /></div>))}
+    </div>
+  );
+}
+
+/** Echoes the exact positions of element and image chips from an explicitly structured draft. */
+export function UserElementReferences({ html, names, images }: { html: string; names: string[]; images: string[] }) {
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  const draft = doc.body.firstElementChild;
+  let imageIndex = 0;
+  return (
+    <div className="entry-user-element-flow">
+      {Array.from(draft?.childNodes ?? []).map((node, index) => {
+        if (node instanceof Element && node.getAttribute("data-chip-type") === "image") {
+          const at = imageIndex++;
+          return images[at] ? <ImageChip key={index} name={names[at] ?? ""} src={images[at]} preview="natural" thumbnail sent /> : null;
+        }
+        if (node instanceof Element && node.getAttribute("data-type") === "element") {
+          const title = node.getAttribute("data-title") ?? node.textContent;
+          return <span key={index} className="user-element-chip" title={[title, node.getAttribute("data-url")].filter(Boolean).join("\n")}><PanelIcon name="element" /><span>{title}</span></span>;
+        }
+        // The stored markup is data. Render its plain text and typed chip labels through React.
+        return <span key={index}>{node instanceof Element && node.getAttribute("data-type") === "capsule" ? node.getAttribute("data-title") : node.textContent}</span>;
+      })}
     </div>
   );
 }

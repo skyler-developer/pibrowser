@@ -28,7 +28,7 @@ import { TaskGroupPage } from "./TaskGroupPage";
 import { ProjectManagerPage } from "./ProjectManagerPage";
 import { ProjectTrustDialog } from "./ProjectTrustDialog";
 import { TooltipLayer } from "./TooltipLayer";
-import { createProductUiRegistry, ProductUiSlot, type WorkbenchPageContribution, type WorkspacePageContribution, type StandalonePageContribution } from "./product-plugin-host/ProductUi";
+import { createProductUiRegistry, ProductUiSlot, type PageContextActionContribution, type WorkbenchPageContribution, type WorkspacePageContribution, type StandalonePageContribution } from "./product-plugin-host/ProductUi";
 import type { ProductUiPlugin } from "@pibrowser/plugin-sdk";
 import { bindProductTabs } from "./product-plugin-host/tabs";
 
@@ -67,7 +67,7 @@ function ToolbarIcon({ kind }: { kind: "chat" | "close" | "menu" }) {
 // The shell's UI: a left vertical tab rail, a top bar (address bar), and a right sidebar (agent panel).
 // Page views are native WebContentsViews laid out by the main process in the remaining area;
 // every width/height here must match LAYOUT and the main process's contentBounds math.
-export function App({ productPlugins, workbenchPages }: { productPlugins: readonly ProductUiPlugin[]; workbenchPages: readonly WorkbenchPageContribution[] }) {
+export function App({ productPlugins, workbenchPages, pageContextActions }: { productPlugins: readonly ProductUiPlugin[]; workbenchPages: readonly WorkbenchPageContribution[]; pageContextActions: readonly PageContextActionContribution[] }) {
   const workspacePages = workbenchPages.filter((entry): entry is WorkspacePageContribution => entry.workspaceNavigation !== false);
   const standalonePages = workbenchPages.filter((entry): entry is StandalonePageContribution => entry.workspaceNavigation === false);
   const [enabledProductPlugins, setEnabledProductPlugins] = useState<ReadonlySet<string>>(() => new Set());
@@ -716,7 +716,8 @@ export function App({ productPlugins, workbenchPages }: { productPlugins: readon
       <aside id="agent-sidebar" className={`sidebar ${workbenchSurface ? "new-tab-surface" : ""} ${workbenchPageActive ? "workspace-navigation-layer" : ""}`}
         hidden={sidebarWidth <= 0 && !newTabSurface && !showWorkbenchDrawer} aria-label={t("AI 助手", "AI assistant")}
         style={workbenchSurface ? { "--history-column-width": `${historyColumnWidth}px` } as CSSProperties : { width: sidebarWidth }}>
-        <AgentPanel ref={panel} variant={newTabSurface ? "newTab" : "sidebar"} inert={(!sidebarVisible && !newTabSurface) || (overlay === "taskHistory" && !newTabSurface)} modelView={modelView} onModelSave={saveModelSelection} onOpenSettings={() => openSettings()} activeTab={internalActive ? undefined : active} historyOpen={overlay === "taskHistory"} onToggleHistory={(trigger) => { if (overlayRef.current === "taskHistory") closeOverlay(); else openOverlay("taskHistory", trigger); }} onPromptSent={() => { if (overlayRef.current === "taskHistory" && !newTabSurface) closeOverlay(false); }} />
+        <AgentPanel ref={panel} variant={newTabSurface ? "newTab" : "sidebar"} inert={(!sidebarVisible && !newTabSurface) || (overlay === "taskHistory" && !newTabSurface)} modelView={modelView} onModelSave={saveModelSelection} onOpenSettings={() => openSettings()} activeTab={internalActive ? undefined : active} historyOpen={overlay === "taskHistory"} onToggleHistory={(trigger) => { if (overlayRef.current === "taskHistory") closeOverlay(); else openOverlay("taskHistory", trigger); }} onPromptSent={() => { if (overlayRef.current === "taskHistory" && !newTabSurface) closeOverlay(false); }}
+          pageContextActions={blockedTaskHost(active?.url ?? "", blockedSites) ? undefined : pageContextActions} />
         {workbenchPageActive && overlay === "taskHistory" ? <button type="button" tabIndex={-1} className="workspace-navigation-backdrop" aria-label={t("收起侧边栏", "Collapse sidebar")}
           onPointerDown={(event) => event.preventDefault()} onClick={() => closeOverlay()} /> : null}
         {(sidebarVisible || workbenchSurface) && (overlay === "taskHistory" || historyLeaving) ? (

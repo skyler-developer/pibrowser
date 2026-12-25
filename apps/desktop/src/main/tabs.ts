@@ -2,6 +2,7 @@
 // The agent process identifies tabs by CDP target id, so each tab records its target id at creation.
 
 import { dialog, WebContentsView, type Rectangle, type View, type WebContents } from "electron";
+import { randomUUID } from "node:crypto";
 import type { TabInfo } from "@pibrowser/agent-core";
 import { internalPageForUrl, INTERNAL_PAGES, type InternalPage, type FindResult, type NavigationError, type SearchEngine, type TabSummary, type TaskPageRole } from "../shared/ipc";
 import { sessionTitleOverride } from "../shared/session-title";
@@ -18,6 +19,7 @@ import { translationSectionForUrl, translationSectionUrl, type TranslationSectio
 
 interface Tab {
   id: string;
+  instanceId: string;
   view: WebContentsView;
   /** API traffic of this page, written under the window's network log directory (ADR 0008). */
   log: TabNetworkLog;
@@ -157,6 +159,10 @@ export interface TabManagerOptions {
    * keyboard belongs to that surface. */
   onNavigationError: () => void;
   onPageKey?: (event: Electron.Event, input: Electron.Input) => boolean;
+  interceptPageInput?: {
+    mouse(tabId: string, input: Electron.MouseInputEvent): boolean;
+    key(tabId: string, input: Electron.Input): boolean;
+  };
   /** A tab's main frame started navigating to a new document (not an in-page navigation): what the
    * page carried is gone; the shell resets per-page state (page translation). */
   onMainFrameNavigated?: (tabId: string) => void;
@@ -479,7 +485,7 @@ export class TabManager {
     log.start();
     const consoleLog = this.options.consoleLog.attach(view.webContents, id);
     consoleLog.start();
-    const tab: Tab = { id, view, targetId: "", log, consoleLog, loading: true, pendingUrl: page === "task-group" ? initialUrl : page ? INTERNAL_PAGES[page].url : undefined, favicon: null, audible: false, pinned: false, fromPage, taskViewHidden: false, navigationVersion: 0 };
+    const tab: Tab = { id, instanceId: randomUUID(), view, targetId: "", log, consoleLog, loading: true, pendingUrl: page === "task-group" ? initialUrl : page ? INTERNAL_PAGES[page].url : undefined, favicon: null, audible: false, pinned: false, fromPage, taskViewHidden: false, navigationVersion: 0 };
     // Mute Site applies to tabs opened later on the same site, not just the ones open now.
     if (this.mutedSites.has(hostOf(initialUrl))) view.webContents.setAudioMuted(true);
     this.tabs.set(id, tab);
@@ -489,7 +495,8 @@ export class TabManager {
       this.onVisitIfLoaded(tab);
     });
     view.webContents.on("focus", () => this.options.onPageInteract(false));
-    view.webContents.on("before-mouse-event", (_event, input: Electron.MouseInputEvent) => {
+    view.webContents.on("before-mouse-event", (event, input: Electron.MouseInputEvent) => {
+      if (this.options.interceptPageInput?.mouse(id, input)) { event.preventDefault(); return; }
       if (input.type === "mouseDown" || input.type === "contextMenu") this.options.onPageInteract(this.activeId === id);
       if (this.activeId === id && (input.type === "mouseMove" || input.type === "mouseLeave")) {
         this.options.onPagePointer?.(id, { type: input.type === "mouseMove" ? "move" : "leave", x: input.x, y: input.y, modifiers: input.modifiers });
@@ -555,6 +562,7 @@ export class TabManager {
     // are per-window, so we watch the page's keys here. Digit 1..8 selects by absolute position,
     // digit 9 selects the last tab, out-of-range presses do nothing.
     view.webContents.on("before-input-event", (event, input) => {
+      if (this.options.interceptPageInput?.key(id, input)) { event.preventDefault(); return; }
       if (tab.id === this.activeId) this.options.onPageModifier?.(id, input);
       if (input.type !== "keyDown") return;
       if (tab.id === this.activeId && this.options.onPageKey?.(event, input)) return;

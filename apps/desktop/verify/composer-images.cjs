@@ -15,9 +15,9 @@ const { mkdtempSync, readFileSync, writeFileSync } = require("node:fs");
 const { mkdirSync } = require("node:fs");
 const { tmpdir } = require("node:os");
 const { join } = require("node:path");
-const { app, BrowserWindow, clipboard, desktopCapturer, dialog, ipcMain, Menu, nativeImage, nativeTheme, screen, systemPreferences } = require("electron");
+const { app, BrowserWindow, clipboard, desktopCapturer, dialog, ipcMain, Menu, nativeImage, nativeTheme, screen, systemPreferences, webContents } = require("electron");
 const { removeProfile } = require("./cleanup-profile.cjs");
-const { COMPOSER, composerInstall, composerText } = require("./composer.cjs");
+const { COMPOSER, composerInstall, composerSet, composerText } = require("./composer.cjs");
 
 async function until(label, predicate, timeout = 15_000) {
   const end = Date.now() + timeout;
@@ -31,7 +31,13 @@ async function until(label, predicate, timeout = 15_000) {
 /** Records every chat request and answers a fixed streamed reply. */
 function startModelServer() {
   const requests = [];
+  let heldReply;
   const server = http.createServer((req, res) => {
+    if (req.method === "GET" && req.url?.startsWith("/element-fixture")) {
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+      res.end('<!doctype html><title>Local element fixture</title><section><h2>General</h2><button onclick="window.fired++">Save</button></section><section><h2>Notifications</h2><button data-testid="save-notifications" onclick="window.fired++"><span>Save</span></button></section><script>window.fired = 0</script>');
+      return;
+    }
     let raw = "";
     req.on("data", (chunk) => (raw += chunk));
     req.on("end", () => {
@@ -41,10 +47,14 @@ function startModelServer() {
         { id: "chatcmpl-e2e", object: "chat.completion.chunk", choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage: { prompt_tokens: 5, completion_tokens: 7, total_tokens: 12, prompt_tokens_details: { cached_tokens: 0 }, completion_tokens_details: { reasoning_tokens: 0 } } },
       ];
       res.writeHead(200, { "content-type": "text/event-stream" });
-      res.end(`${chunks.map((chunk) => `data: ${JSON.stringify(chunk)}\n\n`).join("")}data: [DONE]\n\n`);
+      const reply = () => res.end(`${chunks.map((chunk) => `data: ${JSON.stringify(chunk)}\n\n`).join("")}data: [DONE]\n\n`);
+      const lastUser = requests.at(-1).body.messages?.filter((message) => message.role === "user").at(-1);
+      if (lastUser && JSON.stringify(lastUser.content).includes("Hold this turn for the element queue")) heldReply = reply;
+      else reply();
     });
   });
-  return new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve({ server, requests, baseUrl: `http://127.0.0.1:${server.address().port}/v1` })));
+  return new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve({ server, requests, baseUrl: `http://127.0.0.1:${server.address().port}/v1`,
+    releaseReply: () => { heldReply?.(); heldReply = undefined; } })));
 }
 
 // The profile and the settings the shell reads at start-up must exist before it is required.
@@ -54,6 +64,7 @@ mkdirSync(shots, { recursive: true });
 mkdirSync(join(profile, "workspace"));
 writeFileSync(join(profile, "settings.json"), JSON.stringify({ workspaceDir: join(profile, "workspace") }));
 app.setPath("userData", profile);
+app.getLocale = () => "zh-CN";
 app.on("before-quit", (event) => event.preventDefault());
 require("../out/main/index.js");
 
@@ -158,6 +169,10 @@ async function main() {
       document.querySelector(".entry.agent:not(.error) .md")?.textContent.trim() === "收到图片" &&
       document.querySelector(".entry.result")?.textContent.includes("完成") &&
       !document.querySelector("button.stop")));
+    if (process.env.PI_BROWSER_VERIFY_ELEMENTS === "1") {
+      await verifyElementReferences({ js, window, model, waitReplied });
+      return;
+    }
     const startFreshConversation = async () => {
       await js(() => document.querySelector(".sidebar-toggle").click());
       await until("conversation actions open in the history column", () => js(() => Boolean(document.querySelector('.history-column button[aria-label="新对话"]'))));
@@ -628,12 +643,210 @@ async function main() {
     for (const file of [light, dark, hover, replay, sidebar].filter(Boolean)) console.log(`  screenshot: ${file}`);
   } finally {
     nativeTheme.themeSource = sourceTheme;
+    model.releaseReply();
     for (const window of BrowserWindow.getAllWindows()) window.destroy();
     await new Promise((resolve) => model.server.close(resolve));
     await removeProfile(profile);
   }
 }
 
+
+async function verifyElementReferences({ js, window, model, waitReplied }) {
+  const address = new URL("/element-fixture", model.baseUrl).href;
+  const picker = "[data-page-element-picker]";
+  const chip = '[data-reference-kind="element"]';
+  const chats = () => model.requests.filter(({ path, body }) => path === "/v1/chat/completions" && Array.isArray(body.messages));
+  const countBefore = chats().length;
+  const present = () => js((selector) => Boolean(document.querySelector(selector)), picker);
+  await js((url) => window.piBrowser.tabs.create(url), address);
+  await js(async () => {
+    if (!(await window.piBrowser.shell.layout()).panelVisible) await window.piBrowser.shell.togglePanel(false);
+  });
+  await until("local page and element picker", present);
+  const page = webContents.getAllWebContents().find((contents) => contents.getURL() === address);
+  assert(page);
+  const pageJs = (code) => page.executeJavaScript(code);
+  const overlay = () => pageJs('!!document.querySelector("[data-pibrowser-element-picker]")');
+  const highlighted = async () => {
+    // The network recorder already attached a debugger. Inspect the closed shadow tree through it.
+    const { root } = await page.debugger.sendCommand("DOM.getDocument", { depth: -1, pierce: true });
+    const find = (node, predicate) => predicate(node) ? node : (node.children ?? []).map((child) => find(child, predicate)).find(Boolean);
+    const host = find(root, (node) => node.attributes?.includes("data-pibrowser-element-picker"));
+    const label = host?.shadowRoots?.[0] && find(host.shadowRoots[0], (node) => node.attributes?.includes("label"));
+    return label?.children?.[0]?.nodeValue === "button · Save" && !label.attributes.includes("hidden");
+  };
+  const start = async () => {
+    await until("the current-page picker is ready", present);
+    await js((selector) => document.querySelector(selector).click(), picker);
+    await until("page overlay and focus", async () => (await overlay()) && page.isFocused());
+    assert(await js((selector) => document.querySelector(selector).getAttribute("aria-pressed") === "true" && document.querySelector(".agent-page-title").textContent.includes("Esc"), picker));
+  };
+  const key = (contents, keyCode) => {
+    contents.sendInputEvent({ type: "keyDown", keyCode });
+    contents.sendInputEvent({ type: "keyUp", keyCode });
+  };
+  const clickButton = async (selector, option) => {
+    const { x, y } = await pageJs('(() => { const r = document.querySelector(' + JSON.stringify(selector) + ').getBoundingClientRect(); return {x:r.x+r.width/2,y:r.y+r.height/2}; })()');
+    const zoom = page.getZoomFactor();
+    const position = { x: Math.round(x * zoom), y: Math.round(y * zoom) };
+    page.sendInputEvent({ type: "mouseMove", ...position });
+    if (option?.beforeClick) await option.beforeClick();
+    page.sendInputEvent({ type: "mouseDown", button: "left", clickCount: 1, ...position });
+    page.sendInputEvent({ type: "mouseUp", button: "left", clickCount: 1, ...position });
+  };
+  const readDraft = () => js(composerText, COMPOSER);
+  const enter = async () => {
+    await js((field) => document.querySelector(field).focus(), COMPOSER);
+    key(window.webContents, "Enter");
+  };
+
+  for (const theme of ["light", "dark"]) {
+    nativeTheme.themeSource = theme;
+    for (const width of [280, 360, 560]) {
+      await js((value) => window.piBrowser.shell.setPanelWidth(value), width);
+      await until("element entry at " + width + "px in " + theme, () => js((selector, width, theme) => {
+        const row = document.querySelector(".agent-page");
+        if (!row || !matchMedia("(prefers-color-scheme: " + theme + ")").matches || document.querySelector(".agent-panel").offsetWidth !== width) return false;
+        const button = row.querySelector(selector)?.getBoundingClientRect();
+        const link = row.querySelector(".agent-page-link")?.getBoundingClientRect();
+        return button?.width === 24 && button.right <= link?.left && link.right <= row.getBoundingClientRect().right;
+      }, picker, width, theme));
+    }
+  }
+  const mode = (value) => js((mode) => document.querySelector('.mode-pills [aria-label="' + mode + '"]').click(), value);
+  await mode("对话");
+  await until("chat mode has no point-and-pick", async () => !await present());
+  await mode("本机");
+  await until("local mode restores the entry", present);
+  const togglePage = () => js(() => document.querySelector(".agent-page-link").click());
+  await togglePage();
+  await until("detached page has no point-and-pick", async () => !await present());
+  await togglePage();
+  await until("reattached page restores the entry", present);
+  await js(() => window.piBrowser.settings.save({ blockedSites: ["127.0.0.1"] }));
+  await until("blocked loopback page has no point-and-pick", async () => !await present());
+  await js(() => window.piBrowser.settings.save({ blockedSites: [] }));
+  await until("allowed loopback page restores the entry", present);
+
+  await js(composerSet, COMPOSER, "前后");
+  await js((field) => {
+    const text = document.querySelector(field + " [data-lexical-text]").firstChild;
+    getSelection().collapse(text, 1);
+  }, COMPOSER);
+  await until("draft caret stays between the characters", () => js(() => getSelection().anchorOffset === 1));
+  await start();
+  key(page, "Escape");
+  await until("Escape tears down the picker and returns focus", async () => !await overlay() && await js((field) => document.activeElement.matches(field), COMPOSER));
+  assert.equal(await readDraft(), "前后");
+
+  await start();
+  await pageJs('document.querySelector("[data-testid=save-notifications]").focus()');
+  key(page, "Up");
+  key(page, "Enter");
+  await until("Up chooses the parent section", () => js((selector) => document.querySelector(selector + " .composer-reference-name")?.textContent === "section", chip));
+  await js((selector) => document.querySelector(selector + " button").click(), chip);
+  await js((field) => getSelection().collapse(document.querySelector(field + " [data-lexical-text]").firstChild, 1), COMPOSER);
+  await until("the caret is restored after deleting the parent reference", () => js(() => getSelection().anchorOffset === 1));
+
+  await start();
+  await clickButton("[data-testid=save-notifications] span", {
+    beforeClick: () => until("hover highlights the whole button", highlighted),
+  });
+  await until("mouse point inserts an element chip", () => js((selector) => Boolean(document.querySelector(selector)), chip));
+  assert.equal(await readDraft(), "前@Save后");
+  assert.equal(await pageJs("window.fired"), 0, "picking must not click the real button");
+  assert.equal(chats().length, countBefore, "picking does not send a prompt");
+
+  await pageJs('document.querySelector("[data-testid=save-notifications]").dataset.testid = "save-other-row"');
+  await enter();
+  await until("a recycled DOM node keeps the original draft", async () => await readDraft() === "前@Save后" && await js(() => Boolean(document.querySelector(".agent-action-error")?.textContent.includes("重新点选"))));
+  assert(await js((selector) => document.querySelector(selector)?.dataset.stale === "true", chip));
+  assert.equal(chats().length, countBefore, "stale target must not reach the model");
+  await js((selector) => document.querySelector(selector + " button").click(), chip);
+  await pageJs('document.querySelector("[data-testid=save-other-row]").dataset.testid = "save-notifications"');
+  await start();
+  await pageJs('document.querySelector("[data-testid=save-notifications]").focus()');
+  key(page, "Space");
+  await until("Space confirms without activating the focused button", () => js((selector) => Boolean(document.querySelector(selector)), chip));
+  assert.equal(await pageJs("window.fired"), 0);
+  await js((selector) => document.querySelector(selector + " button").click(), chip);
+  await start();
+  await pageJs('document.querySelector("section:first-of-type button").focus()');
+  key(page, "Tab");
+  await until("Tab reaches the second button while picking", () => pageJs('document.activeElement.dataset.testid === "save-notifications"'));
+  key(page, "Enter");
+  await until("keyboard confirms the focused element", () => js((selector) => Boolean(document.querySelector(selector)), chip));
+  assert.equal(await pageJs("window.fired"), 0, "keyboard confirmation must not activate the real button");
+  await pageJs('(() => { const button = document.querySelector("[data-testid=save-notifications]"); button.replaceWith(button.cloneNode(true)); })()');
+  await enter();
+  await until("the fake model receives the verified element", () => chats().length === countBefore + 1, 30_000);
+  const sent = chats().at(-1).body.messages.filter((message) => message.role === "user").at(-1).content;
+  const content = typeof sent === "string" ? sent : sent.find((block) => block.type === "text").text;
+  assert.match(content, /Selected DOM element/);
+  assert.match(content, /"region":"Notifications"/);
+  assert.match(content, /data-testid=save-notifications/);
+  await waitReplied();
+  assert(await js(() => [...document.querySelectorAll(".user-bubble .user-element-chip")].some((chip) => chip.textContent === "Save")));
+  const history = await js(async () => (await window.piBrowser.history.list()).find((conversation) => conversation.sourceUrls?.some((url) => url.includes("/element-fixture"))));
+  assert(history, "the element message is saved in local history");
+  const detail = await js((id) => window.piBrowser.history.get(id), history.id);
+  assert.equal(detail?.turns[0]?.references?.find((reference) => reference.type === "element")?.element.region, "Notifications");
+
+  await js(composerSet, COMPOSER, "Hold this turn for the element queue");
+  await enter();
+  await until("fixture model is holding the active turn", () => chats().length === countBefore + 2);
+  // Queue a follow-up with the saved selection through the same IPC the composer uses.
+  const saved = detail.turns.find((turn) => turn.references?.some((reference) => reference.type === "element"));
+  assert(saved);
+  await js(() => {
+    window.receivedStaleElement = null;
+    const off = window.piBrowser.agent.onEvent((_taskId, event) => {
+      if (event.kind === "queued-element-stale") { window.receivedStaleElement = event; off(); }
+    });
+  });
+  const queueFollowUp = (text, queueId) => js((text, sessionFile, references, queueId) => window.piBrowser.agent.prompt(text, { conversation: sessionFile, mode: "local", references, queueId }), text, saved.sessionFile, saved.references, queueId);
+  const queued = await queueFollowUp("Queued element must not be sent", "stale-fixture");
+  assert.equal(queued, "queued");
+  await pageJs('document.querySelector("[data-testid=save-notifications]").remove()');
+  model.releaseReply();
+  await until("the stale queued element is returned without making a model call", () => js(() => Boolean(window.receivedStaleElement?.nodeIds.length) && !document.querySelector("button.stop")));
+  assert.equal(chats().length, countBefore + 2);
+
+  await pageJs('document.querySelector("section:last-of-type").innerHTML += \'<button data-testid="save-notifications">Save</button>\'');
+  await js(composerSet, COMPOSER, "Hold this turn for the element queue");
+  await enter();
+  await until("the fixture holds a second task", () => chats().length === countBefore + 3);
+  assert.equal(await queueFollowUp("Withdraw the first follow-up", "withdraw-fixture"), "queued");
+  assert.equal(await js((sessionFile) => window.piBrowser.agent.prompt("Send the next follow-up", { conversation: sessionFile, mode: "local", queueId: "next-fixture" }), saved.sessionFile), "queued");
+
+  // Hold only the page verification round trip so deletion happens after the drain starts.
+  const execute = page.executeJavaScriptInIsolatedWorld;
+  let resumeVerification;
+  page.executeJavaScriptInIsolatedWorld = async function (world, scripts, ...args) {
+    if (world === 1005 && scripts[0]?.code.includes(')("verify", ')) {
+      await new Promise((resolve) => { resumeVerification = resolve; });
+    }
+    return execute.call(this, world, scripts, ...args);
+  };
+  try {
+    model.releaseReply();
+    await until("the first queued follow-up is being verified", () => Boolean(resumeVerification));
+    assert.equal(await js((sessionFile) => window.piBrowser.agent.dequeue(sessionFile, "withdraw-fixture"), saved.sessionFile), true);
+  } finally {
+    page.executeJavaScriptInIsolatedWorld = execute;
+    resumeVerification?.();
+  }
+  await until("the next queued follow-up sends after the deletion", () => chats().length === countBefore + 4);
+  const message = chats().at(-1).body.messages.findLast((entry) => entry.role === "user").content;
+  assert.match(JSON.stringify(message), /Send the next follow-up/);
+  assert(chats().every(({ body }) => !JSON.stringify(body).includes("Withdraw the first follow-up")));
+  await until("the agent settles its queue", () => js(() => window.piBrowser.agent.state().then((state) => state === "idle")));
+
+  await start();
+  await js(() => window.piBrowser.tabs.create("data:text/html,<h1>Another context</h1>"));
+  await until("tab change cancels the picker", async () => !await present() && !await overlay());
+  console.log("PASS: loopback element picker — click and keyboard capture, exact caret, hot replacement, stale draft recovery and structured model context");
+}
 
 main().then(() => app.exit(0), (error) => {
   console.error(error);

@@ -13,6 +13,7 @@ import type { TaskStore } from "./task-store";
 import { blockedTaskHost } from "../shared/blocked-host";
 import { CliCallRegistry } from "./cli-calls";
 import { AgentCursor } from "./agent-cursor";
+import { StaleElementReferenceError } from "./prompt-references";
 import { TaskBrowser, type SourceTab } from "./task-browser";
 import type { ConversationClaims } from "./conversation-claims";
 
@@ -50,6 +51,7 @@ export interface AgentProcessOptions {
   settings(): Promise<AgentSettings>;
   tabs: TabManager;
   tasks: TaskStore;
+  verifyElementReferences(references: readonly PromptReference[], sourceDetached: boolean): Promise<PromptReference[]>;
   ownTaskPage(contents: WebContents, onBlocked: (host: string) => void): () => void;
   blockedSites(): readonly string[];
   isForkingSession(file: string): boolean;
@@ -88,13 +90,15 @@ interface PromptOptions {
   goal?: boolean;
   /** Renderer id of a queued follow-up, so `queued`/`steered` events name the item they move. */
   queueId?: string;
+  /** A queued follow-up may run after this task settles, unless the user stopped it. */
+  afterTaskId?: string;
 }
 
 /** One follow-up waiting behind a running task; `id` is the renderer's queueId. */
 interface QueuedPrompt {
   id: string;
   text: string;
-  options: Omit<PromptOptions, "conversation" | "queueId">;
+  options: Omit<PromptOptions, "conversation" | "queueId" | "afterTaskId">;
 }
 
 export class AgentProcess {
@@ -203,9 +207,14 @@ export class AgentProcess {
    * A prompt for a session file another window holds is refused: one conversation runs in one
    * window at a time, and each window's agent process is separate, so only the shared claim
    * registry can see across them. */
-  async prompt(text: string, options: PromptOptions = {}): Promise<string> {
-    const { project = null, images, markup, references, matchReferenceUrls, htmlContent, modelOverride, mode, source = this.captureSourceTab(), sourceDetached = false, title, taskPagesOnly, goal, queueId, ...resume } = options;
-    const hasLocalReferences = references?.some((reference) => "path" in reference);
+  prompt(text: string, options: PromptOptions = {}): Promise<string> {
+    return this.submitPrompt(text, options);
+  }
+
+  private async submitPrompt(text: string, options: PromptOptions, draining?: QueuedPrompt): Promise<string> {
+    const { project = null, images, markup, references, matchReferenceUrls, htmlContent, modelOverride, mode, source = this.captureSourceTab(), sourceDetached = false, title, taskPagesOnly, goal, queueId, afterTaskId, ...resume } = options;
+    const elementReference = references?.find((reference) => reference.type === "element");
+    const hasLocalReferences = references?.some((reference) => reference.type === "element" || "path" in reference);
     const promptMode = mode ?? (hasLocalReferences ? this.mode : undefined);
     if (hasLocalReferences && promptMode !== "local") {
       throw new Error("请切换到本机模式后发送本地引用。");
@@ -213,18 +222,32 @@ export class AgentProcess {
     // 取消引用 (B-020, Tabbit side-panel alignment): a detached prompt revokes the implicit page
     // grant — no sourcePage metadata in the model-visible prompt and no borrowed source tab for
     // the task browser. The queued replay carries the flag so a later fire stays detached.
-    const effectiveSource = sourceDetached ? null : source;
     await this.start();
     if (!this.port) throw new Error("agent process unavailable");
-    // Resolve the settings before the queue check: from here on the check, the task registration
-    // and the postMessage below run back to back with no await between them, so two prompts for
-    // the same conversation can no longer both pass the busy test while the other is awaiting.
     const settings = await this.options.settings();
+    if (draining && (!resume.conversation || !this.queued.get(resume.conversation)?.includes(draining) || this.steering.has(draining.id))) return "queued";
+    const verified = elementReference && references ? await this.options.verifyElementReferences(references, sourceDetached) : references;
+    // A queued prompt may outlive a reload on the very same route. Use the version of the tab
+    // verified for this send so TaskBrowser can still borrow it through the usual source grant.
+    let effectiveSource = sourceDetached ? null : source;
+    if (elementReference) {
+      const tab = this.options.tabs.tab(elementReference.tabId);
+      if (!effectiveSource || effectiveSource.tabId !== elementReference.tabId || effectiveSource.url !== elementReference.url
+        || !tab || tab.instanceId !== elementReference.tabInstance || tab.view.webContents.isDestroyed()
+        || tab.view.webContents.getURL() !== elementReference.url) {
+        throw new StaleElementReferenceError((references ?? []).flatMap((ref) => ref.type === "element" ? [ref.element.nodeId] : []));
+      }
+      effectiveSource = { ...effectiveSource, navigationVersion: tab.navigationVersion };
+    }
+    // The queue check, task registration and postMessage below run together after asynchronous reads.
     if (this.disposed || !this.port) throw new Error("agent process unavailable");
+    if (draining && (!resume.conversation || !this.queued.get(resume.conversation)?.includes(draining) || this.steering.has(draining.id))) return "queued";
+    if (afterTaskId && !this.maySendFollowUp(afterTaskId)) throw new Error("上一轮任务已停止，输入已保留。");
     // A running task on the same session file keeps its turn: the follow-up queues behind it.
     if (resume.conversation && this.isRunningConversation(resume.conversation)) {
+      if (draining) return "queued";
       const queue = this.queued.get(resume.conversation) ?? [];
-      queue.push({ id: queueId ?? randomUUID(), text, options: { continued: resume.continued, project, images, markup, references, matchReferenceUrls, htmlContent, modelOverride, mode: promptMode, source: effectiveSource, sourceDetached, goal } });
+      queue.push({ id: queueId ?? randomUUID(), text, options: { continued: resume.continued, project, images, markup, references: verified, matchReferenceUrls, htmlContent, modelOverride, mode: promptMode, source: effectiveSource, sourceDetached, goal } });
       this.queued.set(resume.conversation, queue);
       return "queued";
     }
@@ -238,7 +261,9 @@ export class AgentProcess {
       throw new Error("该会话已在另一个窗口中打开。请在那个窗口继续使用它；要在这里使用，请在那边关闭该窗口或删除该会话后再试。");
     }
     try {
-      return this.beginPrompt(text, { port: this.port, claimState, project, images, markup, references, htmlContent, modelOverride, promptMode, source: effectiveSource, sourceDetached, resume: { ...resume, matchReferenceUrls }, settings, title, taskPagesOnly, goal });
+      const taskId = this.beginPrompt(text, { port: this.port, claimState, project, images, markup, references: verified, htmlContent, modelOverride, promptMode, source: effectiveSource, sourceDetached, resume: { ...resume, matchReferenceUrls }, settings, title, taskPagesOnly, goal });
+      if (draining && resume.conversation) this.removeQueued(resume.conversation, draining.id);
+      return taskId;
     } catch (error) {
       // Nothing was sent to the worker. Only a claim this prompt created is unwound; one the
       // window already held (its worker still holds the conversation) must outlive this prompt.
@@ -335,6 +360,13 @@ export class AgentProcess {
     return this.runningPromptFor(conversation) !== null;
   }
 
+  private maySendFollowUp(taskId: string): boolean {
+    const promptId = this.promptsByTask.get(taskId);
+    if (promptId !== undefined) return !this.cancelTimers.has(promptId);
+    const outcome = this.options.tasks.outcome(taskId);
+    return outcome !== undefined && outcome !== "cancelled";
+  }
+
   /** Removes a queued follow-up by id from whichever queue holds it (a late-accepted steer after
    * the shell already gave up waiting). */
   private forgetQueued(queueId: string): void {
@@ -347,14 +379,18 @@ export class AgentProcess {
     }
   }
 
-  /** Withdraws one queued follow-up (the queue row's trash button). One that already fired, was
-   * dropped or is being steered is a no-op; the renderer removes its own copy by the same id. */
-  dequeue(conversation: string, queueId: string): void {
+  private removeQueued(conversation: string, queueId: string): boolean {
     const queue = this.queued.get(conversation);
-    if (!queue) return;
-    const index = queue.findIndex((item) => item.id === queueId);
-    if (index >= 0) queue.splice(index, 1);
+    const index = queue?.findIndex((item) => item.id === queueId) ?? -1;
+    if (!queue || index < 0) return false;
+    queue.splice(index, 1);
     if (queue.length === 0) this.queued.delete(conversation);
+    return true;
+  }
+
+  /** Reports whether a follow-up was withdrawn before the host sent it to the worker. */
+  dequeue(conversation: string, queueId: string): boolean {
+    return !this.steering.has(queueId) && this.removeQueued(conversation, queueId);
   }
 
   /** Adds one queued follow-up to the conversation's running prompt (立即追问): pi delivers it after
@@ -367,12 +403,18 @@ export class AgentProcess {
     if (!port) throw new Error("agent process unavailable");
     const promptId = this.runningPromptFor(conversation);
     const item = this.queued.get(conversation)?.find((candidate) => candidate.id === queueId);
-    if (promptId === null || !item) throw new Error("任务已结束，无法追加到当前轮次。");
+    if (promptId === null || this.cancelTimers.has(promptId) || !item) throw new Error("任务已结束，无法追加到当前轮次。");
     if (this.steering.has(queueId)) throw new Error("这条消息正在追加到当前轮次，请稍候。");
     this.steering.add(queueId);
     const requestId = this.nextRequestId++;
     let drainAfter = false;
     try {
+      const sourceReferences = item.options.references;
+      const references = sourceReferences?.some((reference) => reference.type === "element")
+        ? await this.options.verifyElementReferences(sourceReferences, Boolean(item.options.sourceDetached)) : sourceReferences;
+      if (this.port !== port || this.runningPromptFor(conversation) !== promptId || this.cancelTimers.has(promptId) || !this.queued.get(conversation)?.includes(item)) {
+        throw new Error("任务已结束，无法追加到当前轮次。");
+      }
       await new Promise<void>((resolve, reject) => {
         const timer = setTimeout(() => {
           this.pendingRequests.delete(requestId);
@@ -399,20 +441,16 @@ export class AgentProcess {
           conversation,
           text: item.text,
           ...(item.options.images?.length ? { images: item.options.images, ...(item.options.markup ? { markup: item.options.markup } : {}) } : {}),
-          ...(item.options.references?.length ? { references: item.options.references } : {}),
+          ...(references?.length ? { references } : {}),
+          ...(references?.some((reference) => reference.type === "element") && item.options.htmlContent ? { htmlContent: item.options.htmlContent } : {}),
           ...(item.options.matchReferenceUrls ? { matchReferenceUrls: true } : {}),
           ...(sourcePage ? { sourcePage } : {}),
         });
       });
-      const queue = this.queued.get(conversation);
-      if (queue) {
-        const index = queue.findIndex((candidate) => candidate.id === queueId);
-        if (index >= 0) queue.splice(index, 1);
-        if (queue.length === 0) this.queued.delete(conversation);
-      }
+      this.removeQueued(conversation, queueId);
     } catch (error) {
-      // The item stays queued: when the task already ended, it is the next one to fire. The flag is
-      // cleared first so that drain can pick it up.
+      if (error instanceof StaleElementReferenceError) this.returnStaleElementPrompt(conversation, queueId, error.nodeIds);
+      // Other refusals leave the item queued, so it can become the next turn if the task ended.
       drainAfter = !this.isRunningConversation(conversation);
       throw error;
     } finally {
@@ -938,27 +976,34 @@ export class AgentProcess {
    * The task id of a fired follow-up reaches the renderer with a "queued" event keyed by the
    * session file — that is how the panel attaches the conversation it recorded the bubble in. */
   private async drainQueue(conversation: string): Promise<void> {
-    if (this.draining.has(conversation)) return;
-    const queue = this.queued.get(conversation);
-    if (!queue || queue.length === 0) return;
-    const index = queue.findIndex((item) => !this.steering.has(item.id));
-    if (index < 0) return;
-    const next = queue.splice(index, 1)[0]!;
-    if (queue.length === 0) this.queued.delete(conversation);
+    if (this.draining.has(conversation) || this.isRunningConversation(conversation)) return;
+    const next = this.queued.get(conversation)?.find((item) => !this.steering.has(item.id));
+    if (!next) return;
+    // Leave the item in the queue while the page is checked so that it can still be withdrawn.
     this.draining.add(conversation);
     try {
-      const taskId = await this.prompt(next.text, { conversation, ...next.options, queueId: next.id });
+      const taskId = await this.submitPrompt(next.text, { conversation, ...next.options, queueId: next.id }, next);
       if (taskId !== "queued") this.options.onEvent(taskId, { kind: "queued", sessionFile: conversation, queueId: next.id });
     } catch (error) {
+      if (!this.queued.get(conversation)?.includes(next) || this.steering.has(next.id)) return;
+      if (error instanceof StaleElementReferenceError) {
+        this.returnStaleElementPrompt(conversation, next.id, error.nodeIds);
+        return;
+      }
       console.warn("[agent] queued follow-up was not sent:", error instanceof Error ? error.message : error);
-      // Sending failed, so the queue stops here. The failed follow-up and the ones still waiting
-      // behind it are dropped together and the panel removes them from its queue; a process death
-      // already cleared and reported the rest, which leaves only the failed one to drop here.
-      const rest = this.queued.get(conversation) ?? [];
+      // The failed follow-up and the ones still waiting behind it are dropped together.
+      const count = this.queued.get(conversation)?.length ?? 0;
       this.queued.delete(conversation);
-      this.options.onEvent(null, { kind: "queued-dropped", sessionFile: conversation, count: rest.length + 1 });
+      this.options.onEvent(null, { kind: "queued-dropped", sessionFile: conversation, count });
     } finally {
       this.draining.delete(conversation);
+      if (!this.isRunningConversation(conversation)) void this.drainQueue(conversation);
+    }
+  }
+
+  private returnStaleElementPrompt(conversation: string, queueId: string, nodeIds: readonly string[]): void {
+    if (this.removeQueued(conversation, queueId)) {
+      this.options.onEvent(null, { kind: "queued-element-stale", sessionFile: conversation, queueId, nodeIds: [...nodeIds] });
     }
   }
 

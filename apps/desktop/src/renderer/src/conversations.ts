@@ -21,6 +21,8 @@ export interface QueuedPrompt {
   markup?: string;
   prompt?: Entry["prompt"];
   capsuleMarkup?: string;
+  /** True until the host admits the follow-up. Row actions become available after that reply. */
+  submitting?: boolean;
   at: number;
   /** True while the 立即追问 request is in flight; the row's buttons disable until it settles. */
   steering?: boolean;
@@ -538,13 +540,14 @@ export class ConversationStore {
   /** Adds a follow-up to the active conversation's queue while its task runs (Tabbit's 待发送消息).
    * The item stays outside the log until its task starts or the user adds it to the current turn.
    * Returns the conversation's id so the caller can address it after an await. */
-  enqueuePrompt = (queueId: string, text: string, images: { src: string; name: string }[] = [], markup?: string, mode?: AgentMode, capsuleMarkup?: string, prompt?: Entry["prompt"]): string => {
+  enqueuePrompt = (queueId: string, text: string, images: { src: string; name: string }[] = [], markup?: string, mode?: AgentMode, capsuleMarkup?: string, prompt?: Entry["prompt"], submitting = false): string => {
     const snapshot = revise(this.active());
     snapshot.queue = [...snapshot.queue, {
       id: queueId,
       text,
       at: Date.now(),
       capsuleMarkup,
+      ...(submitting ? { submitting } : {}),
       prompt: { ...prompt, mode },
       ...(images.length ? { images: images.map((image) => image.src), imageNames: images.map((image) => image.name), ...(markup ? { markup } : {}) } : {}),
     }];
@@ -559,6 +562,13 @@ export class ConversationStore {
     const current = this.snapshots.get(conversationId);
     if (!current || !current.queue.some((item) => item.id === queueId)) return;
     this.snapshots.set(conversationId, { ...current, queue: current.queue.filter((item) => item.id !== queueId) });
+    this.emit();
+  };
+
+  finishQueueSubmission = (conversationId: string, queueId: string): void => {
+    const current = this.snapshots.get(conversationId);
+    if (!current || !current.queue.some((item) => item.id === queueId && item.submitting)) return;
+    this.snapshots.set(conversationId, { ...current, queue: current.queue.map((item) => item.id === queueId ? { ...item, submitting: false } : item) });
     this.emit();
   };
 
@@ -652,6 +662,11 @@ export class ConversationStore {
   };
 
   private apply(taskId: string | null, event: AgentEvent): void {
+    if (event.kind === "queued-element-stale") {
+      const owner = [...this.snapshots].find(([, snapshot]) => snapshot.sessionFile === event.sessionFile && snapshot.queue.some((item) => item.id === event.queueId))?.[0];
+      if (owner) this.dropQueueItem(owner, event.queueId);
+      return;
+    }
     // A queued follow-up that dies with the agent process never becomes a task: its drop notice
     // arrives with no task id and is routed by session file like "queued", not to the tab that
     // happens to be on screen. Cancellation keeps its task id and takes the normal route below.

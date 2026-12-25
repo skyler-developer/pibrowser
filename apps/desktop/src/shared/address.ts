@@ -4,6 +4,13 @@
 
 import type { SearchEngine } from "./ipc";
 
+/** Only HTTP(S) addresses on the explicit loopback hosts used by local development servers. */
+export function isDevelopmentPage(address: string): boolean {
+  const url = URL.parse(address);
+  return !!url && (url.protocol === "http:" || url.protocol === "https:") && !url.username && !url.password
+    && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+}
+
 const ENGINE_SEARCH: Record<SearchEngine, (query: string) => string> = {
   google: (query) => `https://www.google.com/search?q=${encodeURIComponent(query)}`,
   duckduckgo: (query) => `https://duckduckgo.com/?q=${encodeURIComponent(query)}`,
