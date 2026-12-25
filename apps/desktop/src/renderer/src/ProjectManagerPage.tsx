@@ -474,7 +474,7 @@ export function ProjectManagerPage() {
             </div>
             <div className="project-toolbar-actions">
               {searchOpen ? (
-                <div className="project-search" role="search">
+                <div className="search-pill project-search" role="search">
                   <PanelIcon name="search" />
                   <input
                     ref={searchInputRef}

@@ -121,6 +121,8 @@ export interface TabManagerOptions {
   consoleLog: ConsoleLog;
   /** Called when a tab's page is pressed or takes keyboard focus, so the shell can close what it shows over it. */
   onPageInteract: (pressedActivePage: boolean) => void;
+  /** Returns true when closing the last tab needs a quit decision first. */
+  beforeCloseLastTab: () => boolean;
   /** Closes the owning window after its final tab is gone, matching Chrome. */
   onEmpty: () => void;
   /** Chrome extension API tracking is restricted to the persistent main session by the shell. */
@@ -831,6 +833,7 @@ export class TabManager {
   close(id: string): void {
     const tab = this.tabs.get(id);
     if (!tab) return;
+    if (this.order.length === 1 && this.options.beforeCloseLastTab()) return;
     const url = this.displayUrl(tab);
     if (url && url !== HOME_URL) this.closed.push({ url, title: tab.view.webContents.getTitle() });
     if (this.closed.length > MAX_CLOSED_TABS) this.closed.shift();

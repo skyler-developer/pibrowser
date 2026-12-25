@@ -7,6 +7,7 @@ import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
 export type SearchableOption = {
   value: string;
   label: string;
+  icon?: ReactNode;
   /** Second line under the label: model id, provider model count, etc. */
   description?: string;
   /** Extra match text that is never rendered (ids, aliases). */
@@ -53,8 +54,9 @@ export interface SearchableFooterAction {
   onSelect: () => void;
 }
 
-export function SearchableSelect({ id, value, options, onChange, describedBy, disabled = false, disabledReason, searchable = true, searchPlaceholder, listLabel, emptyText = t("无匹配项", "No matches"), loadingText = t("正在加载…", "Loading…"), status = "ready", onRetry, footerActions, selectedLabel, className, forceUp = false, note, leading, triggerIcon }: {
+export function SearchableSelect({ id, value, options, onChange, describedBy, disabled = false, disabledReason, searchable = true, searchPlaceholder, listLabel, emptyText = t("无匹配项", "No matches"), loadingText = t("正在加载…", "Loading…"), status = "ready", onRetry, footerActions, selectedLabel, className, forceUp = false, note, leading, triggerIcon, highlightOnOpen = true }: {
   id: string;
+  highlightOnOpen?: boolean;
   value: string;
   options: ReadonlyArray<SearchableOption>;
   onChange: (value: string) => void;
@@ -91,6 +93,7 @@ export function SearchableSelect({ id, value, options, onChange, describedBy, di
   const [up, setUp] = useState(false);
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
+  const [showActive, setShowActive] = useState(highlightOnOpen);
   // Close before rendering the disabled control, and keep it closed when re-enabled.
   if (disabled && open) setOpen(false);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -114,7 +117,7 @@ export function SearchableSelect({ id, value, options, onChange, describedBy, di
   // The pinned footer actions (添加自定义供应商…, 管理项目 / 创建项目) are the rows after the last
   // option in keyboard navigation: ArrowDown/End reach them, Enter runs one, Esc closes as usual.
   const footerActiveIndex = activeIndex >= filtered.length ? activeIndex - filtered.length : -1;
-  const activeDescendant = !open
+  const activeDescendant = !open || !showActive
     ? undefined
     : footerActiveIndex >= 0
       ? `${id}-footer-option-${footerActiveIndex}`
@@ -133,12 +136,14 @@ export function SearchableSelect({ id, value, options, onChange, describedBy, di
 
   const openMenu = () => {
     setQuery("");
+    setShowActive(highlightOnOpen);
     setActive(Math.max(0, filtered.findIndex((option) => option.value === value)));
     setOpen(true);
   };
 
   const onQueryChange = (text: string) => {
     setQuery(text);
+    setShowActive(true);
     // Filtered options renumber; keep the active row valid, preferring the current selection.
     const nextFiltered = filterSearchableOptions(options, text.trim().toLocaleLowerCase());
     const index = nextFiltered.findIndex((option) => option.value === value);
@@ -152,6 +157,7 @@ export function SearchableSelect({ id, value, options, onChange, describedBy, di
     if (event.nativeEvent.isComposing) return;
     const key = spacePicks && event.key === " " ? "Enter" : event.key;
     const count = filtered.length + actions.length;
+    if (count && ["ArrowDown", "ArrowUp", "Home", "End"].includes(key)) setShowActive(true);
     if (key === "Escape") {
       event.preventDefault();
       // Consume Escape so the settings surface does not also close (top layer first).
@@ -159,10 +165,10 @@ export function SearchableSelect({ id, value, options, onChange, describedBy, di
       close(true);
     } else if (key === "ArrowDown" && count) {
       event.preventDefault();
-      setActive((current) => (current + 1) % count);
+      setActive(showActive ? (activeIndex + 1) % count : 0);
     } else if (key === "ArrowUp" && count) {
       event.preventDefault();
-      setActive((current) => (current - 1 + count) % count);
+      setActive(showActive ? (activeIndex - 1 + count) % count : count - 1);
     } else if (key === "Home" && count) {
       event.preventDefault();
       setActive(0);
@@ -170,6 +176,10 @@ export function SearchableSelect({ id, value, options, onChange, describedBy, di
       event.preventDefault();
       setActive(count - 1);
     } else if (key === "Enter") {
+      if (!showActive) {
+        event.preventDefault();
+        return;
+      }
       const action = footerActiveIndex >= 0 ? actions[footerActiveIndex] : undefined;
       if (action) {
         event.preventDefault();
@@ -252,7 +262,7 @@ export function SearchableSelect({ id, value, options, onChange, describedBy, di
   // Keep the active option inside the list's own scroll box; scrollIntoView would also scroll the
   // settings body and close the menu.
   useEffect(() => {
-    if (!open) return;
+    if (!open || !showActive) return;
     const list = listRef.current;
     const footerIndex = activeIndex - filtered.length;
     const option = footerIndex >= 0
@@ -263,7 +273,7 @@ export function SearchableSelect({ id, value, options, onChange, describedBy, di
     const bottom = top + option.offsetHeight;
     if (top < list.scrollTop) list.scrollTop = top;
     else if (bottom > list.scrollTop + list.clientHeight) list.scrollTop = bottom - list.clientHeight;
-  }, [activeIndex, open, id, filtered.length, actions.length]);
+  }, [activeIndex, open, showActive, id, filtered.length, actions.length]);
 
   // Hover is deliberately CSS-only. Programmatically scrolling a hovered row can trigger another
   // mouseenter under a stationary pointer; writing `active` there creates a hover -> scroll loop.
@@ -319,7 +329,7 @@ export function SearchableSelect({ id, value, options, onChange, describedBy, di
           {status === "ready" ? (
             <>
               {searchable ? (
-                <div className="settings-select-search">
+                <div className="search-pill settings-select-search">
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" /><path d="m15.5 15.5 4 4" /></svg>
                   <input
                     ref={searchRef}
@@ -354,11 +364,12 @@ export function SearchableSelect({ id, value, options, onChange, describedBy, di
                         data-value={option.value}
                         data-section={option.section}
                         aria-selected={option.value === value}
-                        className={`settings-select-option${index === activeIndex ? " active" : ""}`}
+                        className={`settings-select-option${showActive && index === activeIndex ? " active" : ""}`}
                         tabIndex={-1}
                         onMouseDown={(event) => event.preventDefault()}
                         onClick={() => choose(option)}
                       >
+                        {option.icon ? <span className="settings-select-option-icon" aria-hidden="true">{option.icon}</span> : null}
                         <span className="settings-select-option-copy">
                           <strong>{option.label}</strong>
                           {option.description ? <small>{option.description}</small> : null}
@@ -390,7 +401,7 @@ export function SearchableSelect({ id, value, options, onChange, describedBy, di
                   type="button"
                   key={action.label}
                   id={`${id}-footer-option-${index}`}
-                  className={footerActiveIndex === index ? " active" : ""}
+                  className={showActive && footerActiveIndex === index ? " active" : ""}
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={() => { close(true); action.onSelect(); }}
                 >

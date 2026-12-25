@@ -87,7 +87,7 @@ export function HistoryPage({ tabId, visible }: { tabId: string; visible: boolea
     <main className="visits-page" hidden={!visible} aria-labelledby="visits-title">
       <header className="visits-header">
         <h1 id="visits-title"><HistoryIcon name="history" />{t("历史记录", "History")}</h1>
-        <label className="visits-search">
+        <label className="search-pill visits-search">
           <HistoryIcon name="search" />
           <input ref={search} type="search" aria-label={t("搜索历史记录", "Search history")} placeholder={t("搜索历史记录", "Search history")} value={query} onChange={(event) => setQuery(event.target.value)} spellCheck={false} />
         </label>

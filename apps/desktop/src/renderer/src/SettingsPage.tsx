@@ -60,7 +60,7 @@ const SEARCH_ITEMS: SearchItem[] = [
   { target: "settings-tab-layout", section: "appearance", title: t("标签页布局", "Tab layout"), detail: t("水平标签栏或垂直标签栏", "Horizontal or vertical tabs"), keywords: "tabs 水平 垂直 标签" },
   { target: "settings-search-engine", section: "appearance", title: t("默认搜索引擎", "Default search engine"), detail: t("Google、DuckDuckGo 或 Bing", "Google, DuckDuckGo or Bing"), keywords: "search google bing 搜索" },
   { target: "settings-full-urls", section: "appearance", title: t("显示完整 URL", "Show full URLs"), detail: t("在地址栏中始终显示完整网址", "Always show full addresses in the address bar"), keywords: "url 地址栏 网址" },
-  { target: "settings-warn-quit", section: "appearance", title: t("退出前确认", "Warn before quitting"), detail: t(`按 ${MOD_KEY}Q 退出时显示确认`, `Ask for confirmation when quitting with ${MOD_KEY}Q`), keywords: "quit 关闭 退出 确认" },
+  { target: "settings-warn-quit", section: "appearance", title: t("退出前确认", "Warn before quitting"), detail: t("退出应用前要求确认", "Ask for confirmation before quitting the app"), keywords: "quit 关闭 退出 确认" },
   { target: "settings-blocked-sites", section: "privacy", title: t("AI 不可访问的网站", "Sites the AI cannot access"), detail: t("按域名禁止 Agent 打开或读取网站", "Block the agent from opening or reading sites by domain"), keywords: "blocked 域名 网站 权限 隐私 安全" },
   { target: "settings-clear-data", section: "privacy", title: t("清除浏览数据", "Clear browsing data"), detail: t("清除网站登录状态、存储与缓存", "Clear site logins, storage and cache"), keywords: "cookie cache 登录 缓存 删除 清除" },
   { target: "settings-chrome-import-profile", section: "import", title: t("从 Chrome 导入", "Import from Chrome"), detail: t("导入书签、历史记录、扩展和登录状态", "Import bookmarks, history, extensions and logins"), keywords: "chrome import 导入 书签 历史 扩展 迁移 bookmarks history" },
@@ -494,7 +494,7 @@ export function SettingsPage({ tabId, visible, productPluginOptions, sectionRequ
       <div className="settings-layout">
         <aside className="settings-sidebar">
           <div className="settings-search">
-            <div className="settings-search-field">
+            <div className="search-pill settings-search-field">
               <SettingsIcon name="search" />
               <input
                 ref={searchRef}
@@ -653,7 +653,7 @@ export function SettingsPage({ tabId, visible, productPluginOptions, sectionRequ
                   <SettingRow id="settings-full-urls" title={t("始终显示完整 URL", "Always show full URLs")} description={t("在地址栏中显示协议等完整网址，与「显示」菜单同步。", "Shows full addresses, including the scheme, in the address bar; in sync with the View menu.")}>
                     <SettingToggle id="settings-full-urls" checked={draft.alwaysShowFullUrls} onChange={(alwaysShowFullUrls) => updateDraft({ alwaysShowFullUrls }, true)} />
                   </SettingRow>
-                  <SettingRow id="settings-warn-quit" title={t("退出前确认", "Warn before quitting")} description={t(`按 ${MOD_KEY}Q 时显示确认框，与「显示」菜单中的选项同步。`, `Asks for confirmation on ${MOD_KEY}Q; in sync with the option in the View menu.`)}>
+                  <SettingRow id="settings-warn-quit" title={t("退出前确认", "Warn before quitting")} description={t("退出应用、关闭最后一个窗口或最后一个标签页时要求确认。", "Asks for confirmation when quitting the app or closing the last window or tab.")}>
                     <SettingToggle id="settings-warn-quit" checked={draft.warnBeforeQuit} onChange={(warnBeforeQuit) => updateDraft({ warnBeforeQuit }, true)} />
                   </SettingRow>
                 </section>

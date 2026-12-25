@@ -309,7 +309,7 @@
 .sidebar.new-tab-surface .history-more { color: var(--agent-toolbar-strong); }
 .sidebar.new-tab-surface .project-row[aria-pressed="true"] { background: var(--agent-selected); }
 .agent-search { flex: none; display: flex; align-items: center; gap: 8px; padding: 8px var(--panel-gutter); border-bottom: 1px solid var(--agent-line); animation: panel-pop var(--motion-pop) var(--ease-enter) both; }
-.agent-search input { flex: 1; min-width: 0; min-height: 36px; padding: 6px 10px; border: 1px solid var(--agent-control-line); border-radius: 10px; background: var(--agent-surface); color: var(--fg); font: inherit; font-size: 13px; }
+.agent-search .search-pill { flex: 1; }
 .agent-search .hint { flex: none; color: var(--muted); font-size: 12px; }
 
 .agent-thread { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
@@ -576,10 +576,7 @@
 .tab-picker { position: absolute; inset-inline: 0; bottom: calc(100% + 8px); z-index: 6; display: flex; flex-direction: column; gap: 6px; overflow: auto; padding: 8px 12px 8px 8px; border-radius: 20px; background: var(--agent-popover); box-shadow: var(--shadow-pop); font-size: 13px; line-height: 18px; }
 .tab-picker.below { top: calc(100% + 8px); bottom: auto; }
 .agent-panel:not(.new-tab) .tab-picker { padding: 8px 8px 0; }
-.tab-picker-search { display: flex; flex: none; align-items: center; gap: 8px; height: 32px; padding: 0 10px 0 9px; border-radius: 999px; background: var(--agent-inset); color: var(--muted); }
-.tab-picker-search .panel-icon { width: 14px; height: 14px; }
-.tab-picker-search input { min-width: 0; flex: 1; height: 100%; background: transparent; border: 0; color: var(--fg); font: inherit; }
-.agent-panel .tab-picker-search input:focus { outline: none; }
+.tab-picker-search { flex: none; }
 .tab-picker-scopes { display: flex; flex: none; gap: 24px; padding: 0 8px; }
 .tab-picker-scopes > button { position: relative; height: 32px; padding: 0; border-radius: 8px; color: var(--muted); font: inherit; }
 .tab-picker-scopes > button[aria-selected="true"] { color: var(--fg); font-weight: 600; }
@@ -694,7 +691,6 @@
 .composer-chip-image:hover { border-color: transparent; }
 .composer-chip-image .composer-chip-thumb { width: 18px; height: 18px; border-radius: 2px; background: var(--agent-inset); }
 .composer-chip-image .composer-chip-label { max-width: 12rem; }
-.agent-search input::placeholder { color: var(--muted); opacity: 1; }
 /* A user bubble holds its image chips and its words in one wrapping row: a chip sits where the image
  * was pasted, and the words take the remaining width (or wrap under the chips when narrow). */
 .entry-user-flow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-width: 0; max-width: 100%; }
@@ -751,42 +747,38 @@ its icon with no × to show. */
 .model-switcher.open .settings-select-trigger, .project-switcher.open .settings-select-trigger { border-color: transparent; }
 .model-switcher .settings-select-menu, .project-switcher .settings-select-menu { width: min(340px, calc(100cqw - 28px)); max-width: min(340px, calc(100cqw - 28px)); border-color: var(--agent-line); border-radius: 15px; background: var(--agent-popover); box-shadow: var(--shadow-pop); }
 /* The project dropdown follows Tabbit 2.1.39.0's dialog (live CDP 2026-12-18, B-056): 304px wide,
-   28px radius, opening below the chip; single-line 32px rows and a pill search field inside. */
-.project-switcher .settings-select-menu { right: auto; left: 0; width: min(304px, calc(100cqw - 96px)); max-width: min(304px, calc(100cqw - 96px)); border: 0; border-radius: 28px; }
+   28px radius and a pill search field inside. */
+.project-switcher .settings-select-menu { --project-menu-fg: light-dark(#18181b, #fff); right: auto; left: 0; width: min(304px, calc(100cqw - 96px)); max-width: min(304px, calc(100cqw - 96px)); max-height: 392px; gap: 4px; border: 0; border-radius: 28px; outline: 1px solid light-dark(rgb(0 0 0 / 8%), rgb(0 0 0 / 30%)); }
 .agent-panel.new-tab .project-switcher .settings-select-menu { width: min(304px, calc(100cqw - 28px)); max-width: min(304px, calc(100cqw - 28px)); }
 /* Tabbit's floating panel surface (live CDP 2026-12-17): 40 40 40 / 66% with 30px blur, a 0.5px
    white 20% inset rim and soft dark shadows. Menu geometry stays PIB's; the material follows Tabbit. */
 .agent-panel.new-tab .model-switcher .settings-select-menu,
-.agent-panel.new-tab .project-switcher .settings-select-menu {
+.project-switcher .settings-select-menu {
   border-color: transparent;
   background: light-dark(#ffffff, rgb(40 40 40 / 66%));
   backdrop-filter: blur(30px) saturate(100%);
   box-shadow: inset 0 0 0 .5px light-dark(rgb(0 0 0 / 8%), rgb(255 255 255 / 20%)), 0 4px 12px light-dark(rgb(0 0 0 / 10%), rgb(0 0 0 / 30%)), 0 -1px 2px light-dark(rgb(0 0 0 / 4%), rgb(0 0 0 / 30%));
 }
-/* Tabbit's project dialog content (2026-12-18 live CDP): a pill 搜索项目 field (28px, 999px radius,
-   7% fill, 0 10px padding, 4/4/2 margins), a 12px/400 muted 最近项目 heading, 32px single-line
-   rows (12px radius, 0 8px padding, 2px gaps, hover 7% white) and footer actions in the same row
-   shape with no divider. */
-.project-switcher .settings-select-search { height: 28px; margin: 4px 4px 2px; padding: 0 10px; border-color: transparent; border-radius: 999px; background: light-dark(rgb(0 0 0 / 5%), rgb(255 255 255 / 7%)); }
-.project-switcher .settings-select-search input { height: 26px; font-size: 13px; line-height: 18px; }
-.project-switcher .settings-select-search input::placeholder { color: light-dark(rgb(0 0 0 / 35%), rgb(255 255 255 / 35%)); }
-.project-switcher .settings-select-search:focus-within { outline: none; border-color: var(--muted); }
-.project-switcher .settings-select-group-label { padding: 6px 8px 8px; font-size: 12px; line-height: 16px; font-weight: 400; }
-.project-switcher .settings-select-option { min-height: 32px; margin-bottom: 2px; padding: 0 8px; gap: 8px; border-radius: 12px; }
+@supports (corner-shape: squircle) { .project-switcher .settings-select-menu { corner-shape: squircle; } }
+.project-switcher .settings-select-search { margin: 4px 4px 2px; }
+.project-switcher .settings-select-search input { color: var(--project-menu-fg); }
+.project-switcher .settings-select-list { position: relative; min-height: 0; max-height: 220px; }
+.project-switcher .settings-select-group-label { display: flex; align-items: center; height: 24px; margin-bottom: 4px; padding: 0 8px; font-size: 12px; line-height: 16px; font-weight: 400; color: light-dark(#626262, #a1a1a1); }
+.project-switcher .settings-select-option { min-height: 32px; padding: 0 8px; gap: 8px; border-radius: 12px; color: var(--project-menu-fg); }
+.project-switcher .settings-select-option + .settings-select-option { margin-top: 2px; }
+.project-switcher .settings-select-option-icon { display: grid; place-items: center; flex: none; opacity: .5; }
+.project-switcher .settings-select-option-icon .panel-icon { width: 14px; height: 16px; }
 .project-switcher .settings-select-option:hover, .project-switcher .settings-select-option.active { background: var(--agent-hover); }
 .project-switcher .settings-select-option[aria-selected="true"]:not(:hover):not(.active) { background: transparent; }
-.project-switcher .settings-select-option[aria-selected="true"] .settings-select-option-copy strong { color: var(--fg); }
+.project-switcher .settings-select-option[aria-selected="true"] .settings-select-option-copy strong { color: inherit; }
 .project-switcher .settings-select-option-copy strong { font-weight: 400; line-height: 18px; }
 .project-switcher .settings-select-check { color: var(--fg); }
-/* 管理项目 / 创建项目 rows (Tabbit 2.1.39.0 dialog footer): 32px rows, 6px apart, icons at 50%
-   opacity like Tabbit's settings-2 and folder-plus glyphs. */
-.project-switcher .settings-select-footer { display: grid; gap: 6px; margin-top: 4px; padding: 0; border-top: 0; }
-.project-switcher .settings-select-footer button { min-height: 32px; margin-bottom: 0; padding: 0 8px; gap: 8px; border-radius: 12px; color: var(--fg); font-size: 13px; line-height: 18px; }
+.project-switcher .settings-select-footer { position: relative; flex: none; display: grid; gap: 6px; margin-top: 2px; padding: 6.5px 0 0; border-top: 0; }
+.project-switcher .settings-select-footer::before { content: ""; position: absolute; inset: 0 8px auto; height: .5px; background: light-dark(rgb(0 0 0 / 12%), rgb(255 255 255 / 17%)); }
+.project-switcher .settings-select-footer button { min-height: 32px; margin-bottom: 0; padding: 0 8px; gap: 8px; border-radius: 12px; color: var(--project-menu-fg); font-size: 13px; line-height: 18px; }
 .project-switcher .settings-select-footer button:hover, .project-switcher .settings-select-footer button.active { background: var(--agent-hover); }
-.project-switcher .settings-select-footer-icon { display: grid; place-items: center; flex: none; opacity: .5; }
-.project-switcher .settings-select-footer-icon .panel-icon { width: 16px; height: 16px; }
-.model-switcher .settings-select-search { border-color: var(--agent-control-line); background: var(--agent-inset); }
-.model-switcher .settings-select-search:focus-within { outline: none; border-color: var(--muted); }
+.project-switcher .settings-select-footer-icon { display: grid; place-items: center; flex: none; }
+.project-switcher .settings-select-footer-icon .panel-icon { width: 14px; height: 14px; }
 /* The check mark identifies the selected model when its row is idle. */
 .model-switcher .settings-select-option[aria-selected="true"]:not(:hover):not(.active) { background: transparent; }
 .model-switcher .settings-select-option[aria-selected="true"] .settings-select-option-copy strong { color: var(--fg); }
@@ -856,11 +848,6 @@ its icon with no × to show. */
 .history-tab { min-height: 26px; padding: 0 12px; border-radius: 7px; color: var(--muted); font-size: 12px; line-height: 18px; }
 .history-tab:hover { color: var(--fg); }
 .history-tab[aria-pressed="true"] { background: var(--agent-accent-soft); color: var(--agent-accent); font-weight: 500; }
-.history-search { display: flex; align-items: center; gap: 6px; min-height: 34px; padding: 0 6px 0 10px; border: 1px solid var(--agent-control-line); border-radius: 10px; background: var(--agent-surface); color: var(--muted); }
-.history-search:focus-within { border-color: var(--agent-accent); box-shadow: 0 0 0 1px var(--agent-accent); }
-.history-search .panel-icon { width: 15px; height: 15px; }
-.history-search input { flex: 1; min-width: 0; min-height: 30px; padding: 0; border: 0; background: transparent; color: var(--fg); font: inherit; font-size: 13px; line-height: 20px; outline: none; }
-.history-search input::placeholder { color: var(--muted); opacity: 1; }
 .history-clear { flex: none; display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border-radius: 6px; color: var(--muted); }
 .history-clear:hover { background: var(--agent-hover); color: var(--fg); }
 .history-clear .panel-icon { width: 13px; height: 13px; }
@@ -929,7 +916,7 @@ its icon with no × to show. */
 .history-rename-close:focus-visible, .history-rename-button:focus-visible { outline: 2px solid var(--agent-accent); outline-offset: 1px; }
 .history-rename-field { padding: 12px 20px 0; }
 .history-rename-field input { box-sizing: border-box; width: 100%; height: 36px; padding: 0 12px; border: 1px solid var(--agent-control-line); border-radius: 12px; background: light-dark(rgb(0 0 0 / 3%), rgb(255 255 255 / 3%)); color: var(--fg); font-size: 14px; line-height: 20px; text-overflow: ellipsis; }
-.history-rename-field input:focus { border-color: var(--agent-accent); outline: none; }
+.history-rename-field input:focus { border-color: var(--input-focus); outline: none; }
 .history-rename-actions { display: flex; justify-content: flex-end; gap: 10px; padding: 20px; }
 .history-rename-button { min-width: 80px; height: 32px; padding: 0 12px; border: 0; border-radius: 999px; background: light-dark(rgb(0 0 0 / 8%), rgb(255 255 255 / 10%)); color: var(--fg); font: inherit; font-weight: 500; line-height: 20px; }
 .history-rename-button:hover { background: light-dark(rgb(0 0 0 / 12%), rgb(255 255 255 / 14%)); }
@@ -995,7 +982,7 @@ its icon with no × to show. */
 .agent-panel button, .history button { transition: background-color var(--motion-fast) ease-out, color var(--motion-fast) ease-out, border-color var(--motion-fast) ease-out; }
 .agent-panel button:not(:disabled):not([aria-disabled="true"]):active, .history button:not([aria-disabled="true"]):active { background: var(--agent-hover); color: var(--fg); }
 .agent-panel [aria-disabled="true"], .history [aria-disabled="true"] { cursor: default; }
-.agent-panel button:focus-visible, .history button:focus-visible, .agent-panel input:focus-visible, .agent-panel a:focus-visible, .agent-panel [tabindex="0"]:focus-visible, .history [tabindex="0"]:focus-visible { outline: 2px solid var(--agent-accent); outline-offset: 2px; }
+.agent-panel button:focus-visible, .history button:focus-visible, .agent-panel a:focus-visible, .agent-panel [tabindex="0"]:focus-visible, .history [tabindex="0"]:focus-visible { outline: 2px solid var(--agent-accent); outline-offset: 2px; }
 .agent-log:focus-visible, .history-body:focus-visible { outline-offset: -3px; }
 .agent-panel [data-pointer-focus]:focus-visible, .history [data-pointer-focus]:focus-visible { outline: none; }
 @keyframes history-enter { from { opacity: 0; transform: translateX(10px); } to { opacity: 1; transform: none; } }

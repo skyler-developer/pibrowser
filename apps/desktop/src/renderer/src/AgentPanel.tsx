@@ -1736,14 +1736,17 @@ export const AgentPanel = forwardRef<
             closeSearch();
           }
         }}>
-          <input
-            ref={searchInputRef}
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder="搜索对话内容"
-            aria-label="搜索对话内容"
-            spellCheck={false}
-          />
+          <label className="search-pill">
+            <PanelIcon name="search" />
+            <input
+              ref={searchInputRef}
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder="搜索对话内容"
+              aria-label="搜索对话内容"
+              spellCheck={false}
+            />
+          </label>
           <span className="hint" aria-live="polite">
             {matches ? `${matches.size} 条匹配` : ""}
           </span>
@@ -1932,7 +1935,7 @@ export const AgentPanel = forwardRef<
           />
           {tabPicker && (
             <div className={`tab-picker${tabPickerBelow ? " below" : ""}`} id={tabPickerId} role="dialog" aria-label={t("添加引用内容", "Add a reference")} ref={tabPickerRef} style={{ maxHeight: tabPickerMaxHeight }} onKeyDown={tabPickerKeyDown}>
-              <label className="tab-picker-search">
+              <label className="search-pill tab-picker-search">
                 <PanelIcon name="search" />
                 <input ref={referenceSearchRef} value={referenceQuery} placeholder={t("搜索引用内容…", "Search references…")} aria-label={t("搜索引用内容", "Search references")} onChange={(event) => {
                   setReferenceQuery(event.target.value);

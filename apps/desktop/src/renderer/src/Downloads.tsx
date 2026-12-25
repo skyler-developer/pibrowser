@@ -158,7 +158,7 @@ export function DownloadsPage({ tabId, visible }: { tabId: string; visible: bool
     <main className="downloads-page" hidden={!visible} aria-labelledby="downloads-title">
       <header className="downloads-header">
         <h1 id="downloads-title"><DownloadIcon name="download" />{t("下载记录", "Downloads")}</h1>
-        <label className="downloads-search">
+        <label className="search-pill downloads-search">
           <DownloadIcon name="search" />
           <input ref={search} type="search" aria-label={t("搜索下载记录", "Search downloads")} placeholder={t("搜索下载记录", "Search downloads")} value={query} onChange={(event) => changeQuery(event.target.value)} />
         </label>

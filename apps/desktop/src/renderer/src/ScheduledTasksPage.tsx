@@ -257,7 +257,7 @@ export function ScheduledTasksPage({ api, visible, temporary, navigationOpen, na
               <button type="button" className="project-icon-button" aria-label={t("列表视图", "List view")} title={t("列表视图", "List view")} aria-pressed={view === "list"} onClick={() => setView("list")}><PanelIcon name="list" /></button>
             </div>
           </div> : null}
-          {search ? <label id={panelId + "-search"} className="project-search schedule-search"><PanelIcon name="search" />
+          {search ? <label id={panelId + "-search"} className="search-pill project-search schedule-search"><PanelIcon name="search" />
             <input ref={searchInput} type="search" aria-label={t("搜索定时任务", "Search scheduled tasks")} placeholder={t("搜索定时任务", "Search scheduled tasks")}
               value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={(event) => {
                 if (event.key !== "Escape" || event.nativeEvent.isComposing || event.keyCode === 229) return;

@@ -250,6 +250,7 @@ export class ShellApp {
   private readonly settingsUpdates = new SerializedQueue();
   /** Prevents the quit dialog from re-triggering once the user already confirmed. */
   private quitConfirmed = false;
+  private quitPromptOpen = false;
   /** Sessions that already have download/permission handlers attached. */
   private readonly attachedSessions = new WeakSet<Electron.Session>();
   /** "allow-always"/"deny" decisions per origin+permission kind (session lifetime; Chrome persists theirs). */
@@ -743,24 +744,55 @@ export class ShellApp {
    * Chrome's press-and-hold, which Electron cannot reproduce). */
   private registerQuitGuard(): void {
     app.on("before-quit", (event) => {
-      if (this.quitConfirmed || !this.settings.warnBeforeQuit) return;
+      if (!this.needsQuitConfirmation()) return;
       event.preventDefault();
-      void dialog
-        .showMessageBox({
-          type: "question",
-          buttons: [t("取消", "Cancel"), t("退出", "Quit")],
-          defaultId: 1,
-          cancelId: 0,
-          message: t(`退出 ${APP_NAME}？`, `Quit ${APP_NAME}?`),
-          detail: t("所有窗口和进行中的任务都会关闭。", "All windows and running tasks will be closed."),
-        })
-        .then(({ response }) => {
-          if (response === 1) {
-            this.quitConfirmed = true;
-            app.quit();
-          }
-        });
+      this.confirmQuit();
     });
+  }
+
+  private needsQuitConfirmation(): boolean {
+    return !this.quitConfirmed && (this.quitPromptOpen || this.settings.warnBeforeQuit);
+  }
+
+  private confirmQuit(): void {
+    if (this.quitPromptOpen) return;
+    this.quitPromptOpen = true;
+    const options: Electron.MessageBoxOptions = {
+      type: "question",
+      buttons: [t("取消", "Cancel"), t("退出", "Quit")],
+      defaultId: 1,
+      cancelId: 0,
+      message: t(`退出 ${APP_NAME}？`, `Quit ${APP_NAME}?`),
+      detail: t("所有窗口和进行中的任务都会关闭。", "All windows and running tasks will be closed."),
+    };
+    const owner = this.focusedShell()?.win;
+    const prompt = owner ? dialog.showMessageBox(owner, options) : dialog.showMessageBox(options);
+    void prompt.then(({ response }) => {
+      if (response === 1) {
+        this.quitConfirmed = true;
+        app.quit();
+      }
+    }).catch((error) => console.error("[main] quit confirmation failed:", error)).finally(() => {
+      this.quitPromptOpen = false;
+    });
+  }
+
+  private confirmLastWindowClose(): boolean {
+    if (this.shells.size !== 1 || !this.needsQuitConfirmation()) return false;
+    this.confirmQuit();
+    return true;
+  }
+
+  /** Dock activation and relaunches bring back the browser, including when no shell window remains. */
+  async activate(): Promise<void> {
+    if (this.quitConfirmed) return;
+    const shell = this.focusedShell();
+    if (!shell) {
+      if (!this.quitPromptOpen) await this.openWindow({ partition: MAIN_PARTITION });
+    } else {
+      if (shell.win.isMinimized()) shell.win.restore();
+      shell.win.show();
+    }
   }
 
   /** Sidebar width applied right now: the animated width while a show/hide transition runs, so the
@@ -1060,6 +1092,7 @@ export class ShellApp {
         if (input.type === "keyDown" && input.key === "Escape") shellRecord.translate?.dismissSelection();
       },
       onPageKey: onBrowserKey,
+      beforeCloseLastTab: () => this.confirmLastWindowClose(),
       onEmpty: () => {
         if (!closing) win.close();
       },
@@ -1141,7 +1174,11 @@ export class ShellApp {
       shellRecord.translate?.pointerLeft();
       shellRecord.tooltip?.hide();
     });
-    win.on("close", () => {
+    win.on("close", (event) => {
+      if (this.confirmLastWindowClose()) {
+        event.preventDefault();
+        return;
+      }
       closing = true;
       shellRecord.browserMenu?.close();
       shellRecord.siteInfo?.close();
@@ -3192,11 +3229,17 @@ async function main(): Promise<void> {
   // yet, so URLs queue until ShellApp has started.
   const queuedExternalUrls: string[] = [];
   let openExternalUrl: (url: string) => void = (url) => { queuedExternalUrls.push(url); };
+  let activationQueued = false;
+  let activate = () => { activationQueued = true; };
   app.on("open-url", (event, url) => {
     event.preventDefault();
     if (isWebUrl(url)) openExternalUrl(url);
   });
-  app.on("second-instance", (_event, argv) => { for (const url of webUrls(argv)) openExternalUrl(url); });
+  app.on("second-instance", (_event, argv) => {
+    const urls = webUrls(argv);
+    if (urls.length === 0) activate();
+    else for (const url of urls) openExternalUrl(url);
+  });
   for (const url of webUrls(process.argv)) openExternalUrl(url);
   // Windows groups taskbar buttons and routes notifications by AppUserModelID; match the installer's appId.
   if (IS_WINDOWS) app.setAppUserModelId("com.pibrowser.desktop");
@@ -3220,8 +3263,11 @@ async function main(): Promise<void> {
   const shellApp = new ShellApp(debuggingPort, app.getPath("userData"));
   await shellApp.start();
   openExternalUrl = (url) => { void shellApp.openExternalUrl(url).catch((error) => console.error(error)); };
+  activate = () => { void shellApp.activate().catch((error) => console.error(error)); };
   for (const url of queuedExternalUrls.splice(0)) openExternalUrl(url);
   app.on("window-all-closed", () => app.quit());
+  if (IS_MAC) app.on("activate", activate);
+  if (activationQueued) activate();
 }
 
 /** http(s) URLs among command-line arguments; a launch hands them over positionally, mixed with flags. */
