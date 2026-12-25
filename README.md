@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/skyler-developer/pibrowser/releases/tag/v0.8.0"><img src="https://img.shields.io/badge/release-v0.8.0-blue" alt="GitHub release v0.8.0"></a>
+  <a href="https://github.com/skyler-developer/pibrowser/releases/tag/v0.9.0"><img src="https://img.shields.io/badge/release-v0.9.0-blue" alt="GitHub release v0.9.0"></a>
   <a href="https://github.com/skyler-developer/pibrowser/releases"><img src="https://img.shields.io/github/downloads/skyler-developer/pibrowser/total.svg" alt="Downloads"></a>
 </p>
 
