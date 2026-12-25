@@ -128,7 +128,7 @@ function shellBackgroundColor(): string {
  * `--chrome` background and `--fg` glyphs (app.css) so the top row reads as one band. */
 function windowControlsOverlay() {
   return nativeTheme.shouldUseDarkColors
-    ? { color: "#262626", symbolColor: "#f4f4f5", height: LAYOUT.tabStripHeight }
+    ? { color: "#2d2c2d", symbolColor: "#f4f4f5", height: LAYOUT.tabStripHeight }
     : { color: "#dee1e6", symbolColor: "#18181b", height: LAYOUT.tabStripHeight };
 }
 
