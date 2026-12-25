@@ -230,6 +230,74 @@ test("domToMarkdown is self-contained so the page can run it", () => {
   assert.doesNotMatch(source, /SITE_RECIPES|RECIPE_MAX_LINES/);
 });
 
+/** The few DOM members domToMarkdown reads; enough to drive it under node without a browser. */
+function fakeElement(tag, ...children) {
+  const el = {
+    nodeType: 1,
+    tagName: tag,
+    childNodes: children,
+    children: children.filter((child) => child.nodeType === 1),
+    parentElement: null,
+    hidden: false,
+    getAttribute: () => null,
+    querySelectorAll: () => [],
+    get textContent() { return children.map((child) => child.textContent).join(""); },
+  };
+  for (const child of children) if (child.nodeType === 1) child.parentElement = el;
+  return el;
+}
+
+function fakeText(value) {
+  return { nodeType: 3, textContent: value };
+}
+
+function markdownFromFakeDocument({ title = "Example", articles = [], main = null, body }) {
+  const previous = globalThis.document;
+  globalThis.document = {
+    title,
+    body,
+    querySelector: (selector) => (selector === "article" ? articles[0] ?? null : selector === "main" ? main : null),
+    querySelectorAll: (selector) => (selector === "article" ? articles : []),
+  };
+  try {
+    return domToMarkdown(20000);
+  } finally {
+    if (previous === undefined) delete globalThis.document;
+    else globalThis.document = previous;
+  }
+}
+
+test("a page with several articles is read whole instead of only its first item", () => {
+  const first = fakeElement("ARTICLE", fakeElement("H2", fakeText("Post one")), fakeElement("P", fakeText("Body one")));
+  const second = fakeElement("ARTICLE", fakeElement("H2", fakeText("Post two")), fakeElement("P", fakeText("Body two")));
+  const markdown = markdownFromFakeDocument({ articles: [first, second], body: fakeElement("BODY", first, second) });
+  for (const text of ["Post one", "Body one", "Post two", "Body two"]) assert.match(markdown, new RegExp(text));
+});
+
+test("a page with one article is still read from that article alone", () => {
+  const article = fakeElement("ARTICLE", fakeElement("P", fakeText("Article text")));
+  const markdown = markdownFromFakeDocument({
+    articles: [article],
+    body: fakeElement("BODY", fakeElement("P", fakeText("Outside text")), article),
+  });
+  assert.match(markdown, /Article text/);
+  assert.doesNotMatch(markdown, /Outside text/);
+});
+
+test("a list page inside main is read from main, not from the rest of the body", () => {
+  const first = fakeElement("ARTICLE", fakeElement("H2", fakeText("Post one")));
+  const second = fakeElement("ARTICLE", fakeElement("H2", fakeText("Post two")));
+  const main = fakeElement("MAIN", first, second);
+  const markdown = markdownFromFakeDocument({
+    articles: [first, second],
+    main,
+    body: fakeElement("BODY", main, fakeElement("P", fakeText("Body only text"))),
+  });
+  assert.match(markdown, /Post one/);
+  assert.match(markdown, /Post two/);
+  assert.doesNotMatch(markdown, /Body only text/);
+});
+
 test("parsePromptReferences validates shape at the IPC boundary", () => {
   assert.deepEqual(parsePromptReferences(undefined), []);
   assert.deepEqual(parsePromptReferences([]), []);
