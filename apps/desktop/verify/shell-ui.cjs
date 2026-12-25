@@ -4144,6 +4144,10 @@ async function verifyShellUi(window, js) {
 
     // Tabbit 2.1.39 selection chip: the full quote stays in the DOM and tooltip, while the inline
     // mention is capped at 160px and ellipsized. A real mouseUp makes the host mirror the selection.
+    await js(() => getSelection().removeAllRanges());
+    const pageHasFocus = () => page.webContents.executeJavaScript("document.hasFocus()");
+    page.webContents.focus();
+    await until("the native page holds focus before selecting text", pageHasFocus);
     const quoteText = "长选文排版验证：算法能力是各业务发展的刚需，推荐、搜索、风控、增长、治理、供给运营等都希望用前沿算法提升模型效果与业务指标。".repeat(4);
     await page.webContents.executeJavaScript(`(() => {
       document.body.innerHTML = ${JSON.stringify(`<p id="quote-fixture">${quoteText}</p>`)};
@@ -4164,6 +4168,9 @@ async function verifyShellUi(window, js) {
         !chip.querySelector(".quote-chip-origin") && Boolean(chip.querySelector(".panel-icon")) &&
         editor.scrollWidth <= editor.clientWidth + 1 && chip.closest(".composer-chip-node").getBoundingClientRect().width <= 160;
     }, quoteText));
+    assert(await js(() => !document.querySelector(".agent-panel .composer-editor").contains(getSelection().anchorNode)),
+      "mirroring a native page selection does not create a caret in the composer");
+    assert(await pageHasFocus(), "mirroring a native page selection leaves keyboard focus in the page");
     for (const width of [280, 360, 560]) {
       await js((value) => window.piBrowser.shell.setPanelWidth(value), width);
       await until(`the quote chip does not overflow a ${width}px sidebar`, () => js(() => {
@@ -4203,6 +4210,22 @@ async function verifyShellUi(window, js) {
     window.webContents.sendInputEvent({ type: "mouseMove", x: 12, y: 12 });
     await until("the quote remove control hides again after hover", () => js(() =>
       getComputedStyle(document.querySelector(".agent-panel .quote-chip-remove")).opacity === "0"));
+    const editorPoint = await js(() => {
+      const rect = document.querySelector(".agent-panel .composer-editor").getBoundingClientRect();
+      return { x: Math.round(rect.right - 10), y: Math.round(rect.top + 12) };
+    });
+    window.webContents.focus();
+    window.webContents.sendInputEvent({ type: "mouseDown", button: "left", clickCount: 1, ...editorPoint });
+    window.webContents.sendInputEvent({ type: "mouseUp", button: "left", clickCount: 1, ...editorPoint });
+    await until("clicking the composer creates an editing caret", () => js(() => {
+      const editor = document.querySelector(".agent-panel .composer-editor");
+      const selection = getSelection();
+      return document.hasFocus() && document.activeElement === editor && selection.isCollapsed && editor.contains(selection.anchorNode);
+    }));
+    await window.webContents.insertText("补充问题");
+    await until("the composer accepts typed text alongside the page quote", () => js(() =>
+      document.querySelector(".agent-panel .composer-editor [data-lexical-text]")?.textContent === "补充问题" &&
+      Boolean(document.querySelector(".agent-panel .quote-chip"))));
     await js(() => document.querySelector(".agent-panel .quote-chip-remove").focus());
     await until("keyboard focus reveals the quote remove control", () => js(() =>
       document.activeElement === document.querySelector(".agent-panel .quote-chip-remove") &&
@@ -4210,6 +4233,7 @@ async function verifyShellUi(window, js) {
     await js(() => document.querySelector(".agent-panel .quote-chip-remove").click());
     await until("removing the quote clears the chip and restores editor focus", () => js(() =>
       !document.querySelector(".agent-panel .quote-chip") && document.activeElement === document.querySelector(".agent-panel .composer-editor")));
+    await js(composerSet, COMPOSER, "");
     await page.webContents.executeJavaScript("getSelection().removeAllRanges()");
     page.webContents.sendInputEvent({ type: "mouseUp", x: 20, y: 20, button: "left", clickCount: 1 });
     window.webContents.sendInputEvent({ type: "mouseMove", x: 12, y: 12 });
