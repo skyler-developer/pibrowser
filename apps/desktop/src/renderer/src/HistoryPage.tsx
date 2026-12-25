@@ -114,9 +114,10 @@ export function HistoryPage({ tabId, visible }: { tabId: string; visible: boolea
               <h2>{day}</h2>
               {rows.map((row) => (
                 <div key={row.id} className="visits-row">
-                  <button className="visits-open" onClick={(event) => void runAction(t("打开历史记录", "Open history"), () => window.piBrowser.tabs.navigate(row.url, event.metaKey || event.ctrlKey ? "new-tab" : undefined).then(() => undefined))} disabled={busy} title={`${row.title || row.url}\n${row.url}`}>
-                    <span className="visits-title">{row.title || row.url}</span>
-                    <span className="visits-url">{row.url}</span>
+                  <button className="visits-open" onClick={(event) => void runAction(t("打开历史记录", "Open history"), () => window.piBrowser.tabs.navigate(row.url, event.metaKey || event.ctrlKey ? "new-tab" : undefined).then(() => undefined))} disabled={busy}
+                    data-tooltip-overflow={row.title && row.title !== row.url ? `${row.title}\n${row.url}` : row.url}>
+                    <span className="visits-title" data-tooltip-label>{row.title || row.url}</span>
+                    <span className="visits-url" data-tooltip-label>{row.url}</span>
                   </button>
                   <button
                     className="visits-remove"

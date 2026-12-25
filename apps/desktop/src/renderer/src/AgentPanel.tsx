@@ -1414,7 +1414,7 @@ export const AgentPanel = forwardRef<
               </div>
               <div className="user-meta">
                 {entry.at ? <time className="message-time" dateTime={new Date(entry.at).toISOString()}>{formatClock(entry.at)}</time> : null}
-                <button className="message-action" title={copiedKey === entry.key ? "已复制" : "复制这条消息"} aria-label={copiedKey === entry.key ? "已复制" : "复制这条消息"} onClick={() => void copyAnswer(entry)}>
+                <button className="message-action" title={copiedKey === entry.key ? "已复制" : ""} aria-label={copiedKey === entry.key ? "已复制" : "复制这条消息"} onClick={() => void copyAnswer(entry)}>
                   <PanelIcon name={copiedKey === entry.key ? "check" : "copy"} />
                 </button>
               </div>
@@ -1457,7 +1457,7 @@ export const AgentPanel = forwardRef<
             })()}
             {turn && turn !== runningPrompt ? (
               <div className="message-footer">
-                <button className="message-action" title={copiedKey === entry.key ? "已复制" : "复制回答"} aria-label={copiedKey === entry.key ? "已复制" : "复制回答"} onClick={() => void copyAnswer(entry)}>
+                <button className="message-action" title={copiedKey === entry.key ? "已复制" : ""} aria-label={copiedKey === entry.key ? "已复制" : "复制回答"} onClick={() => void copyAnswer(entry)}>
                   <PanelIcon name={copiedKey === entry.key ? "check" : "copy"} />
                 </button>
                 {/* The model lives in this control: its name is the tooltip, and the menu behind it
@@ -1718,14 +1718,14 @@ export const AgentPanel = forwardRef<
             {variant === "sidebar" ? <button className="nav" title="历史会话" aria-label="历史会话" onClick={(event) => onToggleHistory(event.currentTarget)}>
               <PanelIcon name="history" />
             </button> : null}
-            {!newTabEmpty ? <button ref={searchTriggerRef} className={`nav ${searchOpen ? "on" : ""}`} title="搜索对话" aria-label="搜索对话" aria-expanded={searchOpen} onClick={() => {
+            {!newTabEmpty ? <button ref={searchTriggerRef} className={`nav ${searchOpen ? "on" : ""}`} aria-label="搜索对话" aria-expanded={searchOpen} onClick={() => {
               if (searchOpen) closeSearch();
               else openSearch();
             }}>
               <PanelIcon name="search" />
             </button> : null}
           </span>
-          {variant === "newTab" && !newTabEmpty ? <h1 className="new-tab-title" title={conversationTitle}>{conversationTitle}</h1> : null}
+          {variant === "newTab" && !newTabEmpty ? <h1 className="new-tab-title" data-tooltip-overflow={conversationTitle}>{conversationTitle}</h1> : null}
         </div>
       ) : null}
       {searchOpen ? (

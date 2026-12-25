@@ -1,12 +1,10 @@
 import { useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent } from "react";
-import { TabIcon, tabLabel, useActiveTabReveal, type ProductMenuItem, type ProductTabs, type ProductUiRegions } from "@pibrowser/plugin-sdk";
+import { TabIcon, TabTransitions, tabLabel, useActiveTabReveal, type ProductMenuItem, type ProductTabs, type ProductUiRegions } from "@pibrowser/plugin-sdk";
 
 type Props = ProductUiRegions["window.topTabs" | "window.verticalTabs"];
 type Tab = ProductTabs["items"][number];
 type GroupColor = "grey" | "blue" | "red" | "yellow" | "green" | "pink" | "purple" | "cyan" | "orange";
 type Group = { id: string; name: string; color: GroupColor; collapsed: boolean; members: readonly string[] };
-
-const NEW_TAB_KEY = navigator.platform.startsWith("Mac") ? "⌘" : "Ctrl+";
 
 const COLORS: readonly { id: GroupColor; label: string; light: string; dark: string }[] = [
   { id: "grey", label: "灰色", light: "#5f6368", dark: "#9aa0a6" },
@@ -245,7 +243,8 @@ export function GroupedTabs(props: Props) {
         role="tab"
         tabIndex={tab.active ? 0 : -1}
         aria-selected={tab.active}
-        title={tabLabel(tab)}
+        title={slim || tab.pinned ? tabLabel(tab) : undefined}
+        data-tooltip-overflow={!slim && !tab.pinned ? tabLabel(tab) : undefined}
         aria-label={`${tabLabel(tab)}${tab.muted ? "，已静音" : tab.audible ? "，正在播放音频" : ""}`}
         draggable={!tab.pinned}
         onDragStart={(event) => {
@@ -271,10 +270,10 @@ export function GroupedTabs(props: Props) {
         {tab.loading ? <span className="spinner" aria-label="Loading" /> : tab.favicon
           ? <img className="favicon" alt="" draggable={false} src={tab.favicon} />
           : <span className="favicon fallback" aria-hidden><TabIcon name="page" size={16} /></span>}
-        {!slim && !tab.pinned && <span className="grouped-label">{tabLabel(tab)}</span>}
+        {!slim && !tab.pinned && <span className="grouped-label" data-tooltip-label>{tabLabel(tab)}</span>}
         {!slim && !tab.pinned && (tab.audible || tab.muted) && <span className="audio" aria-hidden><TabIcon name={tab.muted ? "muted" : "audio"} size={16} /></span>}
       </button>
-      {!tab.pinned && !slim && <button type="button" className="grouped-close" aria-label={`关闭 ${tabLabel(tab)}`} title={`关闭 ${tabLabel(tab)}`} onClick={() => void tabs.close(tab.id)}><TabIcon name="close" size={16} /></button>}
+      {!tab.pinned && !slim && <button type="button" className="grouped-close" aria-label={`关闭 ${tabLabel(tab)}`} onClick={() => void tabs.close(tab.id)}><TabIcon name="close" size={16} /></button>}
     </div>;
   }
 
@@ -413,8 +412,9 @@ export function GroupedTabs(props: Props) {
     >
       {entries}
     </div>
+    <TabTransitions items={tabs.items} listRef={list} />
     <div className="grouped-actions">
-      <button type="button" className="grouped-new-tab" aria-label="新建标签页" title={`新建标签页（${NEW_TAB_KEY}T）`} onClick={() => void tabs.create()}>
+      <button type="button" className="grouped-new-tab" aria-label="新建标签页" onClick={() => void tabs.create()}>
         <TabIcon name="plus" size={16} />{!slim && orientation === "vertical" && <span>新标签页</span>}
       </button>
     </div>

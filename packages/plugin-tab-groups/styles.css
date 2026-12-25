@@ -1,6 +1,7 @@
 @import "@pibrowser/plugin-sdk/theme.css";
 
 .grouped-tabs {
+  position: relative;
   display: flex;
   align-items: flex-end;
   gap: 4px;

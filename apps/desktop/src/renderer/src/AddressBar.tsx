@@ -487,10 +487,10 @@ export function AddressBar({ active, tabs, showFullUrls, bookmarked, translation
 
   return (
     <div className="address">
-      <button className="nav arrow" aria-label={t("后退", "Back")} title={t(`后退（${MOD_KEY}[）`, `Back (${MOD_KEY}[)`)} disabled={!active?.canGoBack} onClick={() => void window.piBrowser.tabs.back()}>
+      <button className="nav arrow" aria-label={t("后退", "Back")} disabled={!active?.canGoBack} onClick={() => void window.piBrowser.tabs.back()}>
         <Chevron dir="back" />
       </button>
-      <button className="nav arrow" aria-label={t("前进", "Forward")} title={t(`前进（${MOD_KEY}]）`, `Forward (${MOD_KEY}])`)} disabled={!active?.canGoForward} onClick={() => void window.piBrowser.tabs.forward()}>
+      <button className="nav arrow" aria-label={t("前进", "Forward")} disabled={!active?.canGoForward} onClick={() => void window.piBrowser.tabs.forward()}>
         <Chevron dir="forward" />
       </button>
       <button

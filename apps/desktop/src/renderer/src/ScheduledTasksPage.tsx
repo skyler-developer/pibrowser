@@ -89,7 +89,7 @@ function ScheduleMenu({ label, heading, icon, items }: { label: string; heading?
   };
   return (
     <div className="schedule-menu-anchor">
-      <button ref={button} type="button" className="project-icon-button" aria-label={label} title={label} aria-haspopup="menu"
+      <button ref={button} type="button" className="project-icon-button" aria-label={label} title={heading} aria-haspopup="menu"
         aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => setOpen(!open)} onKeyDown={(event) => {
           if (event.key === "ArrowDown" && !event.nativeEvent.isComposing) { event.preventDefault(); setOpen(true); }
         }}><PanelIcon name={icon} /></button>
@@ -134,11 +134,11 @@ function ScheduleTaskRow({ api, task, busy, anyRunning, onDialog, onAction }: {
   return (
     <li className="schedule-task-row">
       <div className="schedule-task-main"><span className="schedule-task-icon"><PanelIcon name="clock" /></span><div>
-        <h2 title={task.name} dir="auto">{task.name}</h2>
+        <h2 data-tooltip-overflow={task.name} dir="auto">{task.name}</h2>
         <p title={task.prompt} dir="auto">{task.prompt}</p>
       </div></div>
       <div className="schedule-task-timing">
-        <span title={timing}>{timing}</span>
+        <span data-tooltip-overflow={timing}>{timing}</span>
         {task.nextAt === null || task.queued ? null : <span>{t("下次执行", "Next run")} {dateTime.format(task.nextAt)}</span>}
       </div>
       <div className="schedule-task-actions">
@@ -248,13 +248,13 @@ export function ScheduledTasksPage({ api, visible, temporary, navigationOpen, na
             </div>
             <div className="project-toolbar-actions schedule-tools">
               <button ref={searchButton} type="button" className="project-icon-button" aria-label={t("搜索定时任务", "Search scheduled tasks")}
-                title={t("搜索定时任务", "Search scheduled tasks")} aria-expanded={search} aria-controls={search ? panelId + "-search" : undefined}
+                aria-expanded={search} aria-controls={search ? panelId + "-search" : undefined}
                 onClick={() => { setSearch(!search); if (search) setQuery(""); }}><PanelIcon name={search ? "close" : "search"} /></button>
               <ScheduleMenu label={t("排序", "Sort")} heading={t("排序", "Sort")} icon="sort"
                 items={sorts.map(({ id, label }) => ({ id, label, selected: sort === id, action: () => setSort(id) }))} />
               <span className="schedule-divider" role="separator" aria-orientation="vertical" />
-              <button type="button" className="project-icon-button" aria-label={t("卡片视图", "Card view")} title={t("卡片视图", "Card view")} aria-pressed={view === "cards"} onClick={() => setView("cards")}><PanelIcon name="grid" /></button>
-              <button type="button" className="project-icon-button" aria-label={t("列表视图", "List view")} title={t("列表视图", "List view")} aria-pressed={view === "list"} onClick={() => setView("list")}><PanelIcon name="list" /></button>
+              <button type="button" className="project-icon-button" aria-label={t("卡片视图", "Card view")} aria-pressed={view === "cards"} onClick={() => setView("cards")}><PanelIcon name="grid" /></button>
+              <button type="button" className="project-icon-button" aria-label={t("列表视图", "List view")} aria-pressed={view === "list"} onClick={() => setView("list")}><PanelIcon name="list" /></button>
             </div>
           </div> : null}
           {search ? <label id={panelId + "-search"} className="search-pill project-search schedule-search"><PanelIcon name="search" />

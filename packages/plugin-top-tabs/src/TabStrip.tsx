@@ -1,7 +1,5 @@
 import { Fragment, useRef, useState, type DragEvent as ReactDragEvent, type MouseEvent as ReactMouseEvent } from "react";
-import { draggedAddress, stripEntries, TabIcon, TabItem, TabTaskRow, tabDropIndex, TAB_DRAG_TYPE, TAB_TEAR_OFF_DISTANCE, useActiveTabReveal, useTaskGroupCollapse, type ProductTab, type ProductUiRegions } from "@pibrowser/plugin-sdk";
-
-const NEW_TAB_KEY = navigator.platform.startsWith("Mac") ? "⌘" : "Ctrl+";
+import { draggedAddress, stripEntries, TabIcon, TabItem, TabTaskRow, TabTransitions, tabDropIndex, TAB_DRAG_TYPE, TAB_TEAR_OFF_DISTANCE, useActiveTabReveal, useTaskGroupCollapse, type ProductTab, type ProductUiRegions } from "@pibrowser/plugin-sdk";
 
 // The horizontal tab strip (Chrome's default placement, and what Tabbit shows): favicon or
 // loading spinner, title, audio indicator and close button per tab; pinned tabs collapse to
@@ -107,7 +105,8 @@ export function TopTabs({ tabs }: ProductUiRegions["window.topTabs"]) {
           return <TabItem key={entry.tab.id} tab={entry.tab} index={entry.index} itemCount={tabs.items.length} variant="strip" showTitle dragId={dragId} dropTarget={dropTarget} tabs={tabs} onDragStart={onDragStart} onDragEnd={onDragEnd} />;
         })}
       </div>
-      <button className="tab-new" aria-label="New tab" title={`新标签页（${NEW_TAB_KEY}T）`} onClick={() => void tabs.create()}>
+      <TabTransitions items={tabs.items} listRef={listRef} />
+      <button className="tab-new" aria-label="New tab" onClick={() => void tabs.create()}>
         <TabIcon name="plus" size={16} />
       </button>
     </header>

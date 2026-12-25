@@ -644,7 +644,6 @@ export function App({ productPlugins, workbenchPages }: { productPlugins: readon
           </button> : null}
           <button ref={browserMenuTrigger} type="button" className="nav browser-menu-trigger" aria-haspopup="menu" aria-expanded={browserMenuOpen}
             aria-label={activeDownloads ? t(`浏览器菜单，${activeDownloads} 个未完成的下载`, `Browser menu, ${activeDownloads} downloads in progress`) : t("浏览器菜单", "Browser menu")}
-            title={browserMenuOpen ? undefined : t("浏览器菜单", "Browser menu")}
             onClick={(event) => void toggleBrowserMenu(event.currentTarget)}
             onKeyDown={(event) => {
               if (event.nativeEvent.isComposing || !["ArrowDown", "ArrowUp"].includes(event.key)) return;
@@ -750,7 +749,7 @@ export function App({ productPlugins, workbenchPages }: { productPlugins: readon
                 <button className="nav" title={t("新对话", "New chat")} aria-label={t("新对话", "New chat")} onClick={() => { panel.current?.newConversation(); closeOverlay(false); }}>
                   <PanelIcon name="new" />
                 </button>
-                <button className="nav" title={t("搜索对话", "Search chats")} aria-label={t("搜索对话", "Search chats")} onClick={() => { panel.current?.openSearch(); closeOverlay(false); }}>
+                <button className="nav" aria-label={t("搜索对话", "Search chats")} onClick={() => { panel.current?.openSearch(); closeOverlay(false); }}>
                   <PanelIcon name="search" />
                 </button>
               </>

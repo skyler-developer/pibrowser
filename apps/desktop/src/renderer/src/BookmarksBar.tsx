@@ -58,8 +58,9 @@ export function BookmarksBar({ bookmarks, railWidth, top }: { bookmarks: Bookmar
       {shown.map((entry) => (
         <button
           key={entry.id}
+          data-bookmark-id={entry.id}
           className={`bookmark${entry.kind === "folder" ? " bookmark-folder" : ""}`}
-          title={entry.kind === "bookmark" ? entry.title || entry.url : t(`${entry.title}（文件夹）`, `${entry.title} (folder)`)}
+          data-tooltip-overflow={entry.title || (entry.kind === "bookmark" ? entry.url : t("文件夹", "Folder"))}
           aria-haspopup={entry.kind === "folder" ? "menu" : undefined}
           onClick={(event) => {
             if (entry.kind === "folder") popupBelow(event, entry.id);
@@ -68,7 +69,7 @@ export function BookmarksBar({ bookmarks, railWidth, top }: { bookmarks: Bookmar
           onContextMenu={(event) => popupContextMenu(event, entry.id)}
         >
           {entry.kind === "folder" ? <FolderIcon /> : <BookmarkIcon bookmark={entry} />}
-          <span className="bookmark-title">{entry.title || (entry.kind === "bookmark" ? entry.url : t("文件夹", "Folder"))}</span>
+          <span className="bookmark-title" data-tooltip-label>{entry.title || (entry.kind === "bookmark" ? entry.url : t("文件夹", "Folder"))}</span>
         </button>
       ))}
       {overflow.length ? (

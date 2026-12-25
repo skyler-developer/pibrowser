@@ -1,8 +1,10 @@
 /* Public overrides: --pibrowser-tab-{background,panel,foreground,muted,chrome,line,divider,
-   control-line,control-hover,accent,accent-soft,operating,hover,pressed,warning,task-dot,motion}.
+   control-line,control-hover,accent,accent-soft,operating,hover,pressed,warning,task-dot,
+   motion,motion-enter,ease-enter,ease-exit}.
    Set them on the slot or an ancestor. */
 [data-pibrowser-tab-view] {
   color-scheme: light dark;
+  isolation: isolate;
   --tab-bg: var(--pibrowser-tab-background, light-dark(#f4f4f5, #1f1f23));
   --tab-panel: var(--pibrowser-tab-panel, light-dark(#ffffff, #2c2c31));
   --tab-fg: var(--pibrowser-tab-foreground, light-dark(#18181b, #f4f4f5));
@@ -25,9 +27,19 @@
   --tab-hover: var(--pibrowser-tab-hover, color-mix(in srgb, var(--tab-fg) 7%, var(--tab-panel)));
   --tab-pressed: var(--pibrowser-tab-pressed, color-mix(in srgb, var(--tab-fg) 13%, var(--tab-panel)));
   --tab-motion: var(--pibrowser-tab-motion, 120ms);
+  --tab-motion-enter: var(--pibrowser-tab-motion-enter, 160ms);
+  --tab-ease-enter: var(--pibrowser-tab-ease-enter, cubic-bezier(0.16, 1, 0.3, 1));
+  --tab-ease-exit: var(--pibrowser-tab-ease-exit, cubic-bezier(0.4, 0, 1, 1));
+  --tab-enter-offset: 0 -6px;
+  --tab-exit-offset: 0 -4px;
   font-family: system-ui, sans-serif;
   font-size: 13px;
   color: var(--tab-fg);
+}
+
+[data-pibrowser-tab-view][data-orientation="vertical"] {
+  --tab-enter-offset: -6px 0;
+  --tab-exit-offset: -4px 0;
 }
 
 [data-pibrowser-tab-view], [data-pibrowser-tab-view] * { box-sizing: border-box; }
@@ -61,8 +73,45 @@
 }
 [data-pibrowser-tab-view] .audio { flex: none; font-size: 11px; }
 [data-pibrowser-tab-view] :is(.close, .audio) svg { display: block; width: 14px; height: 14px; }
+
+/* A full-size layer inherits the title bar's native drag region even with pointer-events: none. */
+.pibrowser-tab-exits {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+  opacity: 0.75;
+  pointer-events: none;
+  -webkit-app-region: none;
+}
+.pibrowser-tab-exit-clip { position: absolute; overflow: hidden; }
+.pibrowser-tab-exit-clip > [data-tab-motion="exit"] {
+  position: absolute;
+  transition: none;
+}
+.pibrowser-tab-exits * {
+  pointer-events: none !important;
+  -webkit-app-region: none !important;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  [data-pibrowser-tab-view] [data-tab-motion="enter"] {
+    animation: pibrowser-tab-enter var(--tab-motion-enter) var(--tab-ease-enter) backwards;
+  }
+  [data-pibrowser-tab-view] [data-tab-motion="exit"] {
+    animation: pibrowser-tab-exit var(--tab-motion) var(--tab-ease-exit) forwards;
+  }
+}
+@keyframes pibrowser-tab-enter {
+  from { opacity: 0.35; translate: var(--tab-enter-offset); }
+}
+@keyframes pibrowser-tab-exit {
+  to { opacity: 0; translate: var(--tab-exit-offset); }
+}
 @keyframes pibrowser-tab-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) {
   [data-pibrowser-tab-view] { --tab-motion: 0ms; }
+  .pibrowser-tab-exits { display: none; }
   [data-pibrowser-tab-view] .spinner { animation: none; border-top-color: var(--tab-accent); }
 }

@@ -654,7 +654,7 @@ export function HistoryDrawer({ variant, currentPageUrl, closing, width, onResiz
           <img className="history-mark" src={productLogo} alt="" width="24" height="24" aria-hidden="true" />
           {!inProjects ? actions : null}
           {!inProjects ? (
-            <button className="nav" onClick={refresh} disabled={busy} title={t("刷新列表", "Refresh list")} aria-label={t("刷新列表", "Refresh list")}>
+            <button className="nav" onClick={refresh} disabled={busy} aria-label={t("刷新列表", "Refresh list")}>
               <PanelIcon name="refresh" />
             </button>
           ) : null}
@@ -687,7 +687,7 @@ export function HistoryDrawer({ variant, currentPageUrl, closing, width, onResiz
             ))}
           </div>
           {variant === "column" && !searchOpen ? (
-            <button ref={searchTriggerRef} type="button" className="history-search-trigger" onClick={openSearch} title={t("搜索项目或会话", "Search projects or chats")} aria-label={t("搜索项目或会话", "Search projects or chats")} aria-expanded={searchOpen} aria-controls={searchFieldId}>
+            <button ref={searchTriggerRef} type="button" className="history-search-trigger" onClick={openSearch} aria-label={t("搜索项目或会话", "Search projects or chats")} aria-expanded={searchOpen} aria-controls={searchFieldId}>
               <PanelIcon name="search" />
             </button>
           ) : null}
@@ -729,7 +729,7 @@ export function HistoryDrawer({ variant, currentPageUrl, closing, width, onResiz
           ) : null}
           {variant === "column" ? (
             // One close button doubles as clear: it resets the query and returns to the trigger.
-            <button type="button" className="history-clear" aria-label={t("关闭历史搜索", "Close history search")} title={t("关闭历史搜索", "Close history search")} onClick={closeSearch}>
+            <button type="button" className="history-clear" aria-label={t("关闭历史搜索", "Close history search")} onClick={closeSearch}>
               <PanelIcon name="close" />
             </button>
           ) : null}
@@ -776,12 +776,12 @@ export function HistoryDrawer({ variant, currentPageUrl, closing, width, onResiz
                 key={item.id}
                 type="button"
                 className={`history-item live ${item.active ? "opening" : ""}`}
-                title={item.title}
+                data-tooltip-overflow={item.title}
                 aria-label={t(`${item.title}，回复中${item.active ? "，当前显示" : ""}`, `${item.title}, replying${item.active ? ", shown" : ""}`)}
                 aria-current={item.active ? "true" : undefined}
                 onClick={() => onSwitchLive(item.id)}
               >
-                <span className="history-text">{item.title || t("新对话", "New chat")}</span>
+                <span className="history-text" data-tooltip-label>{item.title || t("新对话", "New chat")}</span>
                 <span className="history-time">{item.active ? t("当前", "Current") : t("回复中", "Replying")}</span>
               </button>
             ))}
@@ -834,7 +834,6 @@ export function HistoryDrawer({ variant, currentPageUrl, closing, width, onResiz
                   <button
                     type="button"
                     className="history-more"
-                    title={t("更多", "More")}
                     aria-label={t(`更多操作 ${conversation.title}`, `More actions for ${conversation.title}`)}
                     aria-haspopup="menu"
                     aria-expanded={rowMenu?.id === conversation.id}

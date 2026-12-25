@@ -134,7 +134,7 @@ export function ProjectList() {
                     <button
                       type="button"
                       className={`project-row${selected ? " selected" : ""}`}
-                      title={project.path}
+                      data-tooltip-overflow={`${project.name}\n${project.path}`}
                       aria-label={t(`${project.name}，${project.path}${selected ? "，已选择" : ""}`, `${project.name}, ${project.path}${selected ? ", selected" : ""}`)}
                       aria-pressed={selected}
                       disabled={pending !== null}
@@ -142,8 +142,8 @@ export function ProjectList() {
                     >
                       <PanelIcon name={selected ? "check" : "folder"} />
                       <span className="project-row-text">
-                        <span className="project-row-name">{project.name}</span>
-                        <span className="project-row-path">{project.path}</span>
+                        <span className="project-row-name" data-tooltip-label>{project.name}</span>
+                        <span className="project-row-path" data-tooltip-label>{project.path}</span>
                       </span>
                     </button>
                   </li>

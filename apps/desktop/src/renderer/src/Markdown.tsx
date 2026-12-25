@@ -159,13 +159,12 @@ function MdCode({ lang, code }: { lang: string; code: string }) {
         <div className="md-code-actions">
           <button
             className="md-code-action"
-            title={t("下载代码", "Download code")}
             aria-label={t("下载代码", "Download code")}
             onClick={() => downloadText(codeFileName(lang), code)}
           >
             <PanelIcon name="download" />
             {t("下载", "Download")}</button>
-          <button className="md-code-action" title={t("复制代码", "Copy code")} aria-label={t("复制代码", "Copy code")} onClick={copy}>
+          <button className="md-code-action" aria-label={t("复制代码", "Copy code")} onClick={copy}>
             <PanelIcon name={copied ? "check" : "copy"} />
             {copied ? t("已复制", "Copied") : t("复制", "Copy")}
           </button>
@@ -291,7 +290,7 @@ function MdTableDialog({ block, onClose }: { block: TableBlock; onClose: () => v
               <PanelIcon name={copied ? "check" : "copy"} />
               {copied ? t("已复制", "Copied") : t("复制表格", "Copy table")}
             </button>
-            <button ref={closeButton} className="md-code-action" title={t("关闭", "Close")} aria-label={t("关闭", "Close")} onClick={onClose}>
+            <button ref={closeButton} className="md-code-action" aria-label={t("关闭", "Close")} onClick={onClose}>
               <PanelIcon name="close" />
             </button>
           </div>

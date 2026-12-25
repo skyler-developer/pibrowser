@@ -111,7 +111,7 @@ export function FindBar({ top, onClose }: { top: number; onClose(): void }) {
       <button className="nav" aria-label={t("下一个匹配", "Next match")} title={t(`下一个匹配（Enter / ${MOD_KEY}G）`, `Next match (Enter / ${MOD_KEY}G)`)} onClick={() => step(true)} disabled={!text}>
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="m6 10 6 6 6-6" /></svg>
       </button>
-      <button className="nav" aria-label={t("关闭查找", "Close find")} title={t("关闭查找（Esc）", "Close find (Esc)")} onClick={onClose}>
+      <button className="nav" aria-label={t("关闭查找", "Close find")} onClick={onClose}>
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
       </button>
     </div>

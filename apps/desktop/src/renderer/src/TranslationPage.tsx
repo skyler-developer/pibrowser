@@ -478,7 +478,7 @@ function QuickTranslation({ tabId, visible, api, initialSource, initialTarget, s
       <h1>{t("快速翻译", "Quick translate")}</h1>
       <div className="translation-language-pair">
         <SourceLanguageSelect nativeFirst value={source} detected={detected} onChange={changeSource} />
-        <button type="button" className="quick-translation-swap" aria-label={t("互换语言", "Swap languages")} title={t("互换语言", "Swap languages")}
+        <button type="button" className="quick-translation-swap" aria-label={t("互换语言", "Swap languages")}
           disabled={!canSwap} onClick={swap}><TranslationActionIcon kind="swap" /></button>
         <TargetLanguageSelect nativeFirst value={target} onChange={changeTarget} />
       </div>
@@ -506,7 +506,8 @@ function QuickTranslation({ tabId, visible, api, initialSource, initialTarget, s
         {phase === "translating" ? <span className="quick-translation-caret" role="status" aria-label={t("正在翻译", "Translating")} /> : null}
         {error ? <p role="alert" className="translation-error">{error}{phase === "failed" ? <button type="button" onClick={() => start(true)}>{t("重试", "Try again")}</button> : null}</p> : null}
       </div><footer className="quick-translation-meta quick-translation-copy">
-        <button type="button" title={copied ? t("已复制", "Copied") : t("复制译文", "Copy translation")} aria-label={t("复制译文", "Copy translation")} disabled={!result?.complete || !resultText || phase === "translating"} onClick={() => {
+        <span role="status">{copied ? t("已复制", "Copied") : ""}</span>
+        <button type="button" aria-label={t("复制译文", "Copy translation")} disabled={!result?.complete || !resultText || phase === "translating"} onClick={() => {
           void api.copy(resultText).then(() => setCopied(true), () => setError(t("无法复制译文", "Could not copy the translation")));
         }}><TranslationActionIcon kind="copy" /></button>
       </footer></section>

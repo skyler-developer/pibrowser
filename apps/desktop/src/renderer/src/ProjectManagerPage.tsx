@@ -367,13 +367,13 @@ export function ProjectManagerPage() {
         type="button"
         className="project-card-open"
         aria-label={t(`打开项目 ${project.name}`, `Open project ${project.name}`)}
-        title={project.path}
+        data-tooltip-overflow={`${project.name}\n${project.path}`}
         disabled={busy === project.id}
         onClick={() => void openProject(project)}
       >
         <span className="project-card-icon" aria-hidden="true"><PanelIcon name="folder" /></span>
-        <span className="project-card-name">{project.name}</span>
-        <span className="project-card-path">{project.path}</span>
+        <span className="project-card-name" data-tooltip-label>{project.name}</span>
+        <span className="project-card-path" data-tooltip-label>{project.path}</span>
       </button>
       <div className="project-card-foot">
         <span className="project-card-count">{t(`${project.localTaskCount} 个本地任务`, `${project.localTaskCount} local task${project.localTaskCount === 1 ? "" : "s"}`)}</span>
@@ -392,7 +392,6 @@ export function ProjectManagerPage() {
           className="project-card-action"
           data-project-menu-for={project.id}
           aria-label={t(`项目操作 ${project.name}`, `Project actions for ${project.name}`)}
-          title={t("项目操作", "Project actions")}
           aria-haspopup="menu"
           aria-expanded={cardMenu?.id === project.id}
           onClick={(event) => openCardMenu(project, event)}
@@ -503,7 +502,6 @@ export function ProjectManagerPage() {
                   type="button"
                   className="project-icon-button"
                   aria-label={t("搜索我的项目", "Search my projects")}
-                  title={t("搜索我的项目", "Search my projects")}
                   aria-expanded="false"
                   onClick={() => { setCardMenu(null); setSortMenu(null); setSearchOpen(true); }}
                 >

@@ -207,15 +207,15 @@ function DownloadRow({ row, busy, act }: {
   const active = isActiveDownload(row.state);
   const complete = row.state === "completed";
   const actionButton = (action: DownloadAction, label: string, icon?: IconName) => (
-    <button type="button" className="downloads-row-action" title={label} aria-label={t(`${label}：${row.filename}`, `${label}: ${row.filename}`)} aria-disabled={busy}
+    <button type="button" className="downloads-row-action" title={icon ? label : undefined} aria-label={t(`${label}：${row.filename}`, `${label}: ${row.filename}`)} aria-disabled={busy}
       onClick={(event) => act(action, label, event.currentTarget)}>{icon ? <DownloadIcon name={icon} /> : label}</button>
   );
   return (
     <li className="downloads-row" aria-busy={busy}>
       <span className="downloads-file-icon"><DownloadIcon name="file" /></span>
       <div className="downloads-file">
-        {complete ? <button type="button" className="downloads-link downloads-filename" title={row.savePath || row.filename} aria-disabled={busy} onClick={() => act("open", t("打开文件", "Open file"))}>{row.filename}</button>
-          : <span className="downloads-filename" title={row.filename}>{row.filename}</span>}
+        {complete ? <button type="button" className="downloads-link downloads-filename" title={row.savePath || undefined} data-tooltip-overflow={!row.savePath ? row.filename : undefined} aria-disabled={busy} onClick={() => act("open", t("打开文件", "Open file"))}>{row.filename}</button>
+          : <span className="downloads-filename" data-tooltip-overflow={row.filename}>{row.filename}</span>}
         {active ? <>
           <span className="downloads-detail">{row.state === "paused" ? t("已暂停", "Paused") : t("下载中", "Downloading")} · {formatBytes(row.receivedBytes)}{row.totalBytes > 0 ? ` / ${formatBytes(row.totalBytes)}` : ""}</span>
           {row.totalBytes > 0 ? <progress aria-label={t(`${row.filename} 下载进度`, `${row.filename} download progress`)} value={row.receivedBytes} max={row.totalBytes} /> : null}

@@ -1,6 +1,5 @@
-// One tooltip for every shell element that carries a `title`. On hover or keyboard focus the `title`
-// moves off the element so the native tooltip does not compete with the one drawn over the page.
-// This layer handles pointer and focus, then measures and places the tooltip for ShellTooltipView.
+// Standard titles fall back to Chromium. Overflow-only labels give Chromium a temporary title only
+// when the text is clipped and the styled tooltip is unavailable.
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { TooltipContent } from "./ShellTooltipView";
 import { placeTooltip, type TooltipPlacement } from "./tooltip-placement";
@@ -13,6 +12,8 @@ interface Held {
   shortcut?: string;
   /** This layer holds the `title`; the element does not have it. */
   borrowed: boolean;
+  /** Native title installed for this visit because the styled overflow tooltip was unavailable. */
+  fallbackTitle?: string;
   /** The element's own `aria-describedby` before the tooltip stood in for it; null when it had none. */
   describedBy: string | null;
   shown: boolean;
@@ -20,24 +21,35 @@ interface Held {
 
 const TOOLTIP_ID = "pi-browser-tooltip";
 const DESCRIBED_BY = "aria-describedby";
+const OVERFLOW_TITLE = "data-tooltip-overflow";
+const ANCHOR_SELECTOR = `[title], [${OVERFLOW_TITLE}]`;
 const HOVER_DELAY = 300;
 
 function toElement(target: EventTarget | null): Element | null {
   return target instanceof Element ? target : null;
 }
 
-function restoreAnchor(entry: Held): void {
-  entry.anchor.setAttribute("title", entry.text);
+function restoreDescription(entry: Held): void {
   if (entry.describedBy === null) entry.anchor.removeAttribute(DESCRIBED_BY);
   else entry.anchor.setAttribute(DESCRIBED_BY, entry.describedBy);
-  entry.borrowed = false;
 }
 
-/** The closest titled element, taking into account the title that is currently held. */
+/** The closest tooltip anchor, taking into account the title that is currently held. */
 function findAnchor(target: Element, entry: Held | null): Element | null {
-  const titled = target.closest("[title]");
+  const titled = target.closest(ANCHOR_SELECTOR);
   if (entry?.anchor.contains(target) && (!titled || !entry.anchor.contains(titled))) return entry.anchor;
   return titled;
+}
+
+/** Descendant markers let a whole row expose a clipped label, including CSS-hidden tab titles. */
+function labelIsClipped(anchor: Element): boolean {
+  const labels = anchor.querySelectorAll("[data-tooltip-label]");
+  for (const label of labels.length ? labels : [anchor]) {
+    if (!label.getClientRects().length || label.scrollWidth > label.clientWidth || label.scrollHeight > label.clientHeight) {
+      return true;
+    }
+  }
+  return false;
 }
 
 export function TooltipLayer() {
@@ -66,16 +78,15 @@ export function TooltipLayer() {
     window.piBrowser.shell.hideTooltip();
   }, []);
 
-  /** Gives the `title` and the `aria-describedby` back and forgets the element. */
+  /** Gives the description and any borrowed title back before forgetting the anchor. */
   const release = useCallback(() => {
     cancelHover();
     const entry = current.current;
     if (!entry) return;
     observer.current?.disconnect();
-    if (entry.borrowed) {
-      // While the `title` is held, the drawn tooltip stands in as the element's description.
-      restoreAnchor(entry);
-    }
+    if (entry.borrowed && !entry.anchor.matches(ANCHOR_SELECTOR)) entry.anchor.setAttribute("title", entry.text);
+    if (entry.fallbackTitle !== undefined && entry.anchor.getAttribute("title") === entry.fallbackTitle) entry.anchor.removeAttribute("title");
+    restoreDescription(entry);
     current.current = null;
     publish();
   }, [cancelHover, publish]);
@@ -84,26 +95,32 @@ export function TooltipLayer() {
   const conceal = useCallback(() => {
     cancelHover();
     const entry = current.current;
+    if (entry?.fallbackTitle !== undefined) {
+      release();
+      return;
+    }
     if (!entry?.shown) return;
     entry.shown = false;
     publish();
-  }, [cancelHover, publish]);
+  }, [cancelHover, publish, release]);
 
-  /** Takes the `title` immediately, then shows it on focus or after a pointer dwell. */
+  /** Borrows the title, or checks a label's current layout before showing its full text. */
   const hold = useCallback((anchor: Element, delay = 0) => {
-    const text = anchor.getAttribute("title");
+    const title = anchor.getAttribute("title");
+    const text = title ?? anchor.getAttribute(OVERFLOW_TITLE);
     if (!text?.trim()) return;
-    anchor.removeAttribute("title");
+    if (title === null && !labelIsClipped(anchor)) return;
+    if (title !== null) anchor.removeAttribute("title");
     const describedBy = anchor.getAttribute(DESCRIBED_BY);
     anchor.setAttribute(DESCRIBED_BY, describedBy ? describedBy + " " + TOOLTIP_ID : TOOLTIP_ID);
     observer.current?.disconnect();
-    observer.current?.observe(anchor, { attributes: true, attributeFilter: ["title", "data-tooltip-shortcut"] });
+    observer.current?.observe(anchor, { attributes: true, attributeFilter: ["title", "data-tooltip-shortcut", OVERFLOW_TITLE] });
     // An element removed under the pointer (a closed tab, a re-rendered row) never reports the pointer leaving.
     observer.current?.observe(document.body, { childList: true, subtree: true });
     const entry: Held = {
       visit: ++visits.current, anchor, text,
       shortcut: anchor.getAttribute("data-tooltip-shortcut")?.trim() || undefined,
-      borrowed: true, describedBy, shown: delay === 0,
+      borrowed: title !== null, describedBy, shown: delay === 0,
     };
     current.current = entry;
     publish();
@@ -117,7 +134,7 @@ export function TooltipLayer() {
     }
   }, [publish]);
 
-  // React writes a changed `title` back onto a hovered element; the tooltip follows the new text.
+  // Follow text changes while the pointer or focus stays on the same anchor.
   useEffect(() => {
     const watcher = new MutationObserver(() => {
       const entry = current.current;
@@ -126,20 +143,25 @@ export function TooltipLayer() {
         release();
         return;
       }
-      if (!entry.borrowed) return;
       const title = entry.anchor.getAttribute("title");
-      if (title !== null) {
-        entry.anchor.removeAttribute("title");
-        if (!title.trim()) {
-          release();
-          return;
-        }
+      const overflow = entry.anchor.getAttribute(OVERFLOW_TITLE);
+      if (entry.fallbackTitle !== undefined) {
+        if (title !== entry.fallbackTitle || overflow !== entry.text || !labelIsClipped(entry.anchor)) release();
+        return;
       }
-      const text = title ?? entry.text;
+      // Pinning or collapsing a tab can change the kind of tooltip on the same element.
+      const borrowed = title !== null || (entry.borrowed && overflow === null);
+      const text = title ?? overflow ?? (entry.borrowed ? entry.text : null);
+      if (!text?.trim()) {
+        release();
+        return;
+      }
+      if (title !== null) entry.anchor.removeAttribute("title");
       const shortcut = entry.anchor.getAttribute("data-tooltip-shortcut")?.trim() || undefined;
-      if (entry.text === text && entry.shortcut === shortcut) return;
+      if (entry.text === text && entry.shortcut === shortcut && entry.borrowed === borrowed) return;
       entry.text = text;
       entry.shortcut = shortcut;
+      entry.borrowed = borrowed;
       publish();
     });
     observer.current = watcher;
@@ -154,7 +176,7 @@ export function TooltipLayer() {
       const target = toElement(event.target);
       if (!target) return;
       const entry = current.current;
-      // A titled element inside the held one (a close button on a titled tab) shows its own title.
+      // A child title takes precedence, including an empty title that blocks inheritance.
       const anchor = findAnchor(target, entry);
       if (entry?.anchor === anchor) return;
       const delay = !entry?.shown && anchor?.closest(".agent-input") ? HOVER_DELAY : 0;
@@ -166,7 +188,7 @@ export function TooltipLayer() {
       const entry = current.current;
       if (!entry || !target || !entry.anchor.contains(target)) return;
       if (event.relatedTarget instanceof Node && entry.anchor.contains(event.relatedTarget)) return;
-      if (toElement(event.relatedTarget)?.closest("[title]")) return; // The following pointerover replaces it.
+      if (toElement(event.relatedTarget)?.closest(ANCHOR_SELECTOR)) return; // The following pointerover replaces it.
       if (entry.anchor.matches(":focus-within")) conceal();
       else release();
     };
@@ -176,8 +198,8 @@ export function TooltipLayer() {
       const entry = current.current;
       const anchor = findAnchor(target, entry);
       if (!anchor) return;
-      if (entry?.anchor === anchor) {
-        if (entry.borrowed && !entry.shown && target.matches(":focus-visible")) {
+      if (entry && entry.anchor === anchor) {
+        if (!entry.shown && target.matches(":focus-visible")) {
           cancelHover();
           entry.shown = true;
           publish();
@@ -192,7 +214,8 @@ export function TooltipLayer() {
       const entry = current.current;
       if (!entry || !target || !entry.anchor.contains(target)) return;
       if (event.relatedTarget instanceof Node && entry.anchor.contains(event.relatedTarget)) return;
-      if (entry.anchor.matches(":hover")) conceal();
+      if (entry.anchor.hasAttribute(OVERFLOW_TITLE) && !labelIsClipped(entry.anchor)) release();
+      else if (entry.anchor.matches(":hover")) conceal();
       else release();
     };
     const keyDown = (event: KeyboardEvent) => {
@@ -258,6 +281,22 @@ export function TooltipLayer() {
       withdraw();
       return;
     }
+    if (!entry.borrowed && !labelIsClipped(entry.anchor)) {
+      release();
+      withdraw();
+      return;
+    }
+    const fallBack = () => {
+      if (entry.borrowed || entry.anchor.hasAttribute("title") || !labelIsClipped(entry.anchor)) release();
+      else {
+        entry.fallbackTitle = entry.text;
+        entry.shown = false;
+        entry.anchor.setAttribute("title", entry.text);
+        restoreDescription(entry);
+        publish();
+      }
+      withdraw();
+    };
     const tip = element.getBoundingClientRect();
     const anchor = entry.anchor.getBoundingClientRect();
     placedAt.current = { top: anchor.top, left: anchor.left };
@@ -266,13 +305,7 @@ export function TooltipLayer() {
     const preferredSide = entry.anchor.closest(".agent-input") ? "top" : "bottom";
     const placed: TooltipPlacement | null = placeTooltip(anchor, { width, height }, { width: window.innerWidth, height: window.innerHeight }, preferredSide);
     if (!placed) {
-      // Larger than the window on every side: this element keeps the native tooltip until the pointer leaves.
-      observer.current?.disconnect();
-      observer.current?.observe(document.body, { childList: true, subtree: true });
-      restoreAnchor(entry);
-      entry.shown = false;
-      withdraw();
-      publish();
+      fallBack();
       return;
     }
     sent.current = true;
@@ -280,8 +313,7 @@ export function TooltipLayer() {
     void window.piBrowser.shell.showTooltip({ visit: held.visit, text: held.text, shortcut: held.shortcut, ...placed, width, height }).then((shown) => {
       // The view is not loaded yet (right after a window opens): the native tooltip stands in for now.
       if (shown || superseded || current.current !== entry || !entry.shown) return;
-      release();
-      withdraw();
+      fallBack();
     });
     return () => { superseded = true; };
   }, [held, publish, release, withdraw]);

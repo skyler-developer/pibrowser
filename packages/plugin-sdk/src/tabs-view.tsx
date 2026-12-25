@@ -2,7 +2,7 @@
 // view): one icon set, one tab-label rule, one group render order, one tab row and one drop-index
 // computation. The plugins own their layout and CSS; only the behavior that must not drift lives
 // here, next to the ProductTab snapshot contract it renders.
-import { useLayoutEffect, useState, type DragEvent as ReactDragEvent, type RefObject } from "react";
+import { Component, createRef, useLayoutEffect, useState, type DragEvent as ReactDragEvent, type RefObject } from "react";
 import type { ProductTab, ProductTabs } from "./tabs.js";
 
 /** The icon names the tab views share; `chevron-left`/`chevron-right` point sideways (group
@@ -55,6 +55,94 @@ export function stripEntries(items: readonly ProductTab[]): StripEntry[] {
     entries.push({ group: { id, name: tab.taskGroup.name }, tabs: members });
   });
   return entries;
+}
+
+type TabMotionProps = { items: readonly ProductTab[]; listRef: RefObject<HTMLDivElement | null> };
+type TabMotionSnapshot = { opened: Set<string>; exits: HTMLDivElement | null };
+
+function finishTabMotion(row: Element, phase: "enter" | "exit", finish: () => void) {
+  const motion = row.getAnimations().find((animation) =>
+    animation instanceof CSSAnimation && animation.animationName === `pibrowser-tab-${phase}`);
+  if (motion) void motion.finished.then(finish, finish);
+  else finish();
+}
+
+/** Read the departing rows just before React removes them. Their short-lived visual copies
+ * sit over the old list viewport, outside layout, focus navigation and drag hit testing. */
+export class TabTransitions extends Component<TabMotionProps, object, TabMotionSnapshot | null> {
+  private readonly layer = createRef<HTMLDivElement>();
+
+  getSnapshotBeforeUpdate(previous: TabMotionProps): TabMotionSnapshot | null {
+    const { items, listRef } = this.props;
+    const list = listRef.current;
+    const layer = this.layer.current;
+    if (!list || !layer || !previous.items.length || previous.items === items || matchMedia("(prefers-reduced-motion: reduce)").matches) return null;
+
+    const previousIds = new Set(previous.items.map(({ id }) => id));
+    const liveIds = new Set(items.map(({ id }) => id));
+    const opened = new Set([...liveIds].filter((id) => !previousIds.has(id)));
+    const closed = [...previousIds].some((id) => !liveIds.has(id));
+    if (!opened.size && !closed) return null;
+
+    const exits = closed ? this.captureExits(list, layer, liveIds) : null;
+    return { opened, exits };
+  }
+
+  private captureExits(list: HTMLDivElement, layer: HTMLDivElement, liveIds: Set<string>): HTMLDivElement | null {
+    const width = list.clientWidth;
+    const height = list.clientHeight;
+    if (!width || !height) return null;
+    const viewport = list.getBoundingClientRect();
+    const origin = layer.getBoundingClientRect();
+    const left = viewport.left + list.clientLeft;
+    const top = viewport.top + list.clientTop;
+    const clip = document.createElement("div");
+    clip.className = "pibrowser-tab-exit-clip";
+    Object.assign(clip.style, { left: `${left - origin.left}px`, top: `${top - origin.top}px`, width: `${width}px`, height: `${height}px` });
+
+    for (const row of list.querySelectorAll<HTMLElement>("[data-tab-id]")) {
+      if (liveIds.has(row.dataset.tabId ?? "")) continue;
+      const rect = row.getBoundingClientRect();
+      if (rect.right <= left || rect.left >= left + width || rect.bottom <= top || rect.top >= top + height) continue;
+
+      const copy = row.cloneNode(true) as HTMLElement;
+      const style = getComputedStyle(row);
+      copy.removeAttribute("data-tab-id");
+      copy.dataset.tabMotion = "exit";
+      Object.assign(copy.style, {
+        left: `${rect.left - left}px`, top: `${rect.top - top}px`, width: `${rect.width}px`, height: `${rect.height}px`,
+        minHeight: "0", minWidth: "0", maxWidth: "none", margin: "0",
+        opacity: style.opacity, backgroundColor: style.backgroundColor, color: style.color,
+        padding: style.padding, borderRadius: style.borderRadius,
+      });
+      clip.append(copy);
+    }
+    return clip.childElementCount ? clip : null;
+  }
+
+  componentDidUpdate(_previous: TabMotionProps, _state: object, snapshot?: TabMotionSnapshot | null) {
+    if (!snapshot) return;
+    const { opened, exits } = snapshot;
+    if (opened.size) {
+      const rows = this.props.listRef.current?.querySelectorAll<HTMLElement>("[data-tab-id]") ?? [];
+      const arriving = Array.from(rows).filter((row) => opened.has(row.dataset.tabId ?? ""));
+      for (const row of arriving) row.dataset.tabMotion = "enter";
+      for (const row of arriving) finishTabMotion(row, "enter", () => { delete row.dataset.tabMotion; });
+    }
+    if (exits) {
+      this.layer.current?.append(exits);
+      for (const row of Array.from(exits.children)) {
+        finishTabMotion(row, "exit", () => {
+          row.remove();
+          if (!exits.childElementCount) exits.remove();
+        });
+      }
+    }
+  }
+
+  render() {
+    return <div className="pibrowser-tab-exits" ref={this.layer} inert aria-hidden="true" />;
+  }
 }
 
 /** Keep selection in view after activation or a layout change. Loading and title updates leave
@@ -164,14 +252,18 @@ export function TabItem({ tab, index, itemCount, variant, showTitle, dragId, dro
     ? dropTarget === index ? "drop-before" : dropTarget === itemCount && index === itemCount - 1 ? "drop-after" : ""
     : "";
   const horizontal = variant === "strip";
+  const label = tabLabel(tab);
+  const showsLabel = !tab.pinned && showTitle;
+  const tooltip = tab.taskGroup ? `${label}（${tab.taskGroup.name}）` : label;
   return <div
     data-tab-id={tab.id}
     className={`${variant}-tab ${tab.active ? "active" : ""} ${tab.pinned ? "pinned" : ""} ${dragId === tab.id ? "dragging" : ""} ${tab.taskOperating ? "operating" : ""} ${dropStyle}`}
-    title={`${tab.title || tab.url}${tab.taskGroup ? `（${tab.taskGroup.name}）` : ""}`}
+    title={!showsLabel || tab.taskGroup ? tooltip : undefined}
+    data-tooltip-overflow={showsLabel && !tab.taskGroup ? label : undefined}
     role="tab"
     tabIndex={0}
     aria-selected={tab.active}
-    aria-label={`${tabLabel(tab)}${tab.pinned ? "，已固定" : ""}${tab.muted ? "，已静音" : tab.audible ? "，正在播放音频" : ""}${tab.taskGroup ? `，属于${tab.taskGroup.name}` : ""}${tab.taskOperating ? "，Agent 正在操作" : ""}`}
+    aria-label={`${label}${tab.pinned ? "，已固定" : ""}${tab.muted ? "，已静音" : tab.audible ? "，正在播放音频" : ""}${tab.taskGroup ? `，属于${tab.taskGroup.name}` : ""}${tab.taskOperating ? "，Agent 正在操作" : ""}`}
     onKeyDown={(event) => {
       if (event.target !== event.currentTarget || event.nativeEvent.isComposing || event.keyCode === 229) return;
       if (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey)) {
@@ -189,7 +281,7 @@ export function TabItem({ tab, index, itemCount, variant, showTitle, dragId, dro
         // The task's own row is not a tab, so it stays out of the arrow-key ring; real tabs are
         // siblings of it in the one tablist.
         const list = event.currentTarget.closest('[role="tablist"]') ?? event.currentTarget.parentElement;
-        const visible = Array.from(list?.querySelectorAll<HTMLElement>(`.${variant}-tab`) ?? []);
+        const visible = Array.from(list?.querySelectorAll<HTMLElement>(`.${variant}-tab[data-tab-id]`) ?? []);
         const position = visible.indexOf(event.currentTarget);
         const next = event.key === "Home" ? 0 : event.key === "End" ? visible.length - 1 : (position + ((horizontal ? event.key === "ArrowRight" : event.key === "ArrowDown") ? 1 : -1) + visible.length) % visible.length;
         visible[next]?.focus();
@@ -221,18 +313,19 @@ export function TabItem({ tab, index, itemCount, variant, showTitle, dragId, dro
     ) : (
       <span className="favicon fallback" aria-hidden><TabIcon name="page" size={16} /></span>
     )}
-    {!tab.pinned && showTitle && (
+    {showsLabel && (
       <>
-        <span className="title">{tabLabel(tab)}</span>
+        <span className="title" data-tooltip-label>{label}</span>
         {tab.audible || tab.muted ? (
           <span className={`audio ${tab.muted ? "muted" : ""}`} aria-hidden>
             <TabIcon name={tab.muted ? "muted" : "audio"} size={16} />
           </span>
         ) : null}
+        {/* An empty title prevents the close button from inheriting the tab's tooltip. */}
         <button
           className="close"
           aria-label="Close tab"
-          title={`关闭 ${tabLabel(tab)}`}
+          title=""
           onClick={(event) => {
             event.stopPropagation();
             void tabs.close(tab.id);
@@ -248,7 +341,7 @@ export function TabItem({ tab, index, itemCount, variant, showTitle, dragId, dro
 /** Return an insertion boundary in canonical tab order; pinned tabs stay outside the drag range.
  * `clientPos` is the strip's clientX or the rail's clientY at the pointer. */
 export function tabDropIndex(root: HTMLElement, clientPos: number, items: readonly ProductTab[], variant: "strip" | "rail"): number | null {
-  const regular = Array.from(root.querySelectorAll<HTMLElement>(`.${variant}-tab:not(.pinned)`));
+  const regular = Array.from(root.querySelectorAll<HTMLElement>(`.${variant}-tab[data-tab-id]:not(.pinned)`));
   if (!regular.length) return null;
   for (const element of regular) {
     const rect = element.getBoundingClientRect();
