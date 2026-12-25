@@ -84,9 +84,9 @@ for (const [key, want] of Object.entries(expected)) {
 }
 
 if (deviations.length) {
-  console.error(`DRIFT (Tabbit ${theme} vs baseline ${baseline.meta.recorded}):`);
+  console.error(`DRIFT (Tabbit ${theme} vs baseline ${baseline.auto.recorded}):`);
   for (const d of deviations) console.error(`  - ${d}`);
   console.error("Tabbit changed its visuals — re-verify PIB alignment (docs/research/tabbit/) before trusting the baseline.");
   process.exit(1);
 }
-console.log(`PASS: Tabbit ${theme} theme tokens match the ${baseline.meta.recorded} baseline (page layer; native chrome is manual-scope).`);
+console.log(`PASS: Tabbit ${theme} theme tokens match the ${baseline.auto.recorded} baseline (page layer; native chrome is manual-scope).`);

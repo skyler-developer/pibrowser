@@ -15,11 +15,12 @@
   --search-placeholder: light-dark(rgb(0 0 0 / 35%), rgb(255 255 255 / 35%));
   --input-focus: light-dark(#626262, #aaaaaa);
   --surface-inset: light-dark(#eeeef1, #323234);
-  --chrome: light-dark(#dee1e6, #262626);
+  --chrome: light-dark(#dee1e6, #2d2c2d);
   --toolbar: light-dark(#ffffff, #303134);
-  /* The address-bar row: Tabbit's native toolbar row measures #262626 in dark, brighter than its
-   * bookmark bar (#313131 ≈ our --toolbar) which keeps its own token. */
-  --topbar: light-dark(#ffffff, #262626);
+  /* The address-bar row. Tabbit 2.2.28 unifies its native chrome (tab strip, address
+   * row, bookmark bar) at #2d2c2d in dark; 2.0.47 split it into #262626/#313131. */
+  --topbar: light-dark(#ffffff, #2d2c2d);
+  --bookmarks: light-dark(#ffffff, #2d2c2d);
   --hover: color-mix(in srgb, var(--fg) 7%, var(--panel));
   --pressed: color-mix(in srgb, var(--fg) 13%, var(--panel));
   --accent-soft: color-mix(in srgb, var(--accent) 12%, var(--panel));
@@ -670,7 +671,7 @@ body:has(.browser-menu-trigger[aria-expanded="true"]) :is(.topbar, .top-tabs-slo
   padding: 0 12px;
   overflow: hidden;
   border-bottom: 1px solid var(--line);
-  background: var(--toolbar);
+  background: var(--bookmarks);
 }
 
 .bookmark {
