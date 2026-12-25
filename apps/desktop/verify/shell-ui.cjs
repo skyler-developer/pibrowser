@@ -125,7 +125,7 @@ async function main() {
     else if (only === "quit") await verifyLastTabClosesWindow(window, js);
     else if (only === "tabs") {
       await verifyBundledTopTabs(window, js);
-      await verifyBundledVerticalTabs(js);
+      await verifyBundledVerticalTabs(window, js);
       await verifyTabInteractions(window, js);
     }
     else if (only === "shell") {
@@ -134,7 +134,7 @@ async function main() {
     }
     else {
       await verifyBundledTopTabs(window, js);
-      await verifyBundledVerticalTabs(js);
+      await verifyBundledVerticalTabs(window, js);
       await verifyBrowserMenu(window, js);
       await verifySettingsTab(window, js);
       await verifyDownloadsTab(window, js, profile);
@@ -274,6 +274,81 @@ async function verifyTooltips(window, js) {
     await js(() => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
     await until("Escape hides the keyboard tooltip", () => !view.getVisible());
     assert(await js((selector) => document.activeElement.matches(selector), selector), "Escape leaves focus on the button");
+
+    const tabLabel = ".strip-tab.active .title";
+    const tabClose = ".strip-tab.active .close";
+    const hover = async (selector) => {
+      await until(`pointer reaches ${selector}`, async () => {
+        const point = await js((selector) => {
+          const bounds = document.querySelector(selector)?.getBoundingClientRect();
+          return bounds && { x: Math.round(bounds.x + bounds.width / 2), y: Math.round(bounds.y + bounds.height / 2) };
+        }, selector);
+        if (!point) return false;
+        await move(point.x, point.y);
+        return js((selector) => document.querySelector(selector)?.matches(":hover"), selector);
+      });
+    };
+    const tooltipText = () => js(() => document.querySelector(".tooltip-ruler").textContent);
+    const expectNoTooltip = async (selector) => {
+      await hover(selector);
+      await until(`${selector} stays under the pointer without a tooltip`, async () =>
+        !view.getVisible() && await tooltipText() === "" && await js((selector) => {
+          const target = document.querySelector(selector);
+          return target.matches(":hover") && !target.closest("[title]:not([title=''])");
+        }, selector));
+    };
+
+    await expectNoTooltip(".browser-menu-trigger");
+    await expectNoTooltip(".tab-new");
+    assert(await js(() => document.querySelector(".tab-new").getAttribute("aria-label")), "the new tab button still has an accessible name");
+    await hover(".address button.nav:not(.arrow)");
+    await until("reload keeps its options tooltip", async () => view.getVisible() && (await tooltipText()).includes("重新加载"));
+    await expectNoTooltip(tabLabel);
+
+    // Make just the text overflow, keeping the real tab, focus target and close button in place.
+    await js((selector) => { document.querySelector(selector).style.maxWidth = "28px"; }, tabLabel);
+    await move(12, 12);
+    await hover(tabLabel);
+    await until("a clipped tab title shows its full text", async () => view.getVisible() && await tooltipText() === "Tooltip test");
+    await hover(tabClose);
+    await until("hovering the tab close button clears the tab tooltip", async () => !view.getVisible() && await tooltipText() === "");
+    await hover(tabLabel);
+    await until("returning to the clipped tab shows its tooltip", async () => view.getVisible() && await tooltipText() === "Tooltip test");
+    await js((selector) => { document.querySelector(selector).style.removeProperty("max-width"); }, tabLabel);
+    await move(12, 12);
+    await expectNoTooltip(tabLabel);
+
+    const tab = ".strip-tab.active";
+    await js((selector) => { document.querySelector(selector).style.display = "none"; }, tabLabel);
+    await js((selector) => document.querySelector(selector).focus(), tab);
+    await until("focusing a tab with a hidden label shows its name", async () => view.getVisible() && await tooltipText() === "Tooltip test");
+    await js((selector) => { document.querySelector(selector).style.removeProperty("display"); }, tabLabel);
+    await js((selector) => document.querySelector(selector).blur(), tab);
+    await until("leaving the tab restores its accessible description", async () => !view.getVisible() && await js((selector) =>
+      !document.querySelector(selector).hasAttribute("aria-describedby"), tab));
+
+    await move(12, 12);
+    await js((id) => window.piBrowser.tabs.togglePin(id), page.id);
+    await hover(`${tab}.pinned`);
+    await until("a pinned tab still shows its name", async () => view.getVisible() && await tooltipText() === "Tooltip test");
+    await js((id) => window.piBrowser.tabs.togglePin(id), page.id);
+    await expectNoTooltip(tabLabel);
+
+    await js((selector) => {
+      document.querySelector(selector).style.maxWidth = "28px";
+      document.querySelector(".tooltip-ruler").style.minHeight = "100vh";
+    }, tabLabel);
+    await move(12, 12);
+    await hover(tabLabel);
+    await until("a tooltip too tall for the window uses a native title", async () => !view.getVisible() && await js((selector) =>
+      document.querySelector(selector).getAttribute("title") === "Tooltip test", tab));
+    await hover(tabClose);
+    await until("leaving the title removes the temporary native tooltip", () => js((selector) =>
+      !document.querySelector(selector).hasAttribute("title"), tab));
+    await js((selector) => {
+      document.querySelector(selector).style.removeProperty("max-width");
+      document.querySelector(".tooltip-ruler").style.removeProperty("min-height");
+    }, tabLabel);
   } finally {
     if (debuggerClient.isAttached()) debuggerClient.detach();
     diagState = previousDiag;
@@ -407,7 +482,10 @@ async function verifyBrowserMenu(window, js) {
 }
 
 function closeSettingsTab(js) {
-  return js(() => document.querySelector('[data-tab-id] button[title="关闭 设置"]')?.click());
+  return js(async () => {
+    const settings = (await window.piBrowser.tabs.list()).find((tab) => tab.internalPage === "settings");
+    if (settings) await window.piBrowser.tabs.close(settings.id);
+  });
 }
 
 /** B-031 regression guard: the new-tab surface must paint Tabbit's page background plus its opaque
@@ -907,6 +985,12 @@ async function verifySettingsExperience(window, js, settingsFile) {
   // Six sections since the Chrome import settings (ai/appearance/privacy/import/shortcuts/plugins).
   assert.equal(await js(() => document.querySelectorAll(".settings-nav button").length), 6);
 
+  if (!window.isFocused()) {
+    app.focus({ steal: true });
+    window.focus();
+    await until("the settings test window is key", () => window.isFocused());
+  }
+  window.webContents.focus();
   await setInput('input[aria-label="搜索设置"]', "完整 URL");
   await until("settings search finds a cross-section result", () => js(() => document.querySelector(".settings-search-results")?.textContent.includes("显示完整 URL")));
   await key("Enter");
@@ -2363,6 +2447,12 @@ async function verifyProjectSelection(window, js, profile) {
     await js((id) => window.piBrowser.tabs.activate(id), originTabId);
     await until("closing the manager tabs returns to the original new-tab surface", () => js(() => Boolean(document.querySelector(".agent-panel.new-tab.empty"))));
     // Closing the extra tabs must not leave the shell webContents unfocused for the sections below.
+    if (!window.isFocused()) {
+      // macOS can give the key window back to another app after the native folder-picker stub.
+      app.focus({ steal: true });
+      window.focus();
+      await until("the project test window is key again", () => window.isFocused());
+    }
     window.webContents.focus();
     await until("the shell keeps keyboard focus after closing the manager tabs", () => js(() => document.hasFocus()));
   } finally {
@@ -2616,8 +2706,7 @@ async function verifyNewTabComposerActions(window, js) {
       const active = (await window.piBrowser.tabs.list()).find((tab) => tab.active);
       return active?.title === query;
     }, query));
-    // The strip's visible label follows the same title (not a hard-coded New Tab label) on the
-    // new-tab page; the tooltip keeps carrying it too.
+    // The strip's visible label follows the conversation title on the new-tab page.
     await until("the visible strip label takes the conversation's title", () => js(async (query) => {
       const label = document.querySelector(".strip-tab.active .title");
       return label?.textContent === query;
@@ -3446,9 +3535,69 @@ async function verifyRestoredTheme(profile) {
   console.log("PASS: saved theme restored at startup");
 }
 
+async function verifyTabMotion(window, js, { listSelector, activeSelector, newSelector, closeSelector }) {
+  const debug = window.webContents.debugger;
+  debug.attach();
+  try {
+    for (const preference of ["no-preference", "reduce"]) {
+      await debug.sendCommand("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: preference }] });
+      const reduced = preference === "reduce";
+      await until("tab motion preference applied", () => js((reduced) => matchMedia("(prefers-reduced-motion: reduce)").matches === reduced, reduced));
+      const result = await js(async (listSelector, activeSelector, newSelector, closeSelector) => {
+        const list = document.querySelector(listSelector);
+        const active = () => list.querySelector(activeSelector);
+        const newButton = document.querySelector(newSelector);
+        // Chromium's synthetic clicks bypass native title-bar hit testing. The exit host must
+        // have no box on either platform; only its clipped copies may paint outside the origin.
+        const exitHost = list.parentElement.querySelector(".pibrowser-tab-exits");
+        const exitHostHasNoBox = exitHost.offsetWidth === 0 && exitHost.offsetHeight === 0;
+        const original = active().dataset.tabId;
+        const observeUpdate = (read) => new Promise((resolve) => {
+          const observer = new MutationObserver(() => {
+            const updated = read();
+            if (updated === undefined) return;
+            observer.disconnect();
+            resolve(updated);
+          });
+          observer.observe(list.parentElement, { childList: true, subtree: true, attributes: true });
+        });
+        const animation = (row, name) => row?.getAnimations().some((motion) => motion.animationName === name) ?? false;
+        const readEnter = observeUpdate(() => {
+          const row = active();
+          if (row && row.dataset.tabId !== original) return animation(row, "pibrowser-tab-enter");
+        });
+        newButton.click();
+        const enter = await readEnter;
+        const opened = active();
+        const readExit = observeUpdate(() => {
+          if (opened.isConnected || active()?.dataset.tabId !== original) return;
+          const copy = document.querySelector('.pibrowser-tab-exits [data-tab-motion="exit"]');
+          const layer = copy?.closest("[inert]");
+          const { x, y, width, height } = newButton.getBoundingClientRect();
+          return {
+            exit: animation(copy, "pibrowser-tab-exit"),
+            inert: layer?.getAttribute("aria-hidden") === "true" && !copy.hasAttribute("data-tab-id") && !layer.contains(document.activeElement),
+            newButtonOnTop: newButton.contains(document.elementFromPoint(x + width / 2, y + height / 2)),
+          };
+        });
+        opened.querySelector(closeSelector).click();
+        return { enter, exitHostHasNoBox, ...await readExit };
+      }, listSelector, activeSelector, newSelector, closeSelector);
+      assert.deepEqual(result, { enter: !reduced, exit: !reduced, inert: !reduced, exitHostHasNoBox: true, newButtonOnTop: true },
+        `tab motion in ${listSelector} with ${preference}`);
+      await until("tab motion leaves no copies or markers", () => js(() => !document.querySelector("[data-tab-motion], .pibrowser-tab-exit-clip")));
+    }
+    console.log(`PASS: tab motion in ${listSelector} follows the system preference and leaves controls interactive`);
+  } finally {
+    await debug.sendCommand("Emulation.setEmulatedMedia", { features: [] });
+    debug.detach();
+  }
+}
+
 async function verifyBundledTopTabs(window, js) {
   const slot = '[data-product-region="window.topTabs"][data-product-plugin="pibrowser.top-tabs"]';
   await until("bundled top tabs ready on a clean profile", () => js((slot) => Boolean(document.querySelector(`${slot} .strip-tab.active`)), slot).catch(() => false));
+  await verifyTabMotion(window, js, { listSelector: ".tabstrip-list", activeSelector: ".strip-tab.active", newSelector: ".tab-new", closeSelector: ".close" });
   assert.deepEqual((await js(() => window.piBrowser.plugins.view())).installed, [], "built-in tabs need no external installation");
   const clickNew = () => js((slot) => document.querySelector(`${slot} .tab-new`).click(), slot);
   const count = (length) => js((slot, length) => document.querySelectorAll(`${slot} .strip-tab`).length === length, slot, length);
@@ -3611,7 +3760,7 @@ async function verifyCrowdedTabs(window, js, dragTab) {
 const verticalTabsSlot = '[data-product-region="window.verticalTabs"][data-product-plugin="pibrowser.vertical-tabs"]';
 const topTabsSlot = '[data-product-region="window.topTabs"]';
 
-async function verifyBundledVerticalTabs(js) {
+async function verifyBundledVerticalTabs(window, js) {
   const viewAction = (label) => Menu.getApplicationMenu().items.find((item) => item.label === "查看").submenu.items.find((item) => item.label === label);
   const rail = `${verticalTabsSlot} .rail`;
   const click = (selector) => js((selector) => document.querySelector(selector).click(), selector);
@@ -3621,6 +3770,7 @@ async function verifyBundledVerticalTabs(js) {
   viewAction("显示垂直标签页").click();
   await until("bundled vertical tabs mount without the top strip", () => js((rail, top) =>
     !document.querySelector(top) && Boolean(document.querySelector(`${rail} [role=tablist][aria-orientation=vertical] .rail-tab.active`)), rail, topTabsSlot));
+  await verifyTabMotion(window, js, { listSelector: ".rail-scroll", activeSelector: ".rail-tab.active", newSelector: ".rail .new", closeSelector: ".close" });
   const expandedWidth = await js((rail) => document.querySelector(rail).getBoundingClientRect().width, rail);
   viewAction("折叠标签栏").click();
   await until("vertical tabs collapse without losing the active tab", () => js((rail, expandedWidth) => {

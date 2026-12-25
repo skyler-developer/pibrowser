@@ -188,8 +188,7 @@ async function main() {
     const widths = await js(() => [...document.querySelectorAll(".bookmarks-bar .bookmark:not(.bookmark-overflow)")].slice(0, 4).map((item) => item.offsetWidth));
     assert.ok(widths.every((width) => width >= 60), `entries keep their titles: ${widths}`);
     const folder = root.find((entry) => entry.kind === "folder" && entry.title === "新闻");
-    // `${entry.title}（文件夹）` is a template in BookmarksBar; 新闻 is this script's fixture data.
-    await js((id) => document.querySelector(`.bookmark[title="新闻（文件夹）"]`).click(), folder.id); // gate-lint:ok
+    await js((id) => document.querySelector(`.bookmark[data-bookmark-id="${id}"]`).click(), folder.id);
     await until("folder menu", () => poppedMenus.length === 1);
     assert.deepEqual(labels(poppedMenus[0][0]), ["Nested page"]);
     await js(() => document.querySelector(".bookmark-overflow").click());

@@ -35,10 +35,10 @@ const COLORS = [
 const STROKES = [[2, t("细", "Thin")], [4, t("中", "Medium")], [6, t("粗", "Thick")]] as const;
 const MIN_EDGE = 3;
 
-function ToolButton({ label, icon, onClick, className, disabled, pressed }: {
-  label: string; icon: PanelIconName; onClick: () => void; className?: string; disabled?: boolean; pressed?: boolean;
+function ToolButton({ label, icon, onClick, className, disabled, pressed, tooltip = false }: {
+  label: string; icon: PanelIconName; onClick: () => void; className?: string; disabled?: boolean; pressed?: boolean; tooltip?: boolean;
 }) {
-  return <button type="button" className={className} aria-label={label} title={label} aria-pressed={pressed} disabled={disabled} onClick={onClick}>
+  return <button type="button" className={className} aria-label={label} title={tooltip ? label : undefined} aria-pressed={pressed} disabled={disabled} onClick={onClick}>
     <PanelIcon name={icon} />
   </button>;
 }
@@ -475,11 +475,11 @@ export function AreaCaptureView({ api }: { api: AreaCaptureApi }) {
         </button>
         <span className="capture-divider" />
         {(Object.entries(MARKUP_TOOLS) as [Tool, typeof MARKUP_TOOLS[Tool]][]).map(([key, [label, icon]]) =>
-          <ToolButton key={key} label={label} icon={icon} onClick={() => setTool(tool === key ? null : key)} pressed={tool === key} disabled={waiting} />)}
-        <ToolButton label={t("下载", "Save")} icon="download" onClick={() => void complete("save")} disabled={waiting} />
+          <ToolButton key={key} label={label} icon={icon} onClick={() => setTool(tool === key ? null : key)} pressed={tool === key} disabled={waiting} tooltip={key === "mosaic"} />)}
+        <ToolButton label={t("下载", "Save")} icon="download" onClick={() => void complete("save")} disabled={waiting} tooltip />
         <ToolButton label={t("撤销", "Undo")} icon="undo" onClick={undo} disabled={waiting || !marks.length} />
         <ToolButton label={t("关闭", "Close")} icon="close" onClick={api.cancel} className="capture-cancel" disabled={waiting} />
-        <ToolButton label={t("复制", "Copy")} icon="check" onClick={() => void complete("copy")} className="capture-copy" disabled={waiting} />
+        <ToolButton label={t("复制", "Copy")} icon="check" onClick={() => void complete("copy")} className="capture-copy" disabled={waiting} tooltip />
       </div>
       {tool && <div className="capture-style" role="group" aria-label={t("标注样式", "Annotation style")}>
         {STROKES.map(([width, label]) => <button key={width} type="button" aria-label={label}

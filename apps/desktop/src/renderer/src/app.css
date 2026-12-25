@@ -211,6 +211,9 @@ button {
   --pibrowser-tab-hover: var(--hover);
   --pibrowser-tab-pressed: var(--pressed);
   --pibrowser-tab-motion: var(--motion-fast);
+  --pibrowser-tab-motion-enter: var(--motion-pop);
+  --pibrowser-tab-ease-enter: var(--ease-enter);
+  --pibrowser-tab-ease-exit: var(--ease-exit);
 }
 
 .strip-actions > :is(.plugin-error, .capture-trigger-error) {

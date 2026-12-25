@@ -698,6 +698,19 @@ async function main() {
       return document.querySelector(".quick-translation-output").getAttribute("aria-busy") === "false" &&
         lines.length === 2 && lines[0] === "[stub] .ecnetnes elpmas tsrif ehT" && lines[1] === "[stub] .swollof elpmaxe dnoces ehT";
     }));
+    assert(await js(() => !document.querySelector(".quick-translation-swap").hasAttribute("title") &&
+      !document.querySelector(".quick-translation-copy button").hasAttribute("title")), "quick translation controls skip redundant tooltips");
+    let quickClipboard = "";
+    clipboard.writeText = (text) => { quickClipboard = text; };
+    try {
+      const displayedTranslation = await js(() => document.querySelector(".quick-translation-output").textContent);
+      await js(() => document.querySelector(".quick-translation-copy button").click());
+      await until("copying the translation confirms success beside the button", () => js(() =>
+        document.querySelector(".quick-translation-copy [role=status]")?.textContent === "已复制"));
+      assert.equal(quickClipboard, displayedTranslation);
+    } finally {
+      clipboard.writeText = writeClipboard;
+    }
     await js(() => {
       const field = document.querySelector(".quick-translation textarea");
       field.focus();
