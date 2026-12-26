@@ -67,7 +67,7 @@ async function main() {
     };
     const ask = (tab) => tab.contents.executeJavaScript("document.getElementById('ask').click()");
     /** The one webContents whose URL marks the permission bubble view. */
-    const bubble = () => webContents.getAllWebContents().find((candidate) => candidate.getURL().includes("permission=1"));
+    const bubble = () => webContents.getAllWebContents().find((candidate) => candidate.getURL().includes("view=permission"));
     const bubbleState = async () => {
       await until("the permission bubble view exists", () => Boolean(bubble()));
       const contents = bubble();

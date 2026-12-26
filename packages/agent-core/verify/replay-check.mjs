@@ -140,11 +140,21 @@ async function verify() {
     child = spawn(electron, [here], { env, stdio: "inherit" });
     exited = once(child, "exit");
     const portFile = join(profile, "debug-port");
+    // The shell writes JSON ({port, pid}); a bare port number is the legacy form.
+    const readPort = () => {
+      const text = readFileSync(portFile, "utf8").trim();
+      try {
+        const parsed = JSON.parse(text);
+        return typeof parsed?.port === "number" ? String(parsed.port) : text;
+      } catch {
+        return text;
+      }
+    };
     const deadline = Date.now() + 15_000;
     let endpointURL;
     while (!endpointURL && Date.now() < deadline && child.exitCode === null) {
       if (existsSync(portFile)) {
-        const url = `http://127.0.0.1:${readFileSync(portFile, "utf8")}`;
+        const url = `http://127.0.0.1:${readPort()}`;
         if (await fetch(`${url}/json/version`).then((response) => response.ok, () => false)) endpointURL = url;
       }
       if (!endpointURL) await delay(50);

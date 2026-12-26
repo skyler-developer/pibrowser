@@ -1491,7 +1491,7 @@ export class ShellApp {
     }
 
     const { host, protocol } = new URL(url);
-    const query = { host, secure: String(protocol === "https:") };
+    const query = { view: "site-info", host, secure: String(protocol === "https:") };
     const { width, height } = win.getContentBounds();
     const popupWidth = Math.min(300, width);
     const popupHeight = Math.min(168, height);
@@ -1591,9 +1591,14 @@ export class ShellApp {
         if (created.state && !event.sender.isDestroyed()) event.sender.send(IPC.OMNIBOX_POPUP_STATE, created.state);
       });
       try {
+        // The view query marks this target in CDP /json/list, like every other hidden shell view.
+        const query = { view: "omnibox-popup" };
         const rendererUrl = process.env.ELECTRON_RENDERER_URL;
-        if (rendererUrl) await contents.loadURL(rendererUrl);
-        else await contents.loadFile(join(import.meta.dirname, "../renderer/index.html"));
+        if (rendererUrl) {
+          const target = new URL(rendererUrl);
+          for (const [key, value] of Object.entries(query)) target.searchParams.set(key, value);
+          await contents.loadURL(target.href);
+        } else await contents.loadFile(join(import.meta.dirname, "../renderer/index.html"), { query });
       } catch {
         this.destroyOmniboxPopup(owner);
         return;
@@ -3292,9 +3297,11 @@ async function main(): Promise<void> {
   const debuggingPort = await freeLoopbackPort();
   app.commandLine.appendSwitch("remote-debugging-port", String(debuggingPort));
   app.commandLine.appendSwitch("remote-debugging-address", "127.0.0.1");
-  // Verification scripts (verify:bench) find the port here instead of parsing logs.
+  // Verification scripts (verify:bench) find the port here instead of parsing logs. The pid lets
+  // readers tell a stale file (the app exited) from the current launch; the file is rewritten on
+  // every start, so no cleanup on exit is needed.
   mkdirSync(app.getPath("userData"), { recursive: true });
-  writeFileSync(join(app.getPath("userData"), "debug-port"), String(debuggingPort));
+  writeFileSync(join(app.getPath("userData"), "debug-port"), JSON.stringify({ port: debuggingPort, pid: process.pid }));
   await app.whenReady();
   // A dev run shows the Electron binary's own icon; only the packaged .app reads build/icon.icns.
   if (!app.isPackaged && IS_MAC) {

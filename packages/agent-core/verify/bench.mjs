@@ -36,7 +36,18 @@ const userData = process.platform === "win32"
     ? join(homedir(), "Library", "Application Support", "PI 浏览器")
     : join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "PI 浏览器");
 const portFile = join(userData, "debug-port");
-const port = /^\d+$/.test(args[0] ?? "") ? args[0] : existsSync(portFile) ? readFileSync(portFile, "utf8").trim() : undefined;
+// The shell writes JSON ({port, pid}); a bare port number is the legacy form.
+const filePort = () => {
+  if (!existsSync(portFile)) return undefined;
+  const text = readFileSync(portFile, "utf8").trim();
+  try {
+    const parsed = JSON.parse(text);
+    return typeof parsed?.port === "number" ? String(parsed.port) : text;
+  } catch {
+    return text;
+  }
+};
+const port = /^\d+$/.test(args[0] ?? "") ? args[0] : filePort();
 if (!port) throw new Error("usage: bench.mjs <debugPort> [--repeat N] [--only a,b] [--json file]  (or start the shell first)");
 
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
@@ -78,7 +89,8 @@ const xlsxRows = (file) =>
 
 const browser = await chromium.connectOverCDP({ endpointURL: `http://127.0.0.1:${port}` });
 const ctx = browser.contexts()[0];
-const ui = ctx.pages().find((p) => /localhost:517\d/.test(p.url()));
+// Hidden shell views carry ?view=; the bare dev URL is a shell window.
+const ui = ctx.pages().find((p) => /localhost:517\d/.test(p.url()) && !p.url().includes("view="));
 if (!ui) throw new Error(`shell UI page not found; pages: ${ctx.pages().map((p) => p.url()).join(", ")}`);
 const results = () => ui.$$eval(".entry.result", (els) => els.map((e) => e.textContent.trim()));
 // The step tree renders nothing below a collapsed row, so open level by level until none is left.

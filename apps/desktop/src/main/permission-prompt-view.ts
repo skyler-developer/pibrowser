@@ -81,9 +81,9 @@ export class PermissionPromptView {
     try {
       if (rendererUrl) {
         const target = new URL(rendererUrl);
-        target.searchParams.set("permission", "1");
+        target.searchParams.set("view", "permission");
         await contents.loadURL(target.href);
-      } else await contents.loadFile(join(import.meta.dirname, "../renderer/index.html"), { query: { permission: "1" } });
+      } else await contents.loadFile(join(import.meta.dirname, "../renderer/index.html"), { query: { view: "permission" } });
     } catch {
       if (this.view === view) this.close();
       return;

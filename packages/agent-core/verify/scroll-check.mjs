@@ -20,12 +20,24 @@ const userData = process.platform === "win32"
     ? join(homedir(), "Library", "Application Support", "PI 浏览器")
     : join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "PI 浏览器");
 const portFile = join(userData, "debug-port");
-const port = /^\d+$/.test(process.argv[2] ?? "") ? process.argv[2] : existsSync(portFile) ? readFileSync(portFile, "utf8").trim() : undefined;
+// The shell writes JSON ({port, pid}); a bare port number is the legacy form.
+const filePort = () => {
+  if (!existsSync(portFile)) return undefined;
+  const text = readFileSync(portFile, "utf8").trim();
+  try {
+    const parsed = JSON.parse(text);
+    return typeof parsed?.port === "number" ? String(parsed.port) : text;
+  } catch {
+    return text;
+  }
+};
+const port = /^\d+$/.test(process.argv[2] ?? "") ? process.argv[2] : filePort();
 if (!port) throw new Error("usage: scroll-check.mjs [debugPort] (or start the shell first)");
 
 const browser = await chromium.connectOverCDP({ endpointURL: `http://127.0.0.1:${port}` });
 const ctx = browser.contexts()[0];
-const ui = ctx.pages().find((p) => /localhost:517\d/.test(p.url()));
+// Hidden shell views carry ?view=; the bare dev URL is a shell window.
+const ui = ctx.pages().find((p) => /localhost:517\d/.test(p.url()) && !p.url().includes("view="));
 if (!ui) throw new Error(`shell UI page not found; pages: ${ctx.pages().map((p) => p.url()).join(", ")}`);
 await ui.reload();
 await ui.waitForTimeout(2000);

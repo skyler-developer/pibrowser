@@ -306,7 +306,10 @@ Shell popups that hang into the page area include the browser menu. It opens fro
 The site-info panel and omnibox suggestions also hang into the page area, so each
 one is its own `WebContentsView` stacked above the tab views by the main process and loaded from the
 same renderer bundle: the site-info popup and the omnibox suggestions dropdown (`--pibrowser-site-info` and
-`--pibrowser-omnibox-popup` in `additionalArguments` select the view). The shell keeps keyboard focus and
+`--pibrowser-omnibox-popup` in `additionalArguments` select the view). Every hidden shell view loads the
+bundle with a `?view=<name>` query (`site-info`, `omnibox-popup`, `permission`, `browser-menu`,
+`status-bubble`, `translate-bubble`, `shell-tooltip`, `area-capture`), so CDP `/json/list` targets stay
+distinguishable; a renderer-bundle target without a `view` query is a shell window. The shell keeps keyboard focus and
 owns the dropdown's state (`shell.setOmniboxPopup` sends the rows, the selection and the omnibox
 rectangle; the main process keeps the view between uses, re-attaches it on top when it is shown and
 drops pointer reports that name a superseded row set). A press in the dropdown moves native focus to
@@ -633,7 +636,7 @@ Everything lives under Electron's `userData` (`~/Library/Application Support/PI 
 | `zoom.json` | per-site zoom levels | 重置缩放 |
 | `network/<window>/<tabId>/` | per-tab network log (below) | tab close; wiped on every launch |
 | `console/<window>/<tabId>/` | per-tab console log (ADR 0025) | tab close; wiped on every launch |
-| `debug-port` | the CDP debugging port of the current launch, rewritten on startup for harnesses and verify scripts | regenerated on every launch |
+| `debug-port` | the CDP debugging port of the current launch as JSON `{port, pid}` (the pid lets readers tell a stale file from a live launch), rewritten on startup for harnesses and verify scripts | regenerated on every launch |
 | `LocalAgent/endpoint.json` + `control-plane.json` | the external Agent CLI control plane (ADR 0028): the endpoint contract (userData path, socket/pipe address, token; rewritten on every launch) and whether the switch is on | 设置中关闭外部 Agent CLI 时删除；token 每次启动重写 |
 | `cli-tasks/<name>/browser-receipts.jsonl` | external CLI task receipt journals, keyed by task name (sanitised names gain a digest of the original; case-bearing names do too on Windows and macOS, so distinct names never share a directory; no task record exists) | —（`finish` 保留回执，不自动清理） |
 | `plugins-v1.json` | installed third-party plugin catalog: current manifests, package sources and enabled state | 设置 → 插件 → 移除 |

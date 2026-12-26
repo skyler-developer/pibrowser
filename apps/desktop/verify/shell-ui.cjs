@@ -20,8 +20,8 @@ const REVEAL_ERROR = process.platform === "darwin" ? "无法在 Finder 中显示
 let diagState = async () => "";
 
 /** The window's page views: every native view that is neither the shell nor one of the shell's own attached
- * views (each attachment loaded with a view= query — the status and translate bubbles; the omnibox
- * suggestions show the shell's document and fall out through the URL-equality clause). */
+ * views, each of which loads the renderer bundle with a view= query (the status and translate bubbles,
+ * the omnibox suggestions dropdown, the site-info panel and the rest). */
 const isPageView = (window) => (view) => Boolean(view.webContents) && view.webContents !== window.webContents &&
   view.webContents.getURL() !== window.webContents.getURL() && !view.webContents.getURL().includes("view=");
 
