@@ -12,6 +12,9 @@ export const DISCOVER_TIMEOUT_MS = 15_000;
 export const DISCOVER_MAX_BYTES = 2 * 1024 * 1024;
 /** Model entry cap; catalogs beyond this are refused rather than truncated silently. */
 export const DISCOVER_MAX_MODELS = 1_000;
+/** The only error message readCapped throws for the byte cap; the catch below tells it apart from
+ * connection failures, which must not be reported as an oversized response. */
+const RESPONSE_TOO_LARGE = "response too large";
 
 export interface DiscoverOptions {
   timeoutMs?: number;
@@ -108,7 +111,10 @@ export async function discoverModels(request: DiscoverModelsRequest, options: Di
     if (error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError")) {
       return { status: "network", message: "请求超时" };
     }
-    return { status: "invalid", message: "响应过大，已中止" };
+    if (error instanceof Error && error.message === RESPONSE_TOO_LARGE) {
+      return { status: "invalid", message: "响应过大，已中止" };
+    }
+    return { status: "network", message: "响应读取中断" };
   }
 
   let parsed: unknown;
@@ -146,7 +152,7 @@ async function readCapped(response: Response, maxBytes: number): Promise<string>
       total += value.byteLength;
       if (total > maxBytes) {
         await reader.cancel().catch(() => undefined);
-        throw new Error("response too large");
+        throw new Error(RESPONSE_TOO_LARGE);
       }
       chunks.push(value);
     }

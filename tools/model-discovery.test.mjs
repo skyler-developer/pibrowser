@@ -138,6 +138,7 @@ test("response and entry caps are enforced", async () => {
   servers.push(server);
   const oversized = await discoverModels({ api: "openai-completions", baseUrl: `${await listen(server)}/v1` }, { maxBytes: 1024 });
   assert.equal(oversized.status, "invalid");
+  assert.ok(String(oversized.message).includes("响应过大"));
 
   const many = Array.from({ length: 50 }, (_value, index) => ({ id: `m-${index}` }));
   const server2 = createServer((_req, res) => {
@@ -146,6 +147,27 @@ test("response and entry caps are enforced", async () => {
   servers.push(server2);
   const tooMany = await discoverModels({ api: "openai-completions", baseUrl: `${await listen(server2)}/v1` }, { maxModels: 10 });
   assert.equal(tooMany.status, "invalid");
+});
+
+test("a mid-body read failure is network, not 'response too large'", async () => {
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async () =>
+    new Response(
+      new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode('{"data":[{"id":"m-1"}'));
+          queueMicrotask(() => controller.error(new Error("read ECONNRESET")));
+        },
+      }),
+    );
+  try {
+    const result = await discoverModels({ api: "openai-completions", baseUrl: "https://example.invalid/v1" });
+    assert.equal(result.status, "network");
+    assert.ok(result.message.includes("中断"));
+    assert.ok(!result.message.includes("响应过大"));
+  } finally {
+    globalThis.fetch = realFetch;
+  }
 });
 
 test("base URLs must be http(s) without userinfo", async () => {
