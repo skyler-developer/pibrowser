@@ -42,7 +42,7 @@ PRD §3.1 要求「支持导入 Chrome 的登录态、书签、密码与扩展�
 - 书签栏在条目放不下时把它们收进右端的溢出菜单，不再被挤成只有图标。
 - `bookmarks.json` 的条目增加了 `kind` 与 `parentId` 两个字段；旧版本的应用读取新文件时会把文件夹当作缺少地址的页面，不建议回退版本。
 - Chrome 的内部文件格式没有兼容性承诺，Chrome 升级后某类数据可能读取失败。导入报告按数据类型分别给出结果，一类失败不影响其余类型的导入。
-- 当前只识别 Google Chrome 的默认安装位置；macOS 与 Windows 路径经过验证，Linux 路径已实现但未验证。Windows 的 Chrome 127 及以上默认对 Cookie 使用应用绑定加密（`v20`），传统 DPAPI 密钥无法解密，只能在报告中显示未导入数量；旧版 Chrome 或关闭应用绑定加密的环境仍可导入登录态。其他 Chromium 系浏览器留待后续。
+- 当前只识别 Google Chrome 的默认安装位置；macOS 路径经过真机验证，Windows 路径经目录扫描测试验证（DPAPI `v10` 解密已实现但未在 Windows 实机执行），Linux 路径已实现但未验证。Windows 的 Chrome 127 及以上默认对 Cookie 使用应用绑定加密（`v20`），传统 DPAPI 密钥无法解密，只能在报告中显示未导入数量；旧版 Chrome 或关闭应用绑定加密的环境仍可导入登录态。其他 Chromium 系浏览器留待后续。
 - 导入入口与验证方式见 [源码地图](../../ARCHITECTURE.md#user-data-and-settings)，实现过程见 [执行计划](../exec-plan/completed/2026-12-13-chrome-import.md)。
 
 ## 更新记录

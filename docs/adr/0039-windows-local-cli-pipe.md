@@ -1,6 +1,8 @@
 # 0039. Windows 外部 Agent CLI 仅允许本机管道连接
 
-2026-12-24 提议，待评审。关联 [ADR 0028](0028-external-agent-cli.md)。
+- 状态：已采纳（已实现：`apps/desktop/src/main/windows-cli-pipe.ts`，由 `apps/desktop/scripts/build-cli-pipe.mjs` 构建并随 extraResources 分发，2026-12-24 随 Windows 兼容批次合入）
+- 日期：2026-12-24
+- 关联：[ADR 0028](0028-external-agent-cli.md)
 
 ## 背景
 

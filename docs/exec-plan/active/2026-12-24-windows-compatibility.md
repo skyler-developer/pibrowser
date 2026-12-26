@@ -1,5 +1,7 @@
 # Windows 全仓兼容性审计与修复
 
+> 状态：进行中（2026-12-25 完成全仓平台审计与纯逻辑修复，macOS 侧验证全绿；Windows 实机验收——安装包、Window Controls Overlay、PowerShell、DPAPI、named pipe——待 Windows 环境执行，见「验证记录」）。创建：2026-12-24。
+
 ## 目标
 
 - 审计桌面主进程、preload、renderer、Agent、CLI、插件、构建脚本与验证脚本中的 Windows 不兼容点。

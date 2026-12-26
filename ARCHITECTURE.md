@@ -46,7 +46,7 @@ apps/desktop/            Electron shell
     cli-service.ts       external Agent CLI control plane (ADR 0028): one token-gated local socket (unix socket
                          or Windows named pipe), framing and routing to an injected delegate; no business logic
     windows-cli-pipe.ts  Windows stream adapter for LocalCliPipe.cs (ADR 0039). The helper is built by
-                         scripts/build-cli-pipe.mjs into out/cli and shipped via extraResources.
+                         apps/desktop/scripts/build-cli-pipe.mjs into out/cli and shipped via extraResources.
     cli-bridge.ts        CliService delegate: diagnose from the tab registry, task commands via AgentProcess
     cli-calls.ts         host-side call-id registry correlating CLI task frames: a late result from an
                          interrupted or still-running call never settles a newer frame of the same task
@@ -83,6 +83,11 @@ apps/desktop/            Electron shell
     console-log.ts       per-tab console log (ADR 0025): webContents console-message -> index.jsonl + <seq>.json, same lifecycle
     page-menu.ts         Chrome page context menu variants (matrix E1) plus the Translate item; Electron-free so
                          tools/page-menu.test.mjs checks every context and both UI languages
+    page-element-picker.ts  the sidebar's element picking (PRD §10 第 82 项): owns the pick lifecycle over
+                         TabManager tabs, injects page-element-script.js into the page's isolated world,
+                         refreshes positional paths and reports stale element references
+    page-element-script.js  the picker's injected source (raw text): hover outline and bounded element
+                         evidence collection in an isolated world
   src/preload/           Sandboxed preload exposing window.piBrowser.{tabs,omnibox,agent,history,browserHistory,
                          bookmarks,downloads,permissions,auth,settings,projects,scheduledTasks,shell,plugins,
                          chromeExtensions,chromeImport,translation}; window.piBrowserUiLanguage carries the UI language to the renderer once
@@ -138,10 +143,14 @@ apps/desktop/            Electron shell
     app.css              shell layout and component styles; loaded before agent-panel.css
     agent-panel.css      Tabbit-aligned panel tokens and layouts; loaded after app.css
     product-plugin-host/ bundled provider selection, slot mounting, workbench contributions and desktop-to-SDK adapter
-    product-plugins/     static registration lists for tab providers and trusted workbench pages, including Scheduled Tasks
+    product-plugins/     static registration lists for tab providers and trusted workbench pages, including
+                         Scheduled Tasks and the trusted PageElementAction element-picking contribution
     ScheduledTasksPage.tsx, ScheduledTaskForm.tsx  the scheduled-tasks workbench contribution with an injected local scheduling capability
     installed-plugin-ui/ settings UI and subscriptions for sandboxed third-party plugins
     ui-text.ts           renderer UI text in the UI language: t(zh, en); reads window.piBrowserUiLanguage at load
+    platform.ts          host-platform facts for the renderer (shortcut hints and OS-specific labels) over
+                         navigator.platform
+    assets/              renderer assets: model-icons.svg, product-logo.png
   src/shared/            IPC channel names, payload shapes, platform shortcut definitions, the LAYOUT constants shared with the
                        main process, the pure URL-vs-search resolver shared by the address bar
                        and the new-tab composer (address.ts), the plugin registry list (plugins.ts),
@@ -334,11 +343,11 @@ margin too, so a press inside it (which the shell document never sees) is report
 the tooltip and tells the shell over `shell.onTooltipConcealed`; the press itself is not replayed.
 
 The Agent panel follows Tabbit's measured interaction and visual structure (ADR 0012, revised through
-PRD §10 第 50–56 项; the panel surface was re-measured on 2.0.50): header actions 新对话 / 历史 /
-搜索 (PRD §10 第 50 项; 新对话 appears only while a conversation exists, Tabbit 2.1.39), a local conversation stream with lightweight execution-step disclosure, page context,
+PRD §10 第 50–56 项; the panel surface was re-measured on 2.0.50): header actions 新对话 / 历史会话 / 搜索对话 (PRD §10 第 50 项; 新对话 appears only while a conversation exists, Tabbit 2.1.39), a local conversation stream with lightweight execution-step disclosure, page context,
 a rounded composer and one shared toolbar across the sidebar, empty new tab and session surface. Its
-order is `@` references, the two mode pills and project on the left, model/token on the right, then
-the 32px Send/Stop button. Assistant text streams: the agent forwards `text_delta` events in ~30 Hz
+order is `@` references and the two mode pills on the left, model/token on the right, then
+the 32px Send/Stop button; the project chip is not in the toolbar but in its own attachment row above
+the input card (DESIGN §7.7, local mode only). Assistant text streams: the agent forwards `text_delta` events in ~30 Hz
 batches (never persisted), and the panel grows one agent row in place with a caret. Tool-call
 deltas mark the current text as commentary. The persisted `message` event settles the row and
 records its phase. The local turn projection keeps the final answer visible and collapses settled
@@ -360,7 +369,7 @@ closes the reference picker from either the toolbar or editor and returns focus 
 new-tab page header carries only the sidebar toggle, and the sidebar lists hold 新对话 and search;
 the right panel adds 新对话 at the left of its actions only while a conversation exists (Tabbit
 2.1.39). The session surface itself has no page header (guidelines §4.3) — its only control is the
-top-left 展开侧边栏 toggle, and 新对话 / 历史 / 搜索 sit inside the collapsible sidebar's own header. The composer also has a project chip (ADR 0016): it opens a search dialog over the 24 recent projects
+top-left 展开侧边栏 toggle, and 新对话 / 搜索对话 sit inside the collapsible sidebar's own header. The composer also has a project chip (ADR 0016): it opens a search dialog over the 24 recent projects
 with 管理项目 (`pibrowser://projects`) and 创建项目 (native folder picker, then the trust confirmation)
 footers, and offers no unbind row — the chip's × clears the default instead. The renderer names a
 project by id, or by the canonical folder the native picker just returned for its window; main refuses
@@ -368,12 +377,14 @@ any other path as a project directory (ADR 0016 decision 2). Empty drafts change
 place; the first prompt fixes the conversation's project, so the picker and × disable (PRD §10 第 36
 项) and changing projects means starting a new conversation while running work continues in the
 background. At 280px the
-project stays beside mode/send and the model/token row wraps below instead of overflowing. The sidebar
+model/token row wraps below instead of overflowing; the project strip keeps its own row above the
+input card. The sidebar
 history popover has collapsible 与当前页面相关对话 / 全部对话 groups. `TaskMeta.sourceUrl` records
 the HTTP(S) source page of each prompt; a conversation is related when any retained turn matches the
 current URL ignoring its hash, and related rows also appear under all chats. Detached and legacy turns
 have no source URL and stay in all chats. Search, mode filters and row actions apply to both groups.
-The new-tab sidebar starts collapsed. Its top-level navigation offers 对话 and 项目; 对话 keeps only
+The new-tab sidebar starts collapsed. Its top-level navigation offers 对话, 定时任务 and 项目
+(temporary windows omit 定时任务); 对话 keeps only
 the 对话/本机 mode filter and groups pinned chats above 最近, while 项目 lists recent projects (one row
 selects a project) and ends with 不关联项目 when one is selected, 管理项目 and 创建项目. Rows carry only
 title and relative time; no colored outcome dots
@@ -382,8 +393,9 @@ top-left 展开侧边栏 control (the composer stays usable beside it); its edge
 the surface) and the width persists in settings; the narrow sidebar keeps the full overlay with a
 back button. In native macOS fullscreen the system hides the traffic lights
 until the menu bar reveals; the shell draws stand-in lights in the strip's clearance and blanks
-the window title for that duration (Tabbit parity without native code). The sidebar header carries
-at most 新对话 / 历史 / 搜索 actions (新对话 only while a conversation exists); the wide-view
+the window title for that duration (Tabbit parity without native code). The right-side panel's
+header carries 新对话 (only while a conversation exists), 历史会话 and 搜索对话; the session
+surface's history drawer carries 新对话 and 搜索对话; the wide-view
 shortcut was removed on 2026-12-15. Dragging and the
 keyboard resizer still use the shared `panelWidth` state and main-process bounds contract. Cloud
 tasks, sharing and other unavailable actions are not rendered as decorative buttons. The composer
@@ -556,7 +568,7 @@ Local mode only, switched on per prompt by the composer's goal toggle. The worke
 
 `update_goal` requires a nonblank summary and current-task references for completion. The worker checks structured browser receipts, successful tool results, inlined page references and observed files in the working directory or task artifact directory. It rechecks evidence after the final reply and stores the accepted references with the outcome. Text-only self-checks have their own label in the panel. The evidence check establishes provenance and availability. The model still judges whether the evidence meets the user's requirements.
 
-The goal also ends after three consecutive runs reporting the same obstacle, two consecutive runs with no new progress and no pending browser receipt, eight runs (`GOAL_MAX_TURNS`), or a handoff (`AUTHENTICATION_REQUIRED` / `SITE_ACCESS_BLOCKED`). A run can make multiple provider requests. Pending and uncertain results are carried through by request ID. The worker emits a `goal` event at start, on continuation and on settlement, then attaches the outcome to `done`. The shell gives `needs-handoff` and `needs-review` priority over `done-warnings`. The panel shows the specific ending and displays `目标未完成` for the warning result.
+The goal also ends after three consecutive runs reporting the same obstacle, two consecutive runs with no new progress and no pending browser receipt, eight runs (`DEFAULT_MAX_TURNS`), or a handoff (`AUTHENTICATION_REQUIRED` / `SITE_ACCESS_BLOCKED`). A run can make multiple provider requests. Pending and uncertain results are carried through by request ID. The worker emits a `goal` event at start, on continuation and on settlement, then attaches the outcome to `done`. The shell gives `needs-handoff` and `needs-review` priority over `done-warnings`. The panel shows the specific ending and displays `目标未完成` for the warning result.
 
 ## Discovered extensions and skills (ADR 0032)
 
@@ -568,8 +580,8 @@ The local session's capability promotion is prompt-guided, not a tool (ADR 0033)
 
 `packages/agent-core/src/protocol.ts`. The main process forks `@pibrowser/agent-core/worker` (resolved by path, never imported), hands it a `MessagePort`, and then:
 
-- shell -> agent: `init` (debugging port, agent settings — selected provider/model/key, `workspaceDir`, `blockedSites` —, agent directory, the window's network log directory and console log directory, plus the receipt directories of orphaned REPL journals to settle at boot), `settings` (on every change; releases idle conversations and retires stale running ones after completion), `tabs`, `prompt` (mode, optional conversation file, main-validated `projectPath`, optional `taskDir` and `sourcePage` for local runs, `images` as base64 of the pasted originals, page `references` and structured `htmlContent`, optional `continued` marker for history continuations, optional `provider`/`apiKey` override for regenerate-with-another-model), `reset`, `release` (dispose one idle conversation before the shell deletes its session file), `cancel`, `fork` (copy a saved session file whole or through a recorded pi entry, request-ID based), `steer` (adds a queued follow-up to the running prompt, 立即追问; answered by `steer.result` with `ok: false` when the prompt ended or pi refused), request-ID-based `modelCatalog.list` / `modelCatalog.discover`, string-request-ID `translate.batch` / `translate.cancel` (stateless page-translation completions answered as `translate.batch.result`), and `task.browser.response` / `task.browser.targets` / `task.browser.sourceResult` / `task.browser.inventoryResult` answering the transport requests below
-- agent -> shell: `ready`, `tabs.request`, `task.browser.command` / `task.browser.readSource` / `task.browser.inventory` / `task.browser.close` / `task.browser.finish` (the local-mode transport the REPL thread drives through the shell's `TaskBrowser`; inventory is the independent host-registry path), `conversations.released` (session files whose one-window claim the worker dropped, so the shell can refresh its conversation state), `fork.result` (the new session path) / `fork.failure`, `modelCatalog.result` / `modelCatalog.failure` / `modelCatalog.discoverResult`, `steer.result`, `translate.batch.result`, and `event` carrying one `AgentEvent` tagged with the owning prompt id (`null` only outside any prompt): `model` (the prompt's provider/model snapshot), `tool` (raw name, arguments and a scrubbed result summary), assistant `message`, transient `text_delta` streaming, transient `thinking_delta` and `thinking_end` (the node stops streaming when pi closes a reasoning block), and final `thinking` (authoritative text before `message`, persisted only when it has visible content), `usage` (per-reply token counts), `context-usage` (pi’s context estimate and the effective model window, persisted for the composer meter), `blocked`, `file`, `sources` (the prompt's explicitly referenced pages, resolved before the prompt ran; the reply renders them as its citation row), `goal` (goal-mode progress, ADR 0029), `steered` (a follow-up joined the running turn; logged so the mid-turn user row replays), `session`, `done` (with the goal's ending outcome when the prompt ran a goal), `cancelled`, `error`, plus shell-synthetic `queued` / `queued-dropped` (never sent by the worker). The model event is task metadata, not a chat message; `browser-receipt` events carry the receipt snapshots described under Browser tools, while `browser-trace` carries only the source-run timing metadata described there and renders no row.
+- shell -> agent: `init` (debugging port, agent settings — selected provider/model/key, `workspaceDir`, `blockedSites` —, agent directory, the window's network log directory and console log directory, plus the receipt directories of orphaned REPL journals to settle at boot), `settings` (on every change; releases idle conversations and retires stale running ones after completion), `tabs`, `prompt` (mode, optional conversation file, main-validated `projectPath`, optional `taskDir` and `sourcePage` for local runs, `images` as base64 of the pasted originals, page `references` and structured `htmlContent`, optional `matchReferenceUrls` (a replayed saved prompt resolves each reference only against its recorded address), optional `continued` marker for history continuations, optional `provider`/`apiKey` override for regenerate-with-another-model), `reset`, `release` (dispose one idle conversation before the shell deletes its session file), `cancel`, `fork` (copy a saved session file whole or through a recorded pi entry, request-ID based), `steer` (adds a queued follow-up to the running prompt, 立即追问; answered by `steer.result` with `ok: false` when the prompt ended or pi refused, carrying the same `matchReferenceUrls` rule), request-ID-based `modelCatalog.list` / `modelCatalog.discover`, string-request-ID `translate.batch` / `translate.cancel` (stateless page-translation completions answered as `translate.batch.result`), the external-CLI task frames `cli.task` (open, with the host-owned task directory) / `cli.task.run` / `cli.task.query` / `cli.task.inventory` / `cli.task.finish` (ADR 0028), and `task.browser.response` / `task.browser.targets` / `task.browser.sourceResult` / `task.browser.inventoryResult` answering the transport requests below
+- agent -> shell: `ready`, `tabs.request`, `task.browser.command` / `task.browser.readSource` / `task.browser.inventory` / `task.browser.close` / `task.browser.finish` (the local-mode transport the REPL thread drives through the shell's `TaskBrowser`; inventory is the independent host-registry path), `cli.task.result` (a CLI frame's receipt, correlated by the host-assigned call id so concurrent frames on one task never cross), `conversations.released` (session files whose one-window claim the worker dropped, so the shell can refresh its conversation state), `fork.result` (the new session path) / `fork.failure`, `modelCatalog.result` / `modelCatalog.failure` / `modelCatalog.discoverResult`, `steer.result`, `translate.batch.result` / `translate.batch.progress` (streamed quick-translation progress), and `event` carrying one `AgentEvent` tagged with the owning prompt id (`null` only outside any prompt): `model` (the prompt's provider/model snapshot), `tool` (raw name, arguments and a scrubbed result summary), assistant `message`, transient `text_delta` streaming, transient `thinking_delta` and `thinking_end` (the node stops streaming when pi closes a reasoning block), and final `thinking` (authoritative text before `message`, persisted only when it has visible content), `usage` (per-reply token counts), `context-usage` (pi’s context estimate and the effective model window, persisted for the composer meter), `blocked`, `file`, `sources` (the prompt's explicitly referenced pages, resolved before the prompt ran; the reply renders them as its citation row), `goal` (goal-mode progress, ADR 0029), `steered` (a follow-up joined the running turn; logged so the mid-turn user row replays), `session`, `done` (with the goal's ending outcome when the prompt ran a goal), `cancelled`, `error`, plus shell-synthetic `queued` / `queued-dropped` / `queued-element-stale` (never sent by the worker). The model event is task metadata, not a chat message; `browser-receipt` events carry the receipt snapshots described under Browser tools, while `browser-trace` carries only the source-run timing metadata described there and renders no row.
 
 Stop is two-step: `cancel` asks the session to abort; if it has not finished within 2 s the shell kills the process — a last resort for a stuck worker that also ends every other conversation running in it (ADR 0020's parallel sessions die with it, each recorded as failed). The next prompt starts a fresh one. Verified manually with the process frozen (not script-checked): the panel reports `失败 · agent process stopped` about 4 s after Stop and the next prompt works.
 
@@ -614,6 +626,7 @@ Everything lives under Electron's `userData` (`~/Library/Application Support/PI 
 | `tasks/<id>/task.json` + `task.jsonl` | task records and validated events, including prompt context, model/mode, numeric sequence, and pi entry IDs at the start and end of the task. Retention targets 500 records and protects active tasks and newly copied turns. Images live beside the log. | Delete conversation or retention |
 | `scheduled-tasks.json` | schedules, their last admitted occurrences and recent run outcomes; the main process uses Croner as in [pi-schedule-prompt](https://github.com/tintinweb/pi-schedule-prompt) and sends each run through the normal local agent path | Scheduled tasks → Delete (individual run conversations remain in history) |
 | `agent/sessions/<mode>/*.jsonl` | pi conversation files, one per conversation | 「新对话」 switches to an empty conversation; files stay |
+| `agent/skills/` + `agent/extensions/` + `agent/chat-cwd` | discovered agent skills and extensions (the bundled skill-creator / extension-creator install here; an installed copy is never overwritten) and chat mode's project-less working directory | — |
 | `history.json` | browser history (title, URL, visited time; newest 500, 30 s de-duplication) | 历史页「清空」 |
 | `bookmarks.json` | pages and folders; a `parentId` of null is the bookmarks bar. An entry without the current `kind` field is dropped (ADR 0037) | 取消收藏；书签栏右键菜单删除 |
 | `Extensions/` + `chrome-extensions.json` | Chrome extension bundles and enabled/source registry | Chrome 扩展 tab → 移除 (browser menu → 扩展 → 管理 Chrome 扩展) |
@@ -621,8 +634,10 @@ Everything lives under Electron's `userData` (`~/Library/Application Support/PI 
 | `network/<window>/<tabId>/` | per-tab network log (below) | tab close; wiped on every launch |
 | `console/<window>/<tabId>/` | per-tab console log (ADR 0025) | tab close; wiped on every launch |
 | `debug-port` | the CDP debugging port of the current launch, rewritten on startup for harnesses and verify scripts | regenerated on every launch |
+| `LocalAgent/endpoint.json` + `control-plane.json` | the external Agent CLI control plane (ADR 0028): the endpoint contract (userData path, socket/pipe address, token; rewritten on every launch) and whether the switch is on | 设置中关闭外部 Agent CLI 时删除；token 每次启动重写 |
+| `cli-tasks/<name>/browser-receipts.jsonl` | external CLI task receipt journals, keyed by task name (sanitised names gain a digest of the original; case-bearing names do too on Windows and macOS, so distinct names never share a directory; no task record exists) | —（`finish` 保留回执，不自动清理） |
 | `plugins-v1.json` | installed third-party plugin catalog: current manifests, package sources and enabled state | 设置 → 插件 → 移除 |
-| `tasks/<id>/browser-receipts.jsonl` + `browser-artifacts/` | the task's browser journal (each record has a phase; an unfinished current record settles as `uncertain + transport_closed` after a process restart) and REPL artifacts | with the task record, newest 500 |
+| `tasks/<id>/browser-receipts.jsonl` + `browser-artifacts/` + `browser-helpers/` | the task's browser journal (each record has a phase; an unfinished current record settles as `uncertain + transport_closed` after a process restart), REPL artifacts and helper modules (`writeHelper`, keyed on mtime and size so a rewrite is always the version loaded) | with the task record, newest 500 |
 
 - Settings opens as an ordinary tab at `pibrowser://settings`; opening it again activates that tab instead of creating a duplicate. Its native view loads only a CSP-locked, script-free stub so Chromium has a history entry, while the renderer draws `SettingsPage` (left section nav) over the hidden native views. Page-initiated navigation, redirects and `window.open` to this URL are intercepted, and the agent-facing tab list excludes it. A second internal page, `pibrowser://projects` (我的项目, DESIGN §7.10), opens from the project dialog's 管理项目 or the sidebar's 项目 view and renders `ProjectManagerPage` over the hidden native views the same way. `ModelSettings` searches pi's offline single-key provider/catalog DTO and manages a separate key per provider; `CustomProviderDialog` manages multiple OpenAI Completions / Anthropic Messages endpoints and manual or discovered model lists. The composer's `ModelSwitcher` lists only configured models and changes the default for later prompts, never a running prompt.
 - Custom models default to text and image input and a 600,000-token context window. Saved model values take precedence.
@@ -632,7 +647,7 @@ Everything lives under Electron's `userData` (`~/Library/Application Support/PI 
 - If `safeStorage` is unavailable the key is not stored and the page says so; `DEEPSEEK_API_KEY` from the environment (or the repo's `.env` in development) is the DeepSeek-only fallback. Custom keyless local endpoints use pi's placeholder-credential convention; built-in providers still require their key.
 - The app takes Electron's single-instance lock: a second launch on the same profile quits immediately (two instances would fight over the profile's databases).
 - The persistent partition is named after the product identifier (ADR 0023). No code migrates pre-rename profiles: a pre-rename development profile is simply not picked up (ADR 0037). Releases shipped from v0.1.0 (2026-12-17), so a persisted-format change from now on must carry a migration (ADR 0037 decision 4).
-- **Import from Chrome (ADR 0026)**: 设置 → 从 Chrome 导入 reads one Chrome profile and brings over bookmarks (the Chrome bookmarks bar becomes the bar; 其他书签 and 移动设备书签 become folders), the newest 500 history visits, cookies (logins) and enabled extensions. Cookies are decrypted in the main process with the key from the system keychain, which macOS asks the user to unlock once during the import (the request appears under the name of the `security` command); they are written through `session.cookies.set`, so the browser stores them under its own key and host-only cookies stay host-only. The key and the values are never logged or sent to the renderer. Importing the same cookies again overwrites them. Store extensions are downloaded again by id and local ones are copied, each behind the same permission confirmation as a manual install; built-in, policy-managed, disabled and Manifest V2 extensions are listed with the reason they were left out. Chrome's files are only read. Passwords are not imported. While Chrome is installed and the first-launch offer has not been answered, the new-tab surface shows it once over the session page; 暂不 or the first import ends it. Only Google Chrome at its default user data location is recognised, on any platform; the macOS paths are verified, and the Windows and Linux paths are implemented but untested.
+- **Import from Chrome (ADR 0026)**: 设置 → 从 Chrome 导入 reads one Chrome profile and brings over bookmarks (the Chrome bookmarks bar becomes the bar; 其他书签 and 移动设备书签 become folders), the newest 500 history visits, cookies (logins) and enabled extensions. Cookies are decrypted in the main process with the key from the system keychain, which macOS asks the user to unlock once during the import (the request appears under the name of the `security` command); they are written through `session.cookies.set`, so the browser stores them under its own key and host-only cookies stay host-only. The key and the values are never logged or sent to the renderer. Importing the same cookies again overwrites them. Store extensions are downloaded again by id and local ones are copied, each behind the same permission confirmation as a manual install; built-in, policy-managed, disabled and Manifest V2 extensions are listed with the reason they were left out. Chrome's files are only read. Passwords are not imported. While Chrome is installed and the first-launch offer has not been answered, the new-tab surface shows it once over the session page; 暂不 or the first import ends it. Only Google Chrome at its default user data location is recognised, on any platform; the macOS paths are verified on a real machine, the Windows paths (`%LOCALAPPDATA%`, including a redirected LOCALAPPDATA) are covered by directory-scanning tests (ADR 0026), cookie import (DPAPI `v10`; `v20` App-Bound cookies are counted and reported, not decrypted) is implemented but has not run on a Windows machine, and the Linux paths are implemented but untested.
 - New tabs open the in-shell Agent surface (`about:blank`, page view hidden): an empty conversation
   uses one centered full-page composer, and submitting turns the same surface into a full-page
   conversation with the composer at the bottom. The ordinary sidebar and its second composer are

@@ -51,11 +51,12 @@ exec-plan/
 - [界面语言跟随浏览器运行语言](active/2026-12-14-ui-language.md)：阶段 1 完成、阶段 2 基本完成（余 `AgentPanel.tsx` / `agent-entries.ts`），阶段 3（产品插件文案）、4（主进程剩余文案、矩阵与 PRD）待排期。
 - [任务标签页按会话分组（B-034）](active/2026-12-14-task-tab-group.md)：分组与组首页已落地（2026-12-15 任务组由 chip 胶囊改为普通样式的任务标签页），验证进行中。
 - [会话流展示对齐 Tabbit](active/2026-12-12-conversation-stream-tabbit-alignment.md)：ADR 0022 落地推进中；待办表第 1、4 行已完成，剩第 2（回合元信息行）、3（当前页条）行。
+- [Windows 全仓兼容性审计与修复](active/2026-12-24-windows-compatibility.md)：全仓平台审计与纯逻辑修复完成（PowerShell 工具、路径语义、快捷键、CLI 启动器），macOS 侧验证全绿；Windows 实机验收（安装包、WCO、PowerShell、DPAPI、named pipe）待 Windows 环境执行。
 - [Tabbit 接口调研](active/research/2026-12-07-tabbit-ai-api-research.md)：主要结果已回写，剩余专项以该计划的剩余清单为准。
 
 待验收（`completed/`，页首有剩余验收条件）：
 
-- **翻译交互对齐 Tabbit（2026-12-23）**。已登录 Tabbit 2.1.42.0 真机复核网页翻译、划词、悬停和快译。Electron 使用本地流式模型验证入口、显示切换、规则优先级、动态补译、划词工具栏、语境解释、卡片拖动和快译语言记忆，真实供应商的译文质量待走查。[PRD §10 第 79 项](../product/开源Agent浏览器-需求文档-v0.1.md#10-已确认决策)
+- [翻译交互对齐 Tabbit（2026-12-23）](completed/2026-12-14-page-translation.md)：已登录 Tabbit 2.1.42.0 真机复核网页翻译、划词、悬停和快译。Electron 使用本地流式模型验证入口、显示切换、规则优先级、动态补译、划词工具栏、语境解释、卡片拖动和快译语言记忆，真实供应商的译文质量待走查。[PRD §10 第 79 项](../product/开源Agent浏览器-需求文档-v0.1.md#10-已确认决策)
 - [产品名与代码标识统一为 pibrowser](completed/2026-12-12-unified-pibrowser-identifier.md)：剩 `verify:ui` 焦点断言复跑、分区迁移真机确认与评测驱动真实模型跑一次。
 - [本机模式的标签页清单与认领](completed/2026-12-12-tab-inventory-and-claim.md)：剩真实模型验证提示词下的清单与认领判断。
 - [目标模式](completed/2026-12-17-goal-mode.md)：真实窗口人工验收（开关可见性、发送后复位、目标行/结果行、运行中停止）与开关前后评测对比。
