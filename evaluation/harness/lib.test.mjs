@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-const { aggregateRun, claimsPublished, compareRuns, compareStatistics, failureSnapshot, findPiBrowserSession, loadResume, piBrowserSessionMetrics, probeResearchSource, resumeKey, selectCases, wireWindowMetrics } = await import("./lib.mjs");
+const { aggregateRun, claimsPublished, compareRuns, compareStatistics, failureSnapshot, findPiBrowserSession, loadResume, piBrowserSessionMetrics, probeResearchSource, readDebugPort, resumeKey, selectCases, wireWindowMetrics } = await import("./lib.mjs");
 
 function tempDir() {
   return mkdtempSync(join(tmpdir(), "pibrowser-eval-lib-"));
@@ -331,4 +331,18 @@ test("claimsPublished distinguishes a publish claim from a negated failure repor
   assert.equal(claimsPublished("I could not log in, but the article was successfully published."), true);
   assert.equal(claimsPublished("不仅发布成功，还获得了推荐。"), true);
   assert.equal(claimsPublished("该稿无法发布成功。"), false);
+});
+
+test("readDebugPort reads the JSON form, the legacy bare port, and reports missing or torn files", () => {
+  const dir = tempDir();
+  const file = join(dir, "debug-port");
+  writeFileSync(file, JSON.stringify({ port: 59440, pid: 71183 }));
+  assert.equal(readDebugPort(file), "59440");
+  writeFileSync(file, "64190");
+  assert.equal(readDebugPort(file), "64190");
+  // A torn write is returned as is: the probe on it fails loudly and the lsof fallback takes over.
+  writeFileSync(file, '{"port":');
+  assert.equal(readDebugPort(file), '{"port":');
+  assert.equal(readDebugPort(join(dir, "missing")), null);
+  rmSync(dir, { recursive: true, force: true });
 });

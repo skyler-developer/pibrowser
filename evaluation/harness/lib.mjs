@@ -482,18 +482,32 @@ export async function probeShellUi(port, deadlineMs = 90_000, stepMs = 3000) {
 }
 
 /**
+ * Reads the shell's debug-port file: JSON ({port, pid}) in current builds, a bare port number in
+ * older ones. Returns null when the file is missing or unreadable; unparsable text is returned as
+ * is so the probe fails loudly and the lsof fallback takes over.
+ */
+export function readDebugPort(portFile) {
+  let text;
+  try {
+    text = readFileSync(portFile, "utf8").trim();
+  } catch {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(text);
+    return typeof parsed?.port === "number" ? String(parsed.port) : text;
+  } catch {
+    return text;
+  }
+}
+
+/**
  * Launch `pnpm dev` for PI 浏览器 when no healthy instance answers, then wait for the shell UI page.
  * Restarts once if the app comes up but the shell UI never appears (observed flake: 0 pages in
  * /json/list). Kills only the process tree it spawned. Resolves to the CDP port.
  */
 export async function launchPiBrowserDev(root, { logFile = "/tmp/pibrowser-dev-eval.log", portFile } = {}) {
-  const readPort = () => {
-    try {
-      return readFileSync(portFile, "utf8").trim();
-    } catch {
-      return null;
-    }
-  };
+  const readPort = () => readDebugPort(portFile);
   // Discover any healthy instance first: the port file can be stale when several dev instances
   // overlapped, and spawning a second one clashes over the same userData directory. One lsof
   // call yields every Electron-listening 127.0.0.1 port (same discovery the daily flow uses).

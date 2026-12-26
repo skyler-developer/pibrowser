@@ -13,7 +13,7 @@ import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readF
 import { createServer } from "node:http";
 import { join, dirname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { claimsPublished, failureSnapshot, findPiBrowserSession, launchPiBrowserDev, loadResume, piBrowserSessionMetrics, probeResearchSource, resumeKey, selectCases, unresolvedBlocks } from "./lib.mjs";
+import { claimsPublished, failureSnapshot, findPiBrowserSession, launchPiBrowserDev, loadResume, piBrowserSessionMetrics, probeResearchSource, readDebugPort, resumeKey, selectCases, unresolvedBlocks } from "./lib.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const EVAL = join(HERE, "..");
@@ -28,7 +28,7 @@ const chromium = pw.chromium ?? pw.default.chromium;
 const args = process.argv.slice(2);
 const flag = (n) => (args.includes(`--${n}`) ? args[args.indexOf(`--${n}`) + 1] : undefined);
 const portFile = join(process.env.PI_BROWSER_USER_DATA ?? join(process.env.HOME, "Library", "Application Support", "PI 浏览器"), "debug-port");
-let port = flag("port") ?? (existsSync(portFile) ? readFileSync(portFile, "utf8").trim() : "64190");
+let port = flag("port") ?? readDebugPort(portFile) ?? "64190";
 const only = flag("only") ? flag("only").split(",") : null;
 const pinned = args.includes("--pinned");
 const repeat = Math.max(1, Number(flag("repeat") ?? 1) || 1);
