@@ -106,7 +106,7 @@ export function TopTabs({ tabs }: ProductUiRegions["window.topTabs"]) {
         })}
       </div>
       <TabTransitions items={tabs.items} listRef={listRef} />
-      <button className="tab-new" aria-label="New tab" onClick={() => void tabs.create()}>
+      <button className="tab-new" aria-label="新建标签页" onClick={() => void tabs.create()}>
         <TabIcon name="plus" size={16} />
       </button>
     </header>

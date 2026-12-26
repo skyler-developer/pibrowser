@@ -307,7 +307,7 @@ export function TabItem({ tab, index, itemCount, variant, showTitle, dragId, dro
     onDragEnd={(event) => onDragEnd(tab, event)}
   >
     {tab.loading ? (
-      <span className="spinner" aria-label="Loading" />
+      <span className="spinner" aria-label="加载中" />
     ) : tab.favicon ? (
       <img className="favicon" src={tab.favicon} alt="" draggable={false} />
     ) : (
@@ -324,7 +324,7 @@ export function TabItem({ tab, index, itemCount, variant, showTitle, dragId, dro
         {/* An empty title prevents the close button from inheriting the tab's tooltip. */}
         <button
           className="close"
-          aria-label="Close tab"
+          aria-label="关闭标签页"
           title=""
           onClick={(event) => {
             event.stopPropagation();

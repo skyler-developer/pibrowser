@@ -95,9 +95,9 @@ export function TabRail({ tabs, collapsed }: ProductUiRegions["window.verticalTa
           })}
       </div>
       <TabTransitions items={tabs.items} listRef={scroll} />
-      <button className={collapsed ? "new icon-only" : "new"} aria-label="New tab" onClick={() => void tabs.create()}>
+      <button className={collapsed ? "new icon-only" : "new"} aria-label="新建标签页" onClick={() => void tabs.create()}>
         <TabIcon name="plus" size={16} />
-        {!collapsed && <span className="new-label">新标签页</span>}
+        {!collapsed && <span className="new-label">新建标签页</span>}
       </button>
     </nav>
   );

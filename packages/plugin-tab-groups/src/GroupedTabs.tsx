@@ -202,8 +202,8 @@ export function GroupedTabs(props: Props) {
   async function showGroupMenu(group: Group, anchor: HTMLElement, point?: { x: number; y: number }) {
     const rect = anchor.getBoundingClientRect();
     const items: ProductMenuItem[] = [
-      { id: "toggle", label: group.collapsed ? "Expand Group" : "Collapse Group" },
-      { id: "ungroup", label: "Ungroup" },
+      { id: "toggle", label: group.collapsed ? "展开分组" : "折叠分组" },
+      { id: "ungroup", label: "取消分组" },
     ];
     const selection = await tabs.openMenu({
       x: point?.x ?? Math.round(rect.left),
@@ -267,7 +267,7 @@ export function GroupedTabs(props: Props) {
           }
         }}
       >
-        {tab.loading ? <span className="spinner" aria-label="Loading" /> : tab.favicon
+        {tab.loading ? <span className="spinner" aria-label="加载中" /> : tab.favicon
           ? <img className="favicon" alt="" draggable={false} src={tab.favicon} />
           : <span className="favicon fallback" aria-hidden><TabIcon name="page" size={16} /></span>}
         {!slim && !tab.pinned && <span className="grouped-label" data-tooltip-label>{tabLabel(tab)}</span>}
@@ -315,7 +315,7 @@ export function GroupedTabs(props: Props) {
         if (event.relatedTarget instanceof Node && !event.currentTarget.contains(event.relatedTarget)) setEditingId(null);
       }}>
         <span className="grouped-dot" aria-hidden />
-        <input autoFocus aria-label="分组名称" placeholder="Name" value={draftName} maxLength={48} onChange={(event) => {
+        <input autoFocus aria-label="分组名称" placeholder="分组名称" value={draftName} maxLength={48} onChange={(event) => {
           const name = event.target.value;
           setDraftName(name);
           setGroups(liveGroups.map((item) => item.id === group.id ? { ...item, name } : item));
