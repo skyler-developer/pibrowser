@@ -2549,6 +2549,15 @@ async function verifyNewTabWindow(window, js) {
   // checks, which end on the first press settling the mark, and before the tab navigates away.
   await js(() => document.querySelector(".agent-panel.new-tab.empty .session-reference").click());
   await until("new-tab reference picker opens", () => js(() => Boolean(document.querySelector(".agent-panel.new-tab.empty .tab-picker"))));
+  // B-061: Tabbit's reference surface extends 4px past the input card's end edge (828 vs 824 on
+  // a wide window). The picker/card delta is card-width independent, so the narrow window this
+  // scenario runs in verifies the same contract.
+  assert.deepEqual(await js(() => {
+    const picker = document.querySelector(".agent-panel.new-tab.empty .tab-picker");
+    const card = document.querySelector(".agent-panel.new-tab.empty .agent-input").getBoundingClientRect();
+    const rect = picker.getBoundingClientRect();
+    return [Math.round(rect.width - card.width), Math.round(rect.left - card.left), getComputedStyle(picker).borderRadius];
+  }), [4, 0, "20px"], "the new-tab reference picker keeps Tabbit's card+4px width and 20px radius");
   assert.deepEqual(await js(() => {
     const input = document.querySelector(".tab-picker-search input");
     return [document.activeElement === input, getComputedStyle(input).outlineStyle, getComputedStyle(input.parentElement).outlineStyle];

@@ -580,6 +580,10 @@
 .tab-picker { position: absolute; inset-inline: 0; bottom: calc(100% + 8px); z-index: 6; display: flex; flex-direction: column; gap: 6px; overflow: auto; padding: 8px 12px 8px 8px; border-radius: 20px; background: var(--agent-popover); box-shadow: var(--shadow-pop); font-size: 13px; line-height: 18px; }
 .tab-picker.below { top: calc(100% + 8px); bottom: auto; }
 .agent-panel:not(.new-tab) .tab-picker { padding: 8px 8px 0; }
+/* B-061: Tabbit's new-tab reference surface is 4px wider than the input card (828 vs 824) and
+   start-aligned with it, on both the empty and the session card — extend the picker past the
+   card's end edge the same way. The sidebar variant stays card-wide (unmeasured). */
+.agent-panel.new-tab .tab-picker { margin-inline-end: -4px; }
 .tab-picker-search { flex: none; }
 .tab-picker-scopes { display: flex; flex: none; gap: 24px; padding: 0 8px; }
 .tab-picker-scopes > button { position: relative; height: 32px; padding: 0; border-radius: 8px; color: var(--muted); font: inherit; }
