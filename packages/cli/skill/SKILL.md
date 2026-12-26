@@ -1,7 +1,7 @@
 ---
 name: pibrowser
 description: Drive PI 浏览器 (a real Chromium browser with the user's logins) from any agent that can run shell commands. Use it when the user asks to browse, read, fill, scrape or automate web pages with their existing sessions — the CLI takes whole Playwright JavaScript programs on stdin and returns JSON receipts.
-version: 0.1.10
+version: 0.1.13
 ---
 
 # PI 浏览器 CLI
@@ -30,10 +30,13 @@ JS
 ```
 
 The first script in a task runs with one blank task page already open (`page` is that page),
-like Tabbit's implicit page. Later scripts keep the same `page`, `context` and every global.
-You do not need to run `diagnose` before starting a task. Use it when you need the window's
-tabs or are picking up after a browser restart; it only reads the registry and creates no task,
-worker or blank tab.
+like Tabbit's implicit page. Pass `--claim tab:<id>` (the number `diagnose` prints as `tab-17`)
+to start the task in tabs the user already has open instead: the task claims them before it
+opens anything, so no blank page appears, the first claimed tab is `page`, and a tab it may not
+take fails the command instead of running your script on a blank page. Later scripts keep the
+same `page`, `context` and every global. You do not need to run `diagnose` before starting a
+task. Use it when you need the window's tabs or are picking up after a browser restart; it only
+reads the registry and creates no task, worker or blank tab.
 
 ## Commands
 
@@ -41,7 +44,8 @@ worker or blank tab.
 |---|---|
 | Start the browser | `"$pibrowser_cli" ensure-running [--timeout-ms MS]` |
 | List tabs | `"$pibrowser_cli" diagnose` |
-| Run JavaScript | `"$pibrowser_cli" nodejs --task NAME --effect read|mutate [--request-id ID] [--timeout-ms MS] < script.js` |
+| Run JavaScript | `"$pibrowser_cli" nodejs --task NAME --effect read|mutate [--request-id ID] [--claim tab:ID]... [--timeout-ms MS] < script.js` |
+| Claim tabs | `"$pibrowser_cli" claim --task NAME --claim tab:ID` |
 | Finish a task | `"$pibrowser_cli" finish --task NAME` |
 | Poll a receipt | `"$pibrowser_cli" receipt --task NAME --request-id ID [--wait-ms MS]` |
 | Show usage | `"$pibrowser_cli" help` (or `--help`) |
@@ -51,28 +55,47 @@ worker or blank tab.
 1. **Declare mutations.** Any script that changes external state — clicks, forms, submits,
    purchases — must run with `--effect mutate --request-id ID`. Before clicking, wait for the
    control to be visible and enabled and check that the page is not asking for login. Retrying
-   the same ID returns the original receipt without running the script again. Never re-send a
+   the same ID returns the original receipt without running the script again. Request IDs
+   belong to the task name's persistent receipt journal, not to one open task: they survive
+   `finish`, and reopening the same task name keeps old IDs. Use a fresh, unique ID for every
+   new action or cleanup round (for example include a round or timestamp); a constant ID such
+   as `cleanup` returns the old receipt and skips the new work. A replayed receipt includes
+   `replayed: true`; inspect the current page state before relying on it. Never re-send a
    mutation with a new ID after an unclear outcome; check the receipt and visible page state
    first. A read run (`--effect read`) is not idempotent, and a failed one carries no
-   "may have applied changes" warning.
+   "may have applied changes" warning. A failed mutation's message ends by saying whether the
+   script sent any input before it failed: when it says no input reached a page, nothing was clicked
+   or typed up to that point, but navigation, `page.evaluate`, `fetchPage`, request calls,
+   `selectOption`, `setInputFiles` and a promise the script left running are not covered and may
+   still change state.
 2. **One task, one name.** `--task NAME` names one task: its pages, selected `page`, and
    properties on `globalThis` survive between calls. Ordinary `var`/`let`/`const` declarations
    are local to one call (each script runs as an async function body), so keep cross-call
    values on `globalThis` or re-read the page. Finish it (`finish`) when done to release its
-   thread; its pages stay open as tabs in the browser (they show up as claimable tabs for
-   other tasks afterwards).
+   thread; its pages and receipts stay (reopening the same name keeps its receipt journal,
+   so old request IDs still replay their old receipts, and its pages show up as claimable tabs
+   for other tasks afterwards). Close pages you opened with `page.close()` before `finish`
+   when you want a clean window, and never claim another claimable tab just to clean it up.
+   A page that never showed anything — the blank page a task starts with, or a
+   `context.newPage()` you never navigated — is closed for you when the task ends; every page
+   that ever committed a document stays in the window as the user's own.
 3. **Read `tabList()` before touching other tabs.** Inside a script, `tabList()` lists every
    tab with whether `claimTab(tabId)` may lend it to you. The task's own pages do not appear in
-   that list — they are yours already. Claimed tabs stay the user's: closing is give-back only,
-   and their navigation by the user takes them back.
+   that list — they are yours already. `--claim tab:<id>` on the command line claims tabs before
+   the task's first page exists; claim anything else inside a script with `claimTab(tabId)`.
+   Claimed tabs stay the user's: closing is give-back only, and their navigation by the user
+   takes them back.
 4. **Login, captcha and payment endpoints are the user's.** The contract hands these back —
    see references/recovery.md when a receipt says `AUTHENTICATION_REQUIRED`.
 5. **Read the receipt, not your assumptions.** A receipt with `status: "ok"` only means the
    script finished; check `attention` and `issues` (and `value.ok` when your script returns it)
    before treating the run as successful. `attention: "error"` marks an ok receipt that contains
-   an error issue. A receipt with `status: "uncertain"` means the outcome is unknown; a transport
-   error means it is unknown; both times you inspect the page (`page.url()`, `tabList()`) before
-   repeating anything. Its `value` is your script's return value as JSON: `return {count, last}`
+   an error issue. Issues from the page's own background requests (a GET answering 4xx other than
+   401/403, a GET the page itself aborted) are warnings or info: they stay listed under `issues` but
+   do not raise it. A receipt
+   with `status: "uncertain"` means the outcome is unknown; a transport error means it is unknown;
+   both times you inspect the page (`page.url()`, `tabList()`) before repeating anything. Its
+   `value` is your script's return value as JSON: `return {count, last}`
    arrives as an object at `.value.count`, with no `JSON.stringify` needed; results over 100,000
    serialized characters come back as truncated text.
 6. **Wait for the state you read.** `domcontentloaded` can fire while the content, list or
@@ -81,12 +104,12 @@ worker or blank tab.
    `page.waitForFunction()`); never replace that wait with `waitForTimeout()`.
 
 Injected in every script: `page` (the task's implicit page — the first one is open when the
-first script runs), `context`, `pages()`, `usePage(page)`, `claimTab(tabId)`, `tabList()`,
-`artifactPath(name)`, `writeArtifact(name, data, encoding?)`, `fetchPage(url, options?)`,
-`assert`, `expect`, `reportIssue(code)`. `artifactPath(name)` only returns a path inside the
-task's artifact directory; the name may add relative subdirectories (for example
-`"data/books.csv"`, no absolute paths or `..`). `writeArtifact` creates the directories and
-writes the text or binary data there:
+first script runs, or the first tab `--claim` took), `context`, `pages()`, `usePage(page)`,
+`claimTab(tabId)`, `tabList()`, `artifactPath(name)`, `writeArtifact(name, data, encoding?)`,
+`fetchPage(url, options?)`, `assert`, `expect`, `reportIssue(code)`. `artifactPath(name)` only
+returns a path inside the task's artifact directory; the name may add relative subdirectories
+(for example `"data/books.csv"`, no absolute paths or `..`). `writeArtifact` creates the
+directories and writes the text or binary data there:
 
 ```js
 const report = writeArtifact("report.md", "# Result\nDone.\n");
@@ -121,7 +144,12 @@ text but never matches, so the fill waits until it times out (read the DOM first
 a locator or frame locator has no `waitForTimeout` (wait on a condition inside the frame, or call
 `page.waitForTimeout(...)`).
 Error receipts append a `Hint:` line for these and for locator timeouts; inspect the page instead
-of retrying a mutation.
+of retrying a mutation. When an action fails because its control is disabled or hidden, the message
+carries an `Element:` line with the control's state and the text its `aria-describedby` or `title`
+points to (GitHub, for example, states the reason for a disabled button only there): read it
+before probing the page again.
+
+The browser's debugging port is not an automation entry; drive pages through this CLI only.
 
 Read `references/cli.md` when you need command semantics, exit codes or receipt fields, and
 `references/recovery.md` when a receipt's `status` is not `ok`, it carries `attention: "error"`,

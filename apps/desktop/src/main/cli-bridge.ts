@@ -38,7 +38,13 @@ export class CliBridge {
       case "diagnose":
         return this.diagnose(agent, frame.task);
       case "nodejs": {
-        if (!agent.cliTaskNames().includes(frame.task)) await agent.openCliTask(frame.task);
+        // `--claim` takes the user's tabs before the task's implicit page exists, so a task that
+        // works in tabs the user already has open leaves no blank tab behind (ADR 0028). On an
+        // open task the same flag claims them now; a tab the task may not take fails the command
+        // instead of running the script against a page the caller never asked for.
+        const claims = frame.claims ?? [];
+        if (!agent.cliTaskNames().includes(frame.task)) await agent.openCliTask(frame.task, claims);
+        else if (claims.length > 0) await agent.claimCliTask(frame.task, claims);
         // `--timeout-ms` is how long the caller waits for a receipt; when it exceeds the REPL's
         // default execution deadline (120 s in browser-repl.ts), the script may use the whole
         // window instead of being killed at 120 s while the caller still waits. Smaller values
@@ -47,8 +53,20 @@ export class CliBridge {
         return agent.runCliTask(frame.task, { code: frame.code, effect: frame.effect, requestId: frame.requestId, waitMs: frame.timeoutMs, deadlineMs });
       }
       case "claim": {
-        if (!agent.cliTaskNames().includes(frame.task)) await agent.openCliTask(frame.task);
-        return { status: "ok", value: "task-opened", claimed: frame.claims, note: "claim inside a script with claimTab(tabId) from tabList()" };
+        // The CLI always sends claims; another authenticated client may omit them, so default like
+        // the nodejs branch does instead of crashing on undefined.
+        const claims = frame.claims ?? [];
+        const { claimed } = agent.cliTaskNames().includes(frame.task)
+          ? await agent.claimCliTask(frame.task, claims)
+          : await agent.openCliTask(frame.task, claims);
+        return {
+          status: "ok",
+          value: "task-opened",
+          claimed: claimed.map((entry) => ({ tabId: entry.tabId, url: entry.url })),
+          note: agent.cliTaskNames().includes(frame.task)
+            ? "the claimed tabs are in pages(); page stays the task's existing page"
+            : "the claimed tabs are in pages(); the first one is page",
+        };
       }
       case "resume": {
         if (!agent.cliTaskNames().includes(frame.task)) throw new Error("No CLI task with this name is open; open it with nodejs first.");

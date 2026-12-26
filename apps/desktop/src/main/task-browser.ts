@@ -8,9 +8,13 @@ import type { TabManager } from "./tabs";
 
 type Json = Record<string, unknown>;
 interface Command { id: number; method: string; params?: Json; sessionId?: string; cursor?: { label?: unknown; wholeGesture?: unknown } }
-interface Target { id: string; tabId: string; contents: WebContents; primary: string; removeDestroyedListener(): void; /** Removes the debugger's message listener this target's attachment registered; set only while attached. */ removeDebuggerListener?: () => void; /** CDP target id of the page that opened this popup, while that opener is in scope. */ openerId?: string; /** Set on a user tab the model claimed: it stays the user's and is only lent to the task. */ claimed?: boolean; /** Set on a popup adopted from the user's own tab: it keeps the user's site blocklist on task navigations (ADR 0021). */ inheritsBlocklist?: boolean; /** Source popups must not leak into a later task-scope inventory during connection handoff. */ sourcePopup?: boolean }
+interface Target { id: string; tabId: string; contents: WebContents; primary: string; removeDestroyedListener(): void; /** Removes the debugger's message listener this target's attachment registered; set only while attached. */ removeDebuggerListener?: () => void; /** CDP target id of the page that opened this popup, while that opener is in scope. */ openerId?: string; /** Set on a user tab the model claimed: it stays the user's and is only lent to the task. */ claimed?: boolean; /** Set on a popup adopted from the user's own tab: it keeps the user's site blocklist on task navigations (ADR 0021). */ inheritsBlocklist?: boolean; /** Source popups must not leak into a later task-scope inventory during connection handoff. */ sourcePopup?: boolean; /** Set once the page committed a document other than its blank start, so a task never closes a page that showed anything. */ navigated?: boolean }
 /** A tab outside the task that `list_tabs` offers to claim, or names the reason it cannot be. */
 export interface ClaimableTab { tabId: string; url: string; title: string; claimable: boolean; reason?: string }
+/** One tab a `--claim` brought into the task, as the control plane reports it. */
+export interface ClaimedTab { claim: string; tabId: string; url: string }
+/** One `--claim` value the task could not take, with the reason the tab inventory gives. */
+export interface RefusedClaim { claim: string; reason: string }
 export interface SourceTab { tabId: string; url: string; title: string; navigationVersion: number }
 interface Connection {
   id: number;
@@ -30,6 +34,19 @@ const SOURCE_READ_WORLD = 1001;
 export function isTaskPageUrl(url: string): boolean {
   const parsed = URL.parse(url);
   return parsed !== null && (["http:", "https:", "file:"].includes(parsed.protocol) || parsed.href === "about:blank");
+}
+
+/** The address of a page that shows nothing: the document every task page starts on, and what a
+ * navigation that never committed leaves behind. */
+function isBlankPageUrl(url: string): boolean {
+  return url === "" || url === "about:blank";
+}
+
+/** The shell's tab id behind a `--claim tab:17` value: the flag names the number `diagnose` prints
+ * as `tab-17`. Anything else is refused rather than guessed at. */
+function claimTabId(claim: string): string | undefined {
+  const match = /^tab:(\d+)$/.exec(claim);
+  return match ? `tab-${match[1]}` : undefined;
 }
 
 /** Public CDP subset for Playwright, rooted in WebContents already owned by this task. No browser
@@ -55,6 +72,9 @@ export class TaskBrowser {
   /** Tabs this turn claimed. A new connection takes them back, so a scope change does not drop a claim;
    * the user taking a tab back removes it. */
   private claimedTabIds: string[] = [];
+  /** Set when the task opened on tabs the user already had (`--claim`): its implicit page is opened
+   * only if every claim fails, so a task that works in the user's tabs leaves no blank tab behind. */
+  private implicitPageDeferred = false;
   private readonly snapshotTimer: NodeJS.Timeout;
   private readonly tabs: TabManager;
   private readonly source: SourceTab | null;
@@ -227,16 +247,34 @@ export class TaskBrowser {
     this.claimedTabIds = [];
     clearInterval(this.snapshotTimer);
     this.closeConnection();
-    for (const target of this.targets.values()) {
+    for (const target of [...this.targets.values()]) {
       target.removeDestroyedListener();
       this.tabs.clearPopupHooks(target.tabId);
       // The task is over: a page kept in the rail is the user's own again, so it no longer closes
       // the sidebar by being in front (PRD §10 第 69 项).
       this.tabs.setOpenedByTask(target.tabId, false);
+      // A page the task opened and never navigated holds nothing the user could want: the
+      // implicit page of a task that claimed a tab instead, a page whose first navigation never
+      // committed, or a `context.newPage()` a script left behind. Keeping it would leave an empty
+      // tab in the rail that no task can ever use again (an about:blank tab is not claimable).
+      if (this.isUnusedTaskPage(target)) {
+        this.tabs.closeTaskPage(target.tabId);
+        continue;
+      }
       this.tabs.releaseTaskTab(target.tabId);
       this.tabs.retainResult(target.tabId, this.conversation);
     }
     this.targets.clear();
+  }
+
+  /** A task page that never left its blank document. Claimed tabs, popups of the user's own pages
+   * and pages a receipt gave a role stay with the user whatever they show. */
+  private isUnusedTaskPage(target: Target): boolean {
+    if (target.claimed || target.inheritsBlocklist || target.sourcePopup) return false;
+    if (target.contents.isDestroyed() || target.navigated === true) return false;
+    if (!isBlankPageUrl(target.contents.getURL())) return false;
+    const role = this.tabs.tab(target.tabId)?.taskRole;
+    return role === undefined || role === "scratch";
   }
 
   retainedTabIds(): string[] {
@@ -518,6 +556,14 @@ export class TaskBrowser {
           // The user moved, closed or handed the tab to another task meanwhile; it is no longer claimed.
           this.claimedTabIds = this.claimedTabIds.filter((id) => id !== tabId);
         }
+      }
+      // A task that asked for tabs the user already had open starts without an implicit page, and
+      // every claim can still fail (the user closed or lent the tab meanwhile). The blank page a
+      // script expects as `page` is opened here rather than never; without it the first script
+      // would run with no page at all.
+      if (this.implicitPageDeferred && this.targets.size === 0 && !this.released && this.connection === active) {
+        this.implicitPageDeferred = false;
+        await this.create();
       }
     }
     if (this.connection !== active) throw new Error("Task browser disconnected");
@@ -895,6 +941,57 @@ export class TaskBrowser {
     await this.creating.catch(() => {});
   }
 
+  /** Claims tabs for the task (the CLI's `--claim tab:<id>`, ADR 0028). A task that opens on tabs
+   * the user already has gets no implicit page, so starting it leaves no blank tab behind; a tab
+   * the task may not take is reported instead of silently running the script on a blank page.
+   * Every claim is checked before anything is lent: a half-claimed task would work on pages the
+   * caller never asked for. Without a connection yet the tabs are only reserved; `initialize`
+   * lends them when the worker connects, and opens the implicit page if every claim failed. */
+  async claimTabs(claims: readonly string[]): Promise<{ claimed: ClaimedTab[]; refused: RefusedClaim[] }> {
+    const refused: RefusedClaim[] = [];
+    const lendable: { claim: string; tabId: string }[] = [];
+    for (const claim of claims) {
+      const tabId = claimTabId(claim);
+      if (tabId === undefined) {
+        refused.push({ claim, reason: `"${claim}" is not a tab:<id> value` });
+        continue;
+      }
+      const reason = this.claimBlock(tabId);
+      if (reason) refused.push({ claim, reason });
+      else lendable.push({ claim, tabId });
+    }
+    if (refused.length > 0) return { claimed: [], refused };
+    const claimed: ClaimedTab[] = [];
+    for (const { claim, tabId } of lendable) {
+      const active = this.connection?.scope === "task" ? this.connection : undefined;
+      try {
+        if (active) {
+          await (active.initializing ??= this.initialize(active));
+          const { url } = await this.claim(tabId, active);
+          claimed.push({ claim, tabId, url });
+        } else {
+          this.reserveClaim(tabId);
+          claimed.push({ claim, tabId, url: this.tabs.tab(tabId)?.view.webContents.getURL() ?? "" });
+        }
+      } catch (error) {
+        refused.push({ claim, reason: (error as Error).message });
+      }
+    }
+    if (claimed.length > 0) this.implicitPageDeferred = true;
+    return { claimed, refused };
+  }
+
+  /** Remembers a claim made before the worker connected, exactly as a claim inside a script marks
+   * the tab: it is the user's again in the strips, and `initialize` lends it on the first
+   * connection. */
+  private reserveClaim(tabId: string): void {
+    if (this.claimedTabIds.includes(tabId)) return;
+    this.tabs.setTaskGroup(tabId, undefined);
+    this.tabs.setOpenedByTask(tabId, false);
+    this.claimedTabIds.push(tabId);
+    this.tabs.activate(tabId);
+  }
+
   private async create(): Promise<Target> {
     const tab = await this.tabs.createTaskTab("about:blank", (contents) => this.applyPolicy(contents, true));
     // The tab joins the conversation's strip group (Tabbit parity, B-034); a first turn may not
@@ -922,8 +1019,22 @@ export class TaskBrowser {
 
   private trackTarget(id: string, tabId: string, contents: WebContents, onDestroyed: (target: Target) => void): Target {
     const destroyed = () => onDestroyed(target);
-    const target = { id, tabId, contents, primary: randomUUID(), removeDestroyedListener: () => contents.removeListener("destroyed", destroyed) };
+    // What a task page committed decides whether it is still worth keeping when the task ends: a
+    // page that never left its blank document is an empty tab, and an about:blank tab can neither
+    // be claimed by a later task nor closed by one.
+    const navigated = (_event: unknown, url: string) => { if (!isBlankPageUrl(url)) target.navigated = true; };
+    const target: Target = {
+      id,
+      tabId,
+      contents,
+      primary: randomUUID(),
+      removeDestroyedListener: () => {
+        contents.removeListener("destroyed", destroyed);
+        contents.removeListener("did-navigate", navigated);
+      },
+    };
     contents.once("destroyed", destroyed);
+    contents.on("did-navigate", navigated);
     return target;
   }
 

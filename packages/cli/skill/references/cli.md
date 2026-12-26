@@ -42,7 +42,7 @@ the shell's tab registry directly and creates no task, REPL worker or blank tab.
 page appears as not claimable because another task is using it. Running it before starting a
 task is unnecessary; use it to inspect the window or recover after a restart.
 
-### `nodejs --task NAME --effect read|mutate [--request-id ID] [--timeout-ms MS]`
+### `nodejs --task NAME --effect read|mutate [--request-id ID] [--claim tab:ID]... [--timeout-ms MS]`
 
 Reads the whole script from stdin and runs it as an async function body in the named task:
 `page`, the other injected values and properties set on `globalThis` survive between calls;
@@ -57,34 +57,64 @@ overwrite. It returns `{ok, status, url, contentType, bytes, headers, text | jso
 HTTP errors return `ok: false`, while network, parsing and size failures throw. Use it instead of
 waiting for Playwright download events, which this connection does not emit. Dynamic `import()`
 works inside scripts. `--effect` declares whether the run reads or mutates; it is required on
- every `nodejs` call. `--effect mutate` without `--request-id` is refused before anything runs,
- and `--request-id` is required for mutating runs and makes them idempotent. A read run
- (`--effect read`) is not idempotent, and a failed one gets no may-have-applied-changes warning.
+every `nodejs` call. `--effect mutate` without `--request-id` is refused before anything runs,
+and `--request-id` is required for mutating runs and makes them idempotent. `--request-id`
+scopes to the task name's receipt journal, which persists across `finish` and reopening the
+same task name, not to one open task session: retrying the same script, effect and scope under
+the same ID returns the old receipt without executing, while the same ID with a different
+script is rejected. Use a new unique ID for every new action or cleanup round; a constant such
+as `cleanup` crosses rounds and replays an old receipt. A read run
+(`--effect read`) is not idempotent, and a failed one gets no may-have-applied-changes warning; a failed
+mutation's last message line states whether the script sent any input to a page.
 `--timeout-ms` only bounds how long this call waits for the receipt — the script keeps running;
 poll with `receipt`. The CLI itself also has a bounded client wait (server wait plus 15 s grace;
 30 s for control commands and 120 s for `finish`): if the browser answers nothing it exits 2 with
 `CLI_TRANSPORT_ERROR` and names the next check instead of hanging forever. The script may still be
 running, so query its receipt or `diagnose` before repeating any mutation.
 
+`--claim tab:<id>` (repeatable; `<id>` is the number `diagnose` prints as `tab-17`) claims the
+user's tabs for this task. On a task that is not open yet the claims are taken before the task's
+implicit page exists, so starting a task in tabs the user already has open leaves no blank tab
+behind and the first claimed tab is `page`; if every claim fails when the worker connects, the
+blank page is opened after all. On an open task the same flag claims the tabs now. A tab the
+task may not take (in use by another task, a browser page, a blocked site, an unknown id) refuses
+the command with exit 1 and nothing runs — run `diagnose` and claim what it lists instead.
+Claims made inside a script with `claimTab(tabId)` work exactly as before.
+
+### `claim --task NAME --claim tab:ID`
+
+Opens the task if needed and claims the named tabs, without running a script. JSON on stdout:
+`{status, value: "task-opened", claimed: [{tabId, url}], note}`; the claimed tabs are in
+`pages()` and the first one is `page`. The same refusals as `--claim` on `nodejs` apply.
+
 ### `receipt --task NAME --request-id ID [--wait-ms MS]`
 
 Returns the receipt for a request id without running anything again. `queued`/`running` means
-still in flight; poll again. Unknown id (task finished, browser restarted) is exit 1.
+still in flight; poll again. Unknown id, or a task name that is not currently open (for
+example after `finish` until `nodejs` reopens that name), is exit 1.
 
 ### `finish --task NAME`
 
 Ends the task's REPL. Its tabs and receipts stay; its `globalThis` values are gone. After
-finish, the task name is free for a new task.
+finish, the task name is free for a new task, but the new task keeps the name's receipt
+journal, so old request IDs still replay their old receipts. Start new work with new IDs.
+Close the task's own pages with `page.close()` before finishing when a clean window matters;
+a page left open becomes claimable to other tasks, and you should not claim another tab just
+to clean it up. A page that never showed anything — the blank page a task starts with, a page
+whose first navigation never committed, or a `context.newPage()` you never navigated — is closed
+for you when the task ends, because an empty tab is neither claimable nor of any use to the
+user. Every page that ever committed a document stays in the window as the user's own.
 
 ## Receipt fields
 
 | Field | Meaning |
 |---|---|
 | `request_id` | The id this receipt belongs to (yours, or generated) |
+| `replayed` | `true` when no script ran for this response: `nodejs` reused a settled request id, or `receipt` returned a stored receipt; absent on fresh runs |
 | `status` | `ok`, `error`, `uncertain`, `queued`, `running`; `ok` means the script finished, not that the task succeeded |
 | `attention` | `"error"` on a `nodejs`/`receipt` response when `status` is `ok` and `issues` contains an error; absent otherwise |
 | `value` | `ok`: the script's return value as JSON — objects, arrays, numbers, booleans and null keep their JSON types; results over 100,000 serialized characters are truncated text |
-| `message` | `error`/`uncertain`: what happened and the next action |
+| `message` | `error`/`uncertain`: what happened and the next action. An `error` may carry an `Element:` line (the control a failed locator action targeted: its state and the text its `aria-describedby` or `title` points to) and a `Hint:` line for known causes; a failed mutation's last line says whether the script sent any input to a page (see recovery) |
 | `issues` | Structured problems (see recovery); an error issue can coexist with `status: "ok"` |
 | `outcome` | Page-level facts: url, opened/closed pages, roles |
 | `recovery` | Cancellation source, responsive flag, retained tab ids |

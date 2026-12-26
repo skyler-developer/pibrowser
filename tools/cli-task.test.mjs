@@ -128,7 +128,7 @@ test("a CLI task expires only after its running and queued scripts settle", asyn
     assert.equal(finished.mock.callCount(), 1);
 
     const reopened = new BrowserRepl({ taskDir, taskTransport });
-    assert.deepEqual(await reopened.run(firstRun), { ...result, request_id: "first" });
+    assert.deepEqual(await reopened.run(firstRun), { ...result, request_id: "first", replayed: true });
     await reopened.finish();
   } finally {
     first.resolve(result);

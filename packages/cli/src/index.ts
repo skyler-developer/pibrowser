@@ -481,4 +481,31 @@ const USAGE = `usage: pibrowser-cli <command> [options]
   finish --task NAME
   skill install | uninstall
   help | --help | -h
+
+Quick start. A script is Playwright JavaScript read from stdin; one JSON receipt is written to stdout:
+
+pibrowser-cli nodejs --task "Read example" --effect read <<'JS'
+await page.goto("https://example.com/", { waitUntil: "domcontentloaded" });
+return { title: await page.title(), url: page.url() };
+JS
+
+The first script of a task starts with one blank task page as \`page\`; pass --claim tab:ID (the
+number diagnose prints as tab-17) to start it in a tab the user already has open instead, which
+claims that tab first and opens no blank page. \`page\`, the other injected values and properties
+set on \`globalThis\` survive between the task's calls; plain variables do not.
+Injected in every script: page, context, pages(), usePage(page), tabList(), claimTab(tabId),
+artifactPath(name), writeArtifact(name, data), fetchPage(url, options), assert, expect,
+reportIssue(code).
+
+A script that clicks, fills or submits runs with --effect mutate --request-id ID; sending the same
+ID again returns the stored receipt instead of running again. Exit 0 means a receipt arrived: read
+its status, attention, issues and value before treating the run as successful.
+
+A task page that never showed anything — the blank page a task starts with, or a page whose first
+navigation never committed — is closed when the task ends; every page that committed a document
+stays in the window.
+
+The full guide (receipt fields, recovery, examples) ships as a skill: run \`pibrowser-cli skill
+install\`, then read SKILL.md in the directory it prints. Automation goes through this CLI only; the
+browser's debugging port is not an automation entry.
 `;

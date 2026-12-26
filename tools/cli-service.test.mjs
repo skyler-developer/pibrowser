@@ -436,3 +436,53 @@ test("concurrent clients keep separate authentication and multi-chunk responses"
   a.end();
   b.end();
 });
+
+test("the bridge claims the requested tabs before it opens a task", async () => {
+  const { CliBridge } = await import("../apps/desktop/src/main/cli-bridge.ts");
+  const calls = [];
+  const claimedTab = (claim) => ({ claim, tabId: claim.replace(":", "-"), url: `https://example.com/${claim}` });
+  const bridge = new CliBridge({
+    shells: () => [{
+      agent: {
+        cliTaskNames: () => [],
+        openCliTask: async (task, claims) => (calls.push(["open", task, claims]), { claimed: claims.map(claimedTab), refused: [] }),
+        claimCliTask: async (task, claims) => (calls.push(["claim", task, claims]), { claimed: claims.map(claimedTab), refused: [] }),
+        runCliTask: async () => ({ status: "ok", value: 1 }),
+      },
+    }],
+  });
+  await bridge.handle({ type: "request", command: "nodejs", id: 1, task: "t1", effect: "read", claims: ["tab:17"], code: "return 1;" });
+  assert.deepEqual(calls, [["open", "t1", ["tab:17"]]], "a new task is opened with its claims, before any script runs");
+  const claim = await bridge.handle({ type: "request", command: "claim", id: 2, task: "t2", claims: ["tab:18"] });
+  assert.deepEqual(calls.at(-1), ["open", "t2", ["tab:18"]]);
+  assert.deepEqual(claim.claimed, [{ tabId: "tab-18", url: "https://example.com/tab:18" }]);
+  // A task without claims opens exactly as before: no claim call reaches the agent.
+  await bridge.handle({ type: "request", command: "nodejs", id: 3, task: "t3", effect: "read", code: "return 1;" });
+  assert.deepEqual(calls.at(-1), ["open", "t3", []]);
+});
+
+test("an open task takes a later --claim, and a refused claim fails the command", async () => {
+  const { CliBridge } = await import("../apps/desktop/src/main/cli-bridge.ts");
+  const calls = [];
+  const bridge = new CliBridge({
+    shells: () => [{
+      agent: {
+        cliTaskNames: () => ["t1"],
+        openCliTask: async () => { throw new Error("the task is already open"); },
+        claimCliTask: async (task, claims) => {
+          calls.push([task, claims]);
+          if (claims.includes("tab:9")) throw new Error("--claim refused: tab:9 (Only regular web pages can be claimed)");
+          return { claimed: claims.map((claim) => ({ claim, tabId: claim.replace(":", "-"), url: "https://example.com/" })), refused: [] };
+        },
+        runCliTask: async () => ({ status: "ok", value: 1 }),
+      },
+    }],
+  });
+  await bridge.handle({ type: "request", command: "nodejs", id: 1, task: "t1", effect: "read", claims: ["tab:17"], code: "return 1;" });
+  assert.deepEqual(calls, [["t1", ["tab:17"]]], "the claims of a later call are taken instead of ignored");
+  await assert.rejects(
+    () => bridge.handle({ type: "request", command: "nodejs", id: 2, task: "t1", effect: "read", claims: ["tab:9"], code: "return 1;" }),
+    /--claim refused: tab:9/,
+    "a tab the task may not take refuses the command instead of running the script on a blank page",
+  );
+});

@@ -164,3 +164,110 @@ test("finishing a task gives its kept pages back to the user for the sidebar", (
   browser.finish();
   assert.deepEqual(opened, [["tab-1", false]]);
 });
+
+test("a task page that never left its blank document is closed instead of left in the rail", () => {
+  const closed = [];
+  const released = [];
+  const tabs = {
+    tab: (id) => ({ taskRole: id === "tab-5" ? "result" : "scratch" }),
+    clearPopupHooks: () => {},
+    setOpenedByTask: () => {},
+    releaseTaskTab: (id) => released.push(id),
+    retainResult: () => {},
+    closeTaskPage: (id) => closed.push(id),
+  };
+  const browser = new TaskBrowser(tabs, null, () => [], () => () => {});
+  const page = (url) => ({ isDestroyed: () => false, isCrashed: () => false, getURL: () => url, getTitle: () => "", debugger: { sendCommand: async () => ({}) } });
+  const target = (id, tabId, url, extra = {}) => ({ id, tabId, contents: page(url), primary: `P-${id}`, removeDestroyedListener() {}, ...extra });
+  // The implicit page of a task that never navigated it, and one whose first navigation never committed.
+  browser.targets.set("T1", target("T1", "tab-1", "about:blank"));
+  browser.targets.set("T2", target("T2", "tab-2", ""));
+  // A page with content, one that committed a document before going blank, one a receipt kept, and
+  // a tab the task only borrowed: all of them stay with the user.
+  browser.targets.set("T3", target("T3", "tab-3", "https://example.com/"));
+  browser.targets.set("T4", target("T4", "tab-4", "about:blank", { navigated: true }));
+  browser.targets.set("T5", target("T5", "tab-5", "about:blank"));
+  browser.targets.set("T6", target("T6", "tab-6", "about:blank", { claimed: true }));
+  browser.finish();
+  assert.deepEqual(closed, ["tab-1", "tab-2"], "only the pages that never showed anything are closed");
+  assert.deepEqual(released, ["tab-3", "tab-4", "tab-5", "tab-6"], "every other page goes back to the user");
+});
+
+test("a task page counts as navigated only once it commits a document other than about:blank", () => {
+  const listeners = new Map();
+  const contents = {
+    isDestroyed: () => false,
+    once: (event, listener) => listeners.set(event, listener),
+    on: (event, listener) => listeners.set(event, listener),
+    removeListener: (event) => listeners.delete(event),
+  };
+  const browser = new TaskBrowser({ tab: () => undefined }, null, () => [], () => () => {});
+  const target = browser.trackTarget("T1", "tab-1", contents, () => {});
+  assert.equal(target.navigated, undefined);
+  listeners.get("did-navigate")({}, "about:blank");
+  assert.equal(target.navigated, undefined, "the blank document a task page starts on does not count");
+  listeners.get("did-navigate")({}, "https://example.com/");
+  assert.equal(target.navigated, true);
+  target.removeDestroyedListener();
+  assert.equal(listeners.size, 0, "a target that leaves the task stops being watched");
+});
+
+test("--claim reserves the user's tabs before the task's first page exists", async () => {
+  const activated = [];
+  const tabs = {
+    tab: (id) => ({ taskRole: undefined, view: { webContents: { getURL: () => `https://example.com/${id}` } } }),
+    taskClaimBlock: (id) => (id === "tab-9" ? "Only regular web pages can be claimed" : undefined),
+    setTaskGroup: () => {},
+    setOpenedByTask: () => {},
+    activate: (id) => activated.push(id),
+  };
+  const browser = new TaskBrowser(tabs, null, () => [], () => () => {});
+  // One refused claim refuses the whole command: a half-claimed task would work on pages the
+  // caller never asked for.
+  const mixed = await browser.claimTabs(["tab:9", "tab:7"]);
+  assert.deepEqual(mixed.claimed, []);
+  assert.deepEqual(mixed.refused, [{ claim: "tab:9", reason: "Only regular web pages can be claimed" }]);
+  assert.deepEqual(browser.claimedTabIds, [], "nothing is reserved while one claim is refused");
+  const unknown = await browser.claimTabs(["window:3"]);
+  assert.deepEqual(unknown.refused.map((entry) => entry.reason), ['"window:3" is not a tab:<id> value']);
+  const taken = await browser.claimTabs(["tab:7"]);
+  assert.deepEqual(taken.claimed, [{ claim: "tab:7", tabId: "tab-7", url: "https://example.com/tab-7" }]);
+  assert.deepEqual(taken.refused, []);
+  assert.deepEqual(browser.claimedTabIds, ["tab-7"], "the tab is lent when the worker connects");
+  assert.deepEqual(activated, ["tab-7"], "a claimed tab comes to the front, as a claim inside a script does");
+});
+
+test("a task whose claims all fail still gets the blank page its first script expects", async () => {
+  const created = [];
+  const page = () => ({
+    isDestroyed: () => false,
+    isCrashed: () => false,
+    getURL: () => "about:blank",
+    getTitle: () => "",
+    once: () => {},
+    on: () => {},
+    removeListener: () => {},
+    debugger: { isAttached: () => true, sendCommand: async () => ({}), on: () => {}, removeListener: () => {} },
+  });
+  const tabs = {
+    tab: (id) => (id === "tab-7"
+      ? { id, targetId: "T7", taskRole: undefined, view: { webContents: page() } }
+      : id === "tab-20" ? { id, targetId: "T20", taskRole: "scratch", view: { webContents: page() } } : undefined),
+    taskClaimBlock: () => undefined,
+    setTaskGroup: () => {},
+    setOpenedByTask: () => {},
+    setPopupHooks: () => {},
+    clearPopupHooks: () => {},
+    activate: () => {},
+    borrowTaskTab: () => { throw new Error("the user closed the tab meanwhile"); },
+    createTaskTab: async (url) => { created.push(url); return { id: "tab-20" }; },
+  };
+  const browser = new TaskBrowser(tabs, null, () => [], () => () => {});
+  await browser.claimTabs(["tab:7"]);
+  const sent = [];
+  await browser.receive(1, "task", { id: 1, method: "Browser.getVersion" }, (message) => sent.push(message));
+  await browser.initialize(browser.connection);
+  assert.deepEqual(created, ["about:blank"], "the implicit page is opened only after every claim failed");
+  assert.deepEqual(browser.claimedTabIds, [], "a claim that could not be lent is dropped");
+  assert.ok(sent.some((message) => message.method === "Target.attachedToTarget"), "the new page joins the connection");
+});

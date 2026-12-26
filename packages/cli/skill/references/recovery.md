@@ -19,6 +19,30 @@ the script's `value` and `outcome`/`recovery`:
 - If the script returned `{ok: false}` without an error issue, handle it from its returned fields;
   `attention` is added only for structured error issues.
 
+A page often runs its own background requests. A GET that answers 4xx other than 401 or 403 (for
+example a fragment the page prefetches that is not there) and a GET the page itself aborted
+(`net::ERR_ABORTED`) are reported as `warning` and `info`, so they do not raise `attention`. A lost
+session (401 or 403 on an API request), a server fault (5xx), a failed write (a non-GET request that
+fails or is aborted) and a navigation that was aborted stay `error` or `warning`. When a receipt shows
+only background warnings, judge the run by your script's `value` and the page, not by those issues.
+
+## status: "error"
+
+The script threw. `message` carries what happened and how to continue:
+
+- A `Hint:` line names the common cause of the failure and what to do instead.
+- An `Element:` line appears when a locator action failed because its control was disabled or hidden:
+  it names the control, its state (`disabled`, `aria-disabled="true"`, `hidden`) and the text its
+  `aria-describedby` or `title` points to, which is where many sites state the reason (GitHub:
+  "Author has reached the open pull request limit"). Read it before running another script to
+  probe the page; when the line is absent, the page did not allow the read (for example the tooltip
+  renders only on hover), so read the control yourself.
+- The last line of a failed mutation says whether the script sent any input to a page before it
+  failed. When it says no input reached a page, nothing was clicked or typed up to that point;
+  navigation, `page.evaluate`, `fetchPage`, request calls, `selectOption`, `setInputFiles` and a
+  promise the script left running (a click it did not await) are not covered. When it says input
+  was sent, inspect the page before retrying.
+
 ## status: "uncertain"
 
 The script ran but the transport dropped before the result came back. The mutation may or may

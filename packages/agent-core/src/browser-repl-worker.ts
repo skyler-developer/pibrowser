@@ -8,7 +8,7 @@ import { PassThrough } from "node:stream";
 import { pathToFileURL } from "node:url";
 import { constants as vmConstants, runInContext } from "node:vm";
 import { parentPort, workerData } from "node:worker_threads";
-import { BrowserAdapter, loadBrowserExpect, type ConnectOverCDPTransport, type Page } from "@pibrowser/browser-adapter";
+import { BrowserAdapter, loadBrowserExpect, type ConnectOverCDPTransport, type Locator, type Page } from "@pibrowser/browser-adapter";
 import type { ReplResult, ReplValue } from "./browser-repl.js";
 import {
   BrowserReceiptCollector,
@@ -18,6 +18,7 @@ import {
   type BrowserPageRole,
 } from "./browser-evidence.js";
 import { withBrowserErrorHint } from "./browser-error-hints.js";
+import { describeFailedAction, rememberFailedAction, type FailedLocatorAction } from "./browser-element-facts.js";
 import { tabTitle } from "./tab-title.js";
 import { PageIdentity, type WireMessage } from "./page-identity.js";
 import { fetchPageFromBrowser, parsePageFetchOptions } from "./page-fetch.js";
@@ -56,6 +57,8 @@ process.on("unhandledRejection", (reason) => {
 // directions; see PageIdentity for how a page is asked for its session.
 const identity = new PageIdentity();
 let activeRequestId: string | undefined;
+/** Pointer, keyboard, touch and text input commands the current run sent to pages (CDP `Input.*`). */
+let inputCommands = 0;
 const commandMeta = new Map<number, { method: string; requestId?: string }>();
 const trace = (event: BrowserTrace) => {
   if (scope !== "source") return;
@@ -70,6 +73,7 @@ const transport: ConnectOverCDPTransport = {
     const command = message as { id?: unknown; method?: unknown };
     if (typeof command.id === "number" && typeof command.method === "string") {
       commandMeta.set(command.id, { method: command.method, requestId: activeRequestId });
+      if (command.method.startsWith("Input.")) inputCommands += 1;
       trace({ stage: "cdp.send", phase: "start", commandId: command.id, method: command.method, requestId: activeRequestId });
       if (command.method.startsWith("Input.")) {
         const mouse = mouseLabels.getStore();
@@ -217,7 +221,7 @@ function helpers(): { name: string; bytes: number; modifiedMs: number }[] {
 
 type WorkerResult =
   | { status: "ok"; value?: ReplValue; image?: { data: string; mimeType: "image/png" | "image/jpeg" } }
-  | { status: "error"; message: string };
+  | { status: "error"; message: string; inputEvents?: number };
 
 /** A model-sent label (ADR 0038): whitespace collapsed and trimmed, cut like the shell cuts it; undefined for anything else. */
 function cursorLabelOf(raw: unknown): string | undefined {
@@ -253,6 +257,33 @@ function labelMouse(page: Page): void {
   });
 }
 
+/** Locator actions of the current run that rejected with an actionability failure; a failing run then
+ * describes the one it threw. */
+let failedLocatorActions: FailedLocatorAction[] = [];
+let locatorActionsTracked = false;
+const LOCATOR_ACTIONS = ["click", "dblclick", "fill", "type", "press", "check", "uncheck", "setChecked", "selectOption", "hover", "tap", "focus", "blur", "dragTo", "setInputFiles"] as const;
+
+/** Runs one locator action and remembers its rejection for a possible failure receipt. */
+function applyTrackedAction(locator: Locator, original: unknown, args: unknown[]): unknown {
+  const result = (original as (...args: unknown[]) => unknown).apply(locator, args);
+  if (result instanceof Promise) result.then(undefined, (error: unknown) => rememberFailedAction(failedLocatorActions, locator, error));
+  return result;
+}
+
+/** Wraps the locator action methods once per connection, so the worker knows which locator the failing
+ * action targeted. Locators share one prototype; a method the installed Playwright lacks is skipped. */
+function trackLocatorActions(page: Page): void {
+  const prototype = Object.getPrototypeOf(page.locator("body")) as Record<string, unknown>;
+  for (const action of LOCATOR_ACTIONS) {
+    const original = prototype[action];
+    if (typeof original !== "function") continue;
+    prototype[action] = function (this: Locator, ...args: unknown[]): unknown {
+      return applyTrackedAction(this, original, args);
+    };
+  }
+  locatorActionsTracked = true;
+}
+
 /** Pixel dimensions of a PNG or JPEG buffer read from its header. */
 function imageSize(buffer: Buffer): { width: number; height: number } {
   if (buffer.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) return { width: buffer.readUInt32BE(16), height: buffer.readUInt32BE(20) };
@@ -279,10 +310,38 @@ async function pageMetrics(): Promise<{ devicePixelRatio: number; viewport: { wi
   }
 }
 
+/** Marks the pages behind tabs the host lent to this task. Claimed pages are named by target id
+ * over the wire. Without a claim in force nothing needs identifying at all; the address match
+ * stays as the fallback for a page the wire could not identify, minus any address another page
+ * has already proven to be the task's own — the host's authoritative role refusal backs the
+ * display either way. */
+async function markHostClaimedPages(open: readonly Page[], receipts: BrowserReceiptCollector, claimedUrls: readonly string[], claimedTargets: readonly string[]): Promise<void> {
+  if (claimedTargets.length === 0 && claimedUrls.length === 0) return;
+  const knownTaskAddresses = new Set<string>();
+  const targetIds = await Promise.all(open.map((candidate) => identity.targetIdOf(candidate)));
+  for (const [index, candidate] of open.entries()) {
+    const targetId = targetIds[index];
+    if (targetId !== undefined && claimedTargets.includes(targetId)) {
+      claimedPages.add(candidate);
+      receipts.markClaimed(candidate);
+    } else if (targetId !== undefined) {
+      knownTaskAddresses.add(candidate.url());
+    }
+  }
+  for (const candidate of open) {
+    if (claimedPages.has(candidate) || !claimedUrls.includes(candidate.url()) || knownTaskAddresses.has(candidate.url())) continue;
+    claimedPages.add(candidate);
+    receipts.markClaimed(candidate);
+  }
+}
+
 async function evaluate({ code, requestId, source: original }: RunMessage): Promise<ReplResult> {
   let mark: ReturnType<BrowserReceiptCollector["begin"]> | undefined;
   let result: WorkerResult;
   activeRequestId = requestId;
+  // Per-run facts: which locator actions failed, and how much input the script sent, both start empty.
+  failedLocatorActions = [];
+  inputCommands = 0;
   try {
     source = original ?? null;
     if (!repl) {
@@ -311,6 +370,12 @@ async function evaluate({ code, requestId, source: original }: RunMessage): Prom
       // The shell takes kept result pages back while the connection opens, so their addresses are
       // asked for here rather than sent with the run.
       receipts.restoreResults(((await hostCommand("PI_BROWSER.results", {})) as { results: string[] }).results, (open) => open.url());
+      // A task that opened on tabs the user already had (`--claim`) holds them from its first run:
+      // they stay the user's, so a receipt must never report them as the task's own pages.
+      if (scope === "task") {
+        const { claimedUrls, claimedTargets } = await hostCommand("PI_BROWSER.claimableTabs", {}) as { claimedUrls: string[]; claimedTargets: string[] };
+        await markHostClaimedPages(context.pages(), receipts, claimedUrls, claimedTargets);
+      }
       const selectedPage = () => server.context.page as Page | undefined;
       const fetchPage = async (url: unknown, rawOptions?: unknown) => {
         const { options, page: requestedPage } = parsePageFetchOptions(rawOptions);
@@ -350,29 +415,7 @@ async function evaluate({ code, requestId, source: original }: RunMessage): Prom
             }))) };
           }
           const { tabs, claimedUrls, claimedTargets } = await hostCommand("PI_BROWSER.claimableTabs", {}) as { tabs: { tabId: string; url: string; title: string; claimable: boolean; reason?: string }[]; claimedUrls: string[]; claimedTargets: string[] };
-          // Claimed pages are named by target id over the wire. Without a claim in force nothing
-          // needs identifying at all; the address match stays as the fallback for a page the wire
-          // could not identify, minus any address another page has already proven to be the task's
-          // own — the host's authoritative role refusal backs the display either way.
-          const knownTaskAddresses = new Set<string>();
-          const open = pages();
-          if (claimedTargets.length > 0 || claimedUrls.length > 0) {
-            const targetIds = await Promise.all(open.map((candidate) => identity.targetIdOf(candidate)));
-            for (const [index, candidate] of open.entries()) {
-              const targetId = targetIds[index];
-              if (targetId !== undefined && claimedTargets.includes(targetId)) {
-                claimedPages.add(candidate);
-                receipts.markClaimed(candidate);
-              } else if (targetId !== undefined) {
-                knownTaskAddresses.add(candidate.url());
-              }
-            }
-          }
-          for (const candidate of open) {
-            if (claimedPages.has(candidate) || !claimedUrls.includes(candidate.url()) || knownTaskAddresses.has(candidate.url())) continue;
-            claimedPages.add(candidate);
-            receipts.markClaimed(candidate);
-          }
+          await markHostClaimedPages(pages(), receipts, claimedUrls, claimedTargets);
           return { tabs: [
             ...(source ? [{ url: source.url, title: source.title.slice(0, 200), role: "user-original" as const, original: true }] : []),
             ...await Promise.all(pages().map(async (open): Promise<TabEntry> => ({
@@ -442,6 +485,10 @@ async function evaluate({ code, requestId, source: original }: RunMessage): Prom
     }
     const visiblePages = repl.context.pages() as Page[];
     if (!visiblePages.includes(repl.context.page as Page)) repl.context.page = visiblePages[0];
+    if (!locatorActionsTracked) {
+      const anyPage = (repl.context.page as Page | undefined) ?? visiblePages[0];
+      if (anyPage) trackLocatorActions(anyPage);
+    }
     mark = collector?.begin(repl.context.page as Page | undefined);
     const scriptStartedAt = Date.now();
     trace({ stage: "script", phase: "start", requestId });
@@ -483,7 +530,7 @@ async function evaluate({ code, requestId, source: original }: RunMessage): Prom
     }
   } catch (error) {
     const message = (error as Error | null)?.message ?? String(error);
-    result = { status: "error", message: withBrowserErrorHint(message) };
+    result = { status: "error", message: withBrowserErrorHint(await describeFailedAction(message, failedLocatorActions)), inputEvents: inputCommands };
   } finally {
     // A label no input consumed describes nothing that happened; the next run queues its own.
     pendingLabel = undefined;

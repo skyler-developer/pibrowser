@@ -155,6 +155,8 @@ export class BrowserReceiptCollector {
   /** Claimed user tabs (ADR 0021): lending and handing them back closes their page object without
    * closing the tab, so receipts never report the user's tab as opened or closed. */
   private readonly claimed = new WeakSet<Page>();
+  /** Requests whose HTTP error is already an issue; their later body abort is not a second problem. */
+  private readonly reportedHttp = new WeakSet<Request>();
 
   private readonly context: ReturnType<Page["context"]>;
   private readonly defaultRole: BrowserPageRole;
@@ -271,9 +273,20 @@ export class BrowserReceiptCollector {
   }
 
   private issue(input: BrowserIssueInput): BrowserIssue {
+    const aborted = (input.code === "REQUEST_FAILED" || input.code === "NAVIGATION_FAILED") && /^net::ERR_ABORTED\b/.test(input.message ?? "");
+    const navigation = input.code.startsWith("NAVIGATION_");
+    // A page's own background GET that answers 4xx (a prefetch of something that is not there) is
+    // not a failed action; a lost session (401/403), a server fault, or a failed state-changing
+    // request still is. A request the page itself aborted is only noise when nothing was being
+    // written: a navigation or a non-GET request that stops mid-flight stays visible as a warning.
+    const backgroundRead = input.code === "REQUEST_HTTP_ERROR" && input.status !== undefined && input.status < 500
+      && input.status !== 401 && input.status !== 403 && (input.method ?? "GET") === "GET";
+    const backgroundAbort = aborted && !navigation && (input.method ?? "GET") === "GET";
     const warning = ["SITE_RATE_LIMITED", "AUTHENTICATION_REQUIRED", "SITE_ACCESS_BLOCKED", "BLOCKING_DIALOG", "BROWSER_ERROR_PAGE", "TARGET_NOT_READY", "WAITING_FOR_USER", "NAVIGATION_BLOCKED"].includes(input.code)
-      || (input.code === "NAVIGATION_HTTP_ERROR" && input.status !== undefined && input.status < 500);
-    const info = input.code === "USER_ACTION" || input.code === "PRINT_BLOCKED";
+      || (input.code === "NAVIGATION_HTTP_ERROR" && input.status !== undefined && input.status < 500)
+      || backgroundRead
+      || aborted;
+    const info = input.code === "USER_ACTION" || input.code === "PRINT_BLOCKED" || backgroundAbort;
     const recoverable = !["PAGE_SCRIPT_ERROR", "RENDERER_CRASH"].includes(input.code);
     const operation = input.operation ?? (input.code.startsWith("NAVIGATION_") || input.code === "AUTHENTICATION_REQUIRED" || input.code === "SITE_ACCESS_BLOCKED"
       ? "navigation"
@@ -332,13 +345,17 @@ export class BrowserReceiptCollector {
       const navigation = this.isMainDocument(page, request);
       const api = type === "fetch" || type === "xhr";
       if (!navigation && !api) return;
+      const failure = request.failure()?.errorText ?? "Request failed";
+      // The same request can answer 4xx/5xx and then abort its body (GitHub's fragment prefetch
+      // does); its HTTP error is already reported, so the abort is not a second issue.
+      if (failure === "net::ERR_ABORTED" && this.reportedHttp.has(request)) return;
       this.issue({
         code: navigation ? "NAVIGATION_FAILED" : "REQUEST_FAILED",
         pageUrl: this.pageUrl(page),
         url: safeBrowserUrl(request.url()),
         method,
         resourceType: type,
-        message: safeBrowserText(request.failure()?.errorText ?? "Request failed"),
+        message: safeBrowserText(failure),
       });
     });
     page.on("response", (response) => {
@@ -356,7 +373,10 @@ export class BrowserReceiptCollector {
       else if (navigation && status === 401) code = "AUTHENTICATION_REQUIRED";
       else if (navigation && status === 403) code = "SITE_ACCESS_BLOCKED";
       else if (navigation) code = "NAVIGATION_HTTP_ERROR";
-      else code = "REQUEST_HTTP_ERROR";
+      else {
+        code = "REQUEST_HTTP_ERROR";
+        this.reportedHttp.add(request);
+      }
       this.issue({
         code,
         pageUrl: this.pageUrl(page),

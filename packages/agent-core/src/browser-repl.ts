@@ -25,11 +25,16 @@ export type ReplResult = BrowserEvidence & (
   | { status: "error" | "uncertain"; message: string }
 );
 
-export type ReplReceipt = BrowserEvidence & { request_id: string } & (
+export type ReplReceipt = BrowserEvidence & { request_id: string; replayed?: true } & (
   | { status: "ok"; value?: ReplValue; image?: { data: string; mimeType: "image/png" | "image/jpeg" } }
   | { status: "error" | "uncertain"; message: string }
   | { status: "queued" | "running" }
 );
+
+/** What the worker answers a run with: the receipt plus `inputEvents`, the number of pointer, keyboard, touch
+ * and text input commands the run sent to pages. The host folds that number into a failed mutation's
+ * message and never stores it. */
+export type ReplWorkerResult = ReplResult & { inputEvents?: number };
 
 interface JournalEntry {
   id: string;
@@ -214,6 +219,19 @@ function validateRequestId(value: unknown): asserts value is string {
   if (typeof value !== "string" || !REQUEST_ID.test(value)) throw new Error("Invalid request_id (use 1–128 letters, digits, dots, underscores or hyphens).");
 }
 
+/** The closing line of a failed mutation receipt. The worker's count settles whether any input reached a
+ * page; what a script does without input (navigation, page.evaluate, fetchPage, request APIs) stays
+ * unknown, so the line states the fact and its reach instead of declaring the page unchanged. */
+function failedMutationWarning(inputEvents: number | undefined): string {
+  if (inputEvents === 0) {
+    return "No pointer, keyboard, touch or text input reached any page before this script failed, so nothing was clicked or typed up to that point. This does not cover navigation, page.evaluate, fetchPage, request calls, selectOption or setInputFiles, nor a promise the script left running (such as a click it did not await).";
+  }
+  if (inputEvents !== undefined) {
+    return "Pointer, keyboard or text input was sent to a page during this script before it failed; inspect the page before retrying.";
+  }
+  return "A failed script may have applied some changes; inspect the page before retrying.";
+}
+
 /** Owns one browser task's serial execution thread and on-disk idempotency journal. Waiting,
  * execution and idle cleanup are separate: an aborted wait or idle timer never interrupts a call. */
 export class BrowserRepl {
@@ -284,7 +302,7 @@ export class BrowserRepl {
       if (previous.fingerprint !== fingerprint) throw new Error("This request_id already names a different script, effect or browser scope; use a new ID for new work.");
       const current = this.active.get(id);
       if (current) return this.wait(current, waitMs, signal);
-      const receipt = { ...(previous.result ?? recoveredTransportResult(previous.phase)), request_id: id };
+      const receipt = { ...(previous.result ?? recoveredTransportResult(previous.phase)), request_id: id, replayed: true as const };
       this.emit(receipt);
       return Promise.resolve(receipt);
     }
@@ -310,7 +328,7 @@ export class BrowserRepl {
     if (call) return this.wait(call, waitMs, signal);
     const entry = this.journal.get(input.request_id);
     if (!entry) throw new Error("Unknown request_id for this browser task.");
-    const receipt = { ...(entry.result ?? recoveredTransportResult(entry.phase)), request_id: input.request_id };
+    const receipt = { ...(entry.result ?? recoveredTransportResult(entry.phase)), request_id: input.request_id, replayed: true as const };
     this.emit(receipt);
     return Promise.resolve(receipt);
   }
@@ -424,9 +442,12 @@ export class BrowserRepl {
       if (!duplicate) call.evidence = { ...call.evidence, issues: [...call.evidence.issues, issue] };
     });
     const result = execution.status === "error" && effect === "mutate"
-      ? { ...execution, message: `${execution.message}\nA failed script may have applied some changes; inspect the page before retrying.` }
+      ? { ...execution, message: `${execution.message}\n${failedMutationWarning(execution.inputEvents)}` }
       : execution;
-    return this.complete(call, start, result);
+    // The input count is a worker-to-host fact, not a receipt field: journals and callers never see it.
+    const receipt = { ...result };
+    delete receipt.inputEvents;
+    return this.complete(call, start, receipt);
   }
 
   private complete(call: ActiveCall, start: JournalEntry, result: ReplResult): ReplResult {
@@ -446,7 +467,7 @@ export class BrowserRepl {
     return final;
   }
 
-  private async execute(code: string, scope: TaskBrowserScope, deadlineMs: number, requestId: string, onStreamedIssue: (issue: BrowserIssue) => void): Promise<ReplResult> {
+  private async execute(code: string, scope: TaskBrowserScope, deadlineMs: number, requestId: string, onStreamedIssue: (issue: BrowserIssue) => void): Promise<ReplWorkerResult> {
     const taskSignal = this.options.signal;
     const startedAt = Date.now();
     clearTimeout(this.idle);
@@ -462,7 +483,7 @@ export class BrowserRepl {
         };
       }
       const worker = this.worker ??= this.startWorker(scope);
-      return await new Promise<ReplResult>((resolve) => {
+      return await new Promise<ReplWorkerResult>((resolve) => {
         const settle = (result: ReplResult) => {
           clearTimeout(timer);
           taskSignal?.removeEventListener("abort", abort);
@@ -495,7 +516,7 @@ export class BrowserRepl {
           ? uncertain(stopReason.message, stopReason.source)
           : uncertain("Browser worker exited; verify page state before retrying.", this.closed ? "finish" : "worker_exit"));
         const timer = setTimeout(timedOut, deadlineMs);
-        const completed = (message: { type: string; result?: ReplResult; issue?: BrowserIssue }) => {
+        const completed = (message: { type: string; result?: ReplWorkerResult; issue?: BrowserIssue }) => {
           if (message.type === "hostIssue" && message.issue) {
             streamedIssues.push(message.issue);
             onStreamedIssue(message.issue);

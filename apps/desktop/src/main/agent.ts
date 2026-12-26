@@ -14,7 +14,7 @@ import { blockedTaskHost } from "../shared/blocked-host";
 import { CliCallRegistry } from "./cli-calls";
 import { AgentCursor } from "./agent-cursor";
 import { StaleElementReferenceError } from "./prompt-references";
-import { TaskBrowser, type SourceTab } from "./task-browser";
+import { TaskBrowser, type ClaimedTab, type RefusedClaim, type SourceTab } from "./task-browser";
 import type { ConversationClaims } from "./conversation-claims";
 
 const require = createRequire(import.meta.url);
@@ -612,9 +612,11 @@ export class AgentProcess {
 
   /** Opens an external CLI task (ADR 0028): the same task-browser machinery a local prompt gets,
   * minus the model and the session. The CLI task claims no source tab; pages it opens join the
-  * task group keyed by the task name, like panel tasks (PRD §10 第 47 项). Claiming a user tab
-  * happens inside the script through claimTab, exactly as panel prompts do. */
-  async openCliTask(task: string): Promise<void> {
+   * task group keyed by the task name, like panel tasks (PRD §10 第 47 项). `--claim tab:<id>`
+   * claims the user's tabs before the implicit page exists, so a task that works in tabs the user
+   * already has open leaves no blank tab behind; a script can still claim more with claimTab,
+   * exactly as panel prompts do. */
+  async openCliTask(task: string, claims: readonly string[] = []): Promise<{ claimed: ClaimedTab[]; refused: RefusedClaim[] }> {
     await this.start();
     if (!this.port) throw new Error("agent process unavailable");
     if (this.cliTasks.has(task) || this.openingCliTasks.has(task)) throw new Error("A CLI task with this name is already open; finish it or pick another name.");
@@ -627,13 +629,21 @@ export class AgentProcess {
         if (this.port) this.port.postMessage({ type: "task.browser.targets", id, targets });
       }, undefined, undefined, false, new AgentCursor());
       this.taskBrowsers.set(id, browser);
-      // The name is published only after the implicit page and the worker's REPL task both exist:
-      // until then the reservation makes a concurrent request with the same name fail at this
-      // check instead of consuming this task's opening receipt. A failure unwinds the entry so
-      // the name is not half-registered.
+      // The name is published only after the task's first pages (its claims, or the implicit page)
+      // and the worker's REPL task both exist: until then the reservation makes a concurrent
+      // request with the same name fail at this check instead of consuming this task's opening
+      // receipt. A failure unwinds the entry so the name is not half-registered.
       let taskFrameSent = false;
+      let claimed: ClaimedTab[] = [];
       try {
-        await browser.openInitialPage();
+        // The claims come first: a tab this task may not take fails the command here, before any
+        // page exists, instead of running the script against a blank page it never asked for.
+        const result = claims.length > 0 ? await browser.claimTabs(claims) : { claimed: [], refused: [] };
+        if (result.refused.length > 0) throw new Error(claimRefusal(result.refused));
+        claimed = result.claimed;
+        // A task that opened on the user's tabs needs no implicit page; the browser opens one only
+        // if every claim fails when the worker connects.
+        if (claims.length === 0) await browser.openInitialPage();
         taskFrameSent = this.port === port;
         const callId = this.cliCalls.allocate();
         const opened = (await this.cliWait(callId, { type: "cli.task", id, callId, taskDir })) as { status?: unknown; message?: unknown } | null;
@@ -649,9 +659,21 @@ export class AgentProcess {
         throw error;
       }
       this.cliTasks.set(task, { id, taskDir });
+      return { claimed, refused: [] };
     } finally {
       this.openingCliTasks.delete(task);
     }
+  }
+
+  /** Claims tabs for a CLI task that is already open: a `--claim` on a later call takes the tabs
+   * now instead of being ignored, and a tab the task may not take fails the command. */
+  async claimCliTask(task: string, claims: readonly string[]): Promise<{ claimed: ClaimedTab[]; refused: RefusedClaim[] }> {
+    const entry = this.cliTasks.get(task);
+    const browser = entry ? this.taskBrowsers.get(entry.id) : undefined;
+    if (!browser) return Promise.reject(new Error("No CLI task with this name is open; open it with nodejs first."));
+    const result = await browser.claimTabs(claims);
+    if (result.refused.length > 0) throw new Error(claimRefusal(result.refused));
+    return result;
   }
 
   /** Registers a waiter for one call id and sends the frame; the matching cli.task.result is routed
@@ -1071,4 +1093,11 @@ function isTranslateBatchResult(message: unknown): message is TranslateBatchResu
   if (candidate.type !== "translate.batch.result" || typeof candidate.requestId !== "string" || typeof candidate.ok !== "boolean") return false;
   if (candidate.translations !== undefined && (!Array.isArray(candidate.translations) || !candidate.translations.every((line) => typeof line === "string"))) return false;
   return candidate.error === undefined || typeof candidate.error === "string";
+}
+
+/** Why a `--claim` failed, with every refused tab and the reason the inventory gives. The command
+ * is refused as a whole: a script must never run on a page the caller did not ask for. */
+function claimRefusal(refused: readonly RefusedClaim[]): string {
+  const reasons = refused.map((entry) => `${entry.claim} (${entry.reason})`).join("; ");
+  return `--claim refused: ${reasons}. Run "pibrowser-cli diagnose" for the tabs this task may claim.`;
 }

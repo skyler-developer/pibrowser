@@ -138,8 +138,16 @@ async function main() {
     if (req.url === "/attachment") {
       return res.writeHead(200, { "content-type": "application/octet-stream", "content-disposition": "attachment; filename=popup-download.txt" }).end("downloaded from popup");
     }
+    // A page's own background fetch that answers 404, like a GitHub PR page's fragment prefetch.
+    if (req.url === "/missing-partial") return res.writeHead(404, { "content-type": "application/json" }).end('{"error":"missing"}');
     res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
     if (req.url === "/popups.html") return res.end(`<!doctype html><title>Popups</title><button id="open" onclick="window.open('/target', 'target')">Open popup</button>`);
+    // A disabled control whose reason lives in the tooltip its aria-describedby names (GitHub's Primer pattern).
+    if (req.url === "/disabled.html") return res.end(`<!doctype html><title>Disabled</title>
+      <span id="limit-tip" role="tooltip">Author has reached the open pull request limit</span>
+      <button id="ready" aria-disabled="true" aria-describedby="limit-tip">Ready for review</button>
+      <button id="ok">OK</button>
+      <script>fetch('/missing-partial').catch(() => {});</script>`);
     if (req.url === "/download-page.html") return res.end(`<!doctype html><title>DOWNLOAD-PAGE</title><a id="dl" href="vault-note.txt" download="vault-note.txt">Download vault note</a>`);
     if (req.url === "/download-opener.html") return res.end(`<!doctype html><title>Download opener</title>
       <button id="download" onclick="window.open('/attachment-redirect')">Download</button>
@@ -376,6 +384,34 @@ async function main() {
   assert.equal(hinted.status, "error", JSON.stringify(hinted).slice(0, 400));
   assert.match(hinted.message, /Hint: CSS selector syntax is invalid/);
 
+  // 2d3. A failed action on a disabled control describes the control in the receipt, a mutation that
+  // sent no input says so, and a page's own 404 prefetch does not raise attention.
+  const viaCli = async (args, code) => {
+    const run = execLauncher(launcher, args, { env: { ...process.env, PI_BROWSER_USER_DATA: profile } });
+    run.child.stdin.end(code);
+    return JSON.parse((await run).stdout);
+  };
+  const disabledClick = await viaCli(["nodejs", "--task", "Facts", "--effect", "mutate", "--request-id", "disabled-click"],
+    `await page.goto(${JSON.stringify(base + "/disabled.html")}, { waitUntil: "domcontentloaded" });
+     await page.getByRole("button", { name: "Ready for review", exact: true }).click({ timeout: 1500 });
+     return "clicked";`);
+  assert.equal(disabledClick.status, "error", JSON.stringify(disabledClick).slice(0, 400));
+  assert.match(disabledClick.message, /Element: <button> "Ready for review" — aria-disabled="true" — description: "Author has reached the open pull request limit"/);
+  assert.match(disabledClick.message, /Hint: The control is disabled/);
+  assert.match(disabledClick.message, /No pointer, keyboard, touch or text input reached any page before this script failed/);
+  const afterClick = await viaCli(["nodejs", "--task", "Facts", "--effect", "mutate", "--request-id", "click-then-fail"],
+    `await page.click("#ok", { timeout: 5000 }); throw new Error("after click");`);
+  assert.equal(afterClick.status, "error", JSON.stringify(afterClick).slice(0, 400));
+  assert.match(afterClick.message, /^after click\nPointer, keyboard or text input was sent to a page during this script before it failed; inspect the page before retrying\.$/);
+  const preloading = await viaCli(["nodejs", "--task", "Facts", "--effect", "read"],
+    `const fetched = page.waitForResponse((response) => response.url().endsWith("/missing-partial"), { timeout: 5000 });
+     await page.goto(${JSON.stringify(base + "/disabled.html")}, { waitUntil: "domcontentloaded" });
+     await fetched; return "loaded";`);
+  assert.equal(preloading.status, "ok", JSON.stringify(preloading).slice(0, 400));
+  assert.deepEqual(preloading.issues.map(({ code, status, severity }) => [code, status, severity]), [["REQUEST_HTTP_ERROR", 404, "warning"]]);
+  assert.equal("attention" in preloading, false, "a page's own 404 prefetch does not raise attention");
+  assert.equal((await cliCommand(endpoint, { type: "request", command: "finish", id: 40, task: "Facts" })).value, "task-finished");
+
   // 2e. diagnose reads the registry directly: repeated calls add no task, worker or blank tab.
   const diagnoseOpen = await cliCommand(endpoint, { type: "request", command: "diagnose", id: 23 });
   const diagnoseAgain = await cliCommand(endpoint, { type: "request", command: "diagnose", id: 24 });
@@ -385,6 +421,41 @@ async function main() {
   const pageEntry = diagnoseOpen.tabs.find((tab) => tab.url === `${base}/popups.html`);
   assert.equal(pageEntry?.claimable, false, "the open task's page is in use");
   assert.match(pageEntry?.reason ?? "", /another task/);
+
+  // 2f. --claim takes the user's tabs before the implicit page exists, so a task that works in a tab
+  // the user already has open leaves no blank tab behind; a tab it may not take refuses the command
+  // instead of running the script on a blank page; and a task page that never showed anything is
+  // closed when the task ends.
+  const railBefore = (await tabs()).map(({ id }) => id);
+  const claimTarget = await window.webContents.executeJavaScript("window.piBrowser.tabs.create(" + JSON.stringify(base + "/claimed.html") + ")");
+  await waitFor("claimed tab loaded", () => tabView(claimTarget).webContents.executeJavaScript("document.readyState === 'complete'"));
+  await assert.rejects(
+    () => cliCommand(endpoint, { type: "request", command: "nodejs", id: 60, task: "Refused", effect: "read", claims: ["tab:9999"], code: "return 1;" }),
+    /--claim refused/,
+    "a tab the task may not take refuses the command",
+  );
+  const afterRefusal = await cliCommand(endpoint, { type: "request", command: "diagnose", id: 61 });
+  assert.equal(afterRefusal.tasks.includes("Refused"), false, "a refused claim opens no task");
+  assert.deepEqual((await tabs()).map(({ id }) => id), [...railBefore, claimTarget.id], "a refused claim opens no tab");
+
+  const claimed = await cliCommand(endpoint, {
+    type: "request", command: "nodejs", id: 62, task: "Claimed", effect: "read", claims: [claimTarget.id.replace("tab-", "tab:")],
+    code: "return { url: page.url(), pages: pages().map((open) => open.url()) };",
+  });
+  assert.equal(claimed.status, "ok", JSON.stringify(claimed).slice(0, 400));
+  assert.equal(claimed.value.url, `${base}/claimed.html`, "the first claimed tab is page");
+  assert.deepEqual(claimed.value.pages, [`${base}/claimed.html`], "a claimed task opens no implicit page");
+  assert.ok(claimed.outcome.pageRoles.every((entry) => entry.role === "user-original"), "a claimed tab is never reported as a task page");
+  assert.deepEqual((await tabs()).map(({ id }) => id), [...railBefore, claimTarget.id], "claiming an existing tab opens no blank tab");
+  assert.equal((await cliCommand(endpoint, { type: "request", command: "finish", id: 63, task: "Claimed" })).value, "task-finished");
+  assert.ok((await tabs()).some(({ id }) => id === claimTarget.id), "finishing gives the claimed tab back instead of closing it");
+
+  const blankRun = await cliCommand(endpoint, { type: "request", command: "nodejs", id: 64, task: "Blank", effect: "read", code: "return page.url();" });
+  assert.equal(blankRun.value, "about:blank", "a task without claims starts on its blank implicit page");
+  const blankTab = (await tabs()).find((tab) => !railBefore.includes(tab.id) && tab.id !== claimTarget.id && (tab.url === "" || tab.url === "about:blank"));
+  assert.ok(blankTab, "the implicit page is a real tab in the rail");
+  await cliCommand(endpoint, { type: "request", command: "finish", id: 65, task: "Blank" });
+  await waitFor("the unused blank page closes with its task", async () => !(await tabs()).some(({ id }) => id === blankTab.id));
 
   // Start the idle clock while the remaining CLI checks run. Use the product’s 90-second
   // timeout to verify release through the socket, main process and renderer together.
@@ -431,7 +502,7 @@ async function main() {
   const journal = cliJournal(mutation.task);
   const lines = readFileSync(journal, "utf8").trimEnd().split("\n");
   const reopened = await cliCommand(endpoint, { ...mutation, id: 32 });
-  assert.deepEqual(reopened, mutate, "reopening a named task reads its terminal receipt from disk");
+  assert.deepEqual(reopened, { ...mutate, replayed: true }, "reopening a named task reads its terminal receipt from disk, marked as replayed");
   assert.deepEqual(readFileSync(journal, "utf8").trimEnd().split("\n"), lines, "a journal replay appends no new run");
   assert.equal((await cliCommand(endpoint, { type: "request", command: "finish", id: 33, task: mutation.task })).value, "task-finished");
 
@@ -449,11 +520,11 @@ async function main() {
   await waitFor("retained tab loses its operating mark", async () => (await idleTabOperating()) === false);
   const idleJournal = cliJournal(idleRun.task);
   const savedIdleJournal = readFileSync(idleJournal, "utf8");
-  assert.deepEqual(await cliCommand(endpoint, { ...idleRun, id: 38 }), idleReceipt);
+  assert.deepEqual(await cliCommand(endpoint, { ...idleRun, id: 38 }), { ...idleReceipt, replayed: true });
   assert.equal(readFileSync(idleJournal, "utf8"), savedIdleJournal, "reopening the expired name replays the receipt without running the script");
   assert.equal((await cliCommand(endpoint, { type: "request", command: "finish", id: 39, task: idleRun.task })).value, "task-finished");
 
-  console.log("PASS external agent CLI: endpoint.json + token-gated local socket (unix socket or named pipe), diagnose/nodejs(run+mutate+idempotent replay)/resume/receipt/finish, hidden viewport, popup opener, artifacts, fetchPage, worker recovery, idle expiry releases tabs and keeps receipts");
+  console.log("PASS external agent CLI: endpoint.json + token-gated local socket (unix socket or named pipe), diagnose/nodejs(run+mutate+idempotent replay)/resume/receipt/finish, hidden viewport, popup opener, artifacts, fetchPage, worker recovery, failed-control Element line, input statement, background request noise, idle expiry releases tabs and keeps receipts");
 }
 
 main().then(() => 0, (error) => { console.error(error); return 1; }).then(async (code) => {

@@ -70,3 +70,4 @@ Tabbit 2.0.47/2.0.50 随包一手实测（已回写 07 号调研）给出了成�
 | 2026-12-20 | 修订决策 2、4 的回执与 diagnose 表述，以 [外部 Agent CLI 契约](../reference/external-agent-cli.md) 为准：回执不单设 `nextAction` 字段，下一步提示写在 `message` 里；`diagnose` 的 `tasks` 为已开 CLI 任务名数组，owned/claimed/idle 细分尚未提供 |
 | 2026-12-20 | `nodejs` 帧必须显式声明 `effect`（省略即拒绝，不再按 request-id 推断）；删除从未实现的 `finish --discard` 标志 |
 | 2026-12-24 | Windows 适配落地：控制面在 Windows 使用每次启动随机命名的 named pipe（`endpoint.json` 的 `transport` 为 `"named_pipe"`，无临时目录）；启动器为 `~/.local/bin/pibrowser-cli.cmd`（UTF-8 批处理，保留调用方代码页，`%*` 转发参数）；CLI 的 `defaultUserData()` 按平台解析（Windows 为 `%APPDATA%\PI 浏览器`） |
+| 2026-12-26 | `--claim tab:<id>` 真正生效：任务未开时先校验并预约这些标签页再建页，认领成功即不再开隐式首页（首个被认领标签页即 `page`），全部认领在 worker 连接时失败才补开；任一标签页不可认领则整条命令以退出码 1 拒绝，任务与页面都不创建；已开任务上的 `--claim` 立即认领。任务结束时关闭从未离开空白文档的任务页（隐式首页、首次导航未提交、`context.newPage()` 后未导航），其余页面一律留给用户。契约细节见 [外部 Agent CLI 契约](../reference/external-agent-cli.md) |

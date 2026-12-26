@@ -77,6 +77,29 @@ test("the shipped skill explains ok receipts with error issues", () => {
   assert.match(recovery, /NAVIGATION_TIMEOUT/);
 });
 
+test("the shipped skill explains request-id scope, replayed receipts and cleanup", () => {
+  const skill = readFileSync(join(import.meta.dirname, "../packages/cli/skill/SKILL.md"), "utf8");
+  assert.match(skill, /task name's persistent receipt journal/);
+  assert.match(skill, /`replayed: true`/);
+  assert.match(skill, /never claim another claimable tab just to clean it up/);
+  const cli = readFileSync(join(import.meta.dirname, "../packages/cli/skill/references/cli.md"), "utf8");
+  assert.match(cli, /persists across `finish` and reopening the/);
+  assert.match(cli, /\| `replayed` \|/);
+  assert.match(cli, /Close the task's own pages with `page\.close\(\)`/);
+});
+
+test("the shipped skill explains the Element line, the input statement and background request noise", () => {
+  const skill = readFileSync(join(import.meta.dirname, "../packages/cli/skill/SKILL.md"), "utf8");
+  assert.match(skill, /carries an `Element:` line with the control's state/);
+  assert.match(skill, /saying whether the\s+script sent any input/);
+  assert.match(skill, /are warnings or info: they stay listed under `issues` but\s+do not raise it/);
+  assert.match(skill, /debugging port is not an automation entry/);
+  const recovery = readFileSync(join(import.meta.dirname, "../packages/cli/skill/references/recovery.md"), "utf8");
+  assert.match(recovery, /## status: "error"/);
+  assert.match(recovery, /An `Element:` line appears when a locator action failed/);
+  assert.match(recovery, /`selectOption`, `setInputFiles` and a\s+promise the script left running/);
+});
+
 test("uninstall removes ours and is safe when absent; a foreign same-name directory is refused", (t) => {
   const source = skillSource(t);
   const root = installRoot(t);
@@ -101,4 +124,15 @@ test("install refuses to replace a same-named directory that is not ours", (t) =
   assert.throws(() => installSkill({ source, root }), /not ours, move it away/);
   assert.equal(readFileSync(join(foreign, "SKILL.md"), "utf8"), "mine", "the user's directory survives");
   assert.equal(existsSync(join(foreign, MANAGED_MARKER)), false, "no marker is written over a foreign directory");
+});
+
+test("the shipped skill explains --claim and the blank pages a task end closes", () => {
+  const skill = readFileSync(join(import.meta.dirname, "../packages/cli/skill/SKILL.md"), "utf8");
+  assert.match(skill, /--claim tab:<id>/);
+  assert.match(skill, /claims them before it\s+opens anything, so no blank page appears/);
+  assert.match(skill, /is closed for you when the task ends/);
+  const cli = readFileSync(join(import.meta.dirname, "../packages/cli/skill/references/cli.md"), "utf8");
+  assert.match(cli, /### `claim --task NAME --claim tab:ID`/);
+  assert.match(cli, /claims are taken before the task's\s+implicit page exists/);
+  assert.match(cli, /is closed\s+for you when the task ends/);
 });

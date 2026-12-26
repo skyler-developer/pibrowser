@@ -79,6 +79,13 @@ test("help prints usage and exits 0", async () => {
     assert.match(out, /usage: pibrowser-cli/, `${JSON.stringify(argv)} prints usage`);
     assert.match(out, /skill install \| uninstall/);
     assert.match(out, /help \| --help \| -h/);
+    assert.match(out, /nodejs --task "Read example" --effect read <<'JS'/, "a minimal working example");
+    assert.match(out, /await page\.goto\("https:\/\/example\.com\/"/);
+    assert.match(out, /^JS$/m, "the heredoc terminator sits at the start of its line so the example runs as copied");
+    assert.match(out, /Injected in every script: page, context, pages\(\), usePage\(page\), tabList\(\), claimTab\(tabId\)/);
+    assert.match(out, /starts with one blank task page as `page`/);
+    assert.match(out, /run `pibrowser-cli skill\s+install`/);
+    assert.match(out, /debugging port is not an automation entry/);
   }
 });
 

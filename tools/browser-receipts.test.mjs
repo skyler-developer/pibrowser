@@ -209,6 +209,126 @@ test("the task-page print hook surfaces PRINT_BLOCKED instead of freezing the re
   assert.equal(issues[0].severity, "info");
 });
 
+test("page background request noise stays below error severity while real failures keep it", () => {
+  // A GitHub PR page prefetches a fragment that answers 404 and then aborts its body; the page is
+  // fine, so neither may raise attention. A lost session, a server fault and a failed write still do.
+  let responseListener;
+  let failedListener;
+  const page = { url: () => "http://fixture.local/app", isClosed: () => false, mainFrame: () => "main-frame",
+    on: (event, cb) => { if (event === "response") responseListener = cb; if (event === "requestfailed") failedListener = cb; },
+    goto: () => {}, reload: () => {}, goBack: () => {}, goForward: () => {}, waitForNavigation: () => {}, waitForURL: () => {} };
+  const context = { pages: () => [page], on: () => {} };
+  const collector = new BrowserReceiptCollector(context, "scratch");
+  const mark = collector.begin(page);
+  const request = (path, method = "GET", navigation = false) => ({ url: () => `http://fixture.local${path}`, method: () => method, resourceType: () => (navigation ? "document" : "fetch"),
+    isNavigationRequest: () => navigation, frame: () => "main-frame", failure: () => ({ errorText: "net::ERR_ABORTED" }) });
+  const respond = (status, req) => responseListener({ request: () => req, status: () => status, url: () => req.url(), headers: () => ({}) });
+  const prefetch = request("/issues/1/show_partial");
+  respond(404, prefetch);
+  failedListener(prefetch);
+  failedListener(request("/api/poll"));
+  failedListener(request("/api/save", "POST"));
+  failedListener(request("/redirect-loop", "GET", true));
+  respond(401, request("/api/me"));
+  respond(500, request("/api/list"));
+  respond(500, request("/api/save", "POST"));
+  respond(404, request("/api/save", "POST"));
+  respond(404, request("/api/item"));
+  const issues = collector.finish(mark, page).issues;
+  assert.deepEqual(issues.map(({ code, url, method, status, severity }) => [code, url, method, status, severity]), [
+    ["REQUEST_HTTP_ERROR", "http://fixture.local/issues/1/show_partial", "GET", 404, "warning"],
+    ["REQUEST_FAILED", "http://fixture.local/api/poll", "GET", undefined, "info"],
+    ["REQUEST_FAILED", "http://fixture.local/api/save", "POST", undefined, "warning"],
+    ["NAVIGATION_FAILED", "http://fixture.local/redirect-loop", "GET", undefined, "warning"],
+    ["REQUEST_HTTP_ERROR", "http://fixture.local/api/me", "GET", 401, "error"],
+    ["REQUEST_HTTP_ERROR", "http://fixture.local/api/list", "GET", 500, "error"],
+    ["REQUEST_HTTP_ERROR", "http://fixture.local/api/save", "POST", 500, "error"],
+    ["REQUEST_HTTP_ERROR", "http://fixture.local/api/save", "POST", 404, "error"],
+    ["REQUEST_HTTP_ERROR", "http://fixture.local/api/item", "GET", 404, "warning"],
+  ]);
+});
+
+test("replayed receipts are marked while fresh runs are not", async () => {
+  const taskDir = mkdtempSync(join(tmpdir(), "pibrowser-receipt-replayed-"));
+  const file = join(taskDir, "browser-receipts.jsonl");
+  const repl = new BrowserRepl({ taskDir, taskTransport });
+  try {
+    const code = "return 1";
+    repl.append({
+      id: "replay",
+      fingerprint: fingerprint(code),
+      at: new Date().toISOString(),
+      phase: "running",
+      result: { ...emptyBrowserEvidence(), status: "ok", value: 1 },
+    });
+    const replayed = await repl.run({ code, effect: "read", request_id: "replay", wait_ms: 0 });
+    assert.equal(replayed.status, "ok");
+    assert.equal(replayed.replayed, true);
+    assert.equal((await repl.query({ request_id: "replay", wait_ms: 0 })).replayed, true);
+    const fresh = await repl.run({ code: "return 2", effect: "read", wait_ms: 0 });
+    assert.equal("replayed" in fresh, false, "a new request has no replayed marker");
+    await repl.finish();
+  } finally {
+    await repl.finish().catch(() => {});
+    if (existsSync(file)) unlinkSync(file);
+    rmdirSync(taskDir);
+  }
+});
+
+test("in-flight runs and queries are not marked as replayed", async (t) => {
+  const taskDir = mkdtempSync(join(tmpdir(), "pibrowser-receipt-active-"));
+  const repl = new BrowserRepl({ taskDir, taskTransport });
+  const pending = Promise.withResolvers();
+  t.mock.method(repl, "execute", () => pending.promise);
+  try {
+    const code = "return 3";
+    const first = await repl.run({ code, effect: "read", request_id: "active", wait_ms: 0 });
+    assert.equal(first.status, "queued");
+    assert.equal("replayed" in first, false);
+    const again = await repl.run({ code, effect: "read", request_id: "active", wait_ms: 0 });
+    assert.equal("replayed" in again, false, "an active call is not a replay");
+    const queried = await repl.query({ request_id: "active", wait_ms: 0 });
+    assert.equal("replayed" in queried, false);
+    pending.resolve({ ...emptyBrowserEvidence(), status: "ok", value: 3 });
+    await repl.query({ request_id: "active" });
+    await repl.finish();
+  } finally {
+    pending.resolve({ ...emptyBrowserEvidence(), status: "ok", value: 3 });
+    await repl.finish().catch(() => {});
+    rmSync(taskDir, { recursive: true, force: true });
+  }
+});
+
+test("a failed mutation says whether the script sent any input, and the count stays out of the receipt", async (t) => {
+  // Playwright times out before dispatching anything when a control is disabled; the receipt used to
+  // warn about possible changes all the same, and the agent inspected a page nothing had touched.
+  const taskDir = mkdtempSync(join(tmpdir(), "pibrowser-receipt-input-"));
+  const file = join(taskDir, "browser-receipts.jsonl");
+  const repl = new BrowserRepl({ taskDir, taskTransport });
+  const failed = (inputEvents) => ({ ...emptyBrowserEvidence(), status: "error", message: "locator.click: Timeout 10000ms exceeded.", ...(inputEvents === undefined ? {} : { inputEvents }) });
+  t.mock.method(repl, "execute", (code) => failed({ none: 0, some: 4 }[code]));
+  try {
+    const none = await repl.run({ code: "none", effect: "mutate", request_id: "none", wait_ms: 200 });
+    assert.equal(none.status, "error");
+    assert.match(none.message, /Timeout 10000ms exceeded\.\nNo pointer, keyboard, touch or text input reached any page before this script failed, so nothing was clicked or typed up to that point\. This does not cover navigation, page\.evaluate, fetchPage, request calls, selectOption or setInputFiles, nor a promise the script left running \(such as a click it did not await\)\.$/);
+    assert.equal("inputEvents" in none, false);
+    const some = await repl.run({ code: "some", effect: "mutate", request_id: "some", wait_ms: 200 });
+    assert.equal(some.message, "locator.click: Timeout 10000ms exceeded.\nPointer, keyboard or text input was sent to a page during this script before it failed; inspect the page before retrying.");
+    const unknown = await repl.run({ code: "unknown", effect: "mutate", request_id: "unknown", wait_ms: 200 });
+    assert.match(unknown.message, /A failed script may have applied some changes; inspect the page before retrying\.$/);
+    const read = await repl.run({ code: "none", effect: "read", wait_ms: 200 });
+    assert.equal(read.message, "locator.click: Timeout 10000ms exceeded.", "a failed read carries no mutation warning");
+    const stored = readFileSync(file, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line));
+    assert.equal(stored.length, 12, "each run appends its queued start, its running phase and its final receipt");
+    assert.ok(stored.every((entry) => entry.result === undefined || !("inputEvents" in entry.result)), "the input count never reaches the journal");
+    assert.equal((await repl.query({ request_id: "none", wait_ms: 0 })).message, none.message);
+    await repl.finish();
+  } finally {
+    await repl.finish().catch(() => {});
+    rmSync(taskDir, { recursive: true, force: true });
+  }
+});
+
 test("the receipt journal keeps the receipt fields but never the screenshot bytes", async () => {
   const taskDir = mkdtempSync(join(tmpdir(), "pibrowser-receipt-image-"));
   const file = join(taskDir, "browser-receipts.jsonl");

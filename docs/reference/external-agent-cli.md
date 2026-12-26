@@ -45,8 +45,8 @@ Windows 上 `address` 为 `\\.\pipe\pibrowser-<hex32>`、`transport` 为 `"named
 |---|---|---|
 | `ensure-running` | `pibrowser-cli ensure-running [--timeout-ms MS]` | 未运行时通过启动器记录的应用目标启动 PI 浏览器并等待端点（默认 20 s），返回 `{ready, started, browserPid}`；已运行直接返回 `started: false`；开关关闭报 `CLI_CONTROL_PLANE_OFF`，找不到应用根 `CLI_APP_NOT_INSTALLED` |
 | `diagnose` | `pibrowser-cli diagnose [--task NAME]` | 直接读取宿主标签清单（id/url/title/是否可认领及原因）与已开任务名；不创建临时任务、REPL worker 或空白页；模型可读 JSON |
-| `nodejs` | `pibrowser-cli nodejs --task NAME --effect read\|mutate [--request-id ID] [--claim tab:ID]... [--timeout-ms MS] < script.js` | stdin 整段 Playwright JS，作为命名任务中的 async 函数体执行；`page`、注入值与 `globalThis` 属性跨调用保留，普通 `var`/`let`/`const` 仅限本次调用；`--effect` 必须显式声明只读或变更（见行为契约），变更必须带 `--request-id`（幂等） |
-| `claim` | `pibrowser-cli claim --task NAME --claim tab:ID` | 打开任务；实际认领在脚本内 `claimTab(tabId)`（与面板同路径） |
+| `nodejs` | `pibrowser-cli nodejs --task NAME --effect read\|mutate [--request-id ID] [--claim tab:ID]... [--timeout-ms MS] < script.js` | stdin 整段 Playwright JS，作为命名任务中的 async 函数体执行；`page`、注入值与 `globalThis` 属性跨调用保留，普通 `var`/`let`/`const` 仅限本次调用；`--effect` 必须显式声明只读或变更（见行为契约），变更必须带 `--request-id`（幂等；按任务名持久保存，跨 `finish` 与同名重建生效） |
+| `claim` | `pibrowser-cli claim --task NAME --claim tab:ID` | 打开任务（未开时）并认领这些标签页，不跑脚本；返回 `{status, value:"task-opened", claimed:[{tabId,url}], note}`；认领规则与脚本内 `claimTab(tabId)` 同路径 |
 | `resume` | `pibrowser-cli resume --task NAME` | 检查任务存活；不存在报错 |
 | `receipt` | `pibrowser-cli receipt --task NAME --request-id ID [--wait-ms MS]` | 轮询回执 |
 | `finish` | `pibrowser-cli finish --task NAME` | 结束任务；保留标签页与回执 |
@@ -59,10 +59,11 @@ Windows 上 `address` 为 `\\.\pipe\pibrowser-<hex32>`、`transport` 为 `"named
 ```json
 {
   "request_id": "open-1",
+  "replayed": true,        // 可选；重放已结算回执（同名 id 重试或 receipt 查询）时出现，表示本次没有执行脚本
   "status": "ok | error | uncertain | queued | running",
   "attention": "error",    // 可选；仅 nodejs/receipt 且 status=ok、issues 含 severity=error 时由 CLI 派生
   "value": …,              // ok：脚本 return 值，保留 JSON 结构（对象/数组/数字/布尔/null 不转字符串）；序列化后超过 100000 字符时为截断文本
-  "message": "…",          // error/uncertain：原因与下一步提示
+  "message": "…",          // error/uncertain：原因与下一步提示；error 可带 `Element:` 行（失败动作所指控件的状态与 aria-describedby / title 指向的文本）与 `Hint:` 行；变更脚本失败时末行说明本次是否向页面派发过输入
   "issues": [...],          // BrowserIssue（code/pageUrl/operation…）；error 级 issue 可与 status=ok 共存
   "outcome": "…",
   "recovery": { "cancellation": {...}, "pageStillResponsive": true, "retainedTabIds": [...] }
@@ -70,6 +71,10 @@ Windows 上 `address` 为 `\\.\pipe\pibrowser-<hex32>`、`transport` 为 `"named
 ```
 
 `status: "ok"` 只表示脚本执行完成，不代表任务成功：脚本可以返回 `{ok:false}`，浏览器也可以在同一回执里记录 error 级 `issues`。CLI 对 `nodejs`/`receipt` 的输出在 `status: "ok"` 且 `issues` 含 `severity: "error"` 时派生 `attention: "error"`，否则省略该字段；退出码不变。调用方应结合 `attention`、`issues` 与脚本 `value` 判断任务结果。
+
+`issues` 的严重级别：页面自身后台请求的 GET 4xx（不含 401/403）记为 `warning`，页面自己取消的后台 GET 请求（`net::ERR_ABORTED`）记为 `info`，同一请求已因 HTTP 错误入账后不再因随后的取消重复记录；API 请求的 401/403、5xx、非 GET 请求的失败或取消、导航请求的取消与其它错误保持 `error` 或 `warning`。
+
+`status: "error"` 的 `message`：脚本抛错时写明原因，并按需附带两类事实。其一，定位器动作因控件被禁用或隐藏而失败时，首行之后插入 `Element:` 行，写明该控件的标签与文本、禁用或隐藏状态，以及 `aria-describedby` / `title` 指向的文本（很多站点把禁用原因写在这里）；该读取在失败路径上尽力执行一次，读不到则不出现。其二，`--effect mutate` 的脚本失败时，末行说明本次脚本在失败前是否向页面派发过指针、键盘、触摸或文本输入：未派发表示到失败为止没有点击或输入到达页面，但导航、`page.evaluate`、`fetchPage`、请求 API、`selectOption`、`setInputFiles` 以及脚本未等待的 Promise（例如未 await 的点击）造成的变化不在覆盖范围内；已派发或无法判定时保留「检查页面后再重试」的提示。输入计数只在 worker 与宿主之间传递，不进入回执字段与回执 journal。
 
 ## 错误码与退出码
 
@@ -87,11 +92,13 @@ Windows 上 `address` 为 `\\.\pipe\pibrowser-<hex32>`、`transport` 为 `"named
 
 ## 行为契约
 
-- 外部任务权限 = 面板本机任务：站点名单、终点动作行为契约、认领页规则全部适用（ADR 0028 决策 3）。
-- `nodejs` 的 effect：`--effect read|mutate` 必须显式声明本次运行是否变更（省略即拒绝，退出码 1，控制面 `CLI_INVALID_ARGUMENT`）。`effect` 为 `mutate` 的帧必须带 `--request-id`，否则 CLI 侧按参数错误拒绝（退出码 1），控制面以 `CLI_INVALID_ARGUMENT` 拒绝（与任务 REPL 对变更脚本的规则一致）；读运行（`--effect read`）不幂等，失败回执也不带「可能已产生变更」提示。
+- 外部任务权限 = 面板本机任务：站点名单、终点动作行为契约、认领页规则全部适用（ADR 0028 决策 3）。`help` 输出自带最小示例、注入名与隐式任务页说明，并指明自动化只经此 CLI、调试端口不是自动化入口（`debug-port` 文件供评测与验证脚本使用，见 ADR 0003 已知风险）。
+- `nodejs` 的 effect：`--effect read|mutate` 必须显式声明本次运行是否变更（省略即拒绝，退出码 1，控制面 `CLI_INVALID_ARGUMENT`）。`effect` 为 `mutate` 的帧必须带 `--request-id`，否则 CLI 侧按参数错误拒绝（退出码 1），控制面以 `CLI_INVALID_ARGUMENT` 拒绝（与任务 REPL 对变更脚本的规则一致）；读运行（`--effect read`）不幂等，失败回执也不带「可能已产生变更」提示。`--request-id` 的幂等 journal 按任务名持久化，`finish` 与同名重建任务后仍保留：同一脚本、effect 与 scope 复用同一 id 返回旧回执而不执行，脚本不同则拒绝；清理等每轮新动作必须使用唯一 id；重放已结算回执带 `replayed: true`。
 - 任务名限非空且不超过 200 字符，单独的 `.` 与 `..` 被拒绝；回执目录名取任务名的路径安全形式（非字母、数字、下划线、点、连字符的字符换成 `-`，去掉首尾的点与连字符，空时用 `task`）。
 - `diagnose` 读取宿主 tab registry，不启动任务或 worker；正在被任务使用的页面以不可认领及原因返回。
 - `nodejs` / `claim` 首次开新任务时预开一个隐式任务首页（对齐 Tabbit 的 implicitPage），首个脚本可以直接使用 `page`；`diagnose` 不开页（见 ExecPlan 12 节真机验收）。
+- `--claim tab:<id>`（`<id>` 是 `diagnose` 里 `tab-17` 的数字，可重复）先认领再建页：任务未开时先校验并预约这些标签页，认领成功就不再开隐式首页，首个被认领的标签页即 `page`；worker 连接时若全部认领失败（例如用户已关掉该标签），再补开隐式首页。任一标签页不可认领（被别的任务占用、浏览器内部页、站点名单、未知 id）则整条命令以退出码 1 拒绝，任务与页面都不创建，脚本不会跑在调用方没要的空白页上。任务已开时同样的 `--claim` 立即认领；此时若部分认领在执行期失败（竞态或超出 16 页上限），先前成功的认领保留而整条命令仍报错——已开任务的认领不是全有全无。
+- 任务结束时，任务自己打开且从未离开空白文档的页面（隐式首页、首次导航未提交的页面、脚本 `context.newPage()` 后未导航的页面）由宿主关闭，不再作为空标签留在标签栏——空标签既不可被后续任务认领，脚本也关不掉。提交过非空白文档的页面、认领页、用户页的弹窗与回执赋予角色的页面一律留给用户。
 - 任务 REPL 注入 `writeArtifact(name, data, encoding?)`，在任务 artifact 目录创建并写入文本或二进制交付物；`name` 可带相对子目录（如 `data/books.csv`，不接受绝对路径与 `..`），`artifactPath(name)` 仅返回该路径。另注入 `fetchPage(url, {as, savePath, maxBytes, page?})`：在所选页面的上下文发 GET（继承 cookie、CORS/CSP、按页面解析相对地址），返回 `{ok, status, url, contentType, bytes, headers, text|json|path}`；HTTP 错误返回 `ok:false`，网络、解析与大小失败抛错；`as:"file"` 需 `savePath: artifactPath(name)` 且不覆盖已有文件。该连接不产生 Playwright download 事件，下载链接应读 `href` 或网络日志后用 `fetchPage` 取值。另注入 `agentLabel(text)`：为本脚本里紧接着的一个指针或键盘动作（含 locator 动作）写一句 3–6 词的说明，浏览器会在网页内的 Agent 光标旁显示它（ADR 0038）；`page.mouse` 的 `click / move / down / up` 也接受 `{ label }` 选项（`wheel` 为第三个参数）。不写标签时浏览器按动作类型显示动词。
 - 一个标签页同一时间只归一个任务（与面板任务共认领池）；认领页不可关闭、用户导航即归还。
 - 从任务打开或脚本队列清空开始计时，连续 90 秒没有排队或运行的脚本时，任务自动结束并释放标签页占用，保留标签页与回执。查询回执和任务状态不延长空闲时间。
@@ -109,7 +116,7 @@ Windows 上 `address` 为 `\\.\pipe\pibrowser-<hex32>`、`transport` 为 `"named
 ## 已知限制（一期）
 
 - `diagnose` 的 `tasks` 字段为已开 CLI 任务名数组，尚未提供 owned/claimed/idle 细分；`--task` 参数当前忽略。
-- `finish` 只有释放语义：丢弃场景（是否关任务页、清回执）从未定案，`--discard` 标志已于 2026-12-20 删除（协议从未实现过它，无用户依赖）。`nodejs --claim` 在开新任务时忽略（认领统一走脚本内 `claimTab`）。
+- `finish` 只有释放语义：丢弃场景（是否关任务页、清回执）从未定案，`--discard` 标志已于 2026-12-20 删除（协议从未实现过它，无用户依赖）；唯一例外是上面「从未离开空白文档的任务页在任务结束时关闭」。`--claim` 已按上面的契约真正生效（先认领再建页），脚本内 `claimTab` 不变。
 
 ## Skill 包（`~/.agents/skills/pibrowser`）
 
@@ -129,6 +136,6 @@ $env:PI_BROWSER_VERIFY_SMB = "1"
 pnpm verify:external-cli
 ```
 
-- 单测：`pnpm test`（cli-service / cli-protocol / pibrowser-cli / cli-task / cli-skill / cli-install / browser-error-hints 七组）。
-- 端到端：`pnpm verify:external-cli`（真实 Electron 壳 + 本地控制通道（unix socket / Windows named pipe）+ 命令全链路，覆盖启动器安装与运行、ensure-running、隐藏任务页点击、popup、artifact 写入、动态 import、orphan rejection、同任务并发帧与跨调用变量生命周期、Playwright 错误 Hint 与轻量 diagnose，无需模型与 Key）。
+- 单测：`pnpm test`（cli-service / cli-protocol / pibrowser-cli / cli-task / cli-skill / cli-install / browser-error-hints / browser-element-facts / browser-receipts 等组）。
+- 端到端：`pnpm verify:external-cli`（真实 Electron 壳 + 本地控制通道（unix socket / Windows named pipe）+ 命令全链路，覆盖启动器安装与运行、ensure-running、隐藏任务页点击、popup、artifact 写入、动态 import、orphan rejection、同任务并发帧与跨调用变量生命周期、Playwright 错误 Hint、禁用控件点击的 `Element:` 行与「未派发输入」提示、点击后失败保留检查提示、页面 404 后台请求不抬高 `attention`，以及轻量 diagnose，无需模型与 Key）。
 - CLI 任务回执目录：用户数据目录 `cli-tasks/<任务名>/browser-receipts.jsonl`（CLI 任务无任务记录，journal 按名存档）；任务名先清洗为单个路径段，需要改写时再附原名 8 位摘要，使 `a b` 与 `a/b` 这类清洗后同形的名字各有独立目录；Windows 与 macOS 默认（大小写不敏感）文件系统对含大写字母的任务名也附摘要，避免 `Task` 与 `task` 混写同一回执目录，Windows 另将保留设备名（`CON` 等）替换为安全前缀，普通小写任务保持原路径。journal 不写入截图 base64（回执字段保留）。
