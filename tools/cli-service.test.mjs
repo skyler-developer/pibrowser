@@ -179,6 +179,19 @@ test("the bridge forwards the declared effect to the task runtime", async () => 
   assert.deepEqual(runs.map((input) => input.effect), ["read", "mutate"]);
 });
 
+test("the bridge extends the execution deadline only for a receipt wait beyond the default", async () => {
+  const { CliBridge } = await import("../apps/desktop/src/main/cli-bridge.ts");
+  const runs = [];
+  const bridge = new CliBridge({
+    shells: () => [{ agent: { cliTaskNames: () => ["t1"], runCliTask: async (task, input) => (runs.push({ task, ...input }), { status: "ok" }) } }],
+  });
+  await bridge.handle({ type: "request", command: "nodejs", id: 1, task: "t1", code: "return 1;", effect: "read", requestId: "r-1", timeoutMs: 200_000 });
+  await bridge.handle({ type: "request", command: "nodejs", id: 2, task: "t1", code: "return 2;", effect: "read", requestId: "r-2", timeoutMs: 30_000 });
+  await bridge.handle({ type: "request", command: "nodejs", id: 3, task: "t1", code: "return 3;", effect: "read", requestId: "r-3" });
+  assert.deepEqual(runs.map((input) => input.waitMs), [200_000, 30_000, undefined]);
+  assert.deepEqual(runs.map((input) => input.deadlineMs), [200_000, undefined, undefined]);
+});
+
 test("delegate errors surface as CLI_INVALID_ARGUMENT with the message", async (t) => {
   const { service } = await startedService(t);
   const { address, token } = JSON.parse(readFileSync(service.endpointFile, "utf8"));

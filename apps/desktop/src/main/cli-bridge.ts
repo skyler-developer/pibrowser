@@ -39,7 +39,12 @@ export class CliBridge {
         return this.diagnose(agent, frame.task);
       case "nodejs": {
         if (!agent.cliTaskNames().includes(frame.task)) await agent.openCliTask(frame.task);
-        return agent.runCliTask(frame.task, { code: frame.code, effect: frame.effect, requestId: frame.requestId, waitMs: frame.timeoutMs });
+        // `--timeout-ms` is how long the caller waits for a receipt; when it exceeds the REPL's
+        // default execution deadline (120 s in browser-repl.ts), the script may use the whole
+        // window instead of being killed at 120 s while the caller still waits. Smaller values
+        // keep the default deadline so a short wait never shortens execution.
+        const deadlineMs = frame.timeoutMs !== undefined && frame.timeoutMs > 120_000 ? frame.timeoutMs : undefined;
+        return agent.runCliTask(frame.task, { code: frame.code, effect: frame.effect, requestId: frame.requestId, waitMs: frame.timeoutMs, deadlineMs });
       }
       case "claim": {
         if (!agent.cliTaskNames().includes(frame.task)) await agent.openCliTask(frame.task);
