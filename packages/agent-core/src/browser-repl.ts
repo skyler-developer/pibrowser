@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { appendFileSync, readFileSync } from "node:fs";
+import { appendFileSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Worker } from "node:worker_threads";
 import type { BrowserInventoryResult, BrowserTrace, TaskBrowserScope } from "./protocol.js";
@@ -90,6 +90,10 @@ const DEFAULT_DEADLINE_MS = 120_000;
 const MAX_DEADLINE_MS = 600_000;
 const IDLE_TIMEOUT_MS = 90_000;
 const JOURNAL_FILE = "browser-receipts.jsonl";
+/** Entries kept per task directory. On open, a larger journal compacts to the newest this many
+ * entries: journals persist across finish and a same-name rebuild, so without a cap a long-lived
+ * task directory would grow without bound and every open would parse ever more lines. */
+const MAX_JOURNAL_ENTRIES = 500;
 const REQUEST_ID = /^[a-zA-Z0-9._-]{1,128}$/;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -275,7 +279,29 @@ export class BrowserRepl {
     for (const entry of [...this.journal.values()]) {
       if (!entry.result) this.append({ ...entry, at: new Date().toISOString(), result: recoveredTransportResult(entry.phase) });
     }
+    this.compactJournal();
     if (options.finishOnIdle) this.scheduleIdle();
+  }
+
+  /** Caps the journal on open. Past MAX_JOURNAL_ENTRIES the oldest entries (by their `at`
+   * timestamp) are dropped and the file rewritten with a temp file + rename; a request id that
+   * fell out of the window replays as a new request, which the contract's unique-id-per-action
+   * rule already tolerates. */
+  private compactJournal(): void {
+    if (this.journal.size <= MAX_JOURNAL_ENTRIES) return;
+    const keep = [...this.journal.values()].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0)).slice(-MAX_JOURNAL_ENTRIES);
+    const temp = `${this.file}.compact`;
+    try {
+      writeFileSync(temp, keep.map((entry) => `${JSON.stringify(entry)}\n`).join(""), { mode: 0o600 });
+      renameSync(temp, this.file);
+      this.journal.clear();
+      for (const entry of keep) this.journal.set(entry.id, entry);
+      this.journalNeedsNewline = false;
+    } catch {
+      // Disk trouble: keep the loaded journal and the untouched file; the next open retries. The
+      // half-written temp file is removed so it does not linger in the task directory.
+      try { unlinkSync(temp); } catch { /* nothing more to try */ }
+    }
   }
 
   setReceiptHandler(handler: (receipt: ReplReceipt) => void): void {
@@ -357,7 +383,7 @@ export class BrowserRepl {
 
   private append(entry: JournalEntry): void {
     // Flush before dispatch and before replying. The journal contains results, not raw scripts, and
-    // never a screenshot's bytes: it is the on-disk receipt log and only ever grows.
+    // never a screenshot's bytes: it is the on-disk receipt log, capped on open by compactJournal.
     const record = entry.result ? { ...entry, result: journalResult(entry.result) } : entry;
     const separator = this.journalNeedsNewline ? "\n" : "";
     appendFileSync(this.file, separator + JSON.stringify(record) + "\n", { mode: 0o600, flush: true });

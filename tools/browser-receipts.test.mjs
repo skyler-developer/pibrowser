@@ -107,6 +107,26 @@ test("a journal write rejection settles the wait without an unhandled rejection"
   }
 });
 
+test("the journal compacts to the newest 500 entries on open", async () => {
+  const taskDir = mkdtempSync(join(tmpdir(), "pibrowser-receipt-compact-"));
+  const file = join(taskDir, "browser-receipts.jsonl");
+  try {
+    const entries = [];
+    for (let i = 1; i <= 600; i++) {
+      entries.push({ id: `r-${i}`, fingerprint: fingerprint(`return ${i}`), at: new Date(Date.UTC(2026, 11, 26, 0, 0, i)).toISOString(), phase: "queued", result: { ...emptyBrowserEvidence(), status: "ok" } });
+    }
+    writeFileSync(file, entries.map((entry) => JSON.stringify(entry)).join("\n"));
+    const repl = new BrowserRepl({ taskDir, taskTransport });
+    const lines = readFileSync(file, "utf8").trim().split("\n").map(JSON.parse);
+    assert.equal(lines.length, 500, "the journal is capped at 500 entries");
+    assert.deepEqual([lines[0].id, lines.at(-1).id], ["r-101", "r-600"], "the oldest entries are dropped, the newest kept");
+    assert.equal((await repl.query({ request_id: "r-600" })).status, "ok", "a kept entry still replays");
+    await repl.finish();
+  } finally {
+    rmSync(taskDir, { recursive: true, force: true });
+  }
+});
+
 test("host inventory answers without joining a running script's serial queue", async () => {
   const taskDir = mkdtempSync(join(tmpdir(), "pibrowser-inventory-"));
   let inventoryScope;
