@@ -159,6 +159,22 @@ test("a stuck page read times out with an unavailable note", async () => {
   assert.match(resolved[0].reason, /timed out/);
 });
 
+test("a failed DOM read resolves to an unavailable note, not an empty success", async () => {
+  const page = {
+    url: () => "https://a.example/",
+    title: async () => "A",
+    evaluate: async () => {
+      throw new Error("Execution context was destroyed");
+    },
+  };
+  const resolved = await resolveReferences(adapterWithPages(new Map([["a", page]])), [
+    { type: "webpage", tabId: "a", title: "A", url: "https://a.example/" },
+  ]);
+  assert.equal(resolved.length, 1);
+  assert.equal(resolved[0].kind, "unavailable");
+  assert.match(resolved[0].reason, /could not be read/);
+});
+
 test("cancelling the prompt stops waiting for a stuck page read", async () => {
   const page = { ...pageAnswering({}), evaluate: () => new Promise(() => {}) };
   const controller = new AbortController();
@@ -221,6 +237,17 @@ test("extractPageContext puts the recipe section before the generic page text", 
   const plain = await extractPageContext(pageAnswering({ markdown: "Body" }));
   assert.equal(plain.recipe, undefined);
   assert.equal(plain.markdown, "Body");
+});
+
+test("extractPageContext rejects a failed DOM read instead of returning an empty page", async () => {
+  const page = {
+    url: () => "https://example.com/",
+    title: async () => "Example",
+    evaluate: async () => {
+      throw new Error("Execution context was destroyed");
+    },
+  };
+  await assert.rejects(extractPageContext(page), /Execution context was destroyed/);
 });
 
 test("domToMarkdown is self-contained so the page can run it", () => {

@@ -223,13 +223,14 @@ export function siteRecipeFor(url: string): SiteRecipe | undefined {
 // ---------------------------------------------------------------- entry point
 
 /** Reads a page into markdown: the site recipe's section (when the page is under one) followed by the
- * generic text of the page. */
+ * generic text of the page. A DOM read that fails rejects instead of returning an empty page, so
+ * callers can surface the failure (a reference becomes an unavailable note). */
 export async function extractPageContext(page: Page, { maxChars = DEFAULT_MAX_CHARS }: { maxChars?: number } = {}): Promise<PageContext> {
   const url = page.url();
   const title = await page.title().catch(() => "");
   const recipe = siteRecipeFor(url);
   const section = recipe ? await recipe.enrich(page, { url, title }).catch(() => null) : null;
-  const generic = await page.evaluate(domToMarkdown, maxChars).catch(() => "");
+  const generic = await page.evaluate(domToMarkdown, maxChars);
   const markdown = section && generic ? `${section}\n\n# 📄 页面内容\n${generic}` : section || generic;
   return { url, title, markdown, ...(recipe && section ? { recipe: recipe.id } : {}) };
 }
