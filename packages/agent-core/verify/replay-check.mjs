@@ -394,12 +394,12 @@ async function verify() {
     const tokenMeter = ui.locator(".bar-pill.static");
     const tokenFill = tokenMeter.locator(".token-meter-fill");
     await send("First question", "done");
-    assert.match(await tokenMeter.getAttribute("aria-label"), /12\.5%.*22\.0k in \/ 2\.0k out/s);
+    assert.match(await tokenMeter.getAttribute("aria-label"), /12\.5%.*12,000 \/ 96,000.*22,000 in \/ 2,000 out/s);
     assert.equal(await tokenFill.evaluate((fill) => fill.style.transform), "scaleY(0.125)");
     await send("Trigger a model error", "failed");
     await send("Third question", "done");
     const filledTokenLabel = await tokenMeter.getAttribute("aria-label");
-    assert.match(filledTokenLabel, /50\.0%.*57\.0k in \/ 3\.0k out/s, "cached tokens count towards the context level");
+    assert.match(filledTokenLabel, /50\.0%.*57,000 in \/ 3,000 out/s, "cached tokens count towards the context level");
     assert.equal(await tokenFill.evaluate((fill) => fill.style.transform), "scaleY(0.5)");
     for (const [width, colorScheme, color] of [[280, "dark", "rgb(255, 255, 255)"], [360, "dark", "rgb(255, 255, 255)"], [560, "light", "rgb(0, 0, 0)"]]) {
       await ui.emulateMedia({ colorScheme, reducedMotion: "reduce" });

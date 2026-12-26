@@ -285,10 +285,9 @@ function MdTableDialog({ block, onClose }: { block: TableBlock; onClose: () => v
           <div className="md-code-actions">
             <button className="md-code-action" title={t("下载表格为 CSV", "Download table as CSV")} aria-label={t("下载表格为 CSV", "Download table as CSV")} onClick={() => downloadText("table.csv", tableCsv(block))}>
               <PanelIcon name="download" />
-              {t("下载", "Download")}</button>
-            <button className="md-code-action" title={t("复制表格", "Copy table")} aria-label={t("复制表格", "Copy table")} onClick={copy}>
+            </button>
+            <button className="md-code-action" title={copied ? t("已复制表格", "Table copied") : t("复制表格", "Copy table")} aria-label={t("复制表格", "Copy table")} onClick={copy}>
               <PanelIcon name={copied ? "check" : "copy"} />
-              {copied ? t("已复制", "Copied") : t("复制表格", "Copy table")}
             </button>
             <button ref={closeButton} className="md-code-action" aria-label={t("关闭", "Close")} onClick={onClose}>
               <PanelIcon name="close" />
