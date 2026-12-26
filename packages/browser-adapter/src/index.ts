@@ -35,7 +35,11 @@ export class BrowserAdapter {
   /** In-flight reindex, so concurrent pageFor calls share one pass instead of racing on the index. */
   private reindexing?: Promise<void>;
 
-  private constructor(private readonly browser: Browser) {}
+  private readonly browser: Browser;
+
+  private constructor(browser: Browser) {
+    this.browser = browser;
+  }
 
   /** Connects to the shell over CDP and indexes every existing page by target id. */
   static async connect({ debuggingPort, artifactsDir, transport, onTrace }: ConnectOptions): Promise<BrowserAdapter> {
@@ -142,22 +146,35 @@ export class BrowserAdapter {
 
   private async reindexNow(): Promise<void> {
     const index = new Map<string, Page>();
+    let seen = 0;
     for (const context of this.browser.contexts()) {
       for (const page of context.pages()) {
-        await this.keepFocusable(page);
-        const session = await context.newCDPSession(page);
+        seen++;
+        // Per page: a page that fails (closed mid-pass, session error) is skipped for this round and
+        // retried by the next reindex, so one bad page cannot fail indexing for all the others.
         try {
-          const { targetInfo } = await session.send("Target.getTargetInfo");
-          index.set(targetInfo.targetId, page);
-        } finally {
-          await session.detach().catch(() => {});
+          await this.keepFocusable(page);
+          const session = await context.newCDPSession(page);
+          try {
+            const { targetInfo } = await session.send("Target.getTargetInfo");
+            index.set(targetInfo.targetId, page);
+          } finally {
+            await session.detach().catch(() => {});
+          }
+        } catch {
+          // The failed page is simply absent from this round's index.
         }
       }
     }
-    // Swap the rebuilt index in only after the whole pass succeeds: a page that closed mid-pass
-    // must not leave the adapter with an empty or half-built index.
-    this.pagesByTargetId.clear();
-    for (const [targetId, page] of index) this.pagesByTargetId.set(targetId, page);
+    // Swap the rebuilt index in only after the whole pass: pages that failed or closed mid-pass are
+    // missing until the next reindex retries them, but never leave a half-built index behind. A pass
+    // that saw pages yet indexed none keeps the previous index: an all-failure round (a CDP hiccup)
+    // must not trade a known-good index for an empty one, while a browser with no pages still
+    // indexes to empty.
+    if (index.size > 0 || seen === 0) {
+      this.pagesByTargetId.clear();
+      for (const [targetId, page] of index) this.pagesByTargetId.set(targetId, page);
+    }
   }
 
   /** This connection was already scoped to the task in the Electron host. `page` is undefined until
