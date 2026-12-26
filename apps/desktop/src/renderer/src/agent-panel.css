@@ -988,6 +988,11 @@ its icon with no × to show. */
   animation: panel-pop var(--motion-fast) ease-out both;
 }
 
+/* A failed delete surfaces inside the confirm dialog itself (B-068): the list-level error row
+   sits under this layer's overlay. Re-asserts .history-error's danger styles because the modal's
+   own `.project-modal-body p` rule outranks the bare class. */
+.project-modal-body .history-error { margin: 0; color: var(--danger); font-size: 12px; line-height: 18px; overflow-wrap: anywhere; }
+
 .agent-panel button, .history button { transition: background-color var(--motion-fast) ease-out, color var(--motion-fast) ease-out, border-color var(--motion-fast) ease-out; }
 .agent-panel button:not(:disabled):not([aria-disabled="true"]):active, .history button:not([aria-disabled="true"]):active { background: var(--agent-hover); color: var(--fg); }
 .agent-panel [aria-disabled="true"], .history [aria-disabled="true"] { cursor: default; }

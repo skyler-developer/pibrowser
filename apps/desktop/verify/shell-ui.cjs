@@ -4102,6 +4102,32 @@ async function verifyShellUi(window, js) {
     await until("the row more menu reopens for the final delete", () => js(() => Boolean(document.querySelector(".history-row-menu"))));
     await js(() => [...document.querySelectorAll(".history-row-menu .history-menu-item")].find((item) => item.textContent.trim() === "删除")?.click());
     await until("the confirm reopens for the final delete", () => js(() => Boolean(document.querySelector(".history-confirm"))));
+    // A failed delete keeps the dialog open and surfaces the reason inside it (B-068); the
+    // list-level error row stays covered by the dialog's own overlay.
+    window.webContents.ipc.removeHandler("history:delete");
+    window.webContents.ipc.handle("history:delete", () => { throw new Error("历史记录文件被占用，删除失败。"); });
+    await click(".history-confirm .project-modal-confirm");
+    await until("a failed delete keeps the dialog open and shows the reason inside it", () => js(() => {
+      const modal = document.querySelector(".history-confirm");
+      const error = modal?.querySelector(".project-modal-body .history-error");
+      return Boolean(modal && error?.getAttribute("role") === "alert" &&
+        error.textContent.includes("删除失败") && !modal.querySelector(".project-modal-confirm[aria-busy='true']"));
+    }));
+    assert.equal(await js(() => document.querySelector(".history-confirm .project-modal-confirm").disabled), false,
+      "a failed delete re-enables the confirm button for a retry");
+    await click(".history-confirm .project-modal-cancel");
+    await until("canceling after a failure surfaces the same reason in the list error row", () => js(() => {
+      const row = document.querySelector(".history-error-row .history-error");
+      return Boolean(!document.querySelector(".history-confirm") && row?.getAttribute("role") === "alert" &&
+        row.textContent.includes("删除失败") && document.activeElement?.classList.contains("history-more"));
+    }));
+    await click(".history-column .history-more");
+    await until("the row more menu reopens after the failed delete", () => js(() => Boolean(document.querySelector(".history-row-menu"))));
+    await js(() => [...document.querySelectorAll(".history-row-menu .history-menu-item")].find((item) => item.textContent.trim() === "删除")?.click());
+    await until("the confirm reopens without the stale dialog error", () => js(() =>
+      Boolean(document.querySelector(".history-confirm") && !document.querySelector(".project-modal-body .history-error"))));
+    window.webContents.ipc.removeHandler("history:delete");
+    window.webContents.ipc.handle("history:delete", () => ({ sessionFile: join(tmpdir(), "shell-menu-row.jsonl") }));
     await click(".history-confirm .project-modal-confirm");
     await until("confirming the delete removes the row and lands focus on the list", () => js(() =>
       !document.querySelector(".history-confirm") && !document.querySelector(".history-column .history-item") &&

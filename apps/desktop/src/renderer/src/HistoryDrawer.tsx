@@ -129,6 +129,9 @@ export function HistoryDrawer({ variant, currentPageUrl, closing, width, onResiz
   // Overlay only: Tabbit's popover sections fold from their headers; column headers stay static.
   const [collapsedGroups, setCollapsedGroups] = useState<ReadonlySet<string>>(new Set());
   const [deleting, setDeleting] = useState(false);
+  /** Delete failure surfaced inside the confirm dialog; the list-level error row sits under the
+   * dialog's overlay, so the reason must live in the dialog itself (B-068). */
+  const [deleteError, setDeleteError] = useState("");
   const [forkingId, setForkingId] = useState<string | null>(null);
   /** The conversation being renamed in the dialog, with the field's current text. */
   const [renaming, setRenaming] = useState<{ id: string; value: string } | null>(null);
@@ -528,6 +531,7 @@ export function HistoryDrawer({ variant, currentPageUrl, closing, width, onResiz
     deleteLock.current = true;
     setDeleting(true);
     setError("");
+    setDeleteError("");
     try {
       const removed = await window.piBrowser.history.delete(target.id);
       if (!mounted.current || dismissed.current) return;
@@ -543,7 +547,11 @@ export function HistoryDrawer({ variant, currentPageUrl, closing, width, onResiz
       // The confirming row is gone with the conversation; land focus on the list, not the page body.
       bodyRef.current?.focus({ preventScroll: true });
     } catch (error) {
-      if (mounted.current && !dismissed.current) setError(messageOf(error) || t("删除会话失败，请重试。", "The chat could not be deleted. Try again."));
+      const message = messageOf(error) || t("删除会话失败，请重试。", "The chat could not be deleted. Try again.");
+      if (mounted.current && !dismissed.current) {
+        setError(message);
+        setDeleteError(message);
+      }
     } finally {
       deleteLock.current = false;
       if (mounted.current) setDeleting(false);
@@ -933,6 +941,7 @@ export function HistoryDrawer({ variant, currentPageUrl, closing, width, onResiz
               deleteTriggerRef.current = dialogRef.current?.querySelector<HTMLButtonElement>(`[data-more-for="${CSS.escape(menuConversation.id)}"]`) ?? null;
               setConfirmLayer(event.currentTarget.closest(".sidebar") ?? event.currentTarget.closest(".agent-panel"));
               closeRowMenu();
+              setDeleteError("");
               setConfirmDelete(menuConversation);
             }}
           >
@@ -985,6 +994,7 @@ export function HistoryDrawer({ variant, currentPageUrl, closing, width, onResiz
             <div className="project-modal-body">
               <h2 id={confirmTitleId}>{t("删除会话", "Delete chat")}</h2>
               <p>{t(`「${confirmDelete.title}」的 ${confirmDelete.turnCount} 轮任务记录与会话文件将从本机删除，此操作不可恢复。`, `The ${confirmDelete.turnCount} turns of task records and the chat file of “${confirmDelete.title}” will be deleted from this computer. This cannot be undone.`)}</p>
+              {deleteError ? <p className="history-error" role="alert">{deleteError}</p> : null}
             </div>
             <div className="project-modal-actions">
               <button ref={confirmCancelRef} type="button" className="project-modal-cancel" onClick={cancelDelete} disabled={deleting}>{t("取消", "Cancel")}</button>
