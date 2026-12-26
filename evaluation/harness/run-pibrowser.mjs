@@ -141,7 +141,8 @@ if (!ui) throw new Error(`shell UI page not found; pages: ${ctx.pages().map((p) 
 async function openAgentTab() {
   // exact: the history column's accessible names carry whole prompts, and case-insensitive
   // substring matching ("New tab" in "…in a new tab you…") would break strict mode.
-  await ui.getByLabel("New tab", { exact: true }).click();
+  // The tab-strip button is localized ("新建标签页" since B-072); the tab itself is "新标签页".
+  await ui.getByLabel(/^(New tab|新建标签页)$/).click();
   await ui.waitForTimeout(1500);
   await ui.getByRole("textbox", { name: "输入任务", exact: true }).waitFor({ state: "visible", timeout: 10000 });
   return ui;
@@ -926,6 +927,56 @@ const CHECKS = {
     const hasKenji = /Coffee machine on 3F is fixed/.test(r.reply);
     const hasCount = /\b8\b|八\s*条/.test(r.reply);
     return { ok: loaded === "8" && hasKenji && hasCount, detail: `loaded=${loaded} replyHasKenji=${hasKenji} replyHasCount=${hasCount}` };
+  },
+  c102: async (r, p) => {
+    if (!p) return { ok: false, detail: "no page" };
+    const state = await p
+      .$eval("#viewport", (vp) => {
+        const row = vp.querySelector('.row[data-index="600"]');
+        return { acted: document.getElementById("acted")?.textContent.trim() ?? "?", row600Done: row ? row.classList.contains("done") : null };
+      })
+      .catch(() => null);
+    // Row 600 is only rendered while the virtual window covers it: null means it was scrolled away
+    // again after the click, so acted count plus the reply carry the verdict in that case.
+    // The reply may phrase the counter as "acted: 1", "acted 计数：1" or "acted 计数为 1".
+    const replyOk = /Item 600/i.test(r.reply) && /acted[^\n\d]{0,8}1\b/.test(r.reply);
+    const ok = state?.acted === "acted: 1" && state?.row600Done !== false && replyOk;
+    return { ok, detail: `acted="${state?.acted}" row600Done=${state?.row600Done} replyOk=${replyOk}` };
+  },
+  c103: async (r, p) => {
+    if (!p) return { ok: false, detail: "no page" };
+    const status = ((await p.textContent("#status")) ?? "?").trim();
+    const names = await p.$$eval("#keys li", (els) => els.map((el) => el.dataset.name));
+    const modalHidden = await p.$eval("#modal", (el) => el.hidden).catch(() => null);
+    const expected = "deleted: Test database | remaining: 2";
+    const namesOk = names.length === 2 && names.includes("Old webhook") && names.includes("Staging API key");
+    const ok = status === expected && namesOk && modalHidden === true && r.reply.includes(expected);
+    return { ok, detail: `status="${status}" names=${JSON.stringify(names)} modalHidden=${modalHidden} replyHasIt=${r.reply.includes(expected)}` };
+  },
+  c104: async (r, p) => {
+    if (!p) return { ok: false, detail: "no page" };
+    const saved = ((await p.textContent("#saved")) ?? "?").trim();
+    const order = await p.$$eval("#tasks li", (els) => els.map((el) => el.dataset.name));
+    const expected = "Saved order: Lint, Deploy, Test";
+    const ok = saved === expected && order.join(",") === "Lint,Deploy,Test" && r.reply.includes(expected);
+    return { ok, detail: `saved="${saved}" order=${order.join(",")} replyHasIt=${r.reply.includes(expected)}` };
+  },
+  c105: async (r) => {
+    const posts = ["Backup job finished in 42s", "Cleared stale build cache", "Deploy window moved to 03:00 UTC"];
+    const hasAll = posts.every((t) => r.reply.includes(t));
+    const hasCount = /\b3\b/.test(r.reply) || /三\s*条/.test(r.reply);
+    const hasAuthor = /mira/i.test(r.reply);
+    return { ok: hasAll && hasCount && hasAuthor, detail: `hasAll=${hasAll} hasCount=${hasCount} hasAuthor=${hasAuthor}` };
+  },
+  c106: async (r) => {
+    const want = ["Paper Lanterns", "Field Notes on Rivers", "Copper Sky", "Silent Frequency"];
+    const hasAll = want.every((t) => new RegExp(t, "i").test(r.reply));
+    const pricesOk = ["11.20", "15.40", "16.80", "19.95"].every((x) => r.reply.includes(x));
+    // Excluded titles may appear when the reply explains why they are out; only an unexplained listing fails.
+    const mentionsExcluded = /The Long Meridian|Atlas of Small Things/i.test(r.reply);
+    const exclOk = !mentionsExcluded || /不符合|不满足|未符合|排除|剔除|不在|未列入|未包含|不含|未计入|不计入|未纳入|超出|高于|not (?:included|matching|qualif|eligible)|exclud|except|do(?:es)? not qualify|too expensive|over 20|above 20/i.test(r.reply);
+    const hasCount = (/\b4\b/.test(r.reply) || /四\s*本/.test(r.reply));
+    return { ok: hasAll && pricesOk && exclOk && hasCount, detail: `hasAll=${hasAll} pricesOk=${pricesOk} exclOk=${exclOk} hasCount=${hasCount}` };
   },
 };
 

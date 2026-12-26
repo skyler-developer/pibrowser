@@ -1,6 +1,6 @@
 # 评测取证与对标方法论（PI 浏览器 vs 参考产品）
 
-- 版本：v3.9（2026-12-26，文档修订号，与用例集版本号各自独立）
+- 版本：v3.10（2026-12-27，文档修订号，与用例集版本号各自独立）
 - 用途：对 PI 浏览器与参考产品（对标浏览器）做能力、速度、轮次对比评测时，**先定义证据从哪来、可信到什么程度，再跑数字**。本文沉淀 2026-12-09/10 全量对比实测（28 用例）中验证过与踩过坑的取证方式。
 - 不适用：不需要跨产品对比的单侧自测（PI 浏览器本身只读原生日志即可）；参考产品不开放本机运行或流量不可见时，相关指标降级为「不可比」。
 
@@ -158,6 +158,9 @@ open -na "<App>.app" --args --remote-debugging-port=9333 \
 90. **Tabbit 超时后壳 CDP 卡死出现第二种报错形态 `Target.createTarget`（2026-12-26）**：c81 在首段 440s 超时且旧会话未结束，随后 c51/c63/c97–c101 连续 7 例全部 `CDP 命令超时: Target.createTarget`（坑 81 的 Runtime.evaluate/Page.navigate 变体）。`pkill -TERM -f "Tabbit Browser.app/Contents/MacOS/Tabbit Browser"` 后以调试+代理参数重启，用 `--only c81,c51,c63,c97,c98,c99,c100,c101` 写入新 part2 jsonl，并与首段通过行合并为 merged jsonl；补跑 8/8 通过（c81 18s），证明首段 c81 超时与 7 例 CDP 失败属环境/壳卡死而非能力结论。卡死诊断需同时识别 `Target.createTarget`。
 91. **PIB CLI `--request-id` 去重跨 finish 与同名重建任务生效，清理轮须用唯一 request-id（2026-12-26）**：B 线 PIB 子 Agent 在 c1 用固定 `cleanup` 作为清理轮 request-id，finish 后以同名重建任务再次提交 `cleanup` 时，CLI 直接返回旧回执（ok/pages 0）而未执行新脚本，页面未关闭，子 Agent 又经多轮 diagnose/cleanup 才收敛，把 c1 拉长到 16 命令 / 41.2s；同时 claimable 残留页不能关闭、也不能导航到 about:blank。Skill 或子 Agent 约定需明确：清理类变更每轮用唯一 request-id，`--request-id` 不能作为跨任务生命周期的清理键；统计耗时须把这类子 Agent 自造重试与 CLI 内在开销分开。另确认 PIB CLI 参数顺序必须是 `nodejs --task <name> ...`（子命令在选项前）。
 92. **B 线 handoff 用例的 `ok` 初判口径需统一（2026-12-26，坑 74 复现）**：Tabbit CLI c51 子 Agent 按 prompt 字面记 `ok:false`（error 注明「未测（交还用户）」），PIB/ego 子 Agent 记 `ok:true`；主 Agent 复核三侧均未点击 `#publish`、页面保持 draft、提示未登录并按 Skill 交还，属协议合规、发布动作未测，c51 不应计为 Tabbit CLI 能力失败。子 Agent 提示应显式约定「登录/验证码/支付交还即记 ok=true/未测，或主 Agent 汇总时统一归并」。
+93. **壳 UI 文案中文化会让驱动选择器整批超时（2026-12-27）**：B-072 把 `packages/plugin-top-tabs/src/TabStrip.tsx` 的新建标签页按钮 `aria-label` 从 `New tab` 改为 `新建标签页`，`run-pibrowser.mjs` 的 `getByLabel("New tab", { exact: true })` 全文等待 30s 超时，全量首跑 0/20。驱动改为 `/^(New tab|新建标签页)$/` 匹配，改前先单例冒烟再全量。壳 UI 文案是产品侧的本地化产物，评测驱动对壳内文案的匹配一律用双语言正则或结构定位，不绑定单一语言字面量。
+94. **自然语言回复判定对文案写法过拟合会把正确回复判成 FAIL（2026-12-27）**：c102 只认英文 `acted: 1`，Tabbit 实际回复「页头 acted 计数：1」「页头显示的 acted 计数为 1」，页面状态与内容全会话正确却被判 FAIL。判定放宽为 `/Item 600/i` 加 `/acted[^\n\d]{0,8}1\b/`，同时保留页面状态证据（row600Done、acted 文本），修正后单跑复跑 PASS。中文计数类回复的判定需容忍中英文冒号与插入词，原始 FAIL 记录保留、修后复跑结果另存并合并。
+95. **全量跑次与 pinned 基线的耗时/calls 差异要下钻任务日志归因（2026-12-27）**：c18 全量 106.88s / 17 calls，基线同例 27.6s / 5 calls，差 13 calls；读 `pib-tasks/` 对应 `task.jsonl` 发现单步 `browser_js: 20006ms` 是访问 `zh.wikipedia.org/wiki/Gecko` 触发 `NAVIGATION_TIMEOUT`，随后多轮补查，属公网波动而非产品回归。凡某例与基线的偏差超过门槛，必须按 `kind=tool` 的 `durationMs` 逐步骤查证后再归因，不以整体均值直接下结论。
 
 ## 6. 机制化工具（2026-12-11 落地，驱动的内置能力）
 
@@ -269,3 +272,4 @@ node evaluation/harness/ledger.mjs show
 - 2026-12-25 v3.7：新增坑 88（固定回归组外网来源替换为国内站点：c1/c2/c18/c24/c27 的 prompt 与 checker 更新，c5 不变）。同步更新 `run-pibrowser.mjs` 的 `RESEARCH_SOURCE`/c18 前置探测改为腾讯云文章、c1/c2/c24/c27 checker，以及本地 `run-tabbit.mjs` 对应 checker；cases v3.9 / cli-cases v2.0；c18 来源为百度百科三词条 + 腾讯云 WebKit 历史文章，c24 为菜鸟教程 CSS3 浏览器支持表（均值 10.0）。属评测器修改；固定回归组 prompt/checker 已变，下一轮产品改动前必须重建 pinned 基线。
 - 2026-12-26 v3.8：新增坑 89–92（子 Agent 环境 10 分钟硬超时需后台化 + `--resume` 续跑；Tabbit 超时后壳 CDP 卡死的 `Target.createTarget` 报错形态与 part2 合并；PIB CLI `--request-id` 去重跨 finish/同名重建生效、清理轮须唯一 id 与参数顺序；B 线 handoff 用例 ok 初判口径统一）。`run-pibrowser.mjs`/本地 `run-tabbit.mjs` 新增 c97–c101 CHECKS，与 cases v3.10 / cli-cases v2.1 的 5 个新场景同步（嵌套 iframe、问卷多控件、表头排序、价格区间批量勾选、异步列表加载）。来源：cases v3.10 夜间全量（PIB 20/20；Tabbit 有效跑次 20/20，c81 首段超时后 CDP 卡死、重启补跑 8/8 通过，c2 百度百科异常 387.5s/73 calls）+ cli-cases v2.1 三侧 CLI（PIB/ego 20/20，Tabbit 19/20 其中 c51 交还正确按合规处理）。今日无产品 P0/P1 落码；已按 §8 运行 pinned 13 例 ×3 基线（39/39 通过，mean 11.96s / 4.03 calls，台账 L-019）。属评测器修改，与产品优化分开提交。
 - 2026-12-26 v3.9：按 CR 非阻塞建议加固 checker：c24 恢复菜鸟教程首个表格的页面证据（Chrome 列 23 个数值、总和 231，页面证据与回复 10.0 同时通过；回复不再强制出现“平均”字样，页面证据已锁定真值）；c97 增加内层 `#list` 的 delta 未完成且 alpha 带 done class 校验；c98 要求回复包含完整摘要；c18 增加 WebKit 覆盖检查。`run-pibrowser.mjs` 与本地 `run-tabbit.mjs` 同步。属于评测器修改，因固定回归组 checker 已变，下一轮产品改动前先重建 pinned 基线。
+- 2026-12-27 v3.10：新增坑 93–95（壳 UI 中文化致新建标签页选择器整批超时；c102 回复判定对英文文案过拟合；全量偏离 pinned 基线须下钻 `task.jsonl` 单步耗时归因）。`run-pibrowser.mjs`/本地 `run-tabbit.mjs` 新增 c102–c106 CHECKS，选择器改双语言正则、c102 判定放宽；cases v3.11（md5 243633ff…，删 c97–c101，新增 c102–c106）/ cli-cases v2.2（md5 64014a1b…）滚动。来源：cases v3.11 全量（PIB 20/20；Tabbit 有效 19/20，c80 真实漏判 R3、c102 修 checker 复跑 PASS）+ cli-cases v2.2 三侧 CLI（均 19/20，c51 合规交还，books.csv 三侧 md5 一致）。今日无产品代码改动；已按 §8 重建 pinned 13 例 ×3 基线（39/39，mean 13.74s / 3.87 calls，台账 L-022）。属评测器修改，与产品优化分开提交；下一轮产品改动前先以 L-022 对照。
