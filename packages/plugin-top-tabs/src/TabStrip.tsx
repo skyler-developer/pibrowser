@@ -33,9 +33,10 @@ export function TopTabs({ tabs }: ProductUiRegions["window.topTabs"]) {
     event.dataTransfer.setData(TAB_DRAG_TYPE, tab.id);
   };
   const onDragEnd = (tab: ProductTab, event: ReactDragEvent<HTMLDivElement>) => {
-    clearDrag();
     // Dropped off every window, the tab becomes its own window where the pointer is, as in Chrome.
+    // The origin is read before clearDrag() wipes it.
     const from = dragFrom.current;
+    clearDrag();
     const x = window.screenX + event.clientX;
     const y = window.screenY + event.clientY;
     if (from && Math.hypot(x - from[0], y - from[1]) >= TAB_TEAR_OFF_DISTANCE) void tabs.dragEnd(tab.id, x, y);
