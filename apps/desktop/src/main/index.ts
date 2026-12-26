@@ -2707,8 +2707,14 @@ export class ShellApp {
       this.settings.panelWidth = clamped;
       if (this.panelWidthSaveTimer) clearTimeout(this.panelWidthSaveTimer);
       // The timer saves whatever this.settings holds when it fires, so a queued settings write
-      // that snapshots the object in between still carries this width.
-      this.panelWidthSaveTimer = setTimeout(() => this.settingsStore.save(this.settings), 300);
+      // that snapshots the object in between still carries this width. The save itself joins the
+      // settings queue, so it runs after the writes already submitted instead of beside them, and
+      // a failed save is logged like the other fire-and-forget settings writes instead of escaping
+      // the timer callback as an uncaught exception.
+      this.panelWidthSaveTimer = setTimeout(() => {
+        void this.settingsUpdates.run(async () => this.settingsStore.save(this.settings))
+          .catch((error) => console.warn("[settings] failed to save the panel width:", error));
+      }, 300);
       // The preference is shared, but each window clamps it to its own bounds.
       for (const shell of this.shells.values()) {
         shell.tabs.layout();
@@ -2719,7 +2725,11 @@ export class ShellApp {
     ipcMain.handle(IPC.SHELL_SET_HISTORY_COLUMN_WIDTH, perWindow((_s, width) => {
       this.settings.historyColumnWidth = clampHistoryColumnWidth(width);
       if (this.historyColumnWidthSaveTimer) clearTimeout(this.historyColumnWidthSaveTimer);
-      this.historyColumnWidthSaveTimer = setTimeout(() => this.settingsStore.save(this.settings), 300);
+      // Debounced and queued like the panel width above.
+      this.historyColumnWidthSaveTimer = setTimeout(() => {
+        void this.settingsUpdates.run(async () => this.settingsStore.save(this.settings))
+          .catch((error) => console.warn("[settings] failed to save the history column width:", error));
+      }, 300);
     }));
     ipcMain.handle(IPC.SHELL_WINDOW_CONTROL, perWindow((s, action) => {
       const value = String(action);

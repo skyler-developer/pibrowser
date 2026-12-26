@@ -176,8 +176,16 @@ export function SearchableSelect({ id, value, options, onChange, describedBy, di
       event.preventDefault();
       setActive(count - 1);
     } else if (key === "Enter") {
+      // No row is highlighted yet (a menu opened with `highlightOnOpen={false}`, before any
+      // Arrow/Home/End key): Enter commits the first filtered option, the same one ArrowDown then
+      // Enter would commit, instead of being swallowed. Footer actions stay reachable only by
+      // navigating to them, and an empty list leaves Enter with nothing to commit.
       if (!showActive) {
         event.preventDefault();
+        // Options render only in the ready state (a loading or failed list shows the state block
+        // instead), so Enter commits the first option only when the list is actually on screen.
+        const first = status === "ready" ? filtered[0] : undefined;
+        if (first) choose(first);
         return;
       }
       const action = footerActiveIndex >= 0 ? actions[footerActiveIndex] : undefined;
