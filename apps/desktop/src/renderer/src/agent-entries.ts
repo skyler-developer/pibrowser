@@ -422,11 +422,10 @@ export function runLabel(bucket: string, count: number): string {
   return count > 1 ? `${name} ×${count}` : name;
 }
 
-/** Compact token totals for the footer: 12.3k in / 0.8k out. */
-export function formatTokens(count: number): string {
-  if (count >= 1_000_000) return `${(count / 1_000_000).toFixed(1)}M`;
-  if (count >= 1_000) return `${(count / 1_000).toFixed(1)}k`;
-  return String(count);
+/** Exact token counts with digit grouping, for surfaces that show precise usage (B-071 tooltip).
+ * Grouping is fixed to en-US so both UI languages render identical, regex-assertable strings. */
+export function formatTokensExact(count: number): string {
+  return count.toLocaleString("en-US");
 }
 
 /** The wall clock of the turn a result row closes; `startedAt` stays 0 for prompts sent outside the

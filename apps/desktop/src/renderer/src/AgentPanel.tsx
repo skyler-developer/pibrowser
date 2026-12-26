@@ -6,7 +6,7 @@ import { resolveInput } from "../../shared/address";
 import { copyText, Markdown } from "./Markdown";
 import { Composer, segmentsHtml, segmentsMarkup, type ComposerHandle, type ComposerImage, type ComposerKeyContext, type ComposerReference, type ComposerValue } from "./Composer";
 import { conversations, type QueuedPrompt } from "./conversations";
-import { BROWSER_RUNNING_LABEL, conversationRows, formatClock, formatDuration, formatTokens, isVisibleStep, MODE_LABEL, OUTCOME_LABEL, recentOutput, runLabel, runningStatusLabel, runsOf, STAGE_LABEL, stageStatusLabel, stepKind, TASK_RUNNING_LABEL, taskReplies, toolCommand, toolStatusLabel, type ConversationRow, type Entry, type StageRow, type StepKind } from "./agent-entries";
+import { BROWSER_RUNNING_LABEL, conversationRows, formatClock, formatDuration, formatTokensExact, isVisibleStep, MODE_LABEL, OUTCOME_LABEL, recentOutput, runLabel, runningStatusLabel, runsOf, STAGE_LABEL, stageStatusLabel, stepKind, TASK_RUNNING_LABEL, taskReplies, toolCommand, toolStatusLabel, type ConversationRow, type Entry, type StageRow, type StepKind } from "./agent-entries";
 import { imageOnlyText } from "./image-only-text";
 import { modelAcceptsImages, resolveModelName, useModelCatalog } from "./ModelCatalogClient";
 import { ModelSwitcher, type ModelSelectionView } from "./ModelSwitcher";
@@ -217,9 +217,9 @@ export const AgentPanel = forwardRef<
   const { usage, contextUsage } = active;
   const contextFill = contextUsage ? contextUsage.tokens / contextUsage.contextWindow : 0;
   const contextText = contextUsage
-    ? t("上下文占用（估算）：", "Estimated context usage: ") + `${formatTokens(contextUsage.tokens)} / ${formatTokens(contextUsage.contextWindow)} (${(contextFill * 100).toFixed(1)}%)`
+    ? `${t("上下文已用 ", "Context usage ")}${(contextFill * 100).toFixed(1)}%${t(" · 已用 ", " · ")}${formatTokensExact(contextUsage.tokens)} / ${formatTokensExact(contextUsage.contextWindow)}${t(" 词元", " tokens")}`
     : t("暂无上下文用量", "Context usage unavailable");
-  const tokenUsageText = `${contextText}\n${t("本对话累计 token：", "Conversation token totals: ")}${formatTokens(usage.input)} in / ${formatTokens(usage.output)} out`;
+  const tokenUsageText = `${contextText}\n${t("本对话累计 token：", "Conversation token totals: ")}${formatTokensExact(usage.input)} in / ${formatTokensExact(usage.output)} out`;
   const catalog = useModelCatalog();
   // Footer placeholder before a task announces its actual model: the current default selection.
   const defaultModelName = modelView ? resolveModelName(catalog.providers, modelView.customProviders, modelView.selectedModel) : "";

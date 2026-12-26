@@ -1706,6 +1706,13 @@ async function verifyModelSwitcher(window, js, settingsFile) {
     debuggerClient.detach();
   }
 
+  // The receipt task also reports token and context usage, so the session toolbar's token pill
+  // (B-071) renders with exact numbers for the assertions below.
+  sendReceipt({ kind: "usage", input: 24_946, output: 1_204, cacheRead: 0, cacheWrite: 0 });
+  sendReceipt({ kind: "context-usage", usage: { tokens: 26_150, contextWindow: 258_400 } });
+  await until("the token pill appears with the reported usage", () => js(() =>
+    Boolean(document.querySelector(".session-bar .bar-pill.static"))));
+
   const receiptTheme = nativeTheme.themeSource;
   try {
     for (const theme of ["light", "dark"]) {
@@ -1750,6 +1757,11 @@ async function verifyModelSwitcher(window, js, settingsFile) {
         }, width);
         assert(toolbar.fits, `every composer control stays visible inside the ${width}px session toolbar: ${JSON.stringify(toolbar)}`);
         assert(width !== 280 || toolbar.wrapsModel, "the 280px session toolbar moves the model to its second row");
+        const tokenPill = await js(() => {
+          const pill = document.querySelector(".session-bar .bar-pill.static");
+          return pill ? { title: pill.getAttribute("title"), aria: pill.getAttribute("aria-label") } : null;
+        });
+        assert(tokenPill && tokenPill.aria === tokenPill.title && /上下文已用 \d+(\.\d+)?% · 已用 \d{1,3}(,\d{3})* \/ \d{1,3}(,\d{3})* 词元/.test(tokenPill.title) && /本对话累计 token：\d{1,3}(,\d{3})* in \/ \d{1,3}(,\d{3})* out/.test(tokenPill.title), `the token pill carries exact context usage numbers in its tooltip (B-071): ${tokenPill && tokenPill.title}`);
         if (process.env.PI_BROWSER_AI_SCREENSHOT_DIR) {
           await mkdir(process.env.PI_BROWSER_AI_SCREENSHOT_DIR, { recursive: true });
           await writeWindowCapture(join(process.env.PI_BROWSER_AI_SCREENSHOT_DIR, `receipts-${theme}-${width}.png`), window);
