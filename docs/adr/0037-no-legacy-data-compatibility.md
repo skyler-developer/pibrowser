@@ -27,3 +27,9 @@
 - `needs-handoff` 完成态不受影响：它由 `browser-receipt` 的 `AUTHENTICATION_REQUIRED` / `SITE_ACCESS_BLOCKED` 置位，是活路径。
 - 本仓库历史评测证据（wire 抓取、录制会话）中如含旧事件或旧目录名，识别逻辑照常（ADR 0023 第 2 条不变）；含已删事件 kind 的旧 task 记录不再渲染。
 - 修订 ADR 0023 的决策 1（旧用户数据迁移）为已废止。
+
+## 更新记录
+
+| 日期 | 变更内容 |
+|---|---|
+| 2026-12-26 | 用户决策：v0.1.0 的 task.json 没有 `conversationId`，v0.2.0 起（6791aa7）该字段为 strictObject 必填，v0.1.0 用户升级后历史任务不可见。追认这次字段变更为第 4 条的已知例外：不补读取兼容，也不做一次性迁移，按决策 1 处理（严格读取失败、旁置为 `.corrupt`、不列出）；其目录（task.jsonl 与附件）作为孤儿数据留在磁盘，不清理。 |
