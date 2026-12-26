@@ -97,6 +97,12 @@ const transport: ConnectOverCDPTransport = {
   },
   close: () => {
     port.postMessage({ type: "cdp.close" });
+    // A host-level command in flight can never be answered once the connection is gone; settle it
+    // now instead of leaving claimTab / tabList / settleToOriginal waiting for the run deadline.
+    for (const pending of hostCommands.values()) {
+      pending.reject(new Error("The task's browser connection closed before the host answered this command."));
+    }
+    hostCommands.clear();
     transport.onclose?.();
   },
 };
