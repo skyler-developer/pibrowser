@@ -116,4 +116,4 @@ pnpm verify:external-cli
 
 - 单测：`pnpm test`（cli-service / cli-protocol / pibrowser-cli / cli-task / cli-skill / cli-install / browser-error-hints 七组）。
 - 端到端：`pnpm verify:external-cli`（真实 Electron 壳 + 本地控制通道（unix socket / Windows named pipe）+ 命令全链路，覆盖启动器安装与运行、ensure-running、隐藏任务页点击、popup、artifact 写入、动态 import、orphan rejection、同任务并发帧与跨调用变量生命周期、Playwright 错误 Hint 与轻量 diagnose，无需模型与 Key）。
-- CLI 任务回执目录：用户数据目录 `cli-tasks/<任务名>/browser-receipts.jsonl`（CLI 任务无任务记录，journal 按名存档）；任务名先清洗为单个路径段，需要改写时再附原名 8 位摘要，使 `a b` 与 `a/b` 这类清洗后同形的名字各有独立目录；Windows 对含大写或保留设备名的任务也附摘要，避免大小写碰撞及 `CON` 等不可用目录，普通小写任务保持原路径。journal 不写入截图 base64（回执字段保留）。
+- CLI 任务回执目录：用户数据目录 `cli-tasks/<任务名>/browser-receipts.jsonl`（CLI 任务无任务记录，journal 按名存档）；任务名先清洗为单个路径段，需要改写时再附原名 8 位摘要，使 `a b` 与 `a/b` 这类清洗后同形的名字各有独立目录；Windows 与 macOS 默认（大小写不敏感）文件系统对含大写字母的任务名也附摘要，避免 `Task` 与 `task` 混写同一回执目录，Windows 另将保留设备名（`CON` 等）替换为安全前缀，普通小写任务保持原路径。journal 不写入截图 base64（回执字段保留）。

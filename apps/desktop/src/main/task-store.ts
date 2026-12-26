@@ -241,10 +241,12 @@ export class TaskStore {
   cliReceiptDirectory(task: string, platform: NodeJS.Platform = process.platform): string {
     const safe = task.replace(/[^\w.-]+/g, "-").replace(/^[.-]+|[.-]+$/g, "") || "task";
     // Two distinct names can sanitise to the same segment ("a b" and "a/b"): when the name had to
-    // be rewritten, a short digest of the original keeps their receipt journals apart. Windows also
-    // hashes case-bearing and device names; plain lower-case names keep their readable paths.
+    // be rewritten, a short digest of the original keeps their receipt journals apart. Windows and
+    // macOS's default (case-insensitive) filesystems also collide by letter case, so case-bearing
+    // names get the digest there too; plain lower-case names keep their readable paths.
+    const caseInsensitive = platform === "win32" || platform === "darwin";
     const portable = platform === "win32" ? safeFileName(safe) : safe;
-    const needsDigest = portable !== task || (platform === "win32" && /[A-Z]/.test(portable));
+    const needsDigest = portable !== task || (caseInsensitive && /[A-Z]/.test(portable));
     const unique = needsDigest ? `${portable}-${createHash("sha256").update(task).digest("hex").slice(0, 8)}` : portable;
     return join(this.userData, "cli-tasks", unique);
   }

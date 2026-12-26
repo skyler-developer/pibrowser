@@ -492,6 +492,8 @@ test("a CLI task name always becomes one directory directly under cli-tasks", ()
       "a reserved stem with an extension needs a safe prefix");
     assert.notEqual(store.cliReceiptDirectory("Research", "win32"), store.cliReceiptDirectory("research", "win32"), "Windows paths do not collide by letter case");
     assert.equal(store.cliReceiptDirectory("research", "win32"), join(root, "research"), "an ordinary Windows task keeps the path used by existing journals");
+    assert.notEqual(store.cliReceiptDirectory("Research", "darwin"), store.cliReceiptDirectory("research", "darwin"), "macOS default filesystems do not collide by letter case");
+    assert.equal(store.cliReceiptDirectory("research", "darwin"), join(root, "research"), "a lower-case macOS task keeps the readable path");
     assert.equal(store.cliReceiptDirectory("research", "linux"), join(root, "research"), "other platforms keep the readable safe path");
   } finally {
     rmSync(userData, { recursive: true, force: true });
