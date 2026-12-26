@@ -107,8 +107,11 @@ export async function resolveReferences(adapter: BrowserAdapter, references: rea
       continue;
     }
     if (reference.type === "selection") {
-      if (selectionsSeen.has(key)) continue;
-      selectionsSeen.add(key);
+      // Only the same selection appearing twice — same tab key and text — is dropped; a second,
+      // different selection of the same tab still resolves, sharing that tab's single page read.
+      const selectionKey = JSON.stringify([key, reference.text]);
+      if (selectionsSeen.has(selectionKey)) continue;
+      selectionsSeen.add(selectionKey);
       if (!pageByTab.has(key)) pageByTab.set(key, await readPage(adapter, reference, options));
       const page = pageByTab.get(key);
       // With a page read the selection cites the address that was actually resolved, so the citation

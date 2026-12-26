@@ -70,6 +70,31 @@ test("a selection cites the URL the page actually resolved to when the chip's UR
     "selection and page entries agree on the resolved address, so the citation row lists one source");
 });
 
+test("two different selections of one tab both resolve over the tab's single page read", async () => {
+  const page = pageAnswering({ markdown: "page text" });
+  const resolved = await resolveReferences(adapterWithPages(new Map([["a", page]])), [
+    { type: "selection", tabId: "a", title: "example.com", url: "https://example.com/page", text: "first words" },
+    { type: "selection", tabId: "a", title: "example.com", url: "https://example.com/page", text: "second words" },
+  ]);
+  assert.deepEqual(resolved.map((r) => r.kind), ["selection", "page", "selection"]);
+  assert.deepEqual(resolved.filter((r) => r.kind === "selection").map((r) => r.text), ["first words", "second words"],
+    "a second, different selection of the same tab is not deduped away");
+  assert.equal(resolved.filter((r) => r.kind === "page").length, 1);
+  assert.deepEqual(page.calls, ["domToMarkdown"], "the tab is read once for both selections");
+});
+
+test("the same selection repeated on one tab resolves once", async () => {
+  const page = pageAnswering({ markdown: "page text" });
+  const resolved = await resolveReferences(adapterWithPages(new Map([["a", page]])), [
+    { type: "selection", tabId: "a", title: "example.com", url: "https://example.com/page", text: "same words" },
+    { type: "selection", tabId: "a", title: "example.com", url: "https://example.com/page", text: "same words" },
+  ]);
+  assert.deepEqual(resolved.map((r) => r.kind), ["selection", "page"]);
+  assert.deepEqual(resolved.filter((r) => r.kind === "selection").map((r) => r.text), ["same words"],
+    "an exact repeat of one selection is dropped");
+  assert.deepEqual(page.calls, ["domToMarkdown"]);
+});
+
 test("regenerating matches saved references by URL before reading a reused tab ID", async () => {
   const page = pageAnswering({ markdown: "unrelated content", url: "https://other.example/" });
   const refs = [
