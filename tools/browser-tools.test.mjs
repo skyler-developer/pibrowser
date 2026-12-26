@@ -229,6 +229,20 @@ test("The chat browser tool re-checks a popup's address after it leaves about:bl
   assert.equal(closed, true, "the popup the tool opened is closed again");
 });
 
+test("The chat browser tool caps a markdown read at 200000 characters", async () => {
+  let asked = 0;
+  const tool = toolForPage("https://example.com/", {
+    title: async () => "Example",
+    evaluate: async (_fn, maxChars) => {
+      asked = maxChars;
+      return "Body";
+    },
+  });
+  const result = await tool.execute("call", { action: "markdown", maxChars: 300_000 });
+  assert.equal(asked, 200_000, "the page read receives the capped limit, not the caller's number");
+  assert.match(result.content[0].text, /Body/);
+});
+
 test("The list_tabs action returns the tab registry as JSON text", async () => {
   const tools = new Map();
   const host = {
@@ -267,4 +281,57 @@ test("list_tabs stops waiting for the tab list when the prompt is aborted", asyn
   const pending = tools.get("browser").execute("call", { action: "list_tabs" }, controller.signal);
   controller.abort();
   await assert.rejects(pending, /cancelled/);
+});
+
+test("The chat browser tool rejects an unusable maxChars without reading the page", async () => {
+  let read = false;
+  const tool = toolForPage("https://example.com/", {
+    locator: () => ({ first: () => ({ innerText: async () => { read = true; return "body"; } }) }),
+  });
+  for (const maxChars of [-1, -0.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+    read = false;
+    await assert.rejects(tool.execute("call", { action: "read", maxChars }), /maxChars expects a non-negative number/, String(maxChars));
+    assert.equal(read, false, `must not read the page for maxChars ${maxChars}`);
+  }
+  // markdown validates the same way, before any page access.
+  await assert.rejects(tool.execute("call", { action: "markdown", maxChars: -1 }), /maxChars expects a non-negative number/);
+});
+
+test("The chat browser tool caps maxChars at 200000 even when the model asks for more", async () => {
+  const body = "x".repeat(250_000);
+  const tool = toolForPage("https://example.com/", {
+    locator: () => ({ first: () => ({ innerText: async () => body }) }),
+  });
+  const result = await tool.execute("call", { action: "read", maxChars: 300_000 });
+  const text = result.content[0].text;
+  assert.equal(text.slice(0, 200_000), "x".repeat(200_000), "the body is cut at the cap");
+  assert.match(text, /\[truncated, 50000 more chars\]/);
+});
+
+test("A read stops waiting for the page text when the prompt is aborted", async () => {
+  let reads = 0;
+  let readStarted;
+  const started = new Promise((resolve) => { readStarted = resolve; });
+  const tool = toolForPage("https://example.com/", {
+    locator: () => ({
+      first: () => ({
+        // Hangs forever unless the signal the tool passed in aborts the read.
+        innerText: (options) => {
+          reads++;
+          readStarted();
+          return new Promise((_resolve, reject) => {
+            options?.signal?.addEventListener("abort", () => reject(new Error("The page read was cancelled.")), { once: true });
+          });
+        },
+      }),
+    }),
+  });
+  const controller = new AbortController();
+  const pending = tool.execute("call", { action: "read" }, controller.signal);
+  await started; // the read is in flight now; abort must end it
+  controller.abort();
+  await assert.rejects(pending, /cancelled/);
+  // The stopped prompt's next action rejects immediately instead of reading again.
+  await assert.rejects(tool.execute("call", { action: "read" }, controller.signal));
+  assert.equal(reads, 1, "an aborted prompt starts no further page read");
 });

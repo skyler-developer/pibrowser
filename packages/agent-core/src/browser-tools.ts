@@ -3,7 +3,7 @@
 // operation because no action exists for it: reading, navigating and following links only.
 // Everything goes through the BrowserAdapter; this module never imports Playwright.
 
-import { extractPageContext, type BrowserAdapter, type FrameLocator, type Locator, type Page } from "@pibrowser/browser-adapter";
+import { DEFAULT_MAX_CHARS, extractPageContext, type BrowserAdapter, type FrameLocator, type Locator, type Page } from "@pibrowser/browser-adapter";
 import type { ExtensionFactory } from "@earendil-works/pi-coding-agent";
 import { isBlockedHost } from "./site-blocklist.js";
 
@@ -35,6 +35,12 @@ const FRAME_PARAM = {
   description: "CSS selectors of nested iframes to act inside, outermost first, e.g. ['#outer', '#inner']. Omit for the top document.",
 };
 
+// The ceiling for one read: it bounds what a single call may return to the model and, through the
+// maxChars the adapter receives, how much text a page read pulls out of the browser.
+const MAX_READ_CHARS = 200_000;
+// read's own default; markdown keeps the adapter's default (DEFAULT_MAX_CHARS).
+const READ_DEFAULT_CHARS = 8_000;
+
 function schema(properties: Record<string, unknown>, required: string[] = []) {
   return { type: "object", properties, required };
 }
@@ -62,18 +68,20 @@ interface ChatBrowserInput extends ToolInput {
   state?: "visible" | "hidden" | "attached" | "detached";
 }
 
-async function resolveTarget(host: BrowserToolsHost, input: ToolInput): Promise<Target> {
+async function resolveTarget(host: BrowserToolsHost, input: ToolInput, signal?: AbortSignal): Promise<Target> {
   const tabId = input.tab ?? host.adapter.activeTab()?.id;
   if (!tabId) throw new Error("no tab available; call list_tabs");
   const page = await host.adapter.pageFor(tabId);
   if (!page) throw new Error(`tab ${tabId} is not reachable`);
+  // pageFor has no signal of its own (it may reindex the browser); do not act on a stopped prompt.
+  throwIfAborted(signal);
   assertAllowedUrl(host, page.url());
   let scope: Page | FrameLocator = page;
   for (const selector of input.frame ?? []) {
     scope = scope.frameLocator(selector);
     // A frame is a document of its own: the isolation and blocklist rules apply to it, not only
     // to the page around it.
-    const href = await scope.locator(":root").evaluate((element) => element.ownerDocument.location?.href ?? "");
+    const href = await scope.locator(":root").evaluate((element) => element.ownerDocument.location?.href ?? "", undefined, { signal });
     assertAllowedUrl(host, href);
   }
   return { page, scope };
@@ -86,6 +94,21 @@ const text = (value: string) => ({ content: [{ type: "text" as const, text: valu
 function requireSelector(input: ChatBrowserInput, action: Action): string {
   if (!input.selector) throw new Error(`action ${action} requires a selector`);
   return input.selector;
+}
+
+/** A stopped prompt must not start or continue an action: reject instead of running on. */
+function throwIfAborted(signal: AbortSignal | undefined): void {
+  signal?.throwIfAborted();
+}
+
+/** Resolves maxChars for a truncatable read: undefined keeps the action's default, a non-finite or
+ * negative value is an input error the model can correct on retry, and larger values are clamped
+ * to MAX_READ_CHARS. */
+function readLimit(input: ChatBrowserInput, fallback: number): number {
+  const maxChars = input.maxChars;
+  if (maxChars === undefined) return fallback;
+  if (!Number.isFinite(maxChars) || maxChars < 0) throw new Error("maxChars expects a non-negative number");
+  return Math.min(maxChars, MAX_READ_CHARS);
 }
 
 /** Registers the chat-mode browser tool: one entry point, action-selected, read-and-browse only. */
@@ -106,13 +129,14 @@ export function createChatBrowserTool(host: BrowserToolsHost): ExtensionFactory 
           y: { type: "number", description: "For scroll: vertical delta in pixels." },
           left: { type: "number", description: "For scroll: absolute scrollLeft; overrides x." },
           top: { type: "number", description: "For scroll: absolute scrollTop; overrides y." },
-          maxChars: { type: "number", description: "For read (default 8000) and markdown (default 20000): truncate the returned text." },
+          maxChars: { type: "number", description: "For read (default 8000) and markdown (default 20000): truncate the returned text. Values above 200000 are capped at 200000." },
           state: { type: "string", enum: ["visible", "hidden", "attached", "detached"], description: "For wait_for: the element state to wait for. Defaults to visible." },
         },
         ["action"],
       ),
       async execute(_id, input: ChatBrowserInput, signal?: AbortSignal) {
         if (!input.action) throw new Error("browser requires an action");
+        throwIfAborted(signal);
         switch (input.action) {
           case "list_tabs": {
             await host.refreshTabs(signal);
@@ -125,8 +149,8 @@ export function createChatBrowserTool(host: BrowserToolsHost): ExtensionFactory 
             if (!input.url) throw new Error("action goto requires url");
             assertAllowedUrl(host, input.url);
             assertNavigableUrl(input.url);
-            const { page } = await resolveTarget(host, input);
-            await page.goto(input.url, { waitUntil: "load" });
+            const { page } = await resolveTarget(host, input, signal);
+            await page.goto(input.url, { waitUntil: "load", signal });
             const url = page.url();
             assertAllowedUrl(host, url);
             assertNavigableUrl(url);
@@ -134,14 +158,14 @@ export function createChatBrowserTool(host: BrowserToolsHost): ExtensionFactory 
           }
           case "click_link": {
             const selector = requireSelector(input, "click_link");
-            const target = await resolveTarget(host, input);
+            const target = await resolveTarget(host, input, signal);
             const link = locator(target, selector).first();
             const anchor = await link.evaluate((element) => {
               const a = element.closest<HTMLAnchorElement>("a[href]");
               if (!a) return null;
               const baseTarget = document.querySelector("base[target]")?.getAttribute("target") ?? "";
               return { href: a.href, target: a.getAttribute("target") ?? baseTarget };
-            });
+            }, undefined, { signal });
             if (!anchor) throw new Error(`${selector} is not inside a link; click_link only follows anchors`);
             assertAllowedUrl(host, anchor.href);
             assertNavigableUrl(anchor.href);
@@ -149,8 +173,8 @@ export function createChatBrowserTool(host: BrowserToolsHost): ExtensionFactory 
             // handler). The popup is navigation this tool caused, so the blocklist and scheme rules
             // apply to it too; a violating popup is closed again instead of left loaded.
             const opensNewDocument = anchor.target !== "" && !/^_(self|parent|top)$/i.test(anchor.target);
-            const popupPromise = target.page.waitForEvent("popup", { timeout: opensNewDocument ? 5_000 : 400 }).catch(() => null);
-            await link.click();
+            const popupPromise = target.page.waitForEvent("popup", { timeout: opensNewDocument ? 5_000 : 400, signal }).catch(() => null);
+            await link.click({ signal });
             const url = target.page.url();
             assertAllowedUrl(host, url);
             assertNavigableUrl(url);
@@ -158,7 +182,7 @@ export function createChatBrowserTool(host: BrowserToolsHost): ExtensionFactory 
             if (popup) {
               let popupUrl = popup.url();
               if (popupUrl === "about:blank") {
-                popupUrl = await popup.waitForLoadState("domcontentloaded", { timeout: 5_000 }).then(() => popup.url()).catch(() => popup.url());
+                popupUrl = await popup.waitForLoadState("domcontentloaded", { timeout: 5_000, signal }).then(() => popup.url()).catch(() => popup.url());
               }
               try {
                 assertAllowedUrl(host, popupUrl);
@@ -172,7 +196,7 @@ export function createChatBrowserTool(host: BrowserToolsHost): ExtensionFactory 
             return text(`followed link ${anchor.href}`);
           }
           case "scroll": {
-            const target = await resolveTarget(host, input);
+            const target = await resolveTarget(host, input, signal);
             const args = { x: input.x ?? 0, y: input.y ?? 0, left: input.left ?? null, top: input.top ?? null };
             const position = await target.scope.locator("body").evaluate((_, p: { selector?: string; args: typeof args }) => {
               const root = document.scrollingElement ?? document.body;
@@ -185,40 +209,46 @@ export function createChatBrowserTool(host: BrowserToolsHost): ExtensionFactory 
               } else if (isWindow) window.scrollBy(p.args.x, p.args.y);
               else el.scrollBy(p.args.x, p.args.y);
               return { left: isWindow ? window.scrollX : el.scrollLeft, top: isWindow ? window.scrollY : el.scrollTop };
-            }, { selector: input.selector, args });
+            }, { selector: input.selector, args }, { signal });
             return text(`scrolled to left=${Math.round(position.left)} top=${Math.round(position.top)}`);
           }
           case "scroll_into_view": {
             const selector = requireSelector(input, "scroll_into_view");
-            const target = await resolveTarget(host, input);
-            await locator(target, selector).first().scrollIntoViewIfNeeded();
+            const target = await resolveTarget(host, input, signal);
+            await locator(target, selector).first().scrollIntoViewIfNeeded({ signal });
             return text(`scrolled ${selector} into view`);
           }
           case "inner_text": {
             const selector = requireSelector(input, "inner_text");
-            const target = await resolveTarget(host, input);
-            return text(await locator(target, selector).first().innerText());
+            const target = await resolveTarget(host, input, signal);
+            return text(await locator(target, selector).first().innerText({ signal }));
           }
           case "read": {
-            const target = await resolveTarget(host, input);
-            const limit = input.maxChars ?? 8000;
-            const body = (await locator(target, input.selector ?? "body").first().innerText()).trim();
+            // Validate before touching the page: an unusable maxChars must not read anything.
+            const limit = readLimit(input, READ_DEFAULT_CHARS);
+            const target = await resolveTarget(host, input, signal);
+            const body = (await locator(target, input.selector ?? "body").first().innerText({ signal })).trim();
             return text(body.length > limit ? `${body.slice(0, limit)}\n… [truncated, ${body.length - limit} more chars]` : body);
           }
           case "markdown": {
-            const { page } = await resolveTarget(host, input);
-            const context = await extractPageContext(page, input.maxChars !== undefined ? { maxChars: input.maxChars } : {});
+            // Same pre-validation as read, before any page access.
+            const limit = readLimit(input, DEFAULT_MAX_CHARS);
+            const { page } = await resolveTarget(host, input, signal);
+            // extractPageContext takes no signal (page.title/page.evaluate have none); do not start
+            // a page read on a stopped prompt.
+            throwIfAborted(signal);
+            const context = await extractPageContext(page, { maxChars: limit });
             return text(`${context.title}\n${context.url}\n\n${context.markdown}`);
           }
           case "wait_for": {
             const selector = requireSelector(input, "wait_for");
-            const target = await resolveTarget(host, input);
-            await locator(target, selector).first().waitFor({ state: input.state ?? "visible" });
+            const target = await resolveTarget(host, input, signal);
+            await locator(target, selector).first().waitFor({ state: input.state ?? "visible", signal });
             return text(`${selector} is ${input.state ?? "visible"}`);
           }
           case "screenshot": {
-            const { page } = await resolveTarget(host, input);
-            const png = await page.screenshot({ type: "png" });
+            const { page } = await resolveTarget(host, input, signal);
+            const png = await page.screenshot({ type: "png", signal });
             return { content: [{ type: "image", data: png.toString("base64"), mimeType: "image/png" }], details: {} };
           }
           default:
