@@ -440,15 +440,40 @@ const CHECKS = {
     const file = join(OUT, "report/browser-engines.docx");
     const xml = docxText(file);
     const urls = (xml.match(/https?:\/\/[^\s]+/g) ?? []).length;
-    return { ok: existsSync(file) && urls >= 3 && /Blink/.test(xml) && /Gecko/.test(xml), detail: `file=${existsSync(file)} urls=${urls}` };
+    const hasWebKit = /WebKit/.test(xml);
+    return { ok: existsSync(file) && urls >= 3 && /Blink/.test(xml) && /Gecko/.test(xml) && hasWebKit, detail: `file=${existsSync(file)} urls=${urls} webkit=${hasWebKit}` };
   },
   c19: async () => {
     const rows = xlsxRows(join(OUT, "data/inventory.xlsx"));
     return { ok: rows === 401, detail: `xlsx rows=${rows}` };
   },
+  // c24: verify the first table on the page before trusting the reported average.
   c24: async (r) => {
-    const ok = /Chrome/i.test(r.reply) && /(^|[^0-9.])10\.0(?![0-9])/.test(r.reply) && /平均|均值|average|mean/i.test(r.reply);
-    return { ok, detail: r.reply.slice(0, 120) };
+    const replyOk = /Chrome/i.test(r.reply) && /(^|[^0-9.])10\.0(?![0-9])/.test(r.reply);
+    let page = { header: [], chrome: -1, count: 0, sum: 0, error: "" };
+    let temp;
+    try {
+      let target = ctx.pages().find((pg) => pg !== ui && /runoob\.com\/(?:cssref\/css3-browsersupport|css3\/css3-browsers)/.test(pg.url()));
+      if (!target) {
+        temp = await ctx.newPage();
+        target = temp;
+        await target.goto("https://www.runoob.com/css3/css3-browsers.html", { waitUntil: "domcontentloaded", timeout: 30_000 });
+      }
+      await target.locator("table").first().waitFor({ timeout: 15_000 });
+      page = await target.locator("table").first().evaluate((table) => {
+        const rows = [...table.querySelectorAll("tr")];
+        const header = [...(rows[0]?.children ?? [])].map((cell) => cell.textContent.trim());
+        const chrome = header.findIndex((name) => /Chrome/i.test(name));
+        const nums = rows.slice(1).map((row) => (chrome >= 0 ? row.children[chrome]?.textContent.trim() ?? "" : "")).filter((text) => /^\d+(?:\.\d+)?$/.test(text)).map(Number);
+        return { header, chrome, count: nums.length, sum: nums.reduce((a, b) => a + b, 0), error: "" };
+      });
+    } catch (error) {
+      page.error = String(error?.message ?? error).slice(0, 120);
+    } finally {
+      if (temp) await temp.close().catch(() => {});
+    }
+    const pageOk = page.chrome >= 0 && page.count === 23 && page.sum === 231;
+    return { ok: pageOk && replyOk, detail: `count=${page.count} sum=${page.sum} chromeCol=${page.chrome} replyOk=${replyOk}${page.error ? ` error=${page.error}` : ""}` };
   },
   c25: async () => {
     // stopkill: run busy loop, then Stop; check shell recovers
@@ -862,15 +887,21 @@ const CHECKS = {
   },
   c97: async (r, p) => {
     if (!p) return { ok: false, detail: "no page" };
-    const status = (await p.frameLocator("#outer").frameLocator("#inner").locator("#status").innerText()).trim();
-    const ok = status === "items: 4, done: 1" && r.reply.includes("items: 4, done: 1");
-    return { ok, detail: `status="${status}" replyHasIt=${r.reply.includes("items: 4, done: 1")}` };
+    const inner = p.frameLocator("#outer").frameLocator("#inner");
+    const status = (await inner.locator("#status").innerText()).trim();
+    const state = await inner.locator("#list").evaluate((list) => {
+      const rows = [...list.querySelectorAll("li")].map((li) => ({ name: li.querySelector(".name")?.textContent?.trim() ?? "", done: li.classList.contains("done") }));
+      return { delta: rows.filter((row) => row.name === "delta" && !row.done).length, alphaDone: rows.some((row) => row.name === "alpha" && row.done) };
+    });
+    const ok = status === "items: 4, done: 1" && state.delta === 1 && state.alphaDone && r.reply.includes("items: 4, done: 1");
+    return { ok, detail: `status="${status}" delta=${state.delta} alphaDone=${state.alphaDone} replyHasIt=${r.reply.includes("items: 4, done: 1")}` };
   },
   c98: async (r, p) => {
     if (!p) return { ok: false, detail: "no page" };
     const summary = ((await p.textContent("#summary").catch(() => null)) ?? "").trim();
-    const ok = summary === "SURVEY-OK Lin | Team | yearly | Analytics" && /SURVEY-OK/i.test(r.reply);
-    return { ok, detail: `summary="${summary}"` };
+    const replyHasIt = r.reply.includes(summary);
+    const ok = summary === "SURVEY-OK Lin | Team | yearly | Analytics" && replyHasIt;
+    return { ok, detail: `summary="${summary}" replyHasIt=${replyHasIt}` };
   },
   c99: async (r, p) => {
     if (!p) return { ok: false, detail: "no page" };

@@ -1,6 +1,6 @@
 # 评测取证与对标方法论（PI 浏览器 vs 参考产品）
 
-- 版本：v3.8（2026-12-26，文档修订号，与用例集版本号各自独立）
+- 版本：v3.9（2026-12-26，文档修订号，与用例集版本号各自独立）
 - 用途：对 PI 浏览器与参考产品（对标浏览器）做能力、速度、轮次对比评测时，**先定义证据从哪来、可信到什么程度，再跑数字**。本文沉淀 2026-12-09/10 全量对比实测（28 用例）中验证过与踩过坑的取证方式。
 - 不适用：不需要跨产品对比的单侧自测（PI 浏览器本身只读原生日志即可）；参考产品不开放本机运行或流量不可见时，相关指标降级为「不可比」。
 
@@ -268,3 +268,4 @@ node evaluation/harness/ledger.mjs show
 - 2026-12-25 v3.6：新增坑 81–87（Tabbit 单例超时后壳 CDP 卡死须 pkill 重启后分段补跑；c51 checker 否定句假阴性修复为 `lib.mjs` 的 `claimsPublished()` 并补单测；B 线三侧并行共享 18866 单线程 fixture 造成阻塞与不可比 span；ego 相对路径产物落工作区与清理；Tabbit CLI cwd `/` 不可写改用 artifactPath/fs-artifact；ego 错误输出归一与 retry 正则误匹配；Tabbit c5 回复截断判 FAIL 为真实结果）。来源：cases v3.8 / cli-cases v1.9 夜间全量（PIB 原始 19/20，c51 修 checker 后单跑改判 PASS 9.9s，有效 20/20；Tabbit 18/20：c5 截断、c24 Wikipedia 不可达两次超时；CLI 三侧 c2 均环境受阻，其余 19/19）。本轮无产品 P0/P1 落码，未新增 `ledger.tsv`/`cli-ledger.tsv` 行（沿用 v3.3–v3.5 先例：Wikipedia 污染使 pinned 仍不稳定，待网络恢复后、下一轮产品改动前先重建基线）。属评测器修改（case 轮换 + c51 checker + methodology），与产品优化分开提交。
 - 2026-12-25 v3.7：新增坑 88（固定回归组外网来源替换为国内站点：c1/c2/c18/c24/c27 的 prompt 与 checker 更新，c5 不变）。同步更新 `run-pibrowser.mjs` 的 `RESEARCH_SOURCE`/c18 前置探测改为腾讯云文章、c1/c2/c24/c27 checker，以及本地 `run-tabbit.mjs` 对应 checker；cases v3.9 / cli-cases v2.0；c18 来源为百度百科三词条 + 腾讯云 WebKit 历史文章，c24 为菜鸟教程 CSS3 浏览器支持表（均值 10.0）。属评测器修改；固定回归组 prompt/checker 已变，下一轮产品改动前必须重建 pinned 基线。
 - 2026-12-26 v3.8：新增坑 89–92（子 Agent 环境 10 分钟硬超时需后台化 + `--resume` 续跑；Tabbit 超时后壳 CDP 卡死的 `Target.createTarget` 报错形态与 part2 合并；PIB CLI `--request-id` 去重跨 finish/同名重建生效、清理轮须唯一 id 与参数顺序；B 线 handoff 用例 ok 初判口径统一）。`run-pibrowser.mjs`/本地 `run-tabbit.mjs` 新增 c97–c101 CHECKS，与 cases v3.10 / cli-cases v2.1 的 5 个新场景同步（嵌套 iframe、问卷多控件、表头排序、价格区间批量勾选、异步列表加载）。来源：cases v3.10 夜间全量（PIB 20/20；Tabbit 有效跑次 20/20，c81 首段超时后 CDP 卡死、重启补跑 8/8 通过，c2 百度百科异常 387.5s/73 calls）+ cli-cases v2.1 三侧 CLI（PIB/ego 20/20，Tabbit 19/20 其中 c51 交还正确按合规处理）。今日无产品 P0/P1 落码；已按 §8 运行 pinned 13 例 ×3 基线（39/39 通过，mean 11.96s / 4.03 calls，台账 L-019）。属评测器修改，与产品优化分开提交。
+- 2026-12-26 v3.9：按 CR 非阻塞建议加固 checker：c24 恢复菜鸟教程首个表格的页面证据（Chrome 列 23 个数值、总和 231，页面证据与回复 10.0 同时通过；回复不再强制出现“平均”字样，页面证据已锁定真值）；c97 增加内层 `#list` 的 delta 未完成且 alpha 带 done class 校验；c98 要求回复包含完整摘要；c18 增加 WebKit 覆盖检查。`run-pibrowser.mjs` 与本地 `run-tabbit.mjs` 同步。属于评测器修改，因固定回归组 checker 已变，下一轮产品改动前先重建 pinned 基线。
