@@ -104,7 +104,7 @@ test("The chat browser tool refuses to follow a javascript: or file: link", asyn
   for (const href of ["javascript:alert(1)", "file:///Users/someone/.ssh/id_rsa", "data:text/html,x"]) {
     let clicked = false;
     const tool = toolForPage("https://example.com/", {
-      locator: () => ({ first: () => ({ evaluate: async () => href, click: async () => { clicked = true; } }) }),
+      locator: () => ({ first: () => ({ evaluate: async () => ({ href, target: "" }), click: async () => { clicked = true; } }) }),
     });
     await assert.rejects(tool.execute("call", { action: "click_link", selector: "a" }), /not a web page address/, href);
     assert.equal(clicked, false, `must not click ${href}`);
@@ -148,10 +148,85 @@ test("The chat browser tool refuses a navigation that starts or ends on a blocke
 test("The chat browser tool refuses to follow a link into a blocked site", async () => {
   const tool = toolForPage(
     "https://example.com/",
-    { locator: () => ({ first: () => ({ evaluate: async () => "https://blocked.example/x" }) }) },
+    { locator: () => ({ first: () => ({ evaluate: async () => ({ href: "https://blocked.example/x", target: "" }) }) }) },
     ["blocked.example"],
   );
   await assert.rejects(tool.execute("call", { action: "click_link", selector: "a" }), /blocked\.example is on the user's list/);
+});
+
+test("The chat browser tool follows an ordinary link in the same tab", async () => {
+  let clicked = false;
+  const tool = toolForPage("https://example.com/", {
+    locator: () => ({ first: () => ({ evaluate: async () => ({ href: "https://example.com/next", target: "" }), click: async () => { clicked = true; } }) }),
+    waitForEvent: async () => {
+      throw new Error("TimeoutError");
+    },
+  });
+  const result = await tool.execute("call", { action: "click_link", selector: "a" });
+  assert.equal(clicked, true);
+  assert.match(result.content[0].text, /followed link https:\/\/example\.com\/next/);
+});
+
+test("The chat browser tool closes a popup that opens a blocked site", async () => {
+  let closed = false;
+  const popup = { url: () => "https://blocked.example/x", close: async () => { closed = true; } };
+  const tool = toolForPage(
+    "https://example.com/",
+    {
+      locator: () => ({ first: () => ({ evaluate: async () => ({ href: "https://example.com/target", target: "_blank" }), click: async () => {} }) }),
+      waitForEvent: async () => popup,
+    },
+    ["blocked.example"],
+  );
+  await assert.rejects(tool.execute("call", { action: "click_link", selector: "a" }), /blocked\.example is on the user's list/);
+  assert.equal(closed, true, "the popup the tool opened is closed again");
+});
+
+test("The chat browser tool closes a popup that opens a non-web document", async () => {
+  let closed = false;
+  const popup = { url: () => "file:///Users/someone/notes.txt", close: async () => { closed = true; } };
+  const tool = toolForPage("https://example.com/", {
+    locator: () => ({ first: () => ({ evaluate: async () => ({ href: "https://example.com/target", target: "_blank" }), click: async () => {} }) }),
+    waitForEvent: async () => popup,
+  });
+  await assert.rejects(tool.execute("call", { action: "click_link", selector: "a" }), /not a web page address/);
+  assert.equal(closed, true, "the popup the tool opened is closed again");
+});
+
+test("The chat browser tool reports the tab a popup opens instead of silently losing it", async () => {
+  let closed = false;
+  const popup = { url: () => "https://example.com/article", close: async () => { closed = true; } };
+  const tool = toolForPage("https://example.com/", {
+    locator: () => ({ first: () => ({ evaluate: async () => ({ href: "https://example.com/article", target: "_blank" }), click: async () => {} }) }),
+    waitForEvent: async () => popup,
+  });
+  const result = await tool.execute("call", { action: "click_link", selector: "a" });
+  assert.match(result.content[0].text, /opened a new tab at https:\/\/example\.com\/article/);
+  assert.equal(closed, false, "an allowed popup stays open for the model to read");
+});
+
+test("The chat browser tool re-checks a popup's address after it leaves about:blank", async () => {
+  let settled = false;
+  let closed = false;
+  const popup = {
+    url: () => (settled ? "https://blocked.example/late" : "about:blank"),
+    waitForLoadState: async () => {
+      settled = true;
+    },
+    close: async () => {
+      closed = true;
+    },
+  };
+  const tool = toolForPage(
+    "https://example.com/",
+    {
+      locator: () => ({ first: () => ({ evaluate: async () => ({ href: "https://example.com/target", target: "_blank" }), click: async () => {} }) }),
+      waitForEvent: async () => popup,
+    },
+    ["blocked.example"],
+  );
+  await assert.rejects(tool.execute("call", { action: "click_link", selector: "a" }), /blocked\.example is on the user's list/);
+  assert.equal(closed, true, "the popup the tool opened is closed again");
 });
 
 test("The list_tabs action returns the tab registry as JSON text", async () => {

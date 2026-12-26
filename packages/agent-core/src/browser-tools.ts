@@ -94,7 +94,7 @@ export function createChatBrowserTool(host: BrowserToolsHost): ExtensionFactory 
     pi.registerTool({
       name: CHAT_BROWSER_TOOL,
       label: "Browser",
-      description: "The single read-and-browse browser tool of chat mode: pass `action` to pick the operation — list_tabs (the shell's tabs with ids, urls and titles; call it first), goto (navigate the tab), click_link (follow an anchor selected by CSS), scroll and scroll_into_view, inner_text (one element's visible text), read (the page's visible text), markdown (the page as markdown), wait_for (wait for an element's state), screenshot (PNG of the tab's viewport). Reading and navigation only: it cannot fill, press keys, click non-links, run page scripts or open tabs; if a request needs that, tell the user to switch to local mode.",
+      description: "The single read-and-browse browser tool of chat mode: pass `action` to pick the operation — list_tabs (the shell's tabs with ids, urls and titles; call it first), goto (navigate the tab), click_link (follow an anchor selected by CSS), scroll and scroll_into_view, inner_text (one element's visible text), read (the page's visible text), markdown (the page as markdown), wait_for (wait for an element's state), screenshot (PNG of the tab's viewport). Reading and navigation only: it cannot fill, press keys, click non-links or run page scripts; a link that opens a new tab is checked and reported instead of silently opening one; if a request needs more, tell the user to switch to local mode.",
       parameters: schema(
         {
           action: { type: "string", enum: [...ACTIONS], description: "The operation to run; the set of actions is everything chat mode may do." },
@@ -136,14 +136,40 @@ export function createChatBrowserTool(host: BrowserToolsHost): ExtensionFactory 
             const selector = requireSelector(input, "click_link");
             const target = await resolveTarget(host, input);
             const link = locator(target, selector).first();
-            const href = await link.evaluate((element) => element.closest<HTMLAnchorElement>("a[href]")?.href ?? null);
-            if (!href) throw new Error(`${selector} is not inside a link; click_link only follows anchors`);
-            assertAllowedUrl(host, href);
-            assertNavigableUrl(href);
+            const anchor = await link.evaluate((element) => {
+              const a = element.closest<HTMLAnchorElement>("a[href]");
+              if (!a) return null;
+              const baseTarget = document.querySelector("base[target]")?.getAttribute("target") ?? "";
+              return { href: a.href, target: a.getAttribute("target") ?? baseTarget };
+            });
+            if (!anchor) throw new Error(`${selector} is not inside a link; click_link only follows anchors`);
+            assertAllowedUrl(host, anchor.href);
+            assertNavigableUrl(anchor.href);
+            // A link can open a new document (target=_blank, a named target, or a window.open in its
+            // handler). The popup is navigation this tool caused, so the blocklist and scheme rules
+            // apply to it too; a violating popup is closed again instead of left loaded.
+            const opensNewDocument = anchor.target !== "" && !/^_(self|parent|top)$/i.test(anchor.target);
+            const popupPromise = target.page.waitForEvent("popup", { timeout: opensNewDocument ? 5_000 : 400 }).catch(() => null);
             await link.click();
-            assertAllowedUrl(host, target.page.url());
-            assertNavigableUrl(target.page.url());
-            return text(`followed link ${href}`);
+            const url = target.page.url();
+            assertAllowedUrl(host, url);
+            assertNavigableUrl(url);
+            const popup = await popupPromise;
+            if (popup) {
+              let popupUrl = popup.url();
+              if (popupUrl === "about:blank") {
+                popupUrl = await popup.waitForLoadState("domcontentloaded", { timeout: 5_000 }).then(() => popup.url()).catch(() => popup.url());
+              }
+              try {
+                assertAllowedUrl(host, popupUrl);
+                assertNavigableUrl(popupUrl);
+              } catch (error) {
+                await popup.close().catch(() => {});
+                throw error;
+              }
+              return text(`followed link ${anchor.href}; it opened a new tab at ${popupUrl} — call list_tabs and pass that tab id to read it`);
+            }
+            return text(`followed link ${anchor.href}`);
           }
           case "scroll": {
             const target = await resolveTarget(host, input);
