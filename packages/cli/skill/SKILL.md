@@ -22,7 +22,7 @@ cmd.exe use `"%USERPROFILE%\.local\bin\pibrowser-cli.cmd"`.
 
 ```bash
 pibrowser_cli="$HOME/.local/bin/pibrowser-cli"
-"$pibrowser_cli" nodejs --task "Read example" --effect mutate --request-id open-1 <<'JS'
+"$pibrowser_cli" nodejs --task "Read example" --effect read <<'JS'
 await page.goto("https://example.com/", {waitUntil: "domcontentloaded"});
 await page.getByRole("heading", {name: "Example Domain"}).waitFor();
 return {title: await page.title(), heading: await page.getByRole("heading").first().innerText()};

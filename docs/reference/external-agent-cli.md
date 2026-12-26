@@ -2,6 +2,21 @@
 
 面向 Codex、Claude Code、CatPaw 等外部 Agent 的接入契约速查。决策依据见 [ADR 0028](../adr/0028-external-agent-cli.md)，对标形态见 [Tabbit 生态与扩展调研](../research/tabbit/07-生态与扩展.md)。本文描述一期目标契约；阶段 A–F 已实现并过真机验收（见 [ExecPlan §11–§12](../exec-plan/active/2026-12-15-external-agent-cli.md)）。
 
+## 最小示例：读一个页面
+
+```bash
+pibrowser_cli="$HOME/.local/bin/pibrowser-cli"
+"$pibrowser_cli" nodejs --task "Read example" --effect read <<'JS'
+await page.goto("https://example.com/", { waitUntil: "domcontentloaded" });
+await page.getByRole("heading", { name: "Example Domain" }).waitFor();
+return { title: await page.title(), heading: await page.getByRole("heading").first().innerText() };
+JS
+```
+
+- 首个脚本自带一个隐式任务页（`page` 就是它），不需要先 `diagnose`；标题、正文与链接都用 Playwright 原生 API 读，回执 `value` 直接携带脚本 return 值的 JSON 结构。
+- 观察与普通导航（含 `page.goto`）声明 `--effect read`；填写、提交等可能改变外部状态的动作须 `--effect mutate --request-id ID`（幂等，见行为契约）。
+- 浏览器未运行先跑 `ensure-running`；Windows 启动器为 `%USERPROFILE%\.local\bin\pibrowser-cli.cmd`。
+
 ## 通道与凭据
 
 - PI 浏览器主进程启动时创建随机本地控制通道（macOS / Linux 为 `0700` 临时目录下的 unix socket；Windows 为每次启动随机命名的 named pipe `\\.\pipe\pibrowser-<hex32>`）与每次启动新生成的 token。Windows named pipe 没有文件系统条目，因此不创建/清理临时目录；随机管道名区分实例，token 用于应用层鉴权，端点文件位于当前用户的 Electron 用户数据目录（`%APPDATA%\PI 浏览器\LocalAgent\endpoint.json`）。
