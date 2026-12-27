@@ -15,12 +15,12 @@
   --search-placeholder: light-dark(rgb(0 0 0 / 35%), rgb(255 255 255 / 35%));
   --input-focus: light-dark(#626262, #aaaaaa);
   --surface-inset: light-dark(#eeeef1, #323234);
-  --chrome: light-dark(#dee1e6, #2d2c2d);
+  --chrome: light-dark(#f8f8f8, #2d2c2d);
   --toolbar: light-dark(#ffffff, #303134);
-  /* The address-bar row. Tabbit 2.2.28 unifies its native chrome (tab strip, address
-   * row, bookmark bar) at #2d2c2d in dark; 2.0.47 split it into #262626/#313131. */
-  --topbar: light-dark(#ffffff, #2d2c2d);
-  --bookmarks: light-dark(#ffffff, #2d2c2d);
+  /* The address-bar row. Tabbit 2.2 unifies its native chrome (tab strip, address
+   * row, bookmark bar): light #f8f8f8 (2.2.29), dark #2d2c2d (2.2.28). */
+  --topbar: light-dark(#f8f8f8, #2d2c2d);
+  --bookmarks: light-dark(#f8f8f8, #2d2c2d);
   --hover: color-mix(in srgb, var(--fg) 7%, var(--panel));
   --pressed: color-mix(in srgb, var(--fg) 13%, var(--panel));
   --accent-soft: color-mix(in srgb, var(--accent) 12%, var(--panel));

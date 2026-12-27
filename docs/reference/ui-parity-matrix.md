@@ -3,7 +3,7 @@
 > **定位**：本矩阵只保留**规格**——目标行为、来源、优先级与验收标准，以及候选清单（§9）、待真机补验清单（§10）与未落地项和已知偏差（§11）。**实现状态与接线不在这里维护**，见 [源码地图 · Shell UI](../../ARCHITECTURE.md#shell-behaviour-by-parity-batch)；逐批落地过程见 `docs/exec-plan/completed/`
 > 下的 `2026-11-29-ui-parity.md` 与各专项计划。
 > **C§n**、**T§n**、**E§n** 分别指 [Chrome 基线](../exec-plan/completed/research/2026-11-29-ui-parity/chrome-baseline.md)、[Tabbit 界面实测](../exec-plan/completed/research/2026-11-29-ui-parity/tabbit-ui.md)和 [Electron 能力](../exec-plan/completed/research/2026-11-29-ui-parity/electron-capabilities.md)的第 n 节。
-> 对齐基线版本：Chrome 157 stable（macOS）/ Tabbit 1.23.15（2026-12-12 实机已升级 2.0.47，A13/A14 按 2.0.47 取证；A15/A16/A17 按 2.0.50，2026-12-17；A9 项目 dialog 按 2.1.39.0，2026-12-18；A8/A12/A16 及模型菜单/历史列/会话标题格按 2.1.39.0 回归，2026-12-19；历史删除与重命名弹窗按 2.1.42.0，2026-12-22；输入卡圆角与原生 chrome 统一色 #2d2c2d 按 2.2.28.0，2026-12-25/26） / Electron 45。口径：浏览器基础 UI 对齐 Chrome；AI 面板按 Tabbit 实机对齐交互与视觉（[ADR 0012](../adr/0012-agent-panel-tabbit-parity.md)），未实现能力不放装饰性入口。
+> 对齐基线版本：Chrome 157 stable（macOS）/ Tabbit 1.23.15（2026-12-12 实机已升级 2.0.47，A13/A14 按 2.0.47 取证；A15/A16/A17 按 2.0.50，2026-12-17；A9 项目 dialog 按 2.1.39.0，2026-12-18；A8/A12/A16 及模型菜单/历史列/会话标题格按 2.1.39.0 回归，2026-12-19；历史删除与重命名弹窗按 2.1.42.0，2026-12-22；输入卡圆角与原生 chrome 统一色 #2d2c2d 按 2.2.28.0，2026-12-25/26；原生 chrome 浅色统一色 #f8f8f8 按 2.2.29.0，2026-12-27） / Electron 45。口径：浏览器基础 UI 对齐 Chrome；AI 面板按 Tabbit 实机对齐交互与视觉（[ADR 0012](../adr/0012-agent-panel-tabbit-parity.md)），未实现能力不放装饰性入口。
 > C→D→E→F→G 是原项目批次，不是当前排期。当前设计遵循 [UI 与交互规范](ui-interaction-guidelines.md)。标 ⚠️ 的为需真机补验项（见 §10）。
 
 ## 0. 已确认决策（2026-11-29 用户确认）

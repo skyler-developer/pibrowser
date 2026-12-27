@@ -129,7 +129,7 @@ function shellBackgroundColor(): string {
 function windowControlsOverlay() {
   return nativeTheme.shouldUseDarkColors
     ? { color: "#2d2c2d", symbolColor: "#f4f4f5", height: LAYOUT.tabStripHeight }
-    : { color: "#dee1e6", symbolColor: "#18181b", height: LAYOUT.tabStripHeight };
+    : { color: "#f8f8f8", symbolColor: "#18181b", height: LAYOUT.tabStripHeight };
 }
 
 /** Row height and inner padding of the suggestions view, from the `.suggestions` and `.suggest-row`

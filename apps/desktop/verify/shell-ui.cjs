@@ -491,8 +491,8 @@ function closeSettingsTab(js) {
 /** B-031 regression guard: the new-tab surface must paint Tabbit's page background plus its opaque
  * wallpaper gradient, the panel hover fill must stay the translucent Tabbit fill token, and the
  * native chrome shades (tab strip, address-bar row, bookmark bar) must stay the unified Tabbit
- * 2.2.28 dark chrome. All assertions accept either theme so the suite runs under whatever theme
- * the host is in. */
+ * 2.2 chrome (light #f8f8f8, dark #2d2c2d). All assertions accept either theme so the suite runs
+ * under whatever theme the host is in. */
 async function verifySurfaceColors(window, js) {
   const read = () => js(() => {
     const surface = document.querySelector(".sidebar.new-tab-surface");
@@ -511,7 +511,7 @@ async function verifySurfaceColors(window, js) {
     [[35, 35, 35], [33, 33, 33]],
   ];
   const PAGE_BGS = [[252, 252, 253], [22, 22, 22]];
-  const TOPBARS = [[255, 255, 255], [45, 44, 45]];
+  const TOPBARS = [[248, 248, 248], [45, 44, 45]];
   const stops = (image) => [...image.matchAll(/rgba?\((\d+), (\d+), (\d+)/g)].map((m) => [+m[1], +m[2], +m[3]]);
   const sameStops = (a, b) => a.length === b.length && a.every((c, i) => c[0] === b[i][0] && c[1] === b[i][1] && c[2] === b[i][2]);
   // Chromium renders color-mix() results as color(srgb r g b) with 0..1 channels; older rgb() strings
@@ -537,12 +537,12 @@ async function verifySurfaceColors(window, js) {
     const s = await read();
     return Boolean(s) && s.hover === "light-dark(rgb(0 0 0 / 5%), rgb(255 255 255 / 7%))";
   });
-  await until("native chrome stays Tabbit 2.2.28's unified shade (tab strip = address row = bookmark bar)", async () => {
+  await until("native chrome stays Tabbit 2.2's unified shade (tab strip = address row = bookmark bar)", async () => {
     const s = await read();
     const c = s && channels(s.topbar);
     return Boolean(c) && TOPBARS.some((expected) => near(c, expected)) &&
-      s.chromeToken === "light-dark(#dee1e6, #2d2c2d)" &&
-      s.bookmarksToken === "light-dark(#ffffff, #2d2c2d)";
+      s.chromeToken === "light-dark(#f8f8f8, #2d2c2d)" &&
+      s.bookmarksToken === "light-dark(#f8f8f8, #2d2c2d)";
   });
 }
 
