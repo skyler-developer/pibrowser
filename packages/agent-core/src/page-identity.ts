@@ -87,6 +87,8 @@ export class PageIdentity {
     const silence = setTimeout(() => {
       if (this.tokens.delete(token)) settle(undefined);
     }, waitMs);
+    // A probe timeout must not keep the process alive by itself (same rule as the REPL timers).
+    silence.unref();
     // Fire and forget: a page that never answers must not hold this promise (or its in-flight
     // slot) open past the wait, and a synchronous throw must not escape the "never rejects"
     // contract either. A string literal has no side effects in the page, and the token crosses
