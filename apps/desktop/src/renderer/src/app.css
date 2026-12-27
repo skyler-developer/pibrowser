@@ -2021,6 +2021,12 @@ body.panel-dragging { cursor: col-resize; user-select: none; }
 .settings-modal-error { margin: 0; color: var(--danger); font-size: 12px; line-height: 18px; }
 .settings-status-line { margin: 0; color: var(--muted); font-size: 12px; line-height: 18px; overflow-wrap: anywhere; }
 .settings-status-line.error { color: var(--danger); }
+.settings-companion { display: grid; gap: 8px; min-width: 0; }
+.settings-companion-invite { display: flex; align-items: flex-start; flex-wrap: wrap; gap: 16px; }
+.settings-companion-qr { width: 188px; height: 188px; image-rendering: pixelated; border-radius: 6px; }
+.settings-companion-devices { display: grid; gap: 4px; padding: 0; margin: 0; list-style: none; }
+.settings-companion-device-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; overflow-wrap: anywhere; }
+.settings-companion-devices button { flex-shrink: 0; }
 
 .settings-switch {
   position: relative;
@@ -2061,6 +2067,11 @@ body.panel-dragging { cursor: col-resize; user-select: none; }
 .settings-cli-row { display: flex; align-items: flex-start; gap: 12px; }
 .settings-cli-install { display: grid; gap: 2px; min-width: 0; flex: 1; }
 .settings-cli-install code { font-family: ui-monospace, monospace; font-size: 12px; overflow-wrap: anywhere; }
+/* Agent 后端 (ADR 0040): one block per probed CLI, each with its state line, command and hint. */
+.settings-agent-backends { display: grid; gap: 8px; justify-items: start; }
+.settings-backend-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.settings-backend-list li { display: grid; gap: 2px; }
+.settings-backend-list strong { font-weight: 500; color: var(--fg); }
 .settings-button {
   min-height: 34px;
   width: fit-content;

@@ -253,6 +253,35 @@ export interface AgentCliFinish {
   callId: number;
 }
 
+/** Which external Agent backend runs a prompt, and the model it should use (ADR 0040). */
+export interface AgentBackendSelection {
+  id: string;
+  model?: string;
+  effort?: string;
+}
+
+/** One provider as the settings page and the panel list it. */
+export interface BackendInfo {
+  id: string;
+  displayName: string;
+  available: boolean;
+  path?: string;
+  version?: string;
+  authenticated?: boolean;
+  versionSupported?: boolean;
+  /** Why an unusable backend is unusable; the UI turns it into its own language. */
+  reason?: "missing" | "unreadable" | "too-old" | "signed-out";
+  /** The version a too-old backend needs. */
+  requiredVersion?: string;
+  /** A diagnostic detail for the settings page, never a sentence the UI renders as copy. */
+  detail?: string;
+}
+
+export interface BackendModel {
+  id: string;
+  name?: string;
+}
+
 export interface AgentPrompt {
   type: "prompt";
   id: number;
@@ -271,6 +300,12 @@ export interface AgentPrompt {
   htmlContent?: string;
   /** The mode this prompt runs under; fixed when the prompt is sent. */
   mode: AgentMode;
+  /** Text-only conversation; the worker opens the session with an empty tool allowlist. */
+  textOnly?: true;
+  /** Local execution for a paired conversation, with task pages supplied by the host. */
+  companionLocal?: true;
+  /** External Agent backend for this prompt (ADR 0040); omitted for the built-in pi session. */
+  backend?: AgentBackendSelection;
   /** Session file of the conversation to continue. Omit for a brand-new conversation. */
   conversation?: string;
   /** True when continuing a conversation loaded from history: the prompt gets the continuation note. */
@@ -430,7 +465,9 @@ export type HostToAgent =
   | { type: "task.browser.response"; id: number; connection: number; message: object }
   | { type: "task.browser.targets"; id: number; targets: BrowserTargetSnapshot[] }
   | { type: "task.browser.sourceResult"; requestId: number; text: string; ok: boolean }
-  | { type: "task.browser.inventoryResult"; requestId: number; result: BrowserInventoryResult };
+  | { type: "task.browser.inventoryResult"; requestId: number; result: BrowserInventoryResult }
+  | { type: "backend.list"; requestId: number }
+  | { type: "backend.models"; requestId: number; backendId: string };
 
 export type AgentEvent =
   | {
@@ -469,6 +506,9 @@ export type AgentEvent =
   | { kind: "thinking_delta"; delta: string }
   /** The current reasoning block stopped streaming; the assistant message may still be in progress. */
   | { kind: "thinking_end" }
+  /** A backend's own diagnostic: a resume that fell back to a new session, a model switch that
+   * failed, a tool surface that did not connect. Shown as a muted line so nothing happens silently. */
+  | { kind: "notice"; text: string; tone: "info" | "warning" }
   /** A site in the user's blocklist was refused. */
   | { kind: "blocked"; callId: string; host: string }
   /** A file was produced for the user. */
@@ -529,5 +569,9 @@ export type AgentToHost =
   | AgentTranslateBatchResult
   | AgentTranslateBatchProgress
   | AgentConversationsReleased
+  | { type: "backend.list.result"; requestId: number; backends: BackendInfo[] }
+  | { type: "backend.list.failure"; requestId: number; message: string }
+  | { type: "backend.models.result"; requestId: number; backendId: string; models: BackendModel[] }
+  | { type: "backend.models.failure"; requestId: number; message: string }
   /** `id` is the prompt the event belongs to (ADR 0020); null only outside any prompt. */
   | { type: "event"; id: number | null; event: AgentEvent };

@@ -6,8 +6,8 @@
 import { MessageChannelMain, utilityProcess, type MessagePortMain, type UtilityProcess, type WebContents } from "electron";
 import { randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
-import { type AgentEvent, type AgentFork, type AgentMode, type AgentSettings, type AgentToHost, type BrowserInventoryResult, type BrowserInventoryTab, type BrowserTrace, type HostToAgent, type DiscoverModelsRequest, type DiscoverModelsResult, type ModelCatalogProvider, type ModelProviderSettings, type TaskCompletion } from "@pibrowser/agent-core";
-import { DEFAULT_AGENT_MODE, type AgentState, type ProjectRef, type PromptImage, type PromptReference, type TaskOutcome, type TranslateBatchOutcome, type TranslateBatchRequest, type TranslateBatchResult } from "../shared/ipc";
+import { type AgentEvent, type AgentFork, type AgentMode, type AgentSettings, type AgentToHost, type BackendInfo, type BackendModel, type BrowserInventoryResult, type BrowserInventoryTab, type BrowserTrace, type HostToAgent, type DiscoverModelsRequest, type DiscoverModelsResult, type ModelCatalogProvider, type ModelProviderSettings, type TaskCompletion } from "@pibrowser/agent-core";
+import { DEFAULT_AGENT_MODE, type AgentState, type ProjectRef, type PromptImage, type PromptReference, type TaskMeta, type TaskOutcome, type TranslateBatchOutcome, type TranslateBatchRequest, type TranslateBatchResult } from "../shared/ipc";
 import type { TabManager } from "./tabs";
 import type { TaskStore } from "./task-store";
 import { blockedTaskHost } from "../shared/blocked-host";
@@ -16,6 +16,7 @@ import { AgentCursor } from "./agent-cursor";
 import { StaleElementReferenceError } from "./prompt-references";
 import { TaskBrowser, type ClaimedTab, type RefusedClaim, type SourceTab } from "./task-browser";
 import type { ConversationClaims } from "./conversation-claims";
+import { t } from "./ui-text";
 
 const require = createRequire(import.meta.url);
 const WORKER_PATH = require.resolve("@pibrowser/agent-core/worker");
@@ -30,6 +31,8 @@ const CATALOG_TIMEOUT_MS = 30_000;
 /** Upper bound for one model discovery request; matches the worker's own discovery timeout so the
  * host never gives up on a worker that is still within its own bound. */
 const DISCOVER_TIMEOUT_MS = 15_000;
+/** Upper bound for probing the installed external Agent CLIs and for one backend's model list. */
+const BACKEND_TIMEOUT_MS = 30_000;
 /** Upper bound for a session-file fork; it is local file I/O, so anything longer is a stuck worker. */
 const FORK_TIMEOUT_MS = 10_000;
 /** Upper bound for adding a queued follow-up to the running prompt (立即追问); reading referenced
@@ -41,6 +44,7 @@ const TRANSLATE_TIMEOUT_MS = 70_000;
 
 export interface AgentProcessOptions {
   debuggingPort: number;
+  temporary?: boolean;
   /** Directory for the agent's own state and conversation files. */
   agentDir: string;
   /** This window's network log directory (ADR 0008); the agent reads it with ordinary file tools. */
@@ -61,6 +65,7 @@ export interface AgentProcessOptions {
   claims: ConversationClaims;
   claimKey: number;
   onEvent(taskId: string | null, event: AgentEvent): void;
+  onCompanionTaskStarted?(deviceId: string, conversationId: string, task: TaskMeta, remote: boolean): void;
   onTaskFinished?(taskId: string, outcome: TaskOutcome): void;
   onState(state: AgentState): void;
   onMode(mode: AgentMode): void;
@@ -68,6 +73,7 @@ export interface AgentProcessOptions {
 
 interface PromptOptions {
   conversation?: string;
+  companionId?: string;
   /** A caller-supplied title for a newly created conversation. */
   title?: string;
   /** Only grant task-created pages to prompts started without an interactive user. */
@@ -80,6 +86,8 @@ interface PromptOptions {
   matchReferenceUrls?: boolean;
   htmlContent?: string;
   modelOverride?: { provider: ModelProviderSettings; apiKey: string };
+  /** External Agent backend for this prompt (ADR 0040); ids only, the worker owns the CLI process. */
+  backend?: { id: string; model?: string; effort?: string };
   mode?: AgentMode;
   source?: SourceTab | null;
   /** True when the prompt revokes the implicit page grant (取消引用，B-020): main skips the
@@ -94,7 +102,17 @@ interface PromptOptions {
   afterTaskId?: string;
 }
 
-/** One follow-up waiting behind a running task; `id` is the renderer's queueId. */
+interface CompanionPrompt {
+  deviceId: string;
+  conversationId?: string;
+  taskId: string;
+  requestHash: string;
+  mode: AgentMode;
+  admitted(): boolean;
+  reserve?(): void;
+}
+
+/** One follow-up waiting behind a running task, keyed by the renderer's queueId. */
 interface QueuedPrompt {
   id: string;
   text: string;
@@ -119,7 +137,7 @@ export class AgentProcess {
   private readonly pendingClaims = new Map<number, string>();
   private readonly cancelTimers = new Map<number, NodeJS.Timeout>();
   private readonly taskBrowsers = new Map<number, TaskBrowser>();
-  private readonly taskProgress = new Map<number, { handoff: boolean; review: boolean; warnings: boolean; goalMissed: boolean }>();
+  private readonly taskProgress = new Map<number, { handoff: boolean; companion: boolean; waitingForUser: boolean; review: boolean; warnings: boolean; goalMissed: boolean }>();
   /** Queued follow-up prompts per session file (F5): sent while that file's task was running, they
    * fire when it ends unless the user withdraws them or adds one to the current turn (立即追问). A
    * queue is dropped when its task is cancelled, its session file is released or the app resets. */
@@ -133,8 +151,10 @@ export class AgentProcess {
   private starting: Promise<void> | null = null;
   /** Pending modelCatalog/fork requests by requestId; resolved by the matching worker response,
    * rejected by a process exit so no caller is left waiting. */
-  private readonly pendingRequests = new Map<number, { kind: "catalog" | "discover" | "fork" | "steer"; settle: (message: AgentToHost) => void }>();
+  private readonly pendingRequests = new Map<number, { kind: "catalog" | "discover" | "fork" | "steer" | "backends" | "backendModels"; settle: (message: AgentToHost) => void }>();
   private nextRequestId = 1;
+  /** Display names of external Agent backends, as the last probe reported them (ADR 0040). */
+  private readonly backendNames = new Map<string, string>();
   /** External CLI tasks (ADR 0028): task name -> CLI task state. Ids are negative so they never
    * collide with prompt ids in the worker's replays map. */
   private readonly cliTasks = new Map<string, { id: number; taskDir: string }>();
@@ -211,11 +231,21 @@ export class AgentProcess {
     return this.submitPrompt(text, options);
   }
 
-  private async submitPrompt(text: string, options: PromptOptions, draining?: QueuedPrompt): Promise<string> {
-    const { project = null, images, markup, references, matchReferenceUrls, htmlContent, modelOverride, mode, source = this.captureSourceTab(), sourceDetached = false, title, taskPagesOnly, goal, queueId, afterTaskId, ...resume } = options;
+  companionPrompt(text: string, conversation: string | undefined, companion: CompanionPrompt): Promise<string> {
+    return this.submitPrompt(text, { conversation, mode: companion.mode, source: null, sourceDetached: true }, undefined, companion);
+  }
+
+  private async submitPrompt(text: string, options: PromptOptions, draining?: QueuedPrompt, remote?: CompanionPrompt): Promise<string> {
+    const { project: selectedProject = null, images, markup, references, matchReferenceUrls, htmlContent, modelOverride, mode, source = this.captureSourceTab(), sourceDetached = false, title, taskPagesOnly, goal, queueId, afterTaskId, companionId, ...resume } = options;
+    let project = selectedProject;
     const elementReference = references?.find((reference) => reference.type === "element");
     const hasLocalReferences = references?.some((reference) => reference.type === "element" || "path" in reference);
-    const promptMode = mode ?? (hasLocalReferences ? this.mode : undefined);
+    const existingCompanion = remote ? null : companionId ? this.options.tasks.findCompanionConversation(companionId)
+      : resume.conversation ? this.options.tasks.companionForSession(resume.conversation) : null;
+    if (companionId && (!existingCompanion || existingCompanion.sessionFile !== resume.conversation)) throw new Error(t("手机会话已更新，请从历史记录重新打开。", "The mobile chat has changed. Reopen it from history."));
+    const companionTask = remote ?? (existingCompanion ? { deviceId: existingCompanion.deviceId, conversationId: existingCompanion.id } : undefined);
+    if (companionTask && (project || images?.length || references?.length || goal)) throw new Error(t("手机会话请发送文本，任务所需的网页和文件可写在消息中。", "Send text in mobile chats. Describe the pages and files needed in your message."));
+    const promptMode = companionTask ? mode ?? "chat" : mode ?? (hasLocalReferences ? this.mode : undefined);
     if (hasLocalReferences && promptMode !== "local") {
       throw new Error("请切换到本机模式后发送本地引用。");
     }
@@ -229,7 +259,7 @@ export class AgentProcess {
     const verified = elementReference && references ? await this.options.verifyElementReferences(references, sourceDetached) : references;
     // A queued prompt may outlive a reload on the very same route. Use the version of the tab
     // verified for this send so TaskBrowser can still borrow it through the usual source grant.
-    let effectiveSource = sourceDetached ? null : source;
+    let effectiveSource = sourceDetached || companionTask ? null : source;
     if (elementReference) {
       const tab = this.options.tabs.tab(elementReference.tabId);
       if (!effectiveSource || effectiveSource.tabId !== elementReference.tabId || effectiveSource.url !== elementReference.url
@@ -241,13 +271,35 @@ export class AgentProcess {
     }
     // The queue check, task registration and postMessage below run together after asynchronous reads.
     if (this.disposed || !this.port) throw new Error("agent process unavailable");
+    if (companionTask?.conversationId) {
+      const id = companionTask.conversationId;
+      const history = remote ? this.options.tasks.companionHistoryRecord(id) : null;
+      const latest = remote ? history : this.options.tasks.companionRecord(id, companionTask.deviceId);
+      if (!latest || latest.sessionFile !== resume.conversation || (history && !this.options.tasks.canContinueFromMobile(history))) {
+        throw new Error(t("手机会话已更新，请从历史记录重新打开。", "The mobile chat has changed. Reopen it from history."));
+      }
+      if (this.options.tasks.companionRunning(companionTask.conversationId)) throw new Error(t("该手机会话正在回复，请稍候。", "This mobile chat is replying. Try again shortly."));
+      if (history) project = history.project ?? null;
+    }
+    if (remote && !remote.admitted()) throw new Error("mobile connection ended");
     if (draining && (!resume.conversation || !this.queued.get(resume.conversation)?.includes(draining) || this.steering.has(draining.id))) return "queued";
     if (afterTaskId && !this.maySendFollowUp(afterTaskId)) throw new Error("上一轮任务已停止，输入已保留。");
+    // A conversation an external Agent answered is not the built-in agent's to continue (ADR 0040
+    // decision 3): its transcript and resume cursor live in a session file pi cannot read back, so a
+    // message that does not name that backend is refused here — before a running task could queue it.
+    if (resume.conversation && !resume.backend && !companionTask && this.options.tasks.usesExternalBackendSession(resume.conversation)) {
+      throw new Error(t("该会话由外部 Agent 回答过，请在 Agent 后端里切回对应后端后再发送。", "An external agent answered this conversation; switch the agent backend back to it before sending."));
+    }
     // A running task on the same session file keeps its turn: the follow-up queues behind it.
-    if (resume.conversation && this.isRunningConversation(resume.conversation)) {
+    const running = resume.conversation ? this.runningPromptFor(resume.conversation) : null;
+    if (resume.conversation && running !== null) {
+      const runningTaskId = this.tasksByPrompt.get(running);
+      if (remote || (!queueId && runningTaskId && this.options.tasks.isRemoteCompanionTask(runningTaskId))) {
+        throw new Error(t("该会话正在回复，请稍候。", "This conversation is replying. Try again shortly."));
+      }
       if (draining) return "queued";
       const queue = this.queued.get(resume.conversation) ?? [];
-      queue.push({ id: queueId ?? randomUUID(), text, options: { continued: resume.continued, project, images, markup, references: verified, matchReferenceUrls, htmlContent, modelOverride, mode: promptMode, source: effectiveSource, sourceDetached, goal } });
+      queue.push({ id: queueId ?? randomUUID(), text, options: { continued: resume.continued, project, images, markup, references: verified, matchReferenceUrls, htmlContent, modelOverride, backend: resume.backend, mode: promptMode, source: effectiveSource, sourceDetached, goal } });
       this.queued.set(resume.conversation, queue);
       return "queued";
     }
@@ -261,7 +313,11 @@ export class AgentProcess {
       throw new Error("该会话已在另一个窗口中打开。请在那个窗口继续使用它；要在这里使用，请在那边关闭该窗口或删除该会话后再试。");
     }
     try {
-      const taskId = this.beginPrompt(text, { port: this.port, claimState, project, images, markup, references: verified, htmlContent, modelOverride, promptMode, source: effectiveSource, sourceDetached, resume: { ...resume, matchReferenceUrls }, settings, title, taskPagesOnly, goal });
+      remote?.reserve?.();
+      // A phone conversation runs on the built-in agent: the companion path has no external backend,
+      // so a backend that slipped in with the options is dropped here rather than in the worker.
+      const resumeForWorker = companionTask ? { ...resume, matchReferenceUrls, backend: undefined } : { ...resume, matchReferenceUrls };
+      const taskId = this.beginPrompt(text, { port: this.port, claimState, project, images, markup, references: verified, htmlContent, modelOverride, promptMode, source: effectiveSource, sourceDetached: sourceDetached || Boolean(companionTask), resume: resumeForWorker, settings, title, taskPagesOnly: taskPagesOnly || Boolean(companionTask), goal, companion: companionTask });
       if (draining && resume.conversation) this.removeQueued(resume.conversation, draining.id);
       return taskId;
     } catch (error) {
@@ -290,25 +346,34 @@ export class AgentProcess {
     title?: string;
     taskPagesOnly?: boolean;
     goal?: boolean;
-    resume: Pick<PromptOptions, "conversation" | "continued" | "matchReferenceUrls">;
+    companion?: { deviceId: string; conversationId?: string; taskId?: string; requestHash?: string };
+    resume: Pick<PromptOptions, "conversation" | "continued" | "matchReferenceUrls" | "backend">;
     settings: AgentSettings;
   }): string {
-    const { port, claimState, project, images, markup, references, htmlContent, modelOverride, promptMode, source, sourceDetached, resume, settings, title, taskPagesOnly, goal } = parts;
+    const { port, claimState, project, images, markup, references, htmlContent, modelOverride, promptMode, source, sourceDetached, resume, settings, title, taskPagesOnly, goal, companion } = parts;
     this.pushTabs();
     // The model the task actually runs with is resolved once, from the settings in effect now;
     // saving settings mid-run never rewrites this record. An override wins over the settings.
     const provider = modelOverride?.provider ?? settings.provider;
-    const model = {
-      providerId: provider.id,
-      providerName: this.providerDisplayName(provider),
-      modelId: provider.model,
-      modelName: this.modelName(provider),
-    };
+    // An external backend (ADR 0040) answers with its own account and model, so the record names
+    // that backend instead of a pi provider the task never calls.
+    const backend = resume.backend;
+    const model = backend
+      ? { providerId: backend.id, providerName: this.backendDisplayName(backend.id), modelId: backend.model ?? "", modelName: backend.model ?? this.backendDisplayName(backend.id) }
+      : {
+        providerId: provider.id,
+        providerName: this.providerDisplayName(provider),
+        modelId: provider.model,
+        modelName: this.modelName(provider),
+      };
     const task = this.options.tasks.begin({
       text,
       title,
+      temporary: this.options.temporary,
       mode: promptMode ?? this.mode,
       ...model,
+      ...(backend ? { externalBackend: true as const } : {}),
+      ...(companion ? { companion } : {}),
       ...(project ? { projectId: project.id, projectName: project.name, projectPath: project.path } : {}),
       ...(source ? { sourceUrl: source.url } : {}),
       ...(sourceDetached ? { sourceDetached: true as const } : {}),
@@ -316,22 +381,26 @@ export class AgentProcess {
       ...(references?.length ? { references } : {}),
       ...(htmlContent ? { htmlContent } : {}),
     });
-    // Announce the resolved model with the task established but before the prompt reaches the
-    // worker, so the panel and the task log can say which model is actually answering.
-    const modelEvent: AgentEvent = { kind: "model", ...model };
-    this.options.onEvent(task.id, modelEvent);
-    this.recordTaskEvent(task.id, modelEvent);
     const promptId = this.nextPromptId++;
     this.tasksByPrompt.set(promptId, task.id);
     this.promptsByTask.set(task.id, promptId);
     this.conversationsByPrompt.set(promptId, resume.conversation);
+    if (companion) this.options.onCompanionTaskStarted?.(companion.deviceId, task.conversationId, task, Boolean(companion.taskId));
+    // Announce the resolved model with the task established but before the prompt reaches the
+    // worker, so the panel and the task log can say which model is actually answering. An external
+    // backend announces its own from the agent process, which knows the CLI's real model.
+    if (!backend) {
+      const modelEvent: AgentEvent = { kind: "model", ...model };
+      this.options.onEvent(task.id, modelEvent);
+      this.recordTaskEvent(task.id, modelEvent);
+    }
     // Until the worker's session event names the file, a claim this prompt created has no holder
     // behind it; if the prompt dies that early, `finishPrompt` lifts it (the worker would never
     // report a release). A claim the window already held is tracked by its existing conversation.
     if (resume.conversation && claimState === "new") this.pendingClaims.set(promptId, resume.conversation);
     const mode = promptMode ?? this.mode;
     if (mode === "local") {
-      this.taskProgress.set(promptId, { handoff: false, review: false, warnings: false, goalMissed: false });
+      this.taskProgress.set(promptId, { handoff: false, companion: Boolean(companion), waitingForUser: false, review: false, warnings: false, goalMissed: false });
       this.taskBrowsers.set(promptId, new TaskBrowser(this.options.tabs, source, () => this.options.blockedSites(), (contents) => this.options.ownTaskPage(contents, (host) => {
         if (!this.taskBrowsers.has(promptId)) return;
         const event: AgentEvent = { kind: "blocked", host, callId: "" };
@@ -343,7 +412,8 @@ export class AgentProcess {
     }
     const readableSource = source && !blockedTaskHost(source.url, this.options.blockedSites()) ? source : null;
     this.setState("running");
-    port.postMessage({ type: "prompt", id: promptId, text, mode, ...(mode === "local" ? { taskDir: this.options.tasks.receiptDirectory(task.id), ...(readableSource ? { sourcePage: { type: "webpage", tabId: readableSource.tabId, title: readableSource.title, url: readableSource.url } } : {}), ...(goal ? { goal: { maxTurns: GOAL_MAX_TURNS } } : {}) } : {}), ...resume, ...(project ? { projectPath: project.path } : {}), ...(images?.length ? { images } : {}), ...(references?.length ? { references } : {}), ...(htmlContent ? { htmlContent } : {}), ...(modelOverride ? { provider: modelOverride.provider, apiKey: modelOverride.apiKey } : {}) });
+    const companionScope = companion ? (mode === "local" ? { companionLocal: true as const } : { textOnly: true as const }) : {};
+    port.postMessage({ type: "prompt", id: promptId, text, mode, ...companionScope, ...(mode === "local" ? { taskDir: this.options.tasks.receiptDirectory(task.id), ...(readableSource ? { sourcePage: { type: "webpage", tabId: readableSource.tabId, title: readableSource.title, url: readableSource.url } } : {}), ...(goal ? { goal: { maxTurns: GOAL_MAX_TURNS } } : {}) } : {}), ...resume, ...(project ? { projectPath: project.path } : {}), ...(images?.length ? { images } : {}), ...(references?.length ? { references } : {}), ...(htmlContent ? { htmlContent } : {}), ...(modelOverride ? { provider: modelOverride.provider, apiKey: modelOverride.apiKey } : {}) });
     return task.id;
   }
 
@@ -471,6 +541,11 @@ export class AgentProcess {
     return this.catalogCache?.find((entry) => entry.id === provider.id)?.name ?? provider.name ?? provider.id;
   }
 
+  /** Best-effort display name of an external backend: what the last probe reported, else its id. */
+  private backendDisplayName(id: string): string {
+    return this.backendNames.get(id) ?? id;
+  }
+
   /** Releases conversations that are not running; a prompt without a conversation file starts fresh. */
   reset(): void {
     this.port?.postMessage({ type: "reset" });
@@ -524,11 +599,9 @@ export class AgentProcess {
   cancel(taskId: string): void {
     const promptId = this.promptsByTask.get(taskId);
     if (promptId === undefined) return;
+    if (this.cancelTimers.has(promptId)) return;
     this.port?.postMessage({ type: "cancel", id: promptId });
-    // A second cancel replaces the grace timer; without clearing the old one it stays armed and
-    // kills the process (and every other running conversation) even after the worker yielded.
-    const previous = this.cancelTimers.get(promptId);
-    if (previous) clearTimeout(previous);
+    // Repeated Stop requests keep the first deadline, including a retry after a lost reply.
     const timer = setTimeout(() => this.kill(), CANCEL_GRACE_MS);
     timer.unref();
     this.cancelTimers.set(promptId, timer);
@@ -585,6 +658,57 @@ export class AgentProcess {
         },
       });
       port.postMessage({ type: "modelCatalog.discover", requestId, request });
+    });
+  }
+
+  /** The installed external Agent backends and their probe state (ADR 0040). */
+  async listBackends(): Promise<BackendInfo[]> {
+    await this.start();
+    const port = this.port;
+    if (!port) throw new Error("agent process unavailable");
+    const requestId = this.nextRequestId++;
+    const backends = await new Promise<BackendInfo[]>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pendingRequests.delete(requestId);
+        reject(new Error(`Agent 后端列表请求超时（${BACKEND_TIMEOUT_MS / 1000} 秒）`));
+      }, BACKEND_TIMEOUT_MS);
+      timer.unref();
+      this.pendingRequests.set(requestId, {
+        kind: "backends",
+        settle: (message) => {
+          clearTimeout(timer);
+          if (message.type === "backend.list.result") resolve(message.backends);
+          else if (message.type === "backend.list.failure") reject(new Error(message.message));
+        },
+      });
+      port.postMessage({ type: "backend.list", requestId });
+    });
+    // The display names a task record needs later; a prompt must not wait for another probe.
+    for (const backend of backends) this.backendNames.set(backend.id, backend.displayName);
+    return backends;
+  }
+
+  /** One backend's models, discovered by the agent process through that provider's own channel. */
+  async listBackendModels(backendId: string): Promise<BackendModel[]> {
+    await this.start();
+    const port = this.port;
+    if (!port) throw new Error("agent process unavailable");
+    const requestId = this.nextRequestId++;
+    return await new Promise<BackendModel[]>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pendingRequests.delete(requestId);
+        reject(new Error(`Agent 后端模型列表请求超时（${BACKEND_TIMEOUT_MS / 1000} 秒）`));
+      }, BACKEND_TIMEOUT_MS);
+      timer.unref();
+      this.pendingRequests.set(requestId, {
+        kind: "backendModels",
+        settle: (message) => {
+          clearTimeout(timer);
+          if (message.type === "backend.models.result") resolve(message.models);
+          else if (message.type === "backend.models.failure") reject(new Error(message.message));
+        },
+      });
+      port.postMessage({ type: "backend.models", requestId, backendId });
     });
   }
 
@@ -832,7 +956,7 @@ export class AgentProcess {
       for (const file of msg.sessionFiles) if (file && !live.has(file)) this.options.claims.release(file, this.options.claimKey);
     } else if (msg.type === "cli.task.result") {
       this.cliCalls.settle(msg.callId, msg.receipt);
-    } else if (msg.type === "fork.result" || msg.type === "fork.failure" || msg.type === "modelCatalog.result" || msg.type === "modelCatalog.failure" || msg.type === "modelCatalog.discoverResult" || msg.type === "steer.result") {
+    } else if (msg.type === "fork.result" || msg.type === "fork.failure" || msg.type === "modelCatalog.result" || msg.type === "modelCatalog.failure" || msg.type === "modelCatalog.discoverResult" || msg.type === "steer.result" || msg.type === "backend.list.result" || msg.type === "backend.list.failure" || msg.type === "backend.models.result" || msg.type === "backend.models.failure") {
       const pending = this.pendingRequests.get(msg.requestId);
       if (pending) {
         this.pendingRequests.delete(msg.requestId);
@@ -904,7 +1028,7 @@ export class AgentProcess {
   private progress(id: number) {
     let progress = this.taskProgress.get(id);
     if (!progress) {
-      progress = { handoff: false, review: false, warnings: false, goalMissed: false };
+      progress = { handoff: false, companion: false, waitingForUser: false, review: false, warnings: false, goalMissed: false };
       this.taskProgress.set(id, progress);
     }
     return progress;
@@ -912,7 +1036,7 @@ export class AgentProcess {
 
   private completion(id: number): TaskCompletion {
     const progress = this.progress(id);
-    if (progress.handoff) return "needs-handoff";
+    if (progress.handoff || progress.waitingForUser) return "needs-handoff";
     if (progress.review) return "needs-review";
     if (progress.warnings || progress.goalMissed) return "done-warnings";
     return "done";
@@ -947,6 +1071,8 @@ export class AgentProcess {
     const progress = this.progress(id);
     if (event.status === "uncertain") progress.review = true;
     if (event.status === "error") progress.warnings = true;
+    const latestAction = event.issues.findLast(({ code }) => code === "WAITING_FOR_USER" || code === "USER_ACTION");
+    if (latestAction && progress.companion) progress.waitingForUser = latestAction.code === "WAITING_FOR_USER";
     for (const issue of event.issues) {
       if (issue.code === "AUTHENTICATION_REQUIRED" || issue.code === "SITE_ACCESS_BLOCKED") progress.handoff = true;
       else if (issue.code === "TARGET_NOT_READY") progress.review = true;
@@ -1048,6 +1174,8 @@ export class AgentProcess {
       if (pending.kind === "catalog") pending.settle({ type: "modelCatalog.failure", requestId: 0, message: "agent process stopped" });
       else if (pending.kind === "fork") pending.settle({ type: "fork.failure", requestId: 0, message: "agent process stopped" });
       else if (pending.kind === "steer") pending.settle({ type: "steer.result", requestId: 0, ok: false, error: "agent process stopped" });
+      else if (pending.kind === "backends") pending.settle({ type: "backend.list.failure", requestId: 0, message: "agent process stopped" });
+      else if (pending.kind === "backendModels") pending.settle({ type: "backend.models.failure", requestId: 0, message: "agent process stopped" });
       else pending.settle({ type: "modelCatalog.discoverResult", requestId: 0, result: { status: "network", message: "agent process 已退出" } });
     }
     this.pendingRequests.clear();

@@ -43,6 +43,7 @@ import { AgentProcess } from "./agent";
 import { AreaCapture, CAPTURE_ACCELERATOR, isCaptureShortcut } from "./area-capture";
 import { PageElementPicker } from "./page-element-picker";
 import { ConversationClaims } from "./conversation-claims";
+import { CompanionService } from "./companion";
 import { CliBridge } from "./cli-bridge";
 import { removeControlState, removeEndpoint, writeControlState } from "./cli-endpoint";
 import { cliLauncherStatus, installCliLauncher } from "./cli-install";
@@ -238,6 +239,7 @@ export class ShellApp {
   private readonly closingAgents = new Set<AgentProcess>();
   private readonly settingsStore: SettingsStore;
   private readonly tasks: TaskStore;
+  private readonly companion: CompanionService;
   private readonly scheduledTasks: ScheduledTasks;
   private readonly history: HistoryStore;
   private readonly bookmarks: BookmarkStore;
@@ -278,6 +280,26 @@ export class ShellApp {
     // app.getPath("downloads") follows the OS's real Downloads folder, including Windows folder redirection.
     this.settingsStore = new SettingsStore(userData, safeStorageKeyEncryption, join(app.getPath("downloads"), "PI 浏览器"));
     this.tasks = new TaskStore(userData, () => this.runningTaskIds());
+    this.companion = new CompanionService({
+      userData,
+      development: !app.isPackaged,
+      tasks: this.tasks,
+      agentFor: (file) => {
+        const holder = file ? this.conversationClaims.owner(file) : undefined;
+        if (holder !== undefined) {
+          const owner = this.shells.get(holder);
+          return owner && !owner.temporary && !owner.win.isDestroyed() ? owner.agent : undefined;
+        }
+        const normal = [...this.shells.values()].filter(({ win, temporary }) => !temporary && !win.isDestroyed());
+        return (normal.find(({ win }) => win.isFocused()) ?? normal[0])?.agent;
+      },
+      activeAgent: (taskId) => [...this.shells.values()].find(({ win, temporary, agent }) => !temporary && !win.isDestroyed() && agent.runningTaskIds().has(taskId))?.agent,
+      onChange: (view) => {
+        for (const { win, temporary } of this.shells.values()) {
+          if (!temporary && !win.isDestroyed() && !win.webContents.isDestroyed()) win.webContents.send(IPC.COMPANION_CHANGED, view);
+        }
+      },
+    });
     this.scheduledTasks = new ScheduledTasks(userData, {
       runner: () => {
         const windows = [...this.shells.values()].filter((window) => !window.temporary && !window.win.isDestroyed());
@@ -435,12 +457,16 @@ export class ShellApp {
     }
     this.rebuildMenu();
     await this.openWindow({ partition: MAIN_PARTITION });
+    await this.companion.restore().catch(() => console.warn("[companion] could not start mobile connection"));
     const resumeSchedules = () => this.scheduledTasks.wake();
     powerMonitor.on("resume", resumeSchedules);
     // Stop admitting new work as quit starts. An initial quit cancelled by the confirmation
     // dialog has already set defaultPrevented and leaves the scheduler running.
     app.on("before-quit", (event) => {
-      if (!event.defaultPrevented) this.scheduledTasks.dispose();
+      if (!event.defaultPrevented) {
+        this.scheduledTasks.dispose();
+        this.companion.close();
+      }
     });
     app.once("will-quit", () => {
       powerMonitor.off("resume", resumeSchedules);
@@ -1230,6 +1256,7 @@ export class ShellApp {
     const windowId = win.webContents.id;
     const agent = new AgentProcess({
       debuggingPort: this.debuggingPort,
+      temporary,
       agentDir: this.agentDir,
       networkDir: networkLog.root,
       consoleDir: consoleLog.root,
@@ -1257,8 +1284,18 @@ export class ShellApp {
         contents.once("destroyed", cleanup);
         return cleanup;
       },
-      onEvent: (taskId, event) => sendToShell(IPC.AGENT_EVENT, taskId, event),
-      onTaskFinished: (taskId, outcome) => this.scheduledTasks.finish(taskId, outcome),
+      onEvent: (taskId, event) => {
+        this.companion.taskEvent(taskId, event);
+        sendToShell(IPC.AGENT_EVENT, taskId, event);
+      },
+      onCompanionTaskStarted: (deviceId, conversationId, task, remote) => {
+        this.companion.taskStarted(deviceId, conversationId, task, remote);
+        sendToShell(IPC.HISTORY_COMPANION_TASK, conversationId, task, remote);
+      },
+      onTaskFinished: (taskId, outcome) => {
+        this.companion.taskFinished(taskId, outcome);
+        this.scheduledTasks.finish(taskId, outcome);
+      },
       onState: (state: AgentState) => sendToShell(IPC.AGENT_STATE_CHANGED, state),
       onMode: (mode: AgentMode) => sendToShell(IPC.AGENT_MODE_CHANGED, mode),
     });
@@ -2262,6 +2299,7 @@ export class ShellApp {
     }
     const removed = this.tasks.deleteConversation(id);
     if (!removed) return null;
+    this.companion.refreshReaders(id, true);
     if (removed.sessionFile) {
       for (const { agent } of this.shells.values()) agent.releaseConversation(removed.sessionFile);
       rmSync(resolve(removed.sessionFile), { force: true });
@@ -2306,6 +2344,20 @@ export class ShellApp {
     // Per-window handlers resolve the window from the sender.
     const perWindow = <T>(fn: (shell: Shell, ...args: unknown[]) => T | Promise<T>) =>
       (event: Electron.IpcMainInvokeEvent, ...args: unknown[]) => fn(this.shellFor(event.sender.id), ...args);
+
+    const companionSettings = <T>(fn: (...args: unknown[]) => T | Promise<T>) =>
+      (event: Electron.IpcMainInvokeEvent, ...args: unknown[]) => {
+        const owner = this.shellFor(event.sender.id);
+        if (owner.temporary || event.senderFrame !== event.sender.mainFrame) throw new Error(t("请在普通窗口管理手机连接。", "Manage mobile connection in a regular window."));
+        return fn(...args);
+      };
+    ipcMain.handle(IPC.COMPANION_GET, companionSettings(() => this.companion.view()));
+    ipcMain.handle(IPC.COMPANION_ENABLE, companionSettings((endpoint) => this.companion.enable(endpoint)));
+    ipcMain.handle(IPC.COMPANION_DISABLE, companionSettings(() => this.companion.disable()));
+    ipcMain.handle(IPC.COMPANION_INVITE, companionSettings(() => this.companion.invite()));
+    ipcMain.handle(IPC.COMPANION_COPY_INVITE, companionSettings(() => this.companion.copyInvitation((link) => clipboard.writeText(link))));
+    ipcMain.handle(IPC.COMPANION_DECIDE, companionSettings((comparison, allow) => this.companion.decide(comparison, allow)));
+    ipcMain.handle(IPC.COMPANION_REVOKE, companionSettings((id) => this.companion.revoke(id)));
 
     const pluginWindow = (event: Electron.IpcMainInvokeEvent): Shell => {
       const owner = this.shellFor(event.sender.id);
@@ -2751,8 +2803,13 @@ export class ShellApp {
       s.agent.setMode(mode);
     }));
     ipcMain.handle(IPC.AGENT_RESET, perWindow((s) => s.agent.reset()));
+    ipcMain.handle(IPC.AGENT_BACKENDS, perWindow((s) => s.agent.listBackends()));
+    ipcMain.handle(IPC.AGENT_BACKEND_MODELS, perWindow((s, backendId) => {
+      if (typeof backendId !== "string" || !backendId) throw new Error("无效的 Agent 后端");
+      return s.agent.listBackendModels(backendId);
+    }));
     ipcMain.handle(IPC.AGENT_PROMPT, async (event, text, options) => {
-      const { agent, elementPicker } = this.shellFor(event.sender.id);
+      const { agent, elementPicker, temporary } = this.shellFor(event.sender.id);
       elementPicker?.cancel();
       if (options !== undefined && (!options || typeof options !== "object" || Array.isArray(options))) throw new Error("无效的任务选项");
       const raw = (options ?? {}) as Record<string, unknown>;
@@ -2761,6 +2818,11 @@ export class ShellApp {
       const source = sourceDetached ? null : agent.captureSourceTab();
       if (raw.projectId !== undefined && raw.projectId !== null && typeof raw.projectId !== "string") throw new Error("无效的项目 ID");
       const conversation = typeof raw.conversation === "string" && raw.conversation ? resolve(raw.conversation) : undefined;
+      if (raw.companionId !== undefined && typeof raw.companionId !== "string") throw new Error("无效的手机会话 ID");
+      const companionId = typeof raw.companionId === "string" && raw.companionId ? raw.companionId : undefined;
+      if (temporary && (companionId || (conversation && this.tasks.companionForSession(conversation)))) {
+        throw new Error(t("请在普通窗口继续手机会话。", "Continue mobile chats in a regular window."));
+      }
       const project = typeof raw.projectId === "string" ? await this.resolvePromptProject(raw.projectId, conversation) : null;
       const images = parsePromptImages(raw.images);
       const markup = parsePromptMarkup(raw.markup);
@@ -2768,6 +2830,17 @@ export class ShellApp {
       const htmlContent = parsePromptHtmlContent(raw.htmlContent);
       // The conversation's sticky mode (F5); validated like every other field at the boundary.
       const promptMode: AgentMode | undefined = raw.mode === "chat" || raw.mode === "local" ? raw.mode : undefined;
+      // External Agent backend (ADR 0040): ids only; the agent process owns the CLI and its account.
+      let backend: { id: string; model?: string; effort?: string } | undefined;
+      const rawBackend = raw.backend as { id?: unknown; model?: unknown; effort?: unknown } | undefined;
+      if (rawBackend !== undefined && rawBackend !== null) {
+        if (typeof rawBackend !== "object" || Array.isArray(rawBackend)) throw new Error("无效的 Agent 后端");
+        const id = typeof rawBackend.id === "string" && rawBackend.id ? rawBackend.id : undefined;
+        if (!id) throw new Error("无效的 Agent 后端");
+        const model = typeof rawBackend.model === "string" && rawBackend.model ? rawBackend.model : undefined;
+        const effort = typeof rawBackend.effort === "string" && rawBackend.effort ? rawBackend.effort : undefined;
+        backend = { id, ...(model ? { model } : {}), ...(effort ? { effort } : {}) };
+      }
       // Only provider/model ids cross the IPC boundary; the full provider settings and the key are
       // resolved here, from the trusted settings store, never from the renderer.
       let modelOverride: { provider: ModelProviderSettings; apiKey: string } | undefined;
@@ -2787,6 +2860,7 @@ export class ShellApp {
       const promptText = !typed.trim() && images.length ? images.map(({ name }) => `@${name}`).join("") : typed;
       const promptOptions = {
         ...(conversation ? { conversation } : {}),
+        ...(companionId ? { companionId } : {}),
         ...(raw.continued === true ? { continued: true } : {}),
         project,
         ...(images.length ? { images, ...(markup ? { markup } : {}) } : {}),
@@ -2794,6 +2868,7 @@ export class ShellApp {
         ...(raw.matchReferenceUrls === true ? { matchReferenceUrls: true } : {}),
         ...(htmlContent ? { htmlContent } : {}),
         ...(modelOverride ? { modelOverride } : {}),
+        ...(backend ? { backend } : {}),
         // The conversation's sticky mode (F5), validated above.
         ...(promptMode ? { mode: promptMode } : {}),
         // Goal mode (ADR 0029) is a local-mode feature; in chat mode the flag is dropped here.
@@ -2819,14 +2894,29 @@ export class ShellApp {
       await this.openWindow({ partition: this.temporaryPartition() });
     });
 
-    ipcMain.handle(IPC.HISTORY_LIST, () => this.tasks.listConversations());
-    ipcMain.handle(IPC.HISTORY_GET, (_e, id: string) => this.tasks.readConversation(id));
+    ipcMain.handle(IPC.HISTORY_LIST, (event) => {
+      const { temporary } = this.shellFor(event.sender.id);
+      const items = this.tasks.listConversations();
+      return temporary ? items.filter(({ companion }) => !companion) : items;
+    });
+    ipcMain.handle(IPC.HISTORY_GET, (event, id: string) => {
+      const detail = this.tasks.readConversation(id);
+      if (!detail) return null;
+      const owner = this.shellFor(event.sender.id);
+      if (owner.temporary) return detail.companion ? null : detail;
+      const running = owner.agent.runningTaskIds();
+      const runningTaskId = detail.turns.findLast((task) => running.has(task.id) && (detail.companion || this.tasks.isRemoteCompanionTask(task.id)))?.id;
+      return runningTaskId ? { ...detail, runningTaskId } : detail;
+    });
     ipcMain.handle(IPC.HISTORY_SET_STARRED, (_e, id: unknown, starred: unknown) => {
       this.tasks.setStarred(String(id), starred === true);
     });
     ipcMain.handle(IPC.HISTORY_RENAME, (_e, id: unknown, title: unknown) => {
       if (typeof title !== "string") throw new Error("会话名称须为文本。");
-      return this.tasks.renameConversation(String(id), title);
+      const conversationId = String(id);
+      const renamed = this.tasks.renameConversation(conversationId, title);
+      this.companion.refreshReaders(conversationId);
+      return renamed;
     });
     ipcMain.handle(IPC.HISTORY_DELETE, perWindow((s, id) => this.deleteConversation(String(id))));
     ipcMain.handle(IPC.HISTORY_FORK, perWindow((s, sessionFile, boundary) => {

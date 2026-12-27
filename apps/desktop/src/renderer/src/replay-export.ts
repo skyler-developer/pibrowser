@@ -193,6 +193,7 @@ function entryHtml(entry: Entry): string {
     case "thinking": return `<details class="thinking"><summary>${thinkingLabel}</summary><pre>${escapeHtml(entry.text)}</pre></details>`;
     case "result": return `<div class="result${entry.error ? " error" : ""}">${escapeHtml(entry.text)}</div>`;
     case "mode": return `<div class="goal">${escapeHtml(entry.text)}</div>`;
+    case "notice": return `<div class="result${entry.tone === "warning" ? " error" : ""}">${escapeHtml(entry.text)}</div>`;
     case "file":
     case "blocked": return `<ol class="step-list">${stepHtml(entry)}</ol>`;
     default: return "";

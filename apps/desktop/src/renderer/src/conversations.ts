@@ -3,7 +3,7 @@
 // recording background conversations while the panel is hidden or another one is active.
 // Each tab shows its own conversation (ADR 0020): switching tabs swaps the conversation on screen,
 // and a tab that never sent one starts on a fresh draft instead of another tab's conversation.
-import type { AgentEvent, AgentMode, ConversationDetail, ProjectRef, TaskOutcome } from "../../shared/ipc";
+import type { AgentEvent, AgentMode, ConversationDetail, ProjectRef, TaskMeta, TaskOutcome } from "../../shared/ipc";
 import type { BrowserSource, ContextUsage } from "@pibrowser/agent-core";
 import { applyBrowserReceipt, entriesFor, finishToolEntry, replayEntries, settleEntry, type BrowserReceiptStatus, type Entry, type TaskClock, type TaskModelInfo } from "./agent-entries";
 
@@ -47,6 +47,7 @@ export interface Snapshot {
   usage: { input: number; output: number };
   contextUsage: ContextUsage | null;
   sessionFile: string | null;
+  companionId?: string;
   taskId: string | null;
   running: boolean;
   outcome: Outcome | null;
@@ -285,6 +286,7 @@ export class ConversationStore {
   /** task id -> conversation id. */
   private readonly routes = new Map<string, string>();
   private readonly unrouted = new Map<string, Array<[string | null, AgentEvent]>>();
+  private readonly unseenMobileTasks = new Set<string>();
   private readonly listeners = new Set<() => void>();
   private current: string;
   /** tab id -> the conversation shown while that tab is active. */
@@ -303,6 +305,9 @@ export class ConversationStore {
     // The renderer bundle also boots in surfaces without the preload (the site information popup).
     const agent = (window as unknown as { piBrowser?: { agent?: { onEvent(listener: (taskId: string | null, event: AgentEvent) => void): () => void } } }).piBrowser?.agent;
     agent?.onEvent((taskId, event) => this.apply(taskId, event));
+    if (typeof window !== "undefined") window.piBrowser?.history?.onCompanionTask?.((id, task, remote) => {
+      if (remote) this.startCompanionPrompt(id, task);
+    });
   }
 
   subscribe = (listener: () => void): (() => void) => {
@@ -447,6 +452,14 @@ export class ConversationStore {
 
   /** Replays a saved conversation and makes it current; the next prompt continues its file. */
   loadFromHistory = (conversation: ConversationDetail, tabId?: string): string => {
+    const live = conversation.runningTaskId && [...this.snapshots].find(([, snapshot]) => snapshot.taskId === conversation.runningTaskId && snapshot.running);
+    if (live) {
+      const [id] = live;
+      if (tabId !== undefined) this.tabs.set(tabId, id);
+      if (tabId === undefined || this.activeTabId === tabId) this.show(id);
+      this.emit();
+      return id;
+    }
     const replayed = replayEntries(conversation);
     const id = `h${this.snapshots.size + 1}-${Date.now().toString(36)}`;
     const snapshot = fresh();
@@ -456,6 +469,8 @@ export class ConversationStore {
       usage: replayed.usage,
       contextUsage: replayed.contextUsage,
       sessionFile: conversation.sessionFile || null,
+      ...(conversation.companion ? { companionId: conversation.id } : {}),
+      ...(conversation.runningTaskId ? { task: { startedAt: Date.parse(conversation.turns.at(-1)?.startedAt ?? "") || Date.now() } } : {}),
       fromHistory: !conversation.sessionFile,
       continued: Boolean(conversation.sessionFile),
       title: conversation.title,
@@ -466,6 +481,7 @@ export class ConversationStore {
       projectExplicit: true,
     });
     this.snapshots.set(id, snapshot);
+    if (conversation.runningTaskId) this.attach(id, conversation.runningTaskId);
     if (tabId !== undefined) {
       this.tabs.set(tabId, id);
       if (this.activeTabId === tabId) this.show(id);
@@ -475,6 +491,37 @@ export class ConversationStore {
     this.emit();
     return id;
   };
+
+  private startCompanionPrompt(companionId: string, task: TaskMeta): void {
+    const open = [...this.snapshots].filter(([, snapshot]) => (!snapshot.running || !snapshot.taskId) &&
+      (snapshot.companionId === companionId || (task.sessionFile && snapshot.sessionFile === task.sessionFile)));
+    const found = open.find(([id]) => id === this.current) ?? open.at(-1);
+    if (!found) {
+      this.unseenMobileTasks.add(task.id);
+      return;
+    }
+    const [id, current] = found;
+    const snapshot = revise(current);
+    if (snapshot.running && !snapshot.taskId && snapshot.entries.at(-1)?.kind === "user") {
+      // The remote turn won admission while the desktop was submitting. The rejected desktop
+      // request restores its draft; remove its optimistic row before attaching the accepted turn.
+      snapshot.entries = snapshot.entries.slice(0, -1);
+    }
+    snapshot.entries = [...snapshot.entries, {
+      key: ++snapshot.lastKey, kind: "user", text: task.text, at: Date.parse(task.startedAt),
+      prompt: { taskId: task.id, mode: task.mode, sourceDetached: true },
+    }];
+    snapshot.task = { startedAt: Date.parse(task.startedAt) };
+    snapshot.mode = task.mode;
+    snapshot.pendingStarts.clear();
+    snapshot.streamingKey = null;
+    snapshot.thinkingKey = null;
+    snapshot.browserReceipts.clear();
+    snapshot.pendingSources = [];
+    snapshot.model = null;
+    this.snapshots.set(id, snapshot);
+    this.attach(id, task.id);
+  }
 
   /** Re-points a conversation's sticky mode (ADR 0020 决策 2 修订): the next prompt in that
    * conversation runs with it, and the worker reloads the session file with the other mode's
@@ -623,6 +670,7 @@ export class ConversationStore {
 
   /** Learns the task id of a prompt sent from a conversation; events that beat it are replayed. */
   attach = (conversationId: string, taskId: string): void => {
+    this.unseenMobileTasks.delete(taskId);
     this.routes.set(taskId, conversationId);
     const snapshot = this.snapshots.get(conversationId);
     if (snapshot) {
@@ -641,7 +689,7 @@ export class ConversationStore {
   /** Undoes `beginPrompt` when the prompt could not be sent. */
   failPrompt = (conversationId: string): void => {
     const current = this.snapshots.get(conversationId);
-    if (!current) return;
+    if (!current?.running || current.taskId) return;
     const snapshot = revise(current);
     if (snapshot.entries.at(-1)?.kind === "user") snapshot.entries = snapshot.entries.slice(0, -1);
     snapshot.running = false;
@@ -693,6 +741,10 @@ export class ConversationStore {
     }
     const id = this.routes.get(taskId);
     if (id === undefined) {
+      if (this.unseenMobileTasks.has(taskId)) {
+        if (event.kind === "done" || event.kind === "cancelled" || event.kind === "error") this.unseenMobileTasks.delete(taskId);
+        return;
+      }
       const buffered = this.unrouted.get(taskId) ?? [];
       if (buffered.length < UNROUTED_LIMIT) buffered.push([taskId, event]);
       this.unrouted.set(taskId, buffered);

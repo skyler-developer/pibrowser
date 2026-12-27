@@ -1,0 +1,15 @@
+{
+  "name": "@pibrowser/external-agent",
+  "private": true,
+  "license": "Apache-2.0",
+  "version": "0.0.0",
+  "type": "module",
+  "description": "External Agent backends (Codex, Claude Code, ACP) for PI 浏览器 panel sessions; no Electron, no Playwright, no pi.",
+  "exports": {
+    ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" }
+  },
+  "types": "./dist/index.d.ts",
+  "scripts": {
+    "build": "tsc -b"
+  }
+}

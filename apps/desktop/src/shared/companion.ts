@@ -1,0 +1,18 @@
+export interface CompanionSettingsView {
+  enabled: boolean;
+  endpoint: string;
+  development: boolean;
+  devices: Array<{ id: string; name: string }>;
+  invitation?: { link: string; expiresAt: number; pending?: { name: string; comparison: string } };
+}
+
+export interface CompanionSettingsApi {
+  get(): Promise<CompanionSettingsView>;
+  enable(endpoint: string): Promise<CompanionSettingsView>;
+  disable(): Promise<CompanionSettingsView>;
+  invite(): Promise<CompanionSettingsView>;
+  copyInvitation(): Promise<void>;
+  decide(comparison: string, allow: boolean): Promise<CompanionSettingsView>;
+  revoke(id: string): Promise<CompanionSettingsView>;
+  onChanged(listener: (view: CompanionSettingsView) => void): () => void;
+}

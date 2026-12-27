@@ -21,6 +21,10 @@ export async function resolve(specifier, context, next) {
     const source = new URL("../packages/agent-core/src/cli-protocol.ts", import.meta.url).href;
     return await next(source, context);
   }
+  if (specifier === "@pibrowser/external-agent" || specifier === "@pibrowser/external-agent/") {
+    const source = new URL("../packages/external-agent/src/index.ts", import.meta.url).href;
+    return await next(source, context);
+  }
   if (specifier.startsWith(WORKSPACE_PREFIX) && specifier.endsWith(".js")) {
     const source = new URL(`../packages/agent-core/src/${specifier.slice(WORKSPACE_PREFIX.length).replace(/\.js$/u, ".ts")}`, import.meta.url).href;
     return await next(source, context);

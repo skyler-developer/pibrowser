@@ -3,6 +3,8 @@
   "references": [
     { "path": "packages/browser-adapter" },
     { "path": "packages/agent-core" },
+    { "path": "packages/external-agent" },
+    { "path": "packages/companion-protocol" },
     { "path": "packages/cli" },
     { "path": "packages/plugin-sdk" },
     { "path": "packages/plugin-top-tabs" },

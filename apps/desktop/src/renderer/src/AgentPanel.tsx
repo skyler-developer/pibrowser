@@ -9,6 +9,7 @@ import { conversations, type QueuedPrompt } from "./conversations";
 import { BROWSER_RUNNING_LABEL, conversationRows, formatClock, formatDuration, formatTokensExact, isVisibleStep, MODE_LABEL, OUTCOME_LABEL, recentOutput, runLabel, runningStatusLabel, runsOf, STAGE_LABEL, stageStatusLabel, stepKind, TASK_RUNNING_LABEL, taskReplies, toolCommand, toolStatusLabel, type ConversationRow, type Entry, type StageRow, type StepKind } from "./agent-entries";
 import { imageOnlyText } from "./image-only-text";
 import { modelAcceptsImages, resolveModelName, useModelCatalog } from "./ModelCatalogClient";
+import { BackendModelSwitcher, BackendSwitcher, BUILTIN_BACKEND } from "./BackendSwitcher";
 import { ModelSwitcher, type ModelSelectionView } from "./ModelSwitcher";
 import { PanelIcon, type PanelIconName } from "./PanelIcon";
 import { ProjectPicker } from "./ProjectPicker";
@@ -181,6 +182,15 @@ export const AgentPanel = forwardRef<
   /** Goal mode (ADR 0029): switched on by the user for the next prompt; local mode only. It goes back
    *  off once that prompt was accepted, so every goal is an explicit choice. */
   const [goalMode, setGoalMode] = useState(false);
+  /** Which brain answers the next message (ADR 0040): the built-in pi session, or a local Agent CLI
+   *  the user connected. A phone conversation always stays on the built-in agent, whose path is the
+   *  only one the companion protocol drives. */
+  const [backendId, setBackendId] = useState(BUILTIN_BACKEND);
+  /** The model that CLI runs its next turn with; empty leaves the choice to the CLI itself. */
+  const [backendModel, setBackendModel] = useState("");
+  const backendSelection = backendId && !active.companionId
+    ? { id: backendId, ...(backendModel ? { model: backendModel } : {}) }
+    : undefined;
   const [initialRetry, setInitialRetry] = useState(0);
   const actionLock = useRef(false);
   const stopLock = useRef(false);
@@ -253,7 +263,7 @@ export const AgentPanel = forwardRef<
   const [capturingScreenshot, setCapturingScreenshot] = useState(false);
   const screenshotLabel = t("截图对话", "Screenshot Chat");
   const screenshotShortcut = CAPTURE_SHORTCUT.text;
-  const screenshotAvailable = variant === "sidebar" && Boolean(activeTab && !activeTab.navigationError);
+  const screenshotAvailable = variant === "sidebar" && !active.companionId && Boolean(activeTab && !activeTab.navigationError);
   /** Each conversation owns its unsubmitted editor content; switching tabs never leaks a draft. */
   const drafts = useRef(new Map<string, ReturnType<ComposerHandle["snapshot"]>>());
   const draftErrors = useRef(new Map<string, string>());
@@ -835,6 +845,10 @@ export const AgentPanel = forwardRef<
 
   const switchMode = async (next: AgentMode) => {
     if (next === (stickyMode ?? mode) || busy || running || actionLock.current) return;
+    if (active.companionId) {
+      conversations.switchMode(activeId, next);
+      return;
+    }
     // Captured before the IPC round-trip: the store re-points this conversation, not whichever
     // one is active when the await settles.
     const conversationId = activeId;
@@ -964,7 +978,11 @@ export const AgentPanel = forwardRef<
     const projectFailed = project && error instanceof Error && error.message.includes("项目");
     // The cross-window refusal names its cause; the generic text would hide it.
     const elsewhere = error instanceof Error && error.message.includes("另一个窗口");
-    setActionError(projectFailed
+    const mobileChanged = error instanceof Error && (error.message.includes("手机会话已更新") || error.message.includes("mobile chat has changed"));
+    const mobileBusy = error instanceof Error && (error.message.includes("手机会话正在回复") || error.message.includes("mobile chat is replying"));
+    setActionError(mobileChanged ? t("手机会话已更新，请从历史记录重新打开。输入已保留。", "The mobile chat has changed. Reopen it from history. Your draft was kept.")
+      : mobileBusy ? t("该手机会话正在回复，请稍候。输入已保留。", "The mobile chat is replying. Try again shortly. Your draft was kept.")
+      : projectFailed
       ? "项目目录不可用，输入已保留。请重新选择项目或不关联项目后再发送。"
       : elsewhere
         ? "该会话已在另一个窗口中打开。请在那个窗口继续使用它；要在这里使用，请在那边关闭该窗口或删除该会话后再试。"
@@ -989,7 +1007,7 @@ export const AgentPanel = forwardRef<
       setActionError("该会话正在另一个标签中执行任务，请等待完成或先停止后再发送。输入已保留。");
       return;
     }
-    if (attachments.length && modelView && modelAcceptsImages(catalog.providers, modelView.customProviders, modelView.selectedModel) === false) {
+    if (!backendSelection && attachments.length && modelView && modelAcceptsImages(catalog.providers, modelView.customProviders, modelView.selectedModel) === false) {
       setActionError("当前模型不支持图片输入，请切换到支持图片的模型，或移除图片后再发送。输入已保留。");
       return;
     }
@@ -999,7 +1017,17 @@ export const AgentPanel = forwardRef<
     // The conversation's sticky mode (F5): a running task's mode carries to follow-up prompts; a
     // fresh conversation starts with the switch's current position.
     const promptMode = active.mode ?? mode;
+    // An external Agent reads its images from a task directory, which only Local mode has: in Chat
+    // mode they would be dropped without the user noticing.
+    if (backendSelection && promptMode !== "local" && attachments.length) {
+      setActionError(t("外部 Agent 在对话模式下收不到图片，请切换到本机模式或移除图片后再发送。输入已保留。", "An external agent cannot receive images in Chat mode. Switch to Local mode or remove the images to send. Your input was kept."));
+      return;
+    }
     const { markup, references, htmlContent } = draftContext(snapshot);
+    if (active.companionId && (references.length || attachments.length)) {
+      setActionError(t("手机会话仅支持文本，请移除附件或引用后发送。", "Mobile chats support text only. Remove attachments and references to send."));
+      return;
+    }
     const hasElement = references.some((reference) => reference.type === "element");
     if (snapshot.some((segment) => segment.type === "reference" && segment.reference.type === "element" && segment.reference.stale)) {
       setActionError(staleElementText());
@@ -1010,7 +1038,8 @@ export const AgentPanel = forwardRef<
       return;
     }
     if (pageDetached && hasElement) { setActionError(detachedElementText()); return; }
-    const promptContext = { references, htmlContent, ...(pageDetached ? { sourceDetached: true as const } : {}) };
+    const detached = pageDetached || Boolean(active.companionId);
+    const promptContext = { references, htmlContent, ...(detached ? { sourceDetached: true as const } : {}) };
     const capsuleMarkup = capsule ? htmlContent : undefined;
     const images: PromptImage[] = attachments.map((image) => ({ name: image.name, mimeType: image.mimeType, data: image.dataUrl.slice(image.dataUrl.indexOf(",") + 1) }));
     const draftImages = attachments.map((image) => ({ src: image.dataUrl, name: image.name }));
@@ -1019,7 +1048,8 @@ export const AgentPanel = forwardRef<
     const sharedOptions = {
       projectId: project?.id ?? null,
       mode: promptMode,
-      ...(pageDetached ? { sourceDetached: true } : {}),
+      ...(backendSelection ? { backend: backendSelection } : {}),
+      ...(detached ? { sourceDetached: true } : {}),
       ...(images.length ? { images, markup } : {}),
       ...(references.length ? { references } : {}),
       ...(htmlContent ? { htmlContent } : {}),
@@ -1027,7 +1057,7 @@ export const AgentPanel = forwardRef<
     if (running) {
       // Tabbit parity (2026-12-17 CDP): a running task takes follow-ups only in local mode, as a
       // queue section above the composer; chat mode keeps the draft and asks the user to try later.
-      if (promptMode !== "local" || !sessionFile) {
+      if (active.companionId || promptMode !== "local" || !sessionFile) {
         showBusyHint();
         return;
       }
@@ -1042,7 +1072,7 @@ export const AgentPanel = forwardRef<
       void window.piBrowser.agent.prompt(text, {
         conversation: sessionFile,
         ...(continued ? { continued: true } : {}),
-        ...(goalMode && promptMode === "local" ? { goal: true } : {}),
+        ...(goalMode && promptMode === "local" && !backendSelection ? { goal: true } : {}),
         ...sharedOptions,
         queueId,
         ...(active.taskId ? { afterTaskId: active.taskId } : {}),
@@ -1077,7 +1107,8 @@ export const AgentPanel = forwardRef<
     onPromptSent();
     void window.piBrowser.agent.prompt(text, {
       ...(sessionFile ? { conversation: sessionFile, ...(continued ? { continued: true } : {}) } : {}),
-      ...(goalMode && promptMode === "local" ? { goal: true } : {}),
+      ...(active.companionId ? { companionId: active.companionId } : {}),
+      ...(goalMode && promptMode === "local" && !backendSelection ? { goal: true } : {}),
       ...sharedOptions,
     })
       .then((taskId) => { setGoalMode(false); if (taskId !== "queued") conversations.attach(conversationId, taskId); })
@@ -1178,7 +1209,7 @@ export const AgentPanel = forwardRef<
       return true;
     }
     // A word boundary opens the picker; the @ inside an email address stays literal.
-    if (event.key === "@" && !event.ctrlKey && !event.metaKey && !event.altKey && canStartReference && !busy) {
+    if (!active.companionId && event.key === "@" && !event.ctrlKey && !event.metaKey && !event.altKey && canStartReference && !busy) {
       event.preventDefault();
       openTabPicker("mention");
       return true;
@@ -1447,6 +1478,11 @@ export const AgentPanel = forwardRef<
       setActionError("无法重新回答：这一轮没有可重发的内容。");
       return;
     }
+    // An external Agent reads its images from a task directory, which only Local mode has.
+    if (backendSelection && (prompt.mode ?? mode) !== "local" && images.length) {
+      setActionError(t("外部 Agent 在对话模式下收不到图片，这一轮无法重新回答。", "An external agent cannot receive images in Chat mode, so this turn cannot be answered again."));
+      return;
+    }
     forkLock.current = true;
     setActionError("");
     let conversationId: string | undefined;
@@ -1465,7 +1501,9 @@ export const AgentPanel = forwardRef<
         ...(forked ? { conversation: forked.sessionFile, continued: true } : {}),
         projectId: (forked ? forked.project : active.project)?.id ?? null,
         mode: promptMode,
-        model,
+        // An external backend brings its own model, so a regeneration only carries a pi model
+        // override while the built-in agent is the one answering.
+        ...(backendSelection ? { backend: backendSelection } : model ? { model } : {}),
         images,
         markup,
         references,
@@ -1594,7 +1632,7 @@ export const AgentPanel = forwardRef<
                   aria-haspopup={canRegenerateTurn ? "menu" : undefined}
                   aria-expanded={canRegenerateTurn ? regenMenuKey === entry.key : undefined}
                   aria-disabled={!canRegenerateTurn}
-                  title={canRegenerateTurn ? `由 ${model} AI 生成 · 重新回答或换模型` : `由 ${model} AI 生成 · 会话保存后才能重新回答`}
+                  title={canRegenerateTurn ? `由 ${model} AI 生成 · ${backendSelection ? "重新回答" : "重新回答或换模型"}` : `由 ${model} AI 生成 · 会话保存后才能重新回答`}
                   aria-label={canRegenerateTurn ? `重新回答（当前模型：${model}）` : `当前模型：${model}（会话保存后才能重新回答）`}
                   onClick={(event) => {
                     if (!canRegenerateTurn) return;
@@ -1622,9 +1660,13 @@ export const AgentPanel = forwardRef<
                         <button type="button" role="menuitem" tabIndex={-1} className="regen-option" onClick={() => { closeRegenMenu(true); void regenerateFromReply(turn); }}>
                           重新回答
                         </button>
-                        <button type="button" role="menuitem" tabIndex={-1} className="regen-option" disabled={regenOptions.length === 0} title={regenOptions.length === 0 ? "没有可切换的模型，请先在设置中添加模型" : undefined} onClick={openRegenModels}>
-                          切换模型
-                        </button>
+                        {/* An external backend runs its own models, so the pi model list would
+                            change nothing here; the row is left out instead of pretending. */}
+                        {backendSelection ? null : (
+                          <button type="button" role="menuitem" tabIndex={-1} className="regen-option" disabled={regenOptions.length === 0} title={regenOptions.length === 0 ? "没有可切换的模型，请先在设置中添加模型" : undefined} onClick={openRegenModels}>
+                            切换模型
+                          </button>
+                        )}
                       </>
                     ) : (
                       regenOptions.map((option) => (
@@ -1684,6 +1726,13 @@ export const AgentPanel = forwardRef<
         return (
           <div key={entry.key} className="entry blocked">
             <span className="entry-tag">已拦截</span>
+            <span>{entry.text}</span>
+          </div>
+        );
+      case "notice":
+        return (
+          <div key={entry.key} className={`entry notice ${entry.tone ?? "info"}`}>
+            <span className="entry-tag">{entry.tone === "warning" ? "注意" : "提示"}</span>
             <span>{entry.text}</span>
           </div>
         );
@@ -2016,7 +2065,7 @@ export const AgentPanel = forwardRef<
           />
         </div>
         <div className="agent-input">
-          {page && pageTitle ? (
+          {page && pageTitle && !active.companionId ? (
             // Page-attachment chip inside the card top (Tabbit side-panel CDP, 2026-12-12): the site
             // favicon (glyph when absent) plus the page title only — no label or URL text, the URL
             // stays in the tooltip. Renders in every mode. The link button toggles the implicit page
@@ -2118,7 +2167,7 @@ export const AgentPanel = forwardRef<
               the editor (Tabbit's composer header), not in this bar. */}
           <div className="agent-bar session-bar">
             <div className="bar-left">
-              <button
+              {!active.companionId ? <button
                 ref={referenceTriggerRef}
                 type="button"
                 className="bar-pill session-reference"
@@ -2132,8 +2181,8 @@ export const AgentPanel = forwardRef<
                 onClick={() => tabPicker ? closeTabPicker() : openTabPicker("toolbar")}
               >
                 {tabPicker ? <PanelIcon name="close" /> : <span className="bar-at" aria-hidden>@</span>}
-              </button>
-              <div className="mode-pills" role="group" aria-label="权限模式" data-mode={stickyMode ?? mode}>
+              </button> : null}
+              <div className="mode-pills" role="group" aria-label={active.companionId ? t("手机会话模式", "Mobile chat mode") : "权限模式"} data-mode={stickyMode ?? mode}>
                 {(["local", "chat"] as const).map((value) => {
                   // The pills say which mode this conversation runs in next. While a task runs (or the
                   // state is still loading) they are truly disabled — no focus, no click; the running
@@ -2146,7 +2195,7 @@ export const AgentPanel = forwardRef<
                       aria-pressed={(stickyMode ?? mode) === value}
                       disabled={locked}
                       className="bar-pill"
-                      title={running ? "任务运行中不能切换模式" : busy ? "正在读取状态或切换项目，稍后再切换模式" : stickyMode && stickyMode !== value ? `切换后，本会话从下一条任务起以「${MODE_LABEL[value]}」模式执行` : value === "chat" ? "问答搜索，快速浏览或跳转网页" : "本机执行，处理文件、代码并操作浏览器"}
+                      title={running ? "任务运行中不能切换模式" : busy ? "正在读取状态或切换项目，稍后再切换模式" : active.companionId && value === "chat" ? t("手机会话的对话模式仅支持纯文本", "Chat mode in mobile conversations uses text only") : stickyMode && stickyMode !== value ? `切换后，本会话从下一条任务起以「${MODE_LABEL[value]}」模式执行` : value === "chat" ? "问答搜索，快速浏览或跳转网页" : "本机执行，处理文件、代码并操作浏览器"}
                       aria-label={MODE_LABEL[value]}
                       onClick={() => { if (!locked) chooseMode(value); }}
                     >
@@ -2155,7 +2204,7 @@ export const AgentPanel = forwardRef<
                   );
                 })}
               </div>
-              {promptModeNow === "local" ? (
+              {promptModeNow === "local" && !active.companionId && !backendSelection ? (
                 // Goal mode is a local-mode switch beside the mode pills (ADR 0029): on for the next
                 // prompt only, so a goal is never started by accident. Off in chat mode, where it hides.
                 <button
@@ -2172,14 +2221,38 @@ export const AgentPanel = forwardRef<
               ) : null}
             </div>
             <div className="bar-right">
-              <ModelSwitcher
-                id="agent-model-switcher"
-                view={modelView}
-                disabled={running}
+              <BackendSwitcher
+                id="agent-backend-switcher"
+                value={backendId}
+                onChange={(next) => {
+                  setBackendId(next);
+                  setBackendModel("");
+                  // Goal mode is a pi-agent feature; an external backend has no such switch.
+                  if (next) setGoalMode(false);
+                }}
+                disabled={running || Boolean(active.companionId)}
+                disabledReason={active.companionId ? t("手机会话固定使用内置 Agent", "Mobile chats always use the built-in agent") : undefined}
                 onOpenSettings={onOpenSettings}
-                onSave={onModelSave}
                 onError={setActionError}
               />
+              {backendSelection ? (
+                <BackendModelSwitcher
+                  id="agent-backend-model-switcher"
+                  backendId={backendSelection.id}
+                  value={backendModel}
+                  onChange={setBackendModel}
+                  disabled={running}
+                />
+              ) : (
+                <ModelSwitcher
+                  id="agent-model-switcher"
+                  view={modelView}
+                  disabled={running}
+                  onOpenSettings={onOpenSettings}
+                  onSave={onModelSave}
+                  onError={setActionError}
+                />
+              )}
               {contextUsage || usage.input + usage.output > 0 ? (
                 <span className="bar-pill static" role="img" tabIndex={0} title={tokenUsageText} aria-label={tokenUsageText}>
                   <span className="token-meter" aria-hidden="true" key={activeId}>

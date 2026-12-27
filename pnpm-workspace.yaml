@@ -28,6 +28,18 @@ patchedDependencies:
 # peer，pnpm 标准布局下解析不到（CI 的 Electron UI gate 因此失败）。在这里补上缺失的
 # peer 声明，让 electron 链接进 electron-vite 的依赖目录；不改包内容。
 packageExtensions:
+  expo-camera@58.0.15:
+    peerDependencies:
+      '@types/react': '*'
+    peerDependenciesMeta:
+      '@types/react':
+        optional: true
+  expo-linear-gradient@58.0.4:
+    peerDependencies:
+      '@types/react': '*'
+    peerDependenciesMeta:
+      '@types/react':
+        optional: true
   electron-vite@6.0.0:
     peerDependencies:
       electron: '*'

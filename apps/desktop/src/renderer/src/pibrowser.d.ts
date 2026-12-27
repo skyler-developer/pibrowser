@@ -5,6 +5,7 @@ import type { ScheduledTasksApi } from "../../shared/scheduled-tasks";
 import type { AreaCaptureApi, BrowserMenuPopupApi } from "../../shared/ipc";
 import type { UiLanguage } from "../../shared/ui-language";
 import type { TranslationApi } from "../../shared/translation";
+import type { CompanionSettingsApi } from "../../shared/companion";
 
 declare global {
   interface Window {
@@ -29,6 +30,7 @@ declare global {
       permissions: PermissionsApi;
       auth: AuthApi;
       settings: SettingsApi;
+      companion: CompanionSettingsApi;
       projects: ProjectsApi;
       scheduledTasks: ScheduledTasksApi;
       shell: ShellApi;

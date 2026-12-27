@@ -94,7 +94,7 @@ const PROVIDER_ICONS: ReadonlyMap<string, string> = new Map([
   ["zhipu", "zai"],
 ]);
 
-function modelIconId(selection: ModelSelectionView["selectedModel"] | undefined, label: string): string {
+export function modelIconId(selection: ModelSelectionView["selectedModel"] | undefined, label: string): string {
   if (!selection) return "model";
   // Gateways and local runtimes can expose several vendors. Match the model's family first, even
   // when the ID is namespaced (e.g. anthropic/claude-sonnet-4) or an alias has a recognizable label.

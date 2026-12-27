@@ -5,10 +5,12 @@ import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 import type { AppSettingsUpdate, AppSettingsView, ThemePreference } from "../../shared/ipc";
 
 import { ModelSettings, type ModelSettingsDraft } from "./ModelSettings";
+import { BackendSettings } from "./BackendSettings";
 import { SettingRow } from "./SettingRow";
 import { SettingsSelect } from "./SettingsSelect";
 import { PluginSettings } from "./installed-plugin-ui/PluginUi";
 import { ChromeImportSettings } from "./ChromeImportSettings";
+import { CompanionSettings } from "./CompanionSettings";
 
 type Section = "ai" | "appearance" | "privacy" | "import" | "shortcuts" | "plugins";
 /** Another part of the shell asks the page to open on one section; `sequence` tells a new request from one already handled. */
@@ -55,7 +57,9 @@ const SEARCH_ITEMS: SearchItem[] = [
   { target: "settings-api-key", section: "ai", title: "API Key", detail: t("按供应商加密保存密钥", "Keys are encrypted and saved per provider"), keywords: "key 密钥 钥匙串 api token 密码" },
   { target: "settings-custom-providers", section: "ai", title: t("自定义供应商", "Custom providers"), detail: t("添加 OpenAI / Anthropic 兼容端点", "Add an OpenAI / Anthropic compatible endpoint"), keywords: "custom baseUrl base url 端点 endpoint openai anthropic 兼容 自定义 添加 删除 编辑" },
   { target: "settings-default-mode", section: "ai", title: t("Agent 默认模式", "Default agent mode"), detail: t("本机或对话（只读）模式", "Local or chat (read-only) mode"), keywords: "agent mode 对话 本机 权限" },
+  { target: "settings-agent-backends", section: "ai", title: t("Agent 后端", "Agent backends"), detail: t("连接本机的 Codex、Claude Code 等 Agent CLI", "Connect local agent CLIs such as Codex and Claude Code"), keywords: "agent backend 后端 codex claude code cli 外部 连接" },
   { target: "settings-workspace", section: "ai", title: t("交付目录", "Deliverables folder"), detail: t("选择任务产物的保存位置", "Choose where task deliverables are saved"), keywords: "workspace 文件夹 路径 下载 交付" },
+  { target: "settings-mobile-endpoint", section: "ai", title: t("手机连接", "Mobile connection"), detail: t("配对手机并管理已授权的设备", "Pair a phone and manage authorized devices"), keywords: "phone mobile tailscale 移动端 手机 配对 远程" },
   { target: "settings-theme", section: "appearance", title: t("主题", "Theme"), detail: t("跟随系统、浅色或深色", "System, light or dark"), keywords: "theme dark light 深色 浅色 外观" },
   { target: "settings-tab-layout", section: "appearance", title: t("标签页布局", "Tab layout"), detail: t("水平标签栏或垂直标签栏", "Horizontal or vertical tabs"), keywords: "tabs 水平 垂直 标签" },
   { target: "settings-search-engine", section: "appearance", title: t("默认搜索引擎", "Default search engine"), detail: t("Google、DuckDuckGo 或 Bing", "Google, DuckDuckGo or Bing"), keywords: "search google bing 搜索" },
@@ -137,9 +141,10 @@ function NoticeText({ notice, scope }: { notice: Notice | null; scope: Notice["s
 
 // The settings tab is drawn by the shell. Preferences apply immediately; text fields commit on
 // blur/Enter or when the user leaves the tab.
-export function SettingsPage({ tabId, visible, productPluginOptions, sectionRequest, onOpenExtensions }: {
+export function SettingsPage({ tabId, visible, temporary, productPluginOptions, sectionRequest, onOpenExtensions }: {
   tabId: string;
   visible: boolean;
+  temporary: boolean;
   /** Undefined when no other surface asked for a section; then the page opens on the first one. */
   sectionRequest?: SettingsSectionRequest;
   productPluginOptions: readonly { id: string; label: string; description: string; enabled: boolean; toggle: () => void }[];
@@ -411,7 +416,7 @@ export function SettingsPage({ tabId, visible, productPluginOptions, sectionRequ
   });
 
   const searchItems = useMemo(() => [
-    ...SEARCH_ITEMS,
+    ...SEARCH_ITEMS.filter((item) => !temporary || item.target !== "settings-mobile-endpoint"),
     {
       open: onOpenExtensions,
       label: t("扩展管理页", "Extensions page"),
@@ -426,7 +431,7 @@ export function SettingsPage({ tabId, visible, productPluginOptions, sectionRequ
       detail: keys,
       keywords: `${keys} 快捷键 keyboard shortcut`, // not-ui-text: search keywords in both languages
     })),
-  ], [onOpenExtensions]);
+  ], [onOpenExtensions, temporary]);
   const normalizedQuery = query.trim().toLocaleLowerCase();
   const results = normalizedQuery ? searchItems.filter((item) =>
     `${item.title} ${item.detail} ${item.keywords}`.toLocaleLowerCase().includes(normalizedQuery),
@@ -587,6 +592,8 @@ export function SettingsPage({ tabId, visible, productPluginOptions, sectionRequ
                     </div>
                     <NoticeText notice={notice} scope="directory" />
                   </SettingRow>
+                  {!temporary ? <CompanionSettings /> : null}
+                  <BackendSettings />
                   <SettingRow id="settings-external-cli" title={t("外部 Agent 命令行（pibrowser-cli）", "External agent CLI (pibrowser-cli)")} description={t("允许本机其他 Agent（Codex、Claude Code 等）通过命令行复用本浏览器的登录态执行网页任务，权限与面板本机任务相同。开启后会把 pibrowser-cli 启动器安装到 ~/.local/bin（Windows 为 %USERPROFILE%\\.local\\bin\\pibrowser-cli.cmd）；给外部 Agent 安装使用说明需运行一次 pibrowser-cli skill install。", "Lets other agents on this computer (Codex, Claude Code, …) drive this browser's logins over the CLI, with the same permissions as panel local tasks. Turning this on installs the pibrowser-cli launcher in ~/.local/bin (%USERPROFILE%\\.local\\bin\\pibrowser-cli.cmd on Windows); run pibrowser-cli skill install once to give those agents the usage skill.")} stacked>
                     <div className="settings-cli-row">
                       <SettingToggle id="settings-external-cli" checked={draft.externalAgentCli} onChange={(externalAgentCli) => updateDraft({ externalAgentCli }, true)} />

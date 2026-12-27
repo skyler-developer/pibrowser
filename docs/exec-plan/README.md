@@ -44,6 +44,7 @@ exec-plan/
 
 进行中（`active/`）：
 
+- [外部 Agent 后端：面板会话连接本机 Codex / Claude Code](active/2026-12-27-external-agent-backend.md)：ADR 0040 已采纳；阶段 A–F 全部落地（`packages/external-agent` 契约与注册表、Codex 适配器、Claude Code 适配器 + 回环 MCP 网关、agent-core 接线、面板与设置页、通用 ACP 适配器 + dsh），阶段 G 进行中：四轮独立 CR 的问题已修完，余项是真实账号回合、Windows 验收与评测复跑。
 - [外部 Agent 接入：CLI 与 Skill 分发](active/2026-12-15-external-agent-cli.md)：ADR 0028 已采纳；A–F 全部落地（协议、控制面、`packages/cli`、任务接线、Skill 包与设置开关），单测 250 全绿、`verify:external-cli` 端到端 PASS、真机外部 Agent 验收 10/10 pass；余项见计划 §12 待办遗留。
 - [Agent 能力沉淀：提示词引导 + 内置 skill-creator / extension-creator](active/2026-12-18-agent-capability-promotion.md)：定稿实现与测试已完成（内置技能、安装器、`LOCAL_PROMPT` 引导与文档回写），待 CR 与真实验收。
 - [旧数据兼容清理与设计债清理](active/2026-12-20-legacy-compat-and-design-debt.md)：第一至三批兼容代码删除与设计债重构、第二次审计清理已完成，验证全绿、两轮 CR 通过；后续批次（超大文件拆分、日志实现合并等）见计划非目标。

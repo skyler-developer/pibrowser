@@ -14,7 +14,11 @@ register("./ts-resolve.mjs", import.meta.url);
 // conversations.ts subscribes to window.piBrowser.agent.onEvent at module scope; stub the surface so the
 // test feeds the events itself and the store never depends on a preload being present.
 const listeners = [];
-globalThis.window = { piBrowser: { agent: { onEvent: (listener) => { listeners.push(listener); return () => {}; } } } };
+const remoteStarts = [];
+globalThis.window = { piBrowser: {
+  agent: { onEvent: (listener) => { listeners.push(listener); return () => {}; } },
+  history: { onCompanionTask: (listener) => { remoteStarts.push(listener); return () => {}; } },
+} };
 
 const { ConversationStore } = await import("../apps/desktop/src/renderer/src/conversations.ts");
 const { conversationRows, replayEntries, runningStatusLabel, taskReplies } = await import("../apps/desktop/src/renderer/src/agent-entries.ts");
@@ -29,6 +33,25 @@ const receipt = (requestId, status) => ({
 
 const MODEL_X = { kind: "model", providerId: "deepseek", providerName: "DeepSeek", modelId: "deepseek-chat", modelName: "DeepSeek Chat" };
 const MODEL_Y = { kind: "model", providerId: "anthropic", providerName: "Anthropic", modelId: "claude-sonnet-4", modelName: "Claude Sonnet 4" };
+
+test("a mobile turn is streamed into the open desktop chat when it wins concurrent admission", () => {
+  const store = new ConversationStore();
+  const sessionFile = "desktop-companion-race.jsonl";
+  const detail = { id: "desktop-companion-race", title: "桌面历史", mode: "chat", sessionFile, turns: [] };
+  const id = store.loadFromHistory(detail);
+  store.beginPrompt("这条桌面消息会回到输入框");
+  const task = { id: "remote-race", sessionFile, startedAt: new Date().toISOString(), text: "手机续聊", mode: "chat" };
+  remoteStarts.at(-1)(detail.id, task, true);
+  store.failPrompt(id);
+  assert.equal(store.get(id).taskId, task.id);
+  assert.deepEqual(store.get(id).entries.map(({ text }) => text), [task.text]);
+  assert.equal(store.loadFromHistory({ ...detail, runningTaskId: task.id }), id);
+  emit(task.id, { kind: "text_delta", delta: "逐步回答" });
+  const snapshot = store.get(id);
+  assert.equal(snapshot.entries.at(-1).text, "逐步回答");
+  assert.equal(snapshot.running, true);
+  assert.equal(snapshot.companionId, undefined, "desktop capabilities continue to follow desktop chat settings");
+});
 
 test("a model event records the model without adding a message entry", () => {
   const store = new ConversationStore();

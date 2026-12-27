@@ -803,7 +803,7 @@ export function App({ productPlugins, workbenchPages, pageContextActions }: { pr
         </main>
       ) : null}
       {settingsTabId ? (
-        <SettingsPage key={settingsTabId} tabId={settingsTabId} visible={settingsActive} onOpenExtensions={openExtensions}
+        <SettingsPage key={settingsTabId} tabId={settingsTabId} visible={settingsActive} temporary={temporary} onOpenExtensions={openExtensions}
         sectionRequest={sectionRequest?.tabId === settingsTabId ? { sequence: sectionRequest.sequence, section: sectionRequest.section } : undefined}
           productPluginOptions={productPlugins.flatMap((plugin) => plugin.optional ? [{
             id: plugin.id, ...plugin.optional, enabled: enabledProductPlugins.has(plugin.id), toggle: () => toggleProductPlugin(plugin),

@@ -1,6 +1,7 @@
 // TaskStore tests for conversation identity, retention, disk validation and forked history.
 
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import fs, { mkdtempSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync, appendFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -42,6 +43,50 @@ function seedFinishedTasks(userData, count, startedAt) {
     }));
   }
 }
+
+test("mobile receipts follow the sender and older receipts still follow the creator", (t) => {
+  const userData = mkdtempSync(join(tmpdir(), "pibrowser-mobile-receipts-"));
+  t.after(() => rmSync(userData, { recursive: true, force: true }));
+  const creator = randomUUID();
+  const sender = randomUUID();
+  const requestHash = "a".repeat(64);
+  const store = new TaskStore(userData);
+  const first = store.begin({ text: "First turn", mode: "chat", companion: { deviceId: creator, taskId: "mobile-first", requestHash } });
+  const oldTaskPath = join(store.receiptDirectory(first.id), "task.json");
+  const oldTask = JSON.parse(readFileSync(oldTaskPath, "utf8"));
+  delete oldTask.companionRequestDeviceId;
+  writeFileSync(oldTaskPath, JSON.stringify(oldTask));
+  const next = store.begin({ text: "Follow-up", mode: "chat", companion: { deviceId: sender, conversationId: first.conversationId, taskId: "mobile-next", requestHash } });
+
+  const restarted = new TaskStore(userData);
+  assert.equal(restarted.companionRecord(first.conversationId, creator)?.id, first.conversationId);
+  assert.equal(restarted.companionRecord(first.conversationId, sender), null);
+  assert.deepEqual(restarted.companionReceipt(first.id, creator), { conversationId: first.conversationId, hash: requestHash });
+  assert.deepEqual(restarted.companionReceipt(next.id, sender), { conversationId: first.conversationId, hash: requestHash });
+  assert.equal(restarted.companionReceipt(next.id, creator), null);
+});
+
+test("a regular chat containing a temporary turn keeps that context on the desktop", (t) => {
+  const userData = mkdtempSync(join(tmpdir(), "pibrowser-mobile-temporary-turn-"));
+  t.after(() => rmSync(userData, { recursive: true, force: true }));
+  const store = new TaskStore(userData);
+  const sessions = join(userData, "agent", "sessions", "chat");
+  mkdirSync(sessions, { recursive: true });
+  const file = join(sessions, "shared.jsonl");
+  writeFileSync(file, "fixture session");
+  const ordinary = store.begin({ text: "Regular turn", mode: "chat" });
+  store.attachSession(ordinary.id, file);
+  assert.equal(store.canContinueFromMobile(store.companionHistoryRecord(ordinary.conversationId)), true);
+
+  const temporary = store.begin({ text: "Temporary turn", mode: "chat", temporary: true });
+  store.attachSession(temporary.id, file);
+  for (const record of [store.companionHistoryRecord(ordinary.conversationId), store.listConversations(false)[0]]) {
+    assert.equal(store.canContinueFromMobile(record), false);
+  }
+  assert.deepEqual(store.companionTurns(ordinary.conversationId, 10).map(({ id }) => id), [ordinary.id]);
+  rmSync(store.receiptDirectory(temporary.id), { recursive: true });
+  assert.equal(store.canContinueFromMobile(store.companionHistoryRecord(ordinary.conversationId)), false);
+});
 
 test("setStarred updates only the conversation record", async () => {
   const userData = mkdtempSync(join(tmpdir(), "pibrowser-tasks-"));

@@ -7,6 +7,10 @@ export class ConversationClaims {
   /** Session file -> the claim key of the window whose agent process holds it. */
   private readonly owners = new Map<string, number>();
 
+  owner(file: string): number | undefined {
+    return this.owners.get(file);
+  }
+
   /** Claims `file` for `window`:
    *
    * - `"new"` — the file was unclaimed, `window` holds it now;

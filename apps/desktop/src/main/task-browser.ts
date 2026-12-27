@@ -86,7 +86,7 @@ export class TaskBrowser {
   private readonly onTrace: (event: BrowserTrace) => void;
   /** The in-page agent cursor (ADR 0038); the shell injects the page overlay, tests the silent default. */
   private readonly cursor: CursorInput;
-  /** A task that may only use pages it opens itself (scheduled tasks); explicit field because the unit tests load this module with type stripping, which rejects parameter properties. */
+  /** Scheduled and mobile tasks cannot claim ordinary tabs. Their own result pages may carry over within the conversation. */
   private readonly taskPagesOnly: boolean;
 
   constructor(

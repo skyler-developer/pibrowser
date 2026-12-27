@@ -582,6 +582,35 @@ export interface PromptModelSelection {
   modelId: string;
 }
 
+/** External Agent backend for one prompt (ADR 0040); ids only, the agent process owns the CLI. */
+export interface PromptBackendSelection {
+  id: string;
+  model?: string;
+  effort?: string;
+}
+
+/** One installed external Agent backend and what its probe reported. */
+export interface BackendInfo {
+  id: string;
+  displayName: string;
+  available: boolean;
+  path?: string;
+  version?: string;
+  authenticated?: boolean;
+  versionSupported?: boolean;
+  /** Why an unusable backend is unusable; the UI turns it into its own language. */
+  reason?: "missing" | "unreadable" | "too-old" | "signed-out";
+  /** The version a too-old backend needs. */
+  requiredVersion?: string;
+  /** A diagnostic detail for the settings page, never a sentence the UI renders as copy. */
+  detail?: string;
+}
+
+export interface BackendModel {
+  id: string;
+  name?: string;
+}
+
 export interface AgentApi {
   state(): Promise<AgentState>;
   mode(): Promise<AgentMode>;
@@ -602,7 +631,11 @@ export interface AgentApi {
    * main skips the source-tab capture, so the model sees no sourcePage metadata and a local task
    * borrows no user tab. `queueId` is the renderer's id of a queued follow-up: when the prompt goes
    * behind a running task, the item stays out of the log and its `queued`/`steered` events name it. */
-  prompt(text: string, options?: { conversation?: string; continued?: boolean; projectId?: string | null; images?: PromptImage[]; markup?: string; references?: PromptReference[]; matchReferenceUrls?: boolean; htmlContent?: string; model?: PromptModelSelection; mode?: AgentMode; sourceDetached?: boolean; goal?: boolean; queueId?: string; afterTaskId?: string }): Promise<string>;
+  prompt(text: string, options?: { conversation?: string; companionId?: string; continued?: boolean; projectId?: string | null; images?: PromptImage[]; markup?: string; references?: PromptReference[]; matchReferenceUrls?: boolean; htmlContent?: string; model?: PromptModelSelection; backend?: PromptBackendSelection; mode?: AgentMode; sourceDetached?: boolean; goal?: boolean; queueId?: string; afterTaskId?: string }): Promise<string>;
+  /** The installed external Agent backends and their probe state (ADR 0040). */
+  backends(): Promise<BackendInfo[]>;
+  /** One backend's models, discovered through that provider's own channel. */
+  backendModels(backendId: string): Promise<BackendModel[]>;
   /** Releases conversations that are not running. */
   reset(): Promise<void>;
   /** Stops the task with this id; other conversations keep running. */
@@ -687,6 +720,8 @@ export interface ConversationSummary {
   title: string;
   updatedAt: string;
   turnCount: number;
+  companion?: true;
+  running?: true;
   /** Mode of the most recent turn, used to filter history by 对话 / 本机. */
   mode: AgentMode;
   /** Consecutive mode runs of retained turns, oldest first (adjacent repeats collapsed); present
@@ -715,6 +750,8 @@ export interface ConversationDetail {
   mode: AgentMode;
   project?: ProjectRef;
   sessionFile?: string;
+  companion?: true;
+  runningTaskId?: string;
   /** Retained turns, oldest first. */
   turns: TaskDetail[];
 }
@@ -728,6 +765,7 @@ export interface HistoryForkBoundary {
 export interface HistoryApi {
   list(): Promise<ConversationSummary[]>;
   get(id: string): Promise<ConversationDetail | null>;
+  onCompanionTask(listener: (conversationId: string, task: TaskMeta, startedRemotely: boolean) => void): () => void;
   /** Stars or unstars one conversation by its durable ID. */
   setStarred(id: string, starred: boolean): Promise<void>;
   /** Sets the title of one conversation by its durable ID. Resolves to the
@@ -1140,6 +1178,8 @@ export const IPC = {
   AGENT_MODE: "agent:mode",
   AGENT_SET_MODE: "agent:set-mode",
   AGENT_PROMPT: "agent:prompt",
+  AGENT_BACKENDS: "agent:backends",
+  AGENT_BACKEND_MODELS: "agent:backend-models",
   AGENT_RESET: "agent:reset",
   AGENT_CANCEL: "agent:cancel",
   AGENT_DEQUEUE: "agent:dequeue",
@@ -1154,6 +1194,15 @@ export const IPC = {
   HISTORY_RENAME: "history:rename",
   HISTORY_DELETE: "history:delete",
   HISTORY_FORK: "history:fork",
+  HISTORY_COMPANION_TASK: "history:companion-task",
+  COMPANION_GET: "companion:get",
+  COMPANION_ENABLE: "companion:enable",
+  COMPANION_DISABLE: "companion:disable",
+  COMPANION_INVITE: "companion:invite",
+  COMPANION_COPY_INVITE: "companion:copy-invite",
+  COMPANION_DECIDE: "companion:decide",
+  COMPANION_REVOKE: "companion:revoke",
+  COMPANION_CHANGED: "companion:changed",
   SETTINGS_GET: "settings:get",
   SETTINGS_SAVE: "settings:save",
   SETTINGS_SET_THEME: "settings:set-theme",

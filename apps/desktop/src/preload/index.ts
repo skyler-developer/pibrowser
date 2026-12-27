@@ -8,6 +8,7 @@ import type { PluginsApi } from "../shared/plugins";
 import type { ScheduledTasksApi } from "../shared/scheduled-tasks";
 import type { AreaCaptureApi, BrowserMenuPopupApi } from "../shared/ipc";
 import type { TranslationApi } from "../shared/translation";
+import type { CompanionSettingsApi } from "../shared/companion";
 
 function on<T>(channel: string, listener: (value: T) => void): () => void {
   const handler = (_event: unknown, value: T) => listener(value);
@@ -90,6 +91,8 @@ const agent: AgentApi = {
   mode: () => ipcRenderer.invoke(IPC.AGENT_MODE),
   setMode: (mode) => ipcRenderer.invoke(IPC.AGENT_SET_MODE, mode),
   prompt: (text, resume) => ipcRenderer.invoke(IPC.AGENT_PROMPT, text, resume),
+  backends: () => ipcRenderer.invoke(IPC.AGENT_BACKENDS),
+  backendModels: (backendId) => ipcRenderer.invoke(IPC.AGENT_BACKEND_MODELS, backendId),
   reset: () => ipcRenderer.invoke(IPC.AGENT_RESET),
   cancel: (taskId) => ipcRenderer.invoke(IPC.AGENT_CANCEL, taskId),
   dequeue: (conversation, queueId) => ipcRenderer.invoke(IPC.AGENT_DEQUEUE, conversation, queueId),
@@ -103,6 +106,7 @@ const agent: AgentApi = {
 const history: HistoryApi = {
   list: () => ipcRenderer.invoke(IPC.HISTORY_LIST),
   get: (id) => ipcRenderer.invoke(IPC.HISTORY_GET, id),
+  onCompanionTask: (listener) => onArgs(IPC.HISTORY_COMPANION_TASK, listener),
   setStarred: (id, starred) => ipcRenderer.invoke(IPC.HISTORY_SET_STARRED, id, starred),
   rename: (id, title) => ipcRenderer.invoke(IPC.HISTORY_RENAME, id, title),
   delete: (id) => ipcRenderer.invoke(IPC.HISTORY_DELETE, id),
@@ -175,6 +179,17 @@ const settings: SettingsApi = {
   discoverModels: (request) => ipcRenderer.invoke(IPC.SETTINGS_DISCOVER_MODELS, request),
   clearBrowsingData: () => ipcRenderer.invoke(IPC.SETTINGS_CLEAR_DATA),
   pickDirectory: () => ipcRenderer.invoke(IPC.SETTINGS_PICK_DIR),
+};
+
+const companion: CompanionSettingsApi = {
+  get: () => ipcRenderer.invoke(IPC.COMPANION_GET),
+  enable: (endpoint) => ipcRenderer.invoke(IPC.COMPANION_ENABLE, endpoint),
+  disable: () => ipcRenderer.invoke(IPC.COMPANION_DISABLE),
+  invite: () => ipcRenderer.invoke(IPC.COMPANION_INVITE),
+  copyInvitation: () => ipcRenderer.invoke(IPC.COMPANION_COPY_INVITE),
+  decide: (comparison, allow) => ipcRenderer.invoke(IPC.COMPANION_DECIDE, comparison, allow),
+  revoke: (id) => ipcRenderer.invoke(IPC.COMPANION_REVOKE, id),
+  onChanged: (listener) => on(IPC.COMPANION_CHANGED, listener),
 };
 
 const projects: ProjectsApi = {
@@ -355,5 +370,5 @@ if (process.argv.includes("--pibrowser-area-capture")) {
   };
   contextBridge.exposeInMainWorld("piBrowserTranslateBubble", translateBubble);
 } else {
-  contextBridge.exposeInMainWorld("piBrowser", { tabs, omnibox, agent, history, browserHistory, bookmarks, downloads, permissions, auth, settings, projects, scheduledTasks, shell, plugins, chromeExtensions, chromeImport, translation });
+contextBridge.exposeInMainWorld("piBrowser", { tabs, omnibox, agent, history, browserHistory, bookmarks, downloads, permissions, auth, settings, companion, projects, scheduledTasks, shell, plugins, chromeExtensions, chromeImport, translation });
 }

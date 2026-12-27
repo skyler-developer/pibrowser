@@ -15,6 +15,18 @@ async function violations(code, filePath) {
 
 const cases = [
   {
+    name: "mobile: importing desktop agent internals is rejected",
+    file: "apps/mobile/src/x.ts",
+    code: 'import type { AgentEvent } from "@pibrowser/agent-core";\nexport type T = AgentEvent;\n',
+    expectError: /platform-neutral protocol/,
+  },
+  {
+    name: "mobile: importing the companion protocol is allowed",
+    file: "apps/mobile/src/x.ts",
+    code: 'import type { CompanionConversation } from "@pibrowser/companion-protocol";\nexport type T = CompanionConversation;\n',
+    expectError: null,
+  },
+  {
     name: "product plugin: private desktop types are rejected",
     file: "packages/plugin-tab-groups/src/x.ts",
     code: `import type { TabSummary } from "../../../apps/desktop/src/shared/ipc.js";\nexport type T = TabSummary;\n`,
@@ -103,6 +115,42 @@ const cases = [
     file: "packages/cli/src/x.ts",
     code: `import { TabManager } from "@pibrowser/desktop";\nexport const x = TabManager;\n`,
     expectError: /must not depend on the shell/,
+  },
+  {
+    name: "external-agent: importing electron is rejected",
+    file: "packages/external-agent/src/x.ts",
+    code: `import { app } from "electron";\nexport const x = app;\n`,
+    expectError: /must not depend on Electron/,
+  },
+  {
+    name: "external-agent: importing playwright is rejected",
+    file: "packages/external-agent/src/x.ts",
+    code: `import { chromium } from "playwright";\nexport const x = chromium;\n`,
+    expectError: /must not import Playwright/,
+  },
+  {
+    name: "external-agent: importing agent-core is rejected",
+    file: "packages/external-agent/src/x.ts",
+    code: `import type { T } from "@pibrowser/agent-core";\nexport type U = T;\n`,
+    expectError: /owns its own contract/,
+  },
+  {
+    name: "external-agent: importing pi is rejected",
+    file: "packages/external-agent/src/x.ts",
+    code: `import { SessionManager } from "@earendil-works/pi-coding-agent";\nexport const x = SessionManager;\n`,
+    expectError: /must not depend on pi/,
+  },
+  {
+    name: "external-agent: node builtins are allowed",
+    file: "packages/external-agent/src/x.ts",
+    code: `import { spawn } from "node:child_process";\nexport const x = spawn;\n`,
+    expectError: null,
+  },
+  {
+    name: "desktop: importing external-agent code is rejected",
+    file: "apps/desktop/src/main/x.ts",
+    code: `import { createCodexAdapter } from "@pibrowser/external-agent";\nexport const x = createCodexAdapter;\n`,
+    expectError: /provider sessions live in the agent process/,
   },
 ];
 

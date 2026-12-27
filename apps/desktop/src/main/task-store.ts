@@ -1,7 +1,7 @@
 // Each turn owns its task.json, event log, attachments and receipts under tasks/<id>.
 // conversations/<id>.json stores the identity and settings shared by the turns.
 
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
@@ -9,6 +9,7 @@ import { CONVERSATION_TITLE_MAX, type AgentEvent, type AgentMode, type Conversat
 import { safeFileName } from "./file-name";
 import { attachmentFor } from "./prompt-images";
 import { parsePromptReferences } from "./prompt-references";
+import { isManagedSessionFilePath } from "./session-file";
 
 const MAX_TASKS = 500;
 const safeId = z.string().max(200).regex(/^[A-Za-z0-9-]+$/u);
@@ -37,6 +38,7 @@ const taskSchema = z.strictObject({
   startedAt: timestamp,
   copiedAt: timestamp.optional(),
   text: z.string(),
+  temporary: z.literal(true).optional(),
   mode: modeSchema,
   providerId: z.string().optional(),
   providerName: z.string().optional(),
@@ -47,6 +49,9 @@ const taskSchema = z.strictObject({
   sessionFile: z.string().min(1).optional(),
   sessionStartId: sessionEntryId.nullable().optional(),
   sessionEndId: sessionEntryId.optional(),
+  companionRequestHash: z.string().regex(/^[0-9a-f]{64}$/).optional(),
+  companionRequestDeviceId: z.uuid().optional(),
+  externalBackend: z.literal(true).optional(),
   projectId: z.string().optional(),
   projectName: z.string().optional(),
   projectPath: z.string().optional(),
@@ -73,6 +78,11 @@ const conversationSchema = z.strictObject({
   sessionFile: z.string().min(1).optional(),
   mode: modeSchema,
   project: projectSchema.optional(),
+  temporary: z.literal(true).optional(),
+  /** The creator is retained for legacy clients and receipts written before per-turn attribution. */
+  companionDeviceId: z.uuid().optional(),
+  externalBackend: z.literal(true).optional(),
+  containsTemporaryTurns: z.literal(true).optional(),
   /** A fork cut before the oldest retained turn: it holds only pi context until its first task is saved. */
   branch: z.literal(true).optional(),
 });
@@ -150,6 +160,7 @@ const eventSchema = z.discriminatedUnion("kind", [
   loggedEvent("sources", { sources: z.array(z.strictObject({ url: z.string(), title: z.string() })) }),
   loggedEvent("message", { text: z.string(), phase: z.enum(["commentary", "final_answer"]).optional() }),
   loggedEvent("thinking", { text: z.string() }),
+  loggedEvent("notice", { text: z.string(), tone: z.enum(["info", "warning"]) }),
   loggedEvent("blocked", { callId: z.string(), host: z.string() }),
   loggedEvent("file", { path: z.string() }),
   loggedEvent("goal", { ...goal, status: z.enum(["active", ...settledGoal.options]) }),
@@ -210,10 +221,21 @@ function sortTime(task: StoredTask): string {
   return task.copiedAt ?? task.startedAt;
 }
 
+function usesExternalBackend(task: StoredTask): boolean {
+  // Older external Agent tasks only wrote their backend ID as the provider ID.
+  return task.externalBackend === true || task.providerId === "codex" || task.providerId === "claude" || task.providerId === "dsh";
+}
+
 interface TaskInput extends Pick<TaskMeta, "text" | "mode" | "providerId" | "providerName" | "modelId" | "modelName" | "projectId" | "projectName" | "projectPath" | "sourceUrl" | "sourceDetached" | "markup" | "htmlContent" | "references"> {
   title?: string;
+  temporary?: boolean;
   images?: PromptImage[];
+  externalBackend?: true;
+  companion?: { deviceId: string; conversationId?: string; taskId?: string; requestHash?: string };
 }
+
+type CompanionConversationRecord = { id: string; deviceId: string; title: string; sessionFile?: string };
+type CompanionSession = { sessionFile?: string; companion?: boolean; desktopContextOnly?: boolean };
 
 export class TaskStore {
   private readonly userData: string;
@@ -251,11 +273,19 @@ export class TaskStore {
     return join(this.userData, "cli-tasks", unique);
   }
 
-  begin(input: TaskInput): TaskMeta {
+  begin(input: TaskInput): TaskMeta & { conversationId: string } {
+    const companion = input.companion;
+    const continuing = companion?.conversationId ? this.readConversationRecord(companion.conversationId) : null;
+    if (companion?.conversationId && (!continuing || continuing.temporary || (!companion.taskId && continuing.companionDeviceId !== companion.deviceId))) {
+      throw new Error("companion conversation changed");
+    }
     const startedAt = new Date().toISOString();
-    const id = newTaskId(startedAt);
+    const id = companion?.taskId ?? newTaskId(startedAt);
     const dir = this.dir(id);
-    mkdirSync(dir, { recursive: true });
+    if (companion?.taskId) {
+      mkdirSync(join(this.userData, "tasks"), { recursive: true });
+      mkdirSync(dir);
+    } else mkdirSync(dir, { recursive: true });
     try {
       // Store image bytes beside task.json, so listing metadata does not read the payloads.
       const attachments = input.images?.map((image, index) => {
@@ -265,15 +295,20 @@ export class TaskStore {
       });
       const meta: StoredTask = {
         id,
-        conversationId: id,
-        sequence: 0,
+        conversationId: continuing?.id ?? id,
+        sequence: continuing?.nextSequence ?? 0,
         startedAt,
         text: input.text,
+        ...(input.temporary ? { temporary: true as const } : {}),
         mode: input.mode,
         providerId: input.providerId,
         providerName: input.providerName,
         modelId: input.modelId,
         modelName: input.modelName,
+        companionRequestHash: companion?.requestHash,
+        companionRequestDeviceId: companion?.requestHash ? companion.deviceId : undefined,
+        externalBackend: input.externalBackend,
+        sessionFile: continuing?.sessionFile,
         projectId: input.projectId,
         projectName: input.projectName,
         projectPath: input.projectPath,
@@ -284,11 +319,16 @@ export class TaskStore {
         htmlContent: input.htmlContent,
         references: input.references,
       };
+      if (continuing) this.writeConversation({ ...continuing, nextSequence: continuing.nextSequence + 1 });
       this.writeMeta(meta);
-      this.writeConversation({
-        id, createdAt: startedAt, nextSequence: 1, title: input.title ?? input.text, starred: false,
-        mode: input.mode, project: taskProject(meta),
-      });
+      if (!continuing) {
+        this.writeConversation({
+          id, createdAt: startedAt, nextSequence: 1, title: input.title ?? input.text, starred: false,
+          mode: input.mode, project: taskProject(meta), companionDeviceId: companion?.deviceId,
+          externalBackend: input.externalBackend,
+          ...(input.temporary ? { temporary: true as const } : {}),
+        });
+      }
       return meta;
     } catch (error) {
       rmSync(dir, { recursive: true, force: true });
@@ -316,6 +356,8 @@ export class TaskStore {
     const merges = conversation.id !== current.id;
     this.writeConversation({
       ...conversation, sessionFile, mode: task.mode,
+      externalBackend: task.externalBackend ?? conversation.externalBackend,
+      containsTemporaryTurns: task.temporary ?? conversation.containsTemporaryTurns,
       nextSequence: conversation.nextSequence + (merges ? 1 : 0),
     });
     this.sessions().set(sessionFile, conversation.id);
@@ -346,12 +388,14 @@ export class TaskStore {
   }
 
   /** Most recently active conversations first; renaming moves a row without changing its turn time. */
-  listConversations(): ConversationSummary[] {
-    const summaries: { summary: ConversationSummary; orderAt: string }[] = [];
+  listConversations(includeTemporary = true): Array<ConversationSummary & CompanionSession> {
+    const summaries: { summary: ConversationSummary & CompanionSession; orderAt: string }[] = [];
     const groups = this.groupTasks();
-    for (const [id, tasks] of groups) {
+    const running = this.runningTaskIds();
+    for (const [id, group] of groups) {
       const conversation = this.readConversationRecord(id);
-      if (!conversation) continue;
+      if (!conversation || (!includeTemporary && conversation.temporary)) continue;
+      const tasks = includeTemporary ? group : group.filter((task) => !task.temporary);
       const [latest] = tasks;
       if (!latest) continue;
       const modes = tasks.map((task) => task.mode).reverse().filter((mode, index, all) => mode !== all[index - 1]);
@@ -362,6 +406,9 @@ export class TaskStore {
         summary: {
           id, title, starred, sessionFile, updatedAt, turnCount: tasks.length, mode: latest.mode,
           latestOutcome: latest.outcome, providerName: latest.providerName, modelName: latest.modelName,
+          ...(conversation.companionDeviceId ? { companion: true as const } : {}),
+          ...(!includeTemporary && this.hasDesktopOnlyContext(conversation, group) ? { desktopContextOnly: true } : {}),
+          ...(running.has(latest.id) ? { running: true as const } : {}),
           ...(project ? { projectId: project.id, projectName: project.name, projectPath: project.path } : {}),
           ...(modes.length > 1 ? { modes } : {}),
           ...(sources.length ? { sourceUrls: sources } : {}),
@@ -373,11 +420,12 @@ export class TaskStore {
     // session file to resume, so it is listed by its creation time instead of staying invisible. A
     // record whose turns aged out of retention carries no branch mark and stays out of the list.
     for (const conversation of this.conversationRecords()) {
-      if (groups.has(conversation.id) || !conversation.sessionFile || !conversation.branch) continue;
+      if (groups.has(conversation.id) || !conversation.sessionFile || !conversation.branch || (!includeTemporary && conversation.temporary)) continue;
       const { id, title, starred, sessionFile, project, createdAt, mode } = conversation;
       summaries.push({
         summary: {
           id, title, starred, sessionFile, updatedAt: createdAt, turnCount: 0, mode,
+          ...(!includeTemporary && this.hasDesktopOnlyContext(conversation, []) ? { desktopContextOnly: true } : {}),
           ...(project ? { projectId: project.id, projectName: project.name, projectPath: project.path } : {}),
         },
         orderAt: createdAt,
@@ -400,6 +448,14 @@ export class TaskStore {
     return this.findSession(sessionFile) !== null && existsSync(sessionFile);
   }
 
+  /** True when an external Agent answered the conversation this session file belongs to. */
+  usesExternalBackendSession(sessionFile: string): boolean {
+    const record = this.findSession(sessionFile);
+    if (!record) return false;
+    // Older external Agent tasks only wrote their backend ID as the provider ID.
+    return record.externalBackend === true || this.tasksOfConversation(record.id).some(usesExternalBackend);
+  }
+
   readConversation(id: string): ConversationDetail | null {
     const conversation = this.readConversationRecord(id);
     if (!conversation) return null;
@@ -407,6 +463,7 @@ export class TaskStore {
     const tasks = this.tasksOfConversation(id);
     return {
       id, title, sessionFile, mode: tasks[0]?.mode ?? mode, project,
+      ...(conversation.companionDeviceId ? { companion: true as const } : {}),
       turns: tasks.reverse().map((task) => ({ ...task, events: this.readEvents(task.id), ...this.readImages(task) })),
     };
   }
@@ -426,6 +483,87 @@ export class TaskStore {
 
   conversationSessionFile(id: string): string | null {
     return this.readConversationRecord(id)?.sessionFile ?? null;
+  }
+
+  companionHistoryRecord(id: string) {
+    const record = this.readConversationRecord(id);
+    if (!record || record.temporary) return null;
+    const { title, project, sessionFile, companionDeviceId } = record;
+    const tasks = sessionFile && !record.externalBackend && !record.containsTemporaryTurns ? this.tasksOfConversation(id) : [];
+    const desktopContextOnly = this.hasDesktopOnlyContext(record, tasks);
+    return { title, project, sessionFile, companion: Boolean(companionDeviceId), desktopContextOnly };
+  }
+
+  private hasDesktopOnlyContext(record: StoredConversation, tasks: StoredTask[]): boolean {
+    // Older records may mix regular and temporary turns in the same pi session file.
+    return Boolean(record.externalBackend || record.containsTemporaryTurns || tasks.some((task) => task.temporary || usesExternalBackend(task)));
+  }
+
+  canContinueFromMobile({ sessionFile, companion, desktopContextOnly }: CompanionSession): boolean {
+    if (desktopContextOnly) return false;
+    // A new mobile chat can have no session yet, including after a failed first turn.
+    if (!sessionFile) return companion === true;
+    const agentDir = join(this.userData, "agent");
+    if (!isManagedSessionFilePath(agentDir, sessionFile)) return false;
+    try {
+      return statSync(sessionFile).isFile() && isManagedSessionFilePath(realpathSync(agentDir), realpathSync(sessionFile));
+    } catch { return false; }
+  }
+
+  findCompanionConversation(id: string): CompanionConversationRecord | null {
+    const record = this.readConversationRecord(id);
+    return record?.companionDeviceId && !record.temporary ? { id, deviceId: record.companionDeviceId, title: record.title, sessionFile: record.sessionFile } : null;
+  }
+
+  companionForSession(sessionFile: string): CompanionConversationRecord | null {
+    const id = this.sessions().get(sessionFile);
+    const record = id ? this.findCompanionConversation(id) : null;
+    return record?.sessionFile === sessionFile ? record : null;
+  }
+
+  companionRecord(id: string, deviceId: string): CompanionConversationRecord | null {
+    const record = this.findCompanionConversation(id);
+    return record?.deviceId === deviceId ? record : null;
+  }
+
+  companionTurns(id: string, limit: number, before?: number): Array<Pick<StoredTask, "id" | "sequence" | "text" | "mode" | "outcome"> & { reply: string; events: LoggedEvent[] }> {
+    const tasks = this.tasksOfConversation(id, false);
+    return (before === undefined ? tasks : tasks.filter(({ sequence }) => sequence < before)).slice(0, limit).reverse().map((task) => {
+      const events = this.readEvents(task.id);
+      const reply = events.findLast((event) => event.kind === "message" || (event.kind === "done" && event.text));
+      return { id: task.id, sequence: task.sequence, text: task.text, mode: task.mode, outcome: task.outcome, reply: reply && "text" in reply ? reply.text : "", events };
+    });
+  }
+
+  companionReceipt(id: string, deviceId: string): { conversationId: string; hash: string } | null {
+    const task = this.readMeta(id);
+    if (!task?.companionRequestHash || task.temporary) return null;
+    const conversation = this.readConversationRecord(task.conversationId);
+    if (!conversation || conversation.temporary) return null;
+    const sender = task.companionRequestDeviceId ?? conversation.companionDeviceId;
+    if (sender !== deviceId) return null;
+    return { conversationId: task.conversationId, hash: task.companionRequestHash };
+  }
+
+  isRemoteCompanionTask(taskId: string): boolean {
+    return Boolean(this.readMeta(taskId)?.companionRequestHash);
+  }
+
+  hasTaskDirectory(id: string): boolean {
+    return existsSync(this.dir(id));
+  }
+
+  companionTaskMatches(taskId: string, conversationId: string): boolean {
+    const task = this.readMeta(taskId);
+    return task?.conversationId === conversationId && !task.temporary;
+  }
+
+  companionConversationOfTask(taskId: string): string | undefined {
+    return this.readMeta(taskId)?.conversationId;
+  }
+
+  companionRunning(conversationId: string): boolean {
+    return [...this.runningTaskIds()].some((taskId) => this.companionConversationOfTask(taskId) === conversationId);
   }
 
   setStarred(id: string, starred: boolean): void {
@@ -492,13 +630,17 @@ export class TaskStore {
             if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
           }
         }
-        this.writeMeta({ ...task, id: taskId, conversationId: id, sequence, copiedAt, sessionFile: forkedFile });
+        this.writeMeta({ ...task, id: taskId, conversationId: id, sequence, copiedAt, sessionFile: forkedFile,
+          companionRequestHash: undefined, companionRequestDeviceId: undefined });
         copiedIds.add(taskId);
       }
       const mode = tasks[count - 1]?.mode ?? (boundary ? tasks[count]?.mode : undefined) ?? source.mode;
       this.writeConversation({
         id, createdAt: copiedAt, nextSequence: Math.max(count, 1), title: source.title, starred: false,
         sessionFile: forkedFile, mode, project: source.project,
+        ...(source.externalBackend || tasks.some(usesExternalBackend) ? { externalBackend: true as const } : {}),
+        ...(source.containsTemporaryTurns || tasks.some((task) => task.temporary) ? { containsTemporaryTurns: true as const } : {}),
+        ...(source.temporary ? { temporary: true as const } : {}),
         ...(count === 0 ? { branch: true as const } : {}),
       });
     } catch (error) {
@@ -556,8 +698,8 @@ export class TaskStore {
     return record?.sessionFile === sessionFile ? record : null;
   }
 
-  private tasksOfConversation(id: string): StoredTask[] {
-    return this.list().filter((task) => task.conversationId === id).sort((a, b) => b.sequence - a.sequence);
+  private tasksOfConversation(id: string, includeTemporary = true): StoredTask[] {
+    return this.list().filter((task) => task.conversationId === id && (includeTemporary || !task.temporary)).sort((a, b) => b.sequence - a.sequence);
   }
 
   private groupTasks(): Map<string, StoredTask[]> {
@@ -627,8 +769,11 @@ export class TaskStore {
     for (const task of tasks) {
       if (keep?.has(task.id) || (task.id !== settledId && running.has(task.id))) continue;
       rmSync(this.dir(task.id), { recursive: true, force: true });
-      // Detached single-task failures have no pi session to resume once their task is removed.
-      if (!task.sessionFile) rmSync(this.conversationFile(task.conversationId), { force: true });
+      // A failed first turn may have been followed by a successful one in a mobile conversation.
+      if (!task.sessionFile && !this.readConversationRecord(task.conversationId)?.sessionFile
+        && !tasks.some((other) => other.id !== task.id && other.conversationId === task.conversationId && existsSync(this.dir(other.id)))) {
+        rmSync(this.conversationFile(task.conversationId), { force: true });
+      }
       if (--excess === 0) break;
     }
   }

@@ -245,6 +245,10 @@ export function HistoryDrawer({ variant, currentPageUrl, closing, width, onResiz
     return () => { cancelled = true; };
   }, [retrySeq]);
 
+  useEffect(() => window.piBrowser.history.onCompanionTask(() => {
+    setRetrySeq((seq) => seq + 1);
+  }), []);
+
   // The confirm dialog is modal within the drawer: focus starts on the safe option (UI 规范 §4).
   useEffect(() => {
     if (confirmDelete) confirmCancelRef.current?.focus({ preventScroll: true });
@@ -566,7 +570,7 @@ export function HistoryDrawer({ variant, currentPageUrl, closing, width, onResiz
 
   const needle = titleQuery.trim().toLowerCase();
   const filtered = useMemo(
-    () => (conversations ?? []).filter((conversation) => conversation.mode === filter && (!needle || conversation.title.toLowerCase().includes(needle))),
+    () => (conversations ?? []).filter((conversation) => (conversation.companion || conversation.mode === filter) && (!needle || conversation.title.toLowerCase().includes(needle))),
     [conversations, filter, needle],
   );
   const columnGroups = useMemo(() => {

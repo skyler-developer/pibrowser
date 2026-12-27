@@ -10,7 +10,7 @@ export type GoalEvent = Extract<AgentEvent, { kind: "goal" }>;
 // background conversations record the same rows the live panel would show (ADR 0020).
 export interface Entry {
   key: number;
-  kind: "user" | "agent" | "thinking" | "tool" | "mode" | "file" | "result" | "blocked" | "browser";
+  kind: "user" | "agent" | "thinking" | "tool" | "mode" | "file" | "result" | "blocked" | "browser" | "notice";
   text: string;
   /** Only the user row that started a task owns its replay context and fork boundaries. */
   prompt?: Pick<TaskMeta, "sessionStartId" | "sessionEndId" | "references" | "htmlContent" | "sourceDetached" | "outcome" | "endedAt"> & { taskId?: string; mode?: AgentMode };
@@ -60,6 +60,8 @@ export interface Entry {
   /** Agent rows: pages this turn explicitly referenced, inlined into the model context; rendered
    *  as the reply's citation row (B-018/B-036, citation-driven). */
   sources?: BrowserSource[];
+  /** Notice rows: how loud the line is (a backend's own diagnostic). */
+  tone?: "info" | "warning";
 }
 
 /** The closing reply of each task is paired with the prompt that started it. Steered messages
@@ -482,6 +484,8 @@ export function entriesFor(event: AgentEvent, key: { current: number }, task: Ta
   switch (event.kind) {
     case "blocked":
       return [{ key: ++key.current, kind: "blocked", text: `${event.host} 在「AI 不可访问的网站」名单里，已拒绝。` }];
+    case "notice":
+      return [{ key: ++key.current, kind: "notice", text: event.text, tone: event.tone }];
     case "file":
       return [{ key: ++key.current, kind: "file", text: fileBaseName(event.path), path: event.path }];
     case "tool": {
@@ -677,6 +681,10 @@ export function replayEntries(conversation: ConversationDetail) {
       if (sources.length && produced.some((entry) => entry.kind === "agent" && !entry.error)) sources = [];
     }
     for (let index = turnStart + 1; index < entries.length; index++) entries[index] = settleEntry(entries[index]!);
+    if (taskId === conversation.runningTaskId) {
+      if (turnModel) model = turnModel;
+      continue;
+    }
     // The turn's mode, model, outcome and time close the turn, below everything it produced, as the
     // live result line does; showing them above the reply read as a caption on the user's message.
     entries.push({
@@ -691,7 +699,7 @@ export function replayEntries(conversation: ConversationDetail) {
     });
     if (turnModel) model = turnModel;
   }
-  if (!conversation.sessionFile) {
+  if (!conversation.sessionFile && !conversation.runningTaskId) {
     entries.push({ key: ++key.current, kind: "mode", text: "该任务没有保存会话记录，新的提问会开启新对话。" });
   }
   return { entries, usage, contextUsage, lastKey: key.current, model };

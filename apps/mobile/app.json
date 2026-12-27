@@ -1,0 +1,29 @@
+{
+  "expo": {
+    "name": "PI 浏览器",
+    "slug": "pibrowser-companion",
+    "version": "0.1.0",
+    "scheme": "pibrowser-companion",
+    "userInterfaceStyle": "automatic",
+    "ios": {
+      "bundleIdentifier": "com.pibrowser.mobile"
+    },
+    "android": {
+      "package": "com.pibrowser.mobile",
+      "blockedPermissions": [
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.RECORD_AUDIO",
+        "android.permission.VIBRATE"
+      ]
+    },
+    "plugins": [
+      ["expo-camera", {
+        "cameraPermission": "扫描 PI 浏览器桌面端的配对二维码。 / Scan the PI Browser pairing code.",
+        "microphonePermission": false,
+        "recordAudioAndroid": false
+      }],
+      "expo-secure-store"
+    ]
+  }
+}

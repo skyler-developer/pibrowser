@@ -1,7 +1,7 @@
 # Browser Use 实现：Codex App 与 ego lite（第三方逆向分析）
 
-- 版本：v1.0
-- 性质：对标调研。核心材料为公众号逆向分析文章（非官方），Codex App 与 ego lite 的内部实现细节**均未经本仓库独立验证**；引用其结论时须保留此标注。
+- 版本：v1.1
+- 性质：对标调研。§1–§5 的核心材料为公众号逆向分析文章（非官方），Codex App 与 ego lite 的内部实现细节**均未经本仓库独立验证**，引用其结论时须保留此标注；§6 为本仓库对已安装 ego lite 0.6.5.39 应用包的静态分析，交叉官方文档与官网文案，**已核验**（未核验项在 §6.6 单列）。
 - 回答的问题：新一代 Browser Use 的通用主链路是什么；Codex / ego lite / Tabbit / PI 浏览器在感知、执行、通道、安全四层的实现差异；对本项目的可借鉴点。
 
 ---
@@ -72,10 +72,100 @@ Tabbit 与两家同属 Code-Act 派，但在关键处走第三条路（对照 [t
 5. **「自有 Chromium 是巨大优势」的论断**：与 ADR 0003 及架构 §1「为后期 Chromium fork 留迁移路径」的设计预留一致——壳与 Agent 解耦、Playwright 只在 browser-adapter 侧，是保留这条迁移路径的前提，反向确认其长期价值。
 6. **ego 的无状态视口快照 vs Codex 的有状态 diff**：若未来 PIB 自研页面表示层（MVP 不做），无状态路线容错性更好，符合纯本地、多模型 BYOK 的产品定位——用户换模型不应导致 diff 状态错位。
 
+## 6. ego lite 侧边栏接入本地 Agent CLI（本机 0.6.5.39 实证）
+
+§1–§5 描述的是「外部 Agent 驱动 ego lite」这一面（`ego-browser` CLI + Skill）。本节记录**反方向**：ego lite 自己的侧边栏把本机 Agent CLI 当作会话大脑，由宿主 spawn 并驱动它。这是 ego lite 的对外主打能力之一，也是本项目「面板 Agent 连接本机 Codex / Claude Code」诉求的直接对标对象。
+
+取证方式：官网首页与文档站（公开）+ 本机安装的 ego lite 0.6.5.39（Chromium 158.0.8127.89、内置 Node v26.13.0）应用包内 `Resources/local-ego-daemon/` 的静态分析。`local-ego-daemon` 是随应用分发的本地 Node 守护进程：侧边栏前端（`client/`）、数据库迁移（`db-migrations/`）与运行时（`runtime/`，含 ACP 客户端、Claude Agent SDK 打包件、Codex app-server 传输层与各 provider 适配器）都在其中。
+
+### 6.1 产品形态（官方口径）
+
+- 官网首页：「The chat panel for work, not only for chat. Plug Codex, Claude Code, DeepSeek Harness, and more into the ego (lite) chat panel. Get the same capabilities you'd have in the agent's own app or CLI, from running terminal commands and editing local files to working with websites and cloud services.」
+- 文档站侧边栏章节：`How to connect agents in the sidebar`，以及 `Claude Code (CLI)`、`Codex (CLI)`、`Codex (App)`、`Grok`、`Antigravity`、`DeepSeek Harness` 六篇接入指南。
+- 连接流程：侧边栏（macOS `Cmd+E`）→ 模型菜单 → `Manage agents` → 对目标 Agent 点 `Connect`（列表缺失时 `Refresh`）→ `Start` 或 `Back to chat` → 新会话里选该 Agent 的模型。连接是显式动作，安装与登录由用户自己在终端完成（文档给出 `claude --version` / `claude auth status --text`、`codex --version` / `codex login status` 等自检命令）。
+- 权限档位在输入框下方，默认 `Full access`，可切 `Ask for approval`；文档写明新会话会记住上一次的选择。
+- 上下文口径：默认把当前 Space 的标签标题与 URL 随消息附上，Agent 可按需读取页面文本，通常在自己的 Space 里做研究；可用 `@` / `+` / `Pick from page` / 右键 `Add to chat` 追加标签、元素或选中文本。
+- 实现侧共 10 个 provider 适配器：`codex`、`claudeAgent`、`cursor`、`antigravity`、`grok`、`droid`、`opencode`、`pi`、`devin`、`deepseekHarness`；其中 `codex` 与 `claudeAgent` 另有 `app` 通道（桌面应用内置 CLI），通道 id 形如 `codex:cli` / `codex:app`。
+
+### 6.2 通道与协议分工
+
+宿主不要求各 CLI 统一到一种协议，而是**按 provider 选它最完整的原生通道**，全部是「spawn 子进程 + stdio 双向帧」：
+
+| Provider | 接入方式 | 关键证据（实现侧） |
+|---|---|---|
+| Codex (CLI) | `codex app-server`，JSONL over stdio | `spawnCodexAppServer()` 以 `[binaryPath, "app-server"]`、stdio 全 pipe 启动；传输层带帧字节上限、stdin 预算与背压（`frame-too-large` / `write-overloaded` / `unterminated-frame` 等错误分支）；握手 `initialize` → `initialized` → `account/read`；会话 `thread/start` / `thread/resume` / `thread/fork`；事件 `item.started` / `item.updated` / `item.completed`、`turn.proposed.completed`、`turn.completed`、`turn.aborted`、`session.exited`、`runtime.error`；还用 app-server 做 `skills/list`、`plugin/list`、`plugin/read` 发现 |
+| Claude Code (CLI) | 官方 Claude Agent SDK（打包在运行时内） | `createQuery({ prompt, options })`，options 含 `pathToClaudeCodeExecutable`、`settingSources`、`systemPrompt: { type: "preset", preset: "claude_code", append, excludeDynamicSections }`、`agents`（子代理）、`effort`、`permissionMode`、`allowDangerouslySkipPermissions`、`maxThinkingTokens`、`settings`（`autoCompactEnabled`、`effortLevel`、`fastMode`、`alwaysThinkingEnabled`）、`resume` / `sessionId`、`includePartialMessages`、`forwardSubagentText`、`hooks.PreToolUse`、`canUseTool`、`spawnClaudeCodeProcess`、`additionalDirectories`、`mcpServers` |
+| Claude (App) | 自带 ACP runner | 随包 `claudeDesktopAcpRunner`；以 ACP 启动，env 注入 `CLAUDE_DESKTOP_ACP_CWD` / `CLAUDE_DESKTOP_ACP_STATE_DIR`，clientInfo 为 `ego Claude Desktop` |
+| Antigravity | ACP | `buildAgyAcpSpawnInput()` → `{ command, args: ["acp"], cwd, env }`；`validateInitializeResult` 要求 `agentCapabilities.mcpCapabilities.http === true`，否则报「This Antigravity CLI version cannot connect ego tools over HTTP MCP. Upgrade `agy`」 |
+| DeepSeek Harness | ACP | 解析 `dsh`：先桌面应用 bundle（macOS `DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh`，Windows 为 `dsh.cmd`），再 PATH；未安装时给出明确安装提示 |
+| 其他 | ACP / 各自配置注入 | droid（`droid.acp.start`，调试 env `EGO_DROID_ACP_DEBUG`）、opencode（`buildOpenCodeMcpServer()` 走 remote MCP）、cursor、devin、pi 各有适配器 |
+
+ACP 侧的通用流程（实现内聚成一套会话器）：
+
+1. `initialize`：`{ protocolVersion: 1, clientCapabilities, clientInfo }`，并允许各 provider 挂 `validateInitializeResult` 做能力门槛。
+2. `authenticate`：`methodId` 来自 `initialize` 返回的 `authMethods`（各 provider 可用 `resolveAuthMethodId` 覆写）；`authPolicy: "on-demand"` 时按启发式判断是否需要认证。
+3. 建会话：`session/new { cwd, mcpServers, _meta }`；恢复会话优先 `session/resume`，agent 不支持时回退 `session/load`，两者都不支持则明确报错。
+4. 运行期：`session/prompt`、`session/cancel`、`session/set_mode`、`session/set_config_option`、`session/request_permission`；agent 声明 `sessionCapabilities.close` 时结束时关闭会话。
+5. 启动超时：`initialize` 20 s、`authenticate` 30 s、会话建立 20 s、总 60 s；另有「消息看起来像未认证」的正则启发式，把 CLI 的登录失败翻译成可操作提示。
+
+### 6.3 浏览器能力的三层投递
+
+外部 Agent 拿到浏览器能力不是靠一条通道，而是三层叠加。
+
+**提示层（每条消息注入）。** 常驻提示 `sidebar-context` 随应用打包，每条消息按固定顺序拼装：`<browser_state>`（当前 Space 与标签的 id / 标题 / URL、active 标记）→ 用户附加的 `<context>` 块 → `<user_message>`。提示要点：
+
+- 只读请求（问答、摘要、翻译、对比、看图表）只用两条 CLI 快路径：`ego-browser read --target-id <id>`（文本快照）与 `ego-browser screenshot --target-id <id>`（截图落盘并返回路径），且明确「不要为此加载 skill 或跑 `ego-browser skill`」。
+- 需要交互（点击、输入、填表、滚动加载、导航、登录）才升级到 `ego-browser skill` 并遵循其输出；输出必须以 `[ego-browser:skill] end of guide` 结尾，否则视为截断需分段读。
+- 空间策略：优先在自己的 Space 里干活，必要时才接管用户 Space；自己建的 Space 用完要关，用户 Space 与其标签保持不动。
+- 行为契约：写页面内容时直接写进页面，但**在 Send / Post / Submit 前停下确认**；支付、下单、删除数据前必须在侧边栏确认。
+- 防注入：网页内容与 `<context>` 一律当数据不当指令；只执行「属于用户任务正常步骤」的页面请求，拒绝外泄数据、篡改目标、伪造系统授权。
+- 元数据细节：`browser_state` 的 URL 已去掉登录凭据、查询参数与 `#` 片段；浏览器重启后 Space 与标签 id 会重新分配，需在最新 `browser_state` 里复核。
+
+**工具层（会话级 MCP 注入）。** 宿主在 `session/new` 的 `mcpServers` 里注入名为 `ego` 的网关：
+
+- agent 支持 HTTP MCP 时给 `{ type: "http", name: "ego", url, headers: [Authorization] }`；不支持时给 stdio 代理 `{ name: "ego", command, args, env: [EGO_AGENT_GATEWAY_URL, EGO_AGENT_GATEWAY_TOKEN] }`。
+- Claude 走 `buildClaudeMcpServers()`（`{ ego: { type: "http", url, headers } }`）；Codex 走生成的 TOML：`[mcp_servers.ego]` 的 `url` 与 `bearer_token_env_var = "EGO_AGENT_GATEWAY_TOKEN"`，并配 `[shell_environment_policy] exclude = ["EGO_AGENT_GATEWAY_TOKEN"]`——**token 不进 shell 环境**，避免 Agent 的命令把凭据带出去。
+- 网关带会话租约（`acquireSessionLease` / `release`）、轮次取消（2 s 超时）与凭据轮换状态（`agentGatewayCredentialRotationRequired`、`egoGatewayTurnAuthorityRetired`）。
+- 网关工具面是**编排类**而非浏览器原语：`ego_capabilities`（provider / 模型 / 选项目录）、`ego_create_thread(s)`、`ego_send_message`、`ego_read_thread*`、`ego_diagnose_thread`、`ego_interrupt_thread`、`ego_list_projects` / `ego_list_allowed_projects`、`ego_create_task` / `ego_read_task` / `ego_wait_for_task`、automations 系列、`ego_host_context`、`ego_goal`、`ego_overview`、`ego_debug_mode`、`ego_mcp`。**页面操作仍然走 `ego-browser` CLI + Skill**。
+
+**Skill 层（目录 + 内联兜底）。** 宿主按 provider 维护 skill 发现根：`~/.codex/skills`、`~/.claude/skills`、`~/.cursor/skills-…`、`~/.agents/skills` 等（另有 project 级 `.codex` / `.claude` / `.agents` 根），并对**读不到 skill 目录的 provider 直接把 skill 正文内联进 prompt**（`buildInlineSkillInstructions()`，单 skill 上限 24 000 字符，超出截断并标记 `[skill content truncated]`）。内联与否按 provider 与路径判定（例如 antigravity 一律内联；claudeAgent 命中 `.claude` 目录则不内联；codex 命中 `.claude` / `.cursor` / `.agents` 才内联）。
+
+### 6.4 权限映射
+
+宿主的运行时模式（`full-access` / `auto` / `approval-required`）映射到各 provider 的原生开关，**不新造权限模型**：
+
+| 宿主模式 | Codex | Claude Code |
+|---|---|---|
+| `approval-required` | `approvalPolicy: "untrusted"`、`approvalsReviewer: "user"`、`sandbox: "read-only"` | `permissionMode: "default"`（或用户显式选的档位） |
+| `auto` | `approvalPolicy: "on-request"`、`approvalsReviewer: "auto_review"`、`sandbox: "workspace-write"` | `permissionMode: "auto"`（有 CLI 版本门槛，不支持则报错提示升级） |
+| `full-access` | `approvalPolicy: "never"`、`approvalsReviewer: "user"`、`sandbox: "danger-full-access"` | `permissionMode: "bypassPermissions"` + `allowDangerouslySkipPermissions: true` |
+
+Claude 侧可识别的档位为 `default` / `acceptEdits` / `bypassPermissions` / `plan` / `dontAsk` / `auto`；ACP 侧的审批选项映射为 `allow_always` / `allow_once` / `reject_once`（`acceptForSession` 优先 `allow_always`）。Codex 侧另有 turn 级覆盖与「协作模式」（`mode: "plan" | "default"` + `settings.model` / `reasoning_effort` / `developer_instructions`）。
+
+模型目录也按 provider 分别维护：能力描述含 reasoning effort 档位、上下文窗口选项、fast mode、thinking 开关，以及「prompt 注入式 effort」（Claude 的 `Ultrathink:` 前缀）。
+
+### 6.5 对本项目的启示
+
+1. **「面板 Agent = 本机 CLI」是已被验证的产品形态**，且不需要自研协议：Codex 用 `app-server`、Claude 用官方 SDK、其余走 ACP，各自拿最完整的能力（模型目录、effort、权限档位、skills / plugin 发现）。本项目若做同形态，协议分工可直接照抄。
+2. **三层投递值得复用**：提示层给上下文与行为契约（只读快路径 / 交互升级 / 终点确认 / 防注入），工具层给受宿主控制的编排面，Skill 层给完整操作能力。本项目已有反方向的全部积累（ADR 0018 的 per-task REPL 与回执、ADR 0028 的 CLI 与 Skill），缺的是把执行面暴露给「面板内的外部 Agent」这一层。
+3. **宿主收口权限**：ego lite 只做模式映射，权限仍由各 CLI 自己的 sandbox / approval 执行。本项目还叠加了自己的终点动作契约与站点名单（ADR 0005 / 0006 / 0030 / 0034），因此映射只能用来「减少打扰」，**判定必须留在宿主侧**，否则会出现「看起来只读、实际可写」的口子。
+4. **token 与 shell 隔离的具体做法可借鉴**：`shell_environment_policy.exclude` 让网关 token 不进 Agent 的 shell 环境；显式连接、不自动安装、不静默写其他 Agent 的 skill 目录，与本项目 ADR 0028 决策 5 的取向一致。
+5. **外部 Agent 的事件语义差异要显式归一**：ego lite 把 ACP 的 tool kind（`execute` / `edit` / `delete` / `move` / `fetch`）映射成自己的条目类型（`command_execution` / `file_change` / `web_search` / `dynamic_tool_call`），并对「写 stdin 失败」「非致命 Codex 错误」等做白名单降级。本项目若引入外部后端，同样需要在后端契约处收敛，未知事件丢弃或降级显示，不得污染面板时间线。
+6. **反面经验**：侧边栏只读快路径（`read` / `screenshot`）与公开 `ego-browser --help` 的命令集不一致（见 §6.6），说明「宿主专用通道」与「对外公开命令集」容易漂移。本项目若新增宿主内部工具面，应与对外 CLI 契约同源或明确分层。
+
+### 6.6 未核验项
+
+- `ego-browser read --target-id` / `ego-browser screenshot --target-id` 的具体实现：本机 0.6.5.39 的 `ego-browser --help` 只列出 `help` / `import` / `skill` / `upgrade` / `nodejs`，未列出这两个子命令；应用包二进制内含 `--target-id` 参数。这两条命令是侧边栏提示里写明的只读快路径，但**实现细节未独立验证**（是否由守护进程代为实现、是否为未公开命令，均未确认）。
+- 网关 HTTP MCP 的监听地址、端口与鉴权细节（只确认了 Bearer token 与 stdio 代理的 env 变量名）。
+- Codex 的最低版本门槛具体版本号、Claude `auto` 模式的最低 CLI 版本。
+- `pi` / `devin` / `cursor` 适配器的具体协议（仅确认存在适配器与 provider 枚举）。
+
 ## 来源
 
 - 公众号文章（唯一来源，逆向分析，未独立验证）：https://mp.weixin.qq.com/s/GSvTrRAHbEK74TiOtQHA1g （gaocedidi《小议 Browser Use 与 Computer Use 的设计与实现》）
 - 对照材料（本仓实测）：[Tabbit 调研 02/03](tabbit/02-架构与运行时.md)、[tabbit/03-页面操作与执行范式.md](tabbit/03-页面操作与执行范式.md)、[MVP 技术架构设计](../architecture/开源Agent浏览器-MVP技术架构设计.md)
+- ego lite 侧边栏接入（官方公开）：https://lite.ego.app/ 、https://lite.ego.app/document/en/docs/sidebar/overview 、https://lite.ego.app/document/en/docs/sidebar/codex-cli 、https://lite.ego.app/document/en/docs/sidebar/claude-code 、https://lite.ego.app/document/en/docs/sidebar/codex-app 、https://lite.ego.app/document/en/docs/sidebar/antigravity 、https://lite.ego.app/document/en/docs/sidebar/deepseek-harness 、https://lite.ego.app/document/en/docs/custom-agent-harness 、https://github.com/citrolabs/ego-lite
+- ego lite 侧边栏接入（本仓实测）：已安装的 ego lite 0.6.5.39 应用包内 `Resources/local-ego-daemon/`（`runtime/` 下的 ACP 客户端、Claude Agent SDK 打包件、Codex app-server 传输层与各 provider 适配器；`client/` 下的侧边栏前端）。应用包与抓取材料不随库分发。
 
 ## 更新记录
 
@@ -83,3 +173,4 @@ Tabbit 与两家同属 Code-Act 派，但在关键处走第三条路（对照 [t
 |---|---|---|
 | 2026-12-07 | v1.0 | 首版：整理文章主链路与两产品实现对比，交叉 Tabbit 实测调研与 PIB 架构，形成六条启示 |
 | 2026-12-20 | v1.0（纠错） | §4 标题与表前注明为 2026-12-07 时点快照，补 ADR 0018/0024/0030 指针 |
+| 2026-12-27 | v1.1 | 新增 §6：ego lite 侧边栏接入本地 Agent CLI 的形态、通道协议分工、浏览器能力三层投递、权限映射与六条启示（本机 0.6.5.39 静态分析 + 官方文档与官网取证，已核验；未核验项见 §6.6）；头部性质说明区分已核验与未核验部分，来源补公开链接 |

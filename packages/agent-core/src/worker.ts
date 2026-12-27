@@ -9,6 +9,7 @@ import { existsSync, mkdirSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import { SessionManager, createCodemodeExtension, type AgentSession } from "@earendil-works/pi-coding-agent";
 import { BrowserAdapter } from "@pibrowser/browser-adapter";
+import { killTrackedChildren, registerDefaultProviders } from "@pibrowser/external-agent";
 import {
   CHAT_PROMPT,
   CHAT_BROWSER_TOOL,
@@ -30,12 +31,13 @@ import {
 } from "./index.js";
 import { assertConversationProject, conversationCwd } from "./working-directory.js";
 import { installBundledSkills } from "./bundled-skills.js";
-import { createBrowserJsTool } from "./browser-js-tool.js";
+import { BROWSER_JS_TOOL, createBrowserJsTool } from "./browser-js-tool.js";
 import { BrowserRepl, settleOrphanedJournal } from "./browser-repl.js";
 import type { GoalMode } from "./goal.js";
 import { forkSessionFile, sessionBoundary, sessionDirFor } from "./fork-session.js";
 import { renderLocalReferences, renderReferences, resolveReferences, referenceSources, type ResolvedReference } from "./references.js";
 import { translateBatch } from "./translate.js";
+import { createExternalSessionRunner } from "./external-session.js";
 import type { AgentEvent, AgentFork, AgentMode, AgentPrompt, AgentSettings, AgentSteer, AgentToHost, AgentTranslateBatch, BrowserInventoryResult, DiscoverModelsRequest, HostToAgent, ModelProviderSettings, TaskBrowserScope } from "./protocol.js";
 
 /** The `cli.task.*` requests `answerCli` serves: each carries the task's prompt-space id and the
@@ -76,6 +78,17 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
   const adapter = await BrowserAdapter.connect({ debuggingPort });
   mkdirSync(agentDir, { recursive: true });
   installBundledSkills(agentDir);
+  registerDefaultProviders();
+  // A CLI an external backend started outlives this process unless it is ended here: nothing can
+  // be awaited in an exit handler, so the package kills the tracked process trees at once. A
+  // signal ends this process without running the exit hook, so the common ones are handled too.
+  process.on("exit", killTrackedChildren);
+  for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"] as const) {
+    process.on(signal, () => {
+      killTrackedChildren();
+      process.exit(0);
+    });
+  }
 
   let settings = initialSettings;
   // One conversation = one file-backed pi session, kept in memory while in use (ADR 0020). Every
@@ -85,6 +98,8 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
     sessionManager: SessionManager;
     sessionFile: string;
     mode: AgentMode;
+    textOnly: boolean;
+    companionLocal: boolean;
     /** Absolute working root captured when the session file is opened. */
     cwd: string;
     /** Null for a session without a project; a selected project cannot change within one file. */
@@ -238,6 +253,7 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
   // Chat keeps a fixed read-only allowlist. Local omits `tools` instead: the session factory selects
   // the platform shell and pi enables every registered tool, including discovered extensions (ADR 0032).
   const CHAT_TOOLS = [CHAT_BROWSER_TOOL, "read"];
+  const COMPANION_LOCAL_TOOLS = [BROWSER_JS_TOOL, process.platform === "win32" ? "powershell" : "bash", "read", "write", "edit", "create_docx", "create_xlsx"];
 
   /** Drops one in-memory session. The mode-switch reopen in `open` uses this directly: it
    *  disposes and immediately rebuilds the same file, so the host's claim on it must stay. */
@@ -284,7 +300,7 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
    * the session-creation window the conversation is not in the map yet, and two concurrent opens
    * would each build a session writing the same file. */
   const openingByFile = new Map<string, Promise<Conversation>>();
-  async function open(mode: AgentMode, conversationFile: string | undefined, projectPath: string | undefined, providerOverride: { provider: ModelProviderSettings; apiKey: string } | null = null): Promise<Conversation> {
+  async function open(mode: AgentMode, conversationFile: string | undefined, projectPath: string | undefined, providerOverride: { provider: ModelProviderSettings; apiKey: string } | null, textOnly: boolean, companionLocal: boolean): Promise<Conversation> {
     // A prompt arriving for the same file during the creation window waits for the first open to
     // finish; the first caller's continuation sets its promptId before this one resumes, so the
     // running-task check below rejects it instead of racing a second session onto the file.
@@ -301,7 +317,7 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
       throw new Error("该会话正在执行上一个任务，请等它结束或先停止后再发送");
     }
     if (existing) assertConversationProject(existing.projectPath, projectPath);
-    if (existing && existing.mode === mode) {
+    if (existing && existing.mode === mode && existing.textOnly === textOnly && existing.companionLocal === companionLocal) {
       existing.lastUsed = Date.now();
       return existing;
     }
@@ -317,6 +333,8 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
       sessionManager,
       sessionFile: sessionManager.getSessionFile() || conversationFile || "",
       mode,
+      textOnly,
+      companionLocal,
       cwd,
       projectPath: projectPath ?? null,
       promptId: null,
@@ -356,13 +374,16 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
         agentDir,
         provider: conversation.providerOverride?.provider ?? settings.provider,
         apiKey: conversation.providerOverride?.apiKey ?? settings.apiKey,
-        systemPrompt: withAgentDir(withLogSections(mode === "local" ? LOCAL_PROMPT : CHAT_PROMPT, networkDir, consoleDir), agentDir),
-        extensions: extensions(mode, cwd, emit, () => conversation.promptId, goal),
-        discoverExtensionsAndSkills: mode === "local",
+        systemPrompt: textOnly ? "You are the PI Browser assistant. Answer the user's questions directly in their language. This conversation is text-only and has no access to web pages, tools, or local files."
+          : withAgentDir(withLogSections(mode === "local" ? LOCAL_PROMPT : CHAT_PROMPT, networkDir, consoleDir), agentDir) + (companionLocal
+            ? "\n\nThis turn belongs to a paired mobile conversation. It has no original tab and may use only task pages and retained result pages in this conversation. If the user asks about a desktop tab, ask for the page address. Login, verification, payment and other handoffs happen on the desktop."
+            : ""),
+        extensions: textOnly ? [] : extensions(mode, cwd, emit, () => conversation.promptId, goal),
+        discoverExtensionsAndSkills: mode === "local" && !companionLocal,
         // Only a selected project is trusted for project-level .pi/ and .agents/skills discovery
         // (ADR 0032): a project-less local conversation's cwd is the shared deliverables directory.
         projectTrusted: mode === "local" && projectPath !== undefined,
-        ...(mode === "chat" ? { tools: CHAT_TOOLS } : {}),
+        ...(mode === "chat" ? { tools: textOnly ? [] : CHAT_TOOLS } : companionLocal ? { tools: COMPANION_LOCAL_TOOLS } : {}),
         sessionManager,
         ...(projectRuleFiles && projectRuleFiles.length > 0 ? { projectContextFiles: projectRuleFiles } : {}),
       });
@@ -463,6 +484,8 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
   function releaseStaleConversations() {
     const cutoff = Date.now() - 30 * 60_000;
     for (const conversation of [...conversations.values()]) if (conversation.promptId === null && conversation.lastUsed < cutoff) dispose(conversation);
+    // An external backend holds a CLI process and a loopback port; the same window applies.
+    external.sweepIdle(cutoff);
   }
 
   /** Answers a fork request: the forked session file is written from the source file on disk only,
@@ -478,11 +501,32 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
         if (!existsSync(cwd) || !statSync(cwd).isDirectory()) throw new Error("项目目录不存在或不可用，无法分叉。");
       } else mkdirSync(cwd, { recursive: true });
       const sessionFile = forkSessionFile({ sourceFile, sessionDir: sessionDirFor(agentDir, mode), cwd, entryId });
+      // A fork must not inherit the source's external backend session: two conversations would
+      // otherwise drive the same CLI session at once.
+      external.markForked(sessionFile, mode);
       send({ type: "fork.result", requestId, sessionFile });
     } catch (error) {
       send({ type: "fork.failure", requestId, message: String((error as Error)?.message ?? error) });
     }
   }
+
+  // External Agent backends (ADR 0040) keep their own conversations next to the pi ones above.
+  const external = createExternalSessionRunner({
+    send,
+    emit: (e, id = null) => event(e, id),
+    adapter,
+    settings: () => settings,
+    agentDir,
+    configVersion: () => configVersion,
+    refreshTabs: requestTabs,
+    requestInventory,
+    taskDir: (id) => localTaskDirs.get(id),
+    sourceTab: (id) => sourceTabs.get(id) ?? null,
+    cancelSignal: (id) => cancelSignals.get(id)?.signal,
+    registerRepl: (id, repl) => { replays.set(id, repl); },
+    unregisterRepl: (id) => { replays.delete(id); },
+    isCancelled: (id) => cancelled.has(id),
+  });
 
   port.on("message", (message: { data: unknown }) => {
     const msg = message.data as HostToAgent;
@@ -503,19 +547,23 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
       settings = msg.settings;
       configVersion++;
       releaseIdleConversations();
+      external.releaseIdle();
     } else if (msg.type === "reset") {
       releaseIdleConversations();
+      external.releaseIdle();
     } else if (msg.type === "release") {
       const conversation = conversations.get(msg.sessionFile);
       // A running conversation is never released: the shell refuses to delete one with an unfinished
       // task, so this only drops an idle in-memory session that would otherwise recreate its file.
       if (conversation && conversation.promptId === null) dispose(conversation);
+      external.release(msg.sessionFile);
     } else if (msg.type === "fork") {
       forkConversation(msg);
     } else if (msg.type === "cancel") {
       cancelled.add(msg.id);
       cancelSignals.get(msg.id)?.abort();
       for (const conversation of conversations.values()) if (conversation.promptId === msg.id) void conversation.session.abort();
+      external.cancel(msg.id);
     } else if (msg.type === "modelCatalog.list") {
       void listModelCatalog()
         .then((providers) => send({ type: "modelCatalog.result", requestId: msg.requestId, providers }))
@@ -523,7 +571,7 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
     } else if (msg.type === "modelCatalog.discover") {
       answerDiscover(msg.requestId, msg.request);
     } else if (msg.type === "steer") {
-      answerSteer(msg);
+      if (!external.steer(msg)) answerSteer(msg);
     } else if (msg.type === "translate.batch") {
       answerTranslate(msg);
     } else if (msg.type === "translate.cancel") {
@@ -571,11 +619,29 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
       answerCli(msg, (repl) => repl.finish().then(() => {
         send({ type: "cli.task.result", id: msg.id, callId: msg.callId, receipt: { status: "ok", value: "task-finished" } });
       }));
-    } else if (msg.type === "prompt") {
+    } else if (msg.type === "backend.list") {
+      void external.list(msg.requestId);
+    } else if (msg.type === "backend.models") {
+      void external.models(msg.requestId, msg.backendId);
+    } else if (msg.type === "prompt" && msg.backend) {
       const cancelSignal = new AbortController();
       cancelSignals.set(msg.id, cancelSignal);
       if (msg.mode === "local" && msg.taskDir) localTaskDirs.set(msg.id, msg.taskDir);
       if (msg.mode === "local" && msg.sourcePage) sourceTabs.set(msg.id, { url: msg.sourcePage.url, title: msg.sourcePage.title });
+      void external.prompt(msg).finally(() => {
+        cancelled.delete(msg.id);
+        cancelSignals.delete(msg.id);
+        localTaskDirs.delete(msg.id);
+        sourceTabs.delete(msg.id);
+      });
+    } else if (msg.type === "prompt") {
+      const textOnly = msg.textOnly === true;
+      const mode = textOnly ? "chat" : msg.mode;
+      const companionLocal = mode === "local" && msg.companionLocal === true;
+      const cancelSignal = new AbortController();
+      cancelSignals.set(msg.id, cancelSignal);
+      if (mode === "local" && msg.taskDir) localTaskDirs.set(msg.id, msg.taskDir);
+      if (mode === "local" && msg.sourcePage) sourceTabs.set(msg.id, { url: msg.sourcePage.url, title: msg.sourcePage.title });
       void (async () => {
         let conversation: Conversation | null = null;
         let startLeaf: string | null = null;
@@ -585,7 +651,7 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
         let goal: GoalMode | null = null;
         let baseTools: string[] | null = null;
         try {
-          conversation = await open(msg.mode, msg.conversation, msg.projectPath, msg.provider ? { provider: msg.provider, apiKey: msg.apiKey ?? "" } : null);
+          conversation = await open(mode, msg.conversation, msg.projectPath, msg.provider ? { provider: msg.provider, apiKey: msg.apiKey ?? "" } : null, textOnly, companionLocal);
           conversation.promptId = msg.id;
           conversation.sessionFile ||= conversation.sessionManager.getSessionFile() || "";
           // Record the preceding context before pi can append this task's messages. A fresh
@@ -596,16 +662,16 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
           conversation.announceSession = () => {
             if (announced || !sessionFile || !existsSync(sessionFile)) return;
             announced = true;
-            event({ kind: "session", sessionFile, mode: msg.mode, sessionStartId }, msg.id);
+            event({ kind: "session", sessionFile, mode, sessionStartId }, msg.id);
           };
           conversation.announceSession();
           // pi drops stopped replies from the next request's context; put the partial text back.
           await salvageInterruptedReply(conversation.session);
-          const continuation = msg.mode === "chat" ? "Page state may have changed; call browser with action list_tabs before acting on a tab." : "This turn has its own task browser. Check the site before repeating earlier mutations.";
+          const continuation = mode === "chat" ? "Page state may have changed; call browser with action list_tabs before acting on a tab." : "This turn has its own task browser. Check the site before repeating earlier mutations.";
           const promptText = msg.continued ? `${msg.text}\n\n(Note: this continues an earlier conversation. ${continuation})` : msg.text;
           // Goal mode (ADR 0029): the prompt is the goal. The tool is activated for this prompt only,
           // so a conversation without a goal never offers it.
-          if (msg.goal && msg.mode === "local") {
+          if (msg.goal && mode === "local") {
             goal = conversation.goal;
             conversation.goalReferenceNumber = 1;
             baseTools = conversation.session.getActiveToolNames();
@@ -614,23 +680,23 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
           }
           const goalText = goal && msg.goal ? goalPromptNote(msg.goal.maxTurns) : "";
           // Referenced pages are read here and inlined, so the model has their content without a tool call.
-          const pages = msg.references?.filter((reference) => "tabId" in reference);
+          const pages = textOnly ? undefined : msg.references?.filter((reference) => "tabId" in reference);
           const references = pages?.length ? await resolveReferences(adapter, pages, { blockedSites: settings.blockedSites, signal: cancelSignal.signal, matchUrl: msg.matchReferenceUrls }) : [];
           if (cancelled.has(msg.id)) {
             terminal = { kind: "cancelled", id: msg.id, sessionFile: conversation.sessionFile };
           } else {
-            const { referenceBlock, sourceBlock } = contextBlocks(msg.sourcePage, references);
+            const { referenceBlock, sourceBlock } = contextBlocks(textOnly ? undefined : msg.sourcePage, references);
             if (goal) {
               recordGoalReferences(goal, references, 1);
               conversation.goalReferenceNumber += references.length;
             }
             // The citation row rides its own logged event, ahead of the reply it annotates.
             event({ kind: "sources", sources: referenceSources(references) }, msg.id);
-            const localBlock = msg.mode === "local" ? renderLocalReferences(msg.references ?? []) : "";
+            const localBlock = mode === "local" ? renderLocalReferences(msg.references ?? []) : "";
             const fullText = [promptText + goalText, sourceBlock, referenceBlock, localBlock].filter(Boolean).join("\n\n");
             // pi converts unsupported formats, downscales oversized images and appends the size note to the text.
-            const images = msg.images?.map((image) => ({ type: "image" as const, data: image.data, mimeType: image.mimeType }));
-            await conversation.session.prompt(fullText, images?.length ? { images } : undefined);
+            const images = textOnly ? undefined : msg.images?.map((image) => ({ type: "image" as const, data: image.data, mimeType: image.mimeType }));
+            await conversation.session.prompt(textOnly ? msg.text : fullText, images?.length ? { images } : undefined);
             // pi resolves prompt() even when the model call failed; surface that instead of an empty "done".
             const last = conversation.session.messages.findLast((m) => m.role === "assistant");
             const failure = last && last.stopReason === "error" ? last.errorMessage || "model request failed" : null;
@@ -695,7 +761,7 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
       return conversation && conversation.promptId === request.promptId && !cancelled.has(request.promptId) && conversation.session.isStreaming ? conversation : null;
     };
     const conversation = live();
-    if (!conversation) {
+    if (!conversation || conversation.textOnly || conversation.companionLocal) {
       reject("任务已结束，无法追加到当前轮次。");
       return;
     }

@@ -362,6 +362,10 @@
 .result-dot { flex: none; width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
 .entry.blocked { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; margin: 0 8px; padding: 8px 12px; border-left: 2px solid var(--warning); border-radius: 12px; background: var(--agent-inset); color: var(--warning); font-size: 12px; line-height: 18px; }
 .entry-tag { flex: none; font-weight: 600; }
+/* A backend's own diagnostic (ADR 0040): a muted line by default, the warning colour when the
+   backend reports something that failed. */
+.entry.notice { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; margin: 0 8px; padding: 8px 12px; border-left: 2px solid var(--agent-line); border-radius: 12px; background: var(--agent-inset); color: var(--agent-context-muted); font-size: 12px; line-height: 18px; }
+.entry.notice.warning { border-left-color: var(--warning); color: var(--warning); }
 
 /* Task-browser receipts (P1): one compact row per browser request, updated in place while the
  * status changes; evidence text stays in the session log (ADR 0022). */
@@ -1083,6 +1087,13 @@ its icon with no × to show. */
   min-width: 0;
   max-width: none;
 }
+/* The Agent backend switchers (ADR 0040) reuse the model switcher's panel styling by carrying its
+   class, so in the sidebar each one only needs an anchor name of its own: two triggers cannot
+   share one, and a menu anchored to the neighbour's trigger would open over the wrong control. */
+.agent-panel:not(.new-tab) .backend-switcher .settings-select-trigger { anchor-name: --sidebar-backend-trigger; }
+.agent-panel:not(.new-tab) .backend-switcher .settings-select-menu { position-anchor: --sidebar-backend-trigger; }
+.agent-panel:not(.new-tab) .backend-model-switcher .settings-select-trigger { anchor-name: --sidebar-backend-model-trigger; }
+.agent-panel:not(.new-tab) .backend-model-switcher .settings-select-menu { position-anchor: --sidebar-backend-model-trigger; }
 @container panel (max-width: 340px) {
   /* The nested groups become direct grid tracks at 280px: reference and modes stay beside Send;
      the model and its real token meter move to a second row instead of disappearing. The project

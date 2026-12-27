@@ -11,11 +11,21 @@ const NEVER = { allowTypeImports: false };
 const TYPES_ONLY = { allowTypeImports: true };
 
 export default tseslint.config(
-  { ignores: ["**/node_modules/**", "**/dist/**", "**/out/**", "**/verify/**", "references/**", "**/.pydeps/**", "evaluation/cases/**", "evaluation/evidence/**", "evaluation/harness/run-tabbit.mjs", "evaluation/harness/wire-probe.mjs", "evaluation/harness/panel-probe.mjs", "docs/research/**"] },
+  { ignores: ["**/node_modules/**", "**/dist/**", "**/out/**", "**/verify/**", "references/**", "**/.pydeps/**", "evaluation/cases/**", "evaluation/evidence/**", "evaluation/harness/run-tabbit.mjs", "evaluation/harness/wire-probe.mjs", "evaluation/harness/panel-probe.mjs", "docs/research/**", "apps/mobile/{.expo,ios,android}/**"] },
   tseslint.configs.recommended,
   {
     files: ["apps/desktop/src/renderer/**/*.{ts,tsx}", "packages/plugin-*/src/**/*.{ts,tsx}"],
     extends: [reactHooks.configs.flat.recommended],
+  },
+  {
+    files: ["apps/mobile/**/*.{ts,tsx,js,mjs}", "packages/companion-protocol/src/**/*.{ts,tsx,js,mjs}"],
+    rules: {
+      "no-restricted-imports": ["error", { patterns: [{
+        regex: "^(?:@pibrowser/(?:desktop|agent-core|browser-adapter|cli)(?:/|$)|electron(?:/|$)|node:)|(?:^|/)(?:apps/desktop|packages/(?:agent-core|browser-adapter|cli))/",
+        message: "Companion code depends on the platform-neutral protocol, not on desktop or agent internals.",
+        ...NEVER,
+      }] }],
+    },
   },
   {
     files: ["packages/plugin-*/src/**/*.{ts,tsx,js,mjs}"],
@@ -37,6 +47,23 @@ export default tseslint.config(
             { group: ["electron", "electron/**"], message: "agent-core must not depend on Electron; reach the browser through @pibrowser/browser-adapter.", ...NEVER },
             { group: ["playwright", "playwright-core", "playwright/**", "playwright-core/**"], message: "agent-core must not import Playwright; reach the browser through @pibrowser/browser-adapter.", ...NEVER },
             { group: ["@pibrowser/desktop", "@pibrowser/desktop/**"], message: "agent-core must not import the shell.", ...NEVER },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    files: ["packages/external-agent/**/*.{ts,tsx,js,mjs}"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          patterns: [
+            { group: ["electron", "electron/**"], message: "external-agent must not depend on Electron; the host injects the browser tool host.", ...NEVER },
+            { group: ["playwright", "playwright-core", "playwright/**", "playwright-core/**"], message: "external-agent must not import Playwright; the host runs the browser tools.", ...NEVER },
+            { group: ["@pibrowser/desktop", "@pibrowser/desktop/**", "**/apps/desktop/**"], message: "external-agent must not depend on the shell.", ...NEVER },
+            { group: ["@pibrowser/agent-core", "@pibrowser/agent-core/**", "@pibrowser/browser-adapter", "@pibrowser/browser-adapter/**", "@pibrowser/cli", "@pibrowser/cli/**"], message: "external-agent owns its own contract and must not import agent-core, browser-adapter or the CLI.", ...NEVER },
+            { group: ["@earendil-works/*", "@earendil-works/**"], message: "external-agent must not depend on pi; it speaks provider protocols only.", ...NEVER },
           ],
         },
       ],
@@ -65,6 +92,7 @@ export default tseslint.config(
           patterns: [
             { group: ["playwright", "playwright-core", "playwright/**", "playwright-core/**"], message: "desktop must not import Playwright; it lives in the agent process only.", ...NEVER },
             { group: ["@pibrowser/agent-core", "@pibrowser/agent-core/**"], message: "desktop must not import agent-core code; talk to the agent process over the MessagePort (type-only imports are allowed).", ...TYPES_ONLY },
+            { group: ["@pibrowser/external-agent", "@pibrowser/external-agent/**"], message: "desktop must not import external-agent code; provider sessions live in the agent process (type-only imports are allowed).", ...TYPES_ONLY },
             { group: ["@pibrowser/cli", "@pibrowser/cli/**", "**/apps/desktop/**"], message: "desktop ships its own control plane; the CLI package runs in agent hosts, not inside the shell.", ...NEVER },
           ],
         },

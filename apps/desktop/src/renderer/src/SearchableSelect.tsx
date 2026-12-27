@@ -54,12 +54,14 @@ export interface SearchableFooterAction {
   onSelect: () => void;
 }
 
-export function SearchableSelect({ id, value, options, onChange, describedBy, disabled = false, disabledReason, searchable = true, searchPlaceholder, listLabel, emptyText = t("无匹配项", "No matches"), loadingText = t("正在加载…", "Loading…"), status = "ready", onRetry, footerActions, selectedLabel, className, forceUp = false, note, leading, triggerIcon, highlightOnOpen = true }: {
+export function SearchableSelect({ id, value, options, onChange, onOpen, describedBy, disabled = false, disabledReason, searchable = true, searchPlaceholder, listLabel, emptyText = t("无匹配项", "No matches"), loadingText = t("正在加载…", "Loading…"), status = "ready", onRetry, footerActions, selectedLabel, className, forceUp = false, note, leading, triggerIcon, highlightOnOpen = true }: {
   id: string;
   highlightOnOpen?: boolean;
   value: string;
   options: ReadonlyArray<SearchableOption>;
   onChange: (value: string) => void;
+  /** Called whenever the menu opens (pointer or keyboard), for a control that refreshes its options. */
+  onOpen?: () => void;
   describedBy?: string;
   disabled?: boolean;
   /** Why the trigger is disabled; it replaces the value as the trigger's tooltip while disabled. */
@@ -139,6 +141,7 @@ export function SearchableSelect({ id, value, options, onChange, describedBy, di
     setShowActive(highlightOnOpen);
     setActive(Math.max(0, filtered.findIndex((option) => option.value === value)));
     setOpen(true);
+    onOpen?.();
   };
 
   const onQueryChange = (text: string) => {

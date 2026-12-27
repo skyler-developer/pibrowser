@@ -51,6 +51,9 @@ dist/
 out/
 *.tsbuildinfo
 apps/desktop/verify/pages/vendor/
+/apps/mobile/.expo/
+/apps/mobile/ios/
+/apps/mobile/android/
 
 # ---- 环境变量与密钥 ----
 .env
