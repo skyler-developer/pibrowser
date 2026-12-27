@@ -54,7 +54,7 @@ packages/browser-adapter/  ← CDP 通道与 Page 对象所在（pageFor/activeT
 packages/agent-core/verify/bench.mjs  ← pnpm verify:bench（12 任务回归）
 ```
 
-依赖：`@earendil-works/pi-coding-agent` **精确钉版 1.7.0**，升级守 ADR 0002 补充的同步纪律（逐版本 bump 读 CHANGELOG、重跑基准任务）。本地 pi 检出在 `/Users/skyler/Documents/personal/pi`（earendil-works/pi，只读参照，不发布、不是本项目依赖）。
+依赖：`@earendil-works/pi-coding-agent` **精确钉版 1.7.0**，升级守 ADR 0002 补充的同步纪律（逐版本 bump 读 CHANGELOG、重跑基准任务）。本地 pi 检出在 `~/Documents/personal/pi`（earendil-works/pi，只读参照，不发布、不是本项目依赖）。
 
 REPL 参照实现：Tabbit 的 `persistent-evaluator.mjs`（`node:repl` + `useGlobal:false`，对象 `Object.assign` 进 context，模型代码包 async IIFE 执行，同任务多次调用共享作用域）与 `task-worker.mjs`（`connectOverCDP` + worker 线程）。Tabbit 已安装在本机，runtime 源码位置与证据链见调研 03 的「来源」节。
 

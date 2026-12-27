@@ -67,7 +67,7 @@
 
 `02b-conversation-top-280-panel-crop.png`：用户粘贴的内容在蓝底上原样显示 `**test 环境下默认将应用日志写入**`、`` `/opt/logs/com.example.log-sample.biz/logs/` ``、` ```ts ` 围栏、`export function resolveConfig(cfg: LoggerConfig): ResolvedConfig {`、`- \`app.log.2026-11-26\`` 列表项；`01b-conversation-bottom-280-panel-only.png` 与 `04b-conversation-bottom-560-panel-only.png` 里助手的回答同样是 `**6. 一处没验证过的：**`、`## 产出文件`、`4. 行格式…` 与反引号全为字面量。
 
-后果：① 一屏之内没有任何视觉层级，只能逐字读；② 代码与正文同字体同字号，行内代码看不出边界；③ 链接不可点击；④ 长 URL 与路径在 280px 下靠 `word-break: break-word` 硬拆，出现 `/Users/skyler/Documents/personal/OpenAgentBrowser/log-samples/log-samples.md` 这种断在词中间的换行。
+后果：① 一屏之内没有任何视觉层级，只能逐字读；② 代码与正文同字体同字号，行内代码看不出边界；③ 链接不可点击；④ 长 URL 与路径在 280px 下靠 `word-break: break-word` 硬拆，出现 `/Users/<you>/Documents/personal/pibrowser/log-samples/log-samples.md` 这种断在词中间的换行。
 
 ### P2 用户消息是一整块饱和蓝，压过助手内容
 

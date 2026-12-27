@@ -129,7 +129,7 @@
 
 ### 8.5 交接注意事项
 
-- 使用 Node 24：`source /Users/skyler/.nvm/nvm.sh && nvm use 24`。
+- 使用 Node 24：`source ~/.nvm/nvm.sh && nvm use 24`。
 - 用户级 npm 代理指向不可用的 `127.0.0.1:7897`；需要联网 pnpm 时单次覆盖 `--config.proxy= --config.https-proxy=`，不要改全局配置。
 - Electron 真实验证会抢占焦点，`verify:ui`、`verify:plugins`、`verify:extensions` 必须串行运行；并行会出现与改动无关的焦点/超时假失败。
 - `verify:extensions:store` 依赖真实商店页面与网络，扩展版本或页面结构变化可能导致选择器失效；失败时先看 `/tmp/oab-chrome-store-compatibility.json` 与 Electron 日志。

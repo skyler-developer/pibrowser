@@ -54,4 +54,4 @@
 2. **收窄接触面**：`agent-core` 中对 pi 的 import 逐步收拢到一个适配模块，下游代码只依赖该模块。上游破坏面越小，每次同步越便宜。
 3. **每次同步跑两道门**：① 重跑本 ADR「待验证」清单（默认工具、项目信任、上下文文件、pi 凭据存储与 BYOK、署名头）；② 跑 M0 的 3 个基准任务作回归。
 4. **同步前置检查**：目标版本的 `engines.node` 不得高于所用 Electron 内置 Node；确认 codemode 的超时、内存、状态大小与 worker 数限制未发生影响基准任务的变化。
-5. **节奏按需或月度**，不追每个 release。本地 pi 检出（`/Users/skyler/Documents/personal/pi`，不发布）可 `git fetch` 后作为对照上游行为的参照。
+5. **节奏按需或月度**，不追每个 release。本地 pi 检出（`~/Documents/personal/pi`，不发布）可 `git fetch` 后作为对照上游行为的参照。
