@@ -3,7 +3,7 @@
 // lives here in the shell — the CLI reads the same file from its own package. Deliberately not
 // in agent-core: desktop never imports agent-core values, only types (ADR 0003 boundary).
 
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { randomBytes, randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -62,6 +62,21 @@ export function createControlChannel(platform: NodeJS.Platform = process.platfor
   return { address: join(runtimeDir.dir, "runtime.sock"), transport: "unix_socket", close: runtimeDir.remove };
 }
 
+/** Writes a file only the user can read: `mode` applies to creation only, so an existing file with
+ * wider permissions is tightened explicitly (on Windows chmod only touches the read-only bit). */
+function writeUserFile(path: string, text: string): void {
+  writeFileSync(path, text, { mode: 0o600 });
+  chmodSync(path, 0o600);
+}
+
+/** Creates or tightens the endpoint directory to user-only (0700) and returns its path. */
+function ensureEndpointDir(userData: string): string {
+  const dir = join(userData, ENDPOINT_DIR);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  chmodSync(dir, 0o700);
+  return dir;
+}
+
 /** Writes endpoint.json with the control-channel address and a fresh token (0600 on POSIX). */
 export function writeEndpoint(userData: string, address: string, browserPid: number, transport: CliTransport = "unix_socket"): CliEndpoint {
   const endpoint: CliEndpoint = {
@@ -72,9 +87,8 @@ export function writeEndpoint(userData: string, address: string, browserPid: num
     transport,
     version: ENDPOINT_VERSION,
   };
-  const dir = join(userData, ENDPOINT_DIR);
-  mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, ENDPOINT_FILE), JSON.stringify(endpoint) + "\n", { mode: 0o600 });
+  const dir = ensureEndpointDir(userData);
+  writeUserFile(join(dir, ENDPOINT_FILE), JSON.stringify(endpoint) + "\n");
   return endpoint;
 }
 
@@ -91,10 +105,9 @@ export function removeEndpoint(userData: string): void {
 
 /** Writes the control-plane switch state so the CLI can tell "switch off" from "not running". */
 export function writeControlState(userData: string, enabled: boolean, browserPid: number): void {
-  const dir = join(userData, ENDPOINT_DIR);
-  mkdirSync(dir, { recursive: true });
+  const dir = ensureEndpointDir(userData);
   const state: CliControlState = { enabled, browserPid };
-  writeFileSync(join(dir, CONTROL_STATE_FILE), JSON.stringify(state) + "\n", { mode: 0o600 });
+  writeUserFile(join(dir, CONTROL_STATE_FILE), JSON.stringify(state) + "\n");
 }
 
 /** Removes the control-plane switch state; safe when absent. */

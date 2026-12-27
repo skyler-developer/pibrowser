@@ -75,9 +75,24 @@ export class WindowsCliPipe extends EventEmitter {
       read() {},
       write(data: Buffer, _encoding, done) {
         if (!data.length) return done();
-        for (let offset = 0; offset < data.length; offset += CHUNK) {
-          send(data.subarray(offset, offset + CHUNK), offset + CHUNK >= data.length ? done : undefined);
-        }
+        // Every chunk reports to the one callback, so a failed write on an earlier chunk settles
+        // this stream instead of surfacing only through the helper process's stdin error.
+        let remaining = Math.ceil(data.length / CHUNK);
+        let settled = false;
+        const settle = (error?: Error | null) => {
+          if (settled) return;
+          if (error) {
+            settled = true;
+            done(error);
+            return;
+          }
+          remaining -= 1;
+          if (remaining === 0) {
+            settled = true;
+            done();
+          }
+        };
+        for (let offset = 0; offset < data.length; offset += CHUNK) send(data.subarray(offset, offset + CHUNK), settle);
       },
     });
     this.clients.set(channel, stream);
