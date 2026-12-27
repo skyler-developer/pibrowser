@@ -58,7 +58,7 @@ exec-plan/
 
 - [回执信号质量：控件事实、输入派发与页面噪音](completed/2026-12-26-receipt-signal-quality.md)：已提交（2026-12-26，三轮 CR 与真机 `verify:external-cli` 通过）；剩真实站点外部 Agent 复跑对照与 Windows `viaCli` 确认。
 
-- [翻译交互对齐 Tabbit（2026-12-23）](completed/2026-12-14-page-translation.md)：已登录 Tabbit 2.1.42.0 真机复核网页翻译、划词、悬停和快译。Electron 使用本地流式模型验证入口、显示切换、规则优先级、动态补译、划词工具栏、语境解释、卡片拖动和快译语言记忆，真实供应商的译文质量待走查。[PRD §10 第 79 项](../product/开源Agent浏览器-需求文档-v0.1.md#10-已确认决策)
+- [翻译交互对齐 Tabbit（2026-12-23）](completed/2026-12-14-page-translation.md)：已登录 Tabbit 2.1.42.0 真机复核网页翻译、划词、悬停和快译。Electron 使用本地流式模型验证入口、显示切换、规则优先级、动态补译、划词工具栏、语境解释、卡片拖动和快译语言记忆；页面模型翻译（P1 MVP）真实模型走查后的营销页 span 标题提取待用户复验，真实供应商的译文质量待走查。[PRD §10 第 79 项](../product/开源Agent浏览器-需求文档-v0.1.md#10-已确认决策)
 - [产品名与代码标识统一为 pibrowser](completed/2026-12-12-unified-pibrowser-identifier.md)：剩 `verify:ui` 焦点断言复跑、分区迁移真机确认与评测驱动真实模型跑一次。
 - [本机模式的标签页清单与认领](completed/2026-12-12-tab-inventory-and-claim.md)：剩真实模型验证提示词下的清单与认领判断。
 - [目标模式](completed/2026-12-17-goal-mode.md)：真实窗口人工验收（开关可见性、发送后复位、目标行/结果行、运行中停止）与开关前后评测对比。
@@ -77,7 +77,6 @@ exec-plan/
 - [页面引用](completed/2026-12-07-references-inline-context.md)、[Tabbit 四项交互](completed/2026-12-07-tabbit-parity-interactions.md)、[会话历史操作](completed/2026-12-06-conversation-delete-star-fork.md)：保留专项真机验收，不以提交或静态检查代替。
 - [Agent 面板 UI](completed/2026-11-29-agent-panel-ui-polish.md)：v2 观感复查、真机回弹观感与真实模型 benchmark 未登记。
 - [标签页接口日志](completed/2026-11-30-network-log.md)：真实模型排查提示词未实跑。
-- [页面模型翻译（P1 MVP）](completed/2026-12-14-page-translation.md)：真实模型走查后的营销页 span 标题提取待用户复验。
 
 已完成（`completed/`）：[会话中途切换模式](completed/2026-12-15-session-mode-switch.md)（ADR 0020 决策 2 修订：模式可在任务间隙切换并即时作用于下一条任务；2026-12-19 归档）、[任务页关闭免询问与视口改写（任务页 CDP）](completed/2026-12-15-task-page-close-unload.md)（宿主统一改写视口模拟并在任务域内免原生确认关闭；两轮 CR 通过，`verify:task-browser` 与 replay-check 全绿）、[外部 CLI P1/P2 稳定性与效率优化](completed/2026-12-16-cli-p1-p2-optimization.md)（隐藏任务页视口、popup `openerId`、`writeArtifact` 与动态 import、orphan rejection 防护、轻量 `diagnose`；CR 通过）、[源页 CDP 分段诊断与标签清单解队列](completed/2026-12-16-source-cdp-trace-and-inventory.md)（独立宿主清单、分段 trace 与两轮 CR 完成；后续压力复现已定位并修复逻辑连接缺少既有 Runtime execution context 的问题）、[AI 全功能 UI / 交互走查与 Tabbit 对齐](completed/2026-12-09-ai-full-walkthrough.md)、[图片粘贴](completed/2026-12-06-composer-image-paste.md)、[扩展弹窗修复](completed/2026-12-05-extension-popup-invisible.md) 等；[面板 v1 设计](completed/2026-11-29-agent-panel-ui-polish-design.md) 和 [REPL 交接稿](completed/2026-12-07-local-mode-repl-handoff.md) 是历史附件。
 

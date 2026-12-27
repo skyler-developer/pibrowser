@@ -1,6 +1,6 @@
 # 0002. Agent 核心复用 pi（SDK、扩展机制与 codemode）
 
-- 状态：已采纳（第 3、4 项的浏览器执行范式已被 [ADR 0018](0018-local-mode-repl.md) 修订：本机模式改 REPL + 真实对象；codemode 保留但退出浏览器策略）
+- 状态：已采纳（第 3、4 项的浏览器执行范式已被 [ADR 0018](0018-local-mode-repl.md) 修订：本机模式改 REPL + 真实对象；codemode 保留但退出浏览器策略；第 6 项的「高风险操作转人工确认」已被 [ADR 0005](0005-mode-based-permissions.md) 的「不做任何逐次确认」与 [ADR 0018](0018-local-mode-repl.md) 的终点动作行为契约取代）
 - 日期：2026-11-28
 - 关联：ADR 0001（monorepo）
 
@@ -24,7 +24,7 @@
 3. **代码生成范式用 pi codemode**：模型生成 JavaScript 脚本，脚本里写循环、状态与断言，通过调用工具间接使用 Playwright。
 4. **浏览器工具是 Playwright `page` API 的薄镜像**：动词与参数名尽量照搬，描述注明等价的 Playwright 调用，让模型已有的 Playwright 知识可直接迁移；未覆盖的能力经 `eval_javascript` 兜底。
 5. 「Playwright 一级 API」的表述相应澄清为：Playwright 是 `packages/browser-adapter` 的驱动 API，模型侧通过镜像它的工具调用；CDP 兜底不变。
-6. 权限分级（架构设计 §6.1）通过 pi 扩展的 `tool_call` 事件实现：脚本内的工具调用同样经过该钩子（pi 1.7.0 已实测），高风险操作转人工确认。
+6. 权限分级（架构设计 §6.1）通过 pi 扩展的 `tool_call` 事件实现：脚本内的工具调用同样经过该钩子（pi 1.7.0 已实测），高风险操作转人工确认。（「高风险操作转人工确认」已被 [ADR 0005](0005-mode-based-permissions.md)「不做任何逐次确认」与 [ADR 0018](0018-local-mode-repl.md) 的终点动作行为契约取代：权限按模式划分，不做逐次确认。）
 
 ## 备选方案
 

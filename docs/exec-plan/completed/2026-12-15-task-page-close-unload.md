@@ -9,7 +9,7 @@
 修复本机模式任务页的两类宿主侧缺陷：
 
 1. **视口模拟越界绘制**：`page.setViewportSize`（Emulation.setDeviceMetricsOverride）让 Chromium 把任务页原生 view 改到模拟尺寸，越出边界画到相邻标签与侧栏。宿主在 page session 转发前统一加 `dontSetVisibleSize: true`：按模拟尺寸布局、裁剪到 view 实际边界，截图仍覆盖模拟视口（`task-page-cdp.ts`）。
-2. **模型关页被原生对话框阻塞**：Playwright `page.close()`（Page.close / Target.closeTarget）→ `webContents.close()` → will-prevent-unload → `showMessageBoxSync` 同步弹窗阻塞整个主进程与 CDP 桥，模型无法作答。模型发起的关闭（Page.close、Target.closeTarget、settleToOriginal、iframe alias 失败清理）一律走 `TabManager.closeTaskPage`：`taskCloseUnderway` 标志期间不弹确认；用户自己的关闭保留确认（E7 对齐矩阵例外条款）。
+2. **模型关页被原生对话框阻塞**：Playwright `page.close()`（Page.close / Target.closeTarget）→ `webContents.close()` → will-prevent-unload → `showMessageBoxSync` 同步弹窗阻塞整个主进程与 CDP 桥，模型无法作答。模型发起的关闭（Page.close、Target.closeTarget、settleToOriginal、iframe alias 失败清理）一律走 `TabManager.closeTaskPage`：`taskCloseUnderway` 标志期间不弹确认；用户自己的关闭保留确认（E7 对齐矩阵例外条款）。（2026-12-27 补记：Electron 45 的 `webContents.close()` 默认 `waitForBeforeUnload: false`，不执行 beforeunload；这里的弹窗来自 CDP `Page.close`（runBeforeUnload）经 Chromium 触发的 will-prevent-unload。用户关闭标签页的询问由 `TabManager.close` 传入 `{ waitForBeforeUnload: true }` 实现，见提交 d00ad22。）
 
 ## 参考对象
 

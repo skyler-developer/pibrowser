@@ -186,7 +186,10 @@ packages/agent-core/     Agent core on the pi SDK. No Electron, no Playwright.
                          read-and-browse whitelist itself (ADR 0024)
   src/chat-read-guard.ts chat mode's read guard: pi's built-in read opens only the window's network
                          and console log directories
-  src/browser-repl*.ts   per-task Playwright REPL thread, queued/running waits, deadline/Stop and persistent receipts
+  src/browser-repl.ts    per-task Playwright REPL, queued/running waits, deadline/Stop and persistent receipts
+  src/browser-repl-worker.ts  the worker thread the REPL script runs in
+  src/browser-element-facts.ts  facts about the control a failed locator action targeted, appended as the
+                         receipt's "Element:" line (its state and the text its aria-describedby or title names)
   src/browser-evidence.ts runtime navigation/network/page issues, outcome, recovery and page roles
   src/browser-error-hints.ts  actionable guidance appended to common Playwright script failures in receipt
                          messages, inside the 4000-character message budget
@@ -246,10 +249,15 @@ packages/plugin-sdk/     Public product UI contracts and theme defaults; no desk
 packages/plugin-top-tabs/ Default horizontal tab view
 packages/plugin-vertical-tabs/ Default vertical tab view
 packages/plugin-tab-groups/ Optional provider for both tab regions
-tools/                   Repository-level tests (package boundary rules, UI text gate ui-text-gate.mjs used by
-                         ui-language.test.mjs)
+tools/                   Repository-level tests (`node --test` files for pure modules, package boundary rules,
+                         the UI text gate ui-text-gate.mjs used by ui-language.test.mjs) and the tracked
+                         tabbit-visual-baseline.* drift check (tools/tabbit-lab/ stays local, not distributed)
 docs/reference/          Tracked desktop UI and interaction guidelines; not part of the build
-evaluation/              Cross-version capability/latency harness and archived evidence runs
+evaluation/              Cross-version capability/latency harness and archived evidence runs; methodology in
+                         evaluation/methodology.md, drivers in evaluation/harness/ (run-pibrowser.mjs for PI 浏览器,
+                         ledger.mjs for the fixed regression set, lib.mjs shared helpers, panel-probe.mjs and
+                         mitm-capture.py probes); the Tabbit-side driver (run-tabbit.mjs) and wire probe
+                         (wire-probe.mjs) stay local, not distributed
 top-level patches/       pnpm patches: electron-chrome-extensions, electron-chrome-web-store
 ```
 
@@ -261,7 +269,7 @@ top-level patches/       pnpm patches: electron-chrome-extensions, electron-chro
 |     ^  IPC (tabs)                  | MessagePort (tabs)            |
 |  renderer (React)                 v                               |
 +-------------------------------- agent utility process -----------+
-|  agent-core (pi session, tools, codemode)                        |
+|  agent-core (pi session, tools, browser_js REPL, codemode)       |
 |     |  calls the abstraction                                     |
 |  browser-adapter (Playwright connectOverCDP -> 127.0.0.1:PORT)  |
 +-------------------------------------------------------------------+
@@ -487,7 +495,7 @@ Run these commands from the repository root after [setting up the development en
 | `pnpm dist:win` | Same build, then packages an NSIS installer and zip into `apps/desktop/dist/` (x64, unsigned); must run on Windows |
 | `pnpm typecheck` | Type-checks packages and both shell tsconfigs |
 | `pnpm lint` | ESLint over the whole repo, including boundary rules |
-| `pnpm test` | Repository tests under `tools/` (`node --test`), including package-boundary checks |
+| `pnpm test` | On Windows, compiles the CLI pipe helper's test mode (`apps/desktop/scripts/build-cli-pipe.mjs --test`); then runs the repository tests under `tools/` (`node --test`), including package-boundary checks |
 | `pnpm verify:pi` | Verifies pi with defaults off against a real model using `DEEPSEEK_API_KEY` ([setup](#development-setup)) |
 | `pnpm verify:project-context` | Keyless check of project rule-file injection (ADR 0031): load order across the ancestor chain, `AGENTS.override.md` > `AGENTS.md` > `CLAUDE.md` precedence, agentDir exclusion, end-to-end `<project_context>` rendering and that pi's own context-file discovery stays off |
 | `pnpm verify:chrome-import` | Built shell with a disposable profile and a synthetic Chrome directory named by `PI_BROWSER_CHROME_USER_DATA_DIR` and a cookie key named by `PI_BROWSER_CHROME_COOKIE_KEY` (never the user's own): the first-launch import offer and its focus trap, the settings section's preview and report, a second import adding nothing, the bookmarks bar's folder, overflow and context menus, and cookies written into the session |
