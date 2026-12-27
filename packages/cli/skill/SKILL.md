@@ -1,7 +1,7 @@
 ---
 name: pibrowser
 description: Drive PI 浏览器 (a real Chromium browser with the user's logins) from any agent that can run shell commands. Use it when the user asks to browse, read, fill, scrape or automate web pages with their existing sessions — the CLI takes whole Playwright JavaScript programs on stdin and returns JSON receipts.
-version: 0.1.13
+version: 0.1.14
 ---
 
 # PI 浏览器 CLI
@@ -121,9 +121,11 @@ context, so it inherits the page's cookies and CORS/CSP rules and resolves relat
 the page. `as` is `"text"` (default), `"json"`, or `"file"`; `as: "file"` requires
 `savePath: artifactPath("name")` and never overwrites. It returns `{ok, status, url, contentType,
 bytes, headers, text | json | path}`; HTTP errors return `ok: false`, while network, parsing and
-size failures throw. Do not wait for Playwright download events after clicking a download link —
-this connection does not emit them. Read the link's `href` or the tab's network log and use
-`fetchPage`; if a one-time response cannot be fetched again, report that instead of re-clicking.
+size failures throw. For a download link, read the link's `href` or the tab's network log and
+use `fetchPage` instead of clicking it: clicking is handled by the browser itself, saves a copy
+into the user's Downloads folder, does not emit a Playwright download event or a page response in
+this connection, and leaves the page unchanged. If the link has no readable `href` and a one-time
+response cannot be fetched again, report that instead of re-clicking.
 
 ```js
 const link = page.getByRole("link", {name: "Download vault note", exact: true});

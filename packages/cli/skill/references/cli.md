@@ -54,8 +54,11 @@ absolute paths or `..`). `fetchPage(url, {as, savePath, maxBytes, page?})` fetch
 selected page's context (cookies, CORS/CSP, relative URLs resolved against the page): `as` is `"text"` (default),
 `"json"` or `"file"`, and `"file"` needs `savePath: artifactPath("name")` and refuses to
 overwrite. It returns `{ok, status, url, contentType, bytes, headers, text | json | path}`;
-HTTP errors return `ok: false`, while network, parsing and size failures throw. Use it instead of
-waiting for Playwright download events, which this connection does not emit. Dynamic `import()`
+HTTP errors return `ok: false`, while network, parsing and size failures throw. For a download
+link, read its `href` or the tab's network log and use `fetchPage` instead of clicking it:
+clicking is handled by the browser itself, saves a copy into the user's Downloads folder, emits
+no Playwright download event or page response in this connection, and leaves the page unchanged.
+Dynamic `import()`
 works inside scripts. `--effect` declares whether the run reads or mutates; it is required on
 every `nodejs` call. `--effect mutate` without `--request-id` is refused before anything runs,
 and `--request-id` is required for mutating runs and makes them idempotent. `--request-id`
