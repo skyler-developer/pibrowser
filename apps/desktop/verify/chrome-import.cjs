@@ -15,6 +15,16 @@ const cookieKey = pbkdf2Sync(KEYCHAIN_PASSWORD, "saltysalt", 1003, 16, "sha1");
 const { app, BrowserWindow, Menu } = require("electron");
 const { removeProfile } = require("./cleanup-profile.cjs");
 
+// Chromium reads --remote-debugging-port once, during browser startup, and silently ignores the
+// switch once "ready" has fired. This in-process harness lets "ready" fire while the app module
+// graph evaluates, so the agent worker would lose its CDP server for the whole run. Pin the port
+// here, during synchronous entry evaluation (always before browser startup finishes), and hand it
+// to the app through the environment.
+const debugPort = 20000 + Math.floor(Math.random() * 20000);
+process.env.PI_BROWSER_DEBUG_PORT = String(debugPort);
+app.commandLine.appendSwitch("remote-debugging-port", String(debugPort));
+app.commandLine.appendSwitch("remote-debugging-address", "127.0.0.1");
+
 const CHROME_EPOCH_MS = Date.UTC(1601, 0, 1);
 const BAR_PAGES = 40;
 /** Native menus the shell asked for: [template, popup options]. */

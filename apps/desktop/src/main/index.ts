@@ -181,6 +181,15 @@ function freeLoopbackPort(): Promise<number> {
   });
 }
 
+// Chromium reads --remote-debugging-port once, during browser startup; appending the switch after
+// "ready" has fired is silently ignored, and after the first await inside main() "ready" may
+// already have fired. An embedder that imports this module from an in-process harness therefore
+// appends the switches itself during its own synchronous entry evaluation and hands the port over
+// through this environment variable; the app then reuses it instead of picking a free port. The
+// default path (no variable set) is unchanged.
+const pinnedDebugPortEnv = Number(process.env.PI_BROWSER_DEBUG_PORT);
+const pinnedDebugPort = Number.isInteger(pinnedDebugPortEnv) && pinnedDebugPortEnv > 0 && pinnedDebugPortEnv < 65536 ? pinnedDebugPortEnv : null;
+
 interface Shell {
   win: BrowserWindow;
   recordingTranslationShortcut?: boolean;
@@ -3384,9 +3393,20 @@ async function main(): Promise<void> {
   // Windows groups taskbar buttons and routes notifications by AppUserModelID; match the installer's appId.
   if (IS_WINDOWS) app.setAppUserModelId("com.pibrowser.desktop");
   loadDevEnv(app);
-  const debuggingPort = await freeLoopbackPort();
-  app.commandLine.appendSwitch("remote-debugging-port", String(debuggingPort));
-  app.commandLine.appendSwitch("remote-debugging-address", "127.0.0.1");
+  // With a pinned port the embedder has already appended the remote-debugging switches before
+  // "ready"; appending again here would race browser startup (see pinnedDebugPort above).
+  const debuggingPort = pinnedDebugPort ?? (await freeLoopbackPort());
+  if (pinnedDebugPort === null) {
+    app.commandLine.appendSwitch("remote-debugging-port", String(debuggingPort));
+    app.commandLine.appendSwitch("remote-debugging-address", "127.0.0.1");
+  } else if (!app.commandLine.hasSwitch("remote-debugging-port")) {
+    // PI_BROWSER_DEBUG_PORT set without the embedder appending the switch means the port is never
+    // listened on and every CDP client fails; fail loud at startup instead of after the fact.
+    throw new Error(
+      "PI_BROWSER_DEBUG_PORT is set, but remote-debugging-port was not appended before this module loaded; " +
+        "the embedder must append the switch itself during synchronous entry evaluation (see pinnedDebugPort).",
+    );
+  }
   // Verification scripts (verify:bench) find the port here instead of parsing logs. The pid lets
   // readers tell a stale file (the app exited) from the current launch; the file is rewritten on
   // every start, so no cleanup on exit is needed.

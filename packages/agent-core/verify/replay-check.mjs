@@ -384,9 +384,11 @@ async function verify() {
       await ui.locator(".session-reference").hover();
       await ui.locator(".session-reference").evaluate(async (button) => { await Promise.all(button.getAnimations().map((animation) => animation.finished)); });
       assert.equal(await ui.locator(".session-reference").evaluate((button) => getComputedStyle(button).backgroundColor), palette.suggestion, "reference hover uses Tabbit's neutral fill");
-      await ui.locator(".model-switcher .settings-select-trigger").hover();
-      await ui.locator(".model-switcher .settings-select-trigger").evaluate(async (button) => { await Promise.all(button.getAnimations().map((animation) => animation.finished)); });
-      assert.equal(await ui.locator(".model-switcher .settings-select-trigger").evaluate((button) => getComputedStyle(button).backgroundColor), palette.suggestion, "model hover uses Tabbit's neutral fill");
+      // BackendSwitcher reuses the model-switcher classes; scope to the built-in switcher only.
+      const modelTrigger = ui.locator(".model-switcher:not(.backend-switcher) .settings-select-trigger");
+      await modelTrigger.hover();
+      await modelTrigger.evaluate(async (button) => { await Promise.all(button.getAnimations().map((animation) => animation.finished)); });
+      assert.equal(await modelTrigger.evaluate((button) => getComputedStyle(button).backgroundColor), palette.suggestion, "model hover uses Tabbit's neutral fill");
       await ui.mouse.move(1, 1);
     }
     await ui.emulateMedia({ colorScheme: null });
@@ -909,7 +911,7 @@ async function verify() {
     assert.equal(await ui.locator(".agent-panel.new-tab .agent-head").count(), 0, "the session surface has no page header");
     await referenceButton.waitFor();
     assert.equal(await modeGroup.locator("button").count(), 2, "the session page keeps the same reference and mode controls");
-    assert.equal(await ui.locator(".session-bar .model-switcher").count(), 1, "the session page keeps the model switcher");
+    assert.equal(await ui.locator(".session-bar .model-switcher:not(.backend-switcher)").count(), 1, "the session page keeps the model switcher");
     assert.match(await ui.locator(".entry.user").last().textContent(), /New tab full-page question/);
     assert.deepEqual(requests.at(-1), ["New tab full-page question"], "creating a blank tab while idle resets the model conversation");
     assert.match(await ui.locator(".entry.agent").last().textContent(), /Mock reply/);

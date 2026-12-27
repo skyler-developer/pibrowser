@@ -12,6 +12,16 @@ const { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeTheme, scree
 const { removeProfile } = require("./cleanup-profile.cjs");
 const { COMPOSER, composerInstall, composerSet } = require("./composer.cjs");
 
+// Chromium reads --remote-debugging-port once, during browser startup, and silently ignores the
+// switch once "ready" has fired. This in-process harness lets "ready" fire while the app module
+// graph evaluates, so the agent worker would lose its CDP server for the whole run. Pin the port
+// here, during synchronous entry evaluation (always before browser startup finishes), and hand it
+// to the app through the environment.
+const debugPort = 20000 + Math.floor(Math.random() * 20000);
+process.env.PI_BROWSER_DEBUG_PORT = String(debugPort);
+app.commandLine.appendSwitch("remote-debugging-port", String(debugPort));
+app.commandLine.appendSwitch("remote-debugging-address", "127.0.0.1");
+
 /** File-manager wording the renderer uses for the deliverable card's reveal action. */
 const REVEAL_ACTION = process.platform === "darwin" ? "在 Finder 中显示" : "在文件夹中显示";
 const REVEAL_ERROR = process.platform === "darwin" ? "无法在 Finder 中显示" : "无法在文件夹中显示";
@@ -71,7 +81,19 @@ async function launchShell(profile) {
     ],
   });
   const handle = ipcMain.handle.bind(ipcMain);
-  ipcMain.handle = (channel, listener) => handle(channel, channel === "settings:model-catalog" ? catalogHandler : listener);
+  // The BackendSwitcher poll would otherwise start the real agent, whose CDP connection applies
+  // focus emulation to every new page (B-076) and breaks the focus-contract checks below; the
+  // canned list also keeps the switcher's UI coverage independent of what this machine has
+  // installed. The real backend probe is covered by the external-agent suites.
+  const backendsHandler = () => ([
+    { id: "builtin", displayName: "PI 浏览器", available: true },
+    { id: "claude", displayName: "Claude Code", available: true, version: "2.1.335" },
+    { id: "codex", displayName: "Codex", available: false, reason: "signed-out", version: "0.179.0" },
+  ]);
+  ipcMain.handle = (channel, listener) => handle(
+    channel,
+    channel === "settings:model-catalog" ? catalogHandler : channel === "agent:backends" ? backendsHandler : listener,
+  );
   // The UI language is pinned, so menu and dialog labels can be looked up by name on any machine.
   app.getLocale = () => "zh-CN";
   await import("../out/main/index.js");
@@ -1317,7 +1339,8 @@ async function verifyModelSwitcher(window, js, settingsFile) {
   // the keyboard position moves off it, the current model is marked only by the check mark.
   await key("ArrowDown");
   await until("the switcher highlights neither the trigger nor the current model with the accent color", () => js(() => {
-    const root = document.querySelector(".model-switcher");
+    // BackendSwitcher reuses the model-switcher classes; scope to the built-in switcher only.
+    const root = document.querySelector(".model-switcher:not(.backend-switcher)");
     const selected = root.querySelector('.settings-select-option[aria-selected="true"]');
     const probe = document.createElement("span");
     probe.style.color = "var(--accent-ink)";
@@ -1742,7 +1765,7 @@ async function verifyModelSwitcher(window, js, settingsFile) {
           const controls = [
             bar.querySelector(".session-reference"),
             bar.querySelector(".mode-pills"),
-            bar.querySelector(".model-switcher"),
+            bar.querySelector(".model-switcher:not(.backend-switcher)"),
             bar.querySelector(".send, .stop"),
             bar.querySelector(".bar-pill.static"),
           ].filter(Boolean);
@@ -2498,7 +2521,7 @@ async function verifyNewTabWindow(window, js) {
     const panel = document.querySelector(".agent-panel.new-tab.empty");
     const input = panel.querySelector(".agent-input");
     const bar = panel.querySelector(".agent-bar");
-    const trigger = panel.querySelector(".model-switcher .settings-select-trigger");
+    const trigger = panel.querySelector(".model-switcher:not(.backend-switcher) .settings-select-trigger");
     const rect = input.getBoundingClientRect();
     const style = getComputedStyle(input);
     return {
@@ -2526,7 +2549,7 @@ async function verifyNewTabWindow(window, js) {
     const reference = style(".session-reference");
     const activeMode = style('.mode-pills button[aria-pressed="true"]');
     const idleMode = style('.mode-pills button[aria-pressed="false"]');
-    const model = style(".model-switcher .settings-select-trigger");
+    const model = style(".model-switcher:not(.backend-switcher) .settings-select-trigger");
     return reference.color === "rgba(255, 255, 255, 0.75)" &&
       /rgba\(255, 255, 255, 0\.17\) 0px 0px 0px 0\.5px inset/.test(reference.shadow) &&
       activeMode.color === "rgba(255, 255, 255, 0.75)" && activeMode.background === "rgba(0, 0, 0, 0)" &&
@@ -4175,7 +4198,7 @@ async function verifyShellUi(window, js) {
     const activeMode = modes.querySelector('.bar-pill[aria-pressed="true"]');
     const idleMode = modes.querySelector('.bar-pill[aria-pressed="false"]');
     const indicator = getComputedStyle(modes, "::before");
-    const model = panel.querySelector(".model-switcher .settings-select-trigger");
+    const model = panel.querySelector(".model-switcher:not(.backend-switcher) .settings-select-trigger");
     const modelRect = model.getBoundingClientRect();
     const modelIcon = model.querySelector(".model-switcher-icon");
     const S = (element) => getComputedStyle(element);

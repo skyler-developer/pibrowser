@@ -66,6 +66,12 @@ writeFileSync(join(profile, "settings.json"), JSON.stringify({ workspaceDir: joi
 app.setPath("userData", profile);
 app.getLocale = () => "zh-CN";
 app.on("before-quit", (event) => event.preventDefault());
+// Pin the debug port during synchronous evaluation: Chromium ignores --remote-debugging-port once
+// "ready" has fired, so the in-process import below must never race browser startup for it.
+const debugPort = 20000 + Math.floor(Math.random() * 20000);
+process.env.PI_BROWSER_DEBUG_PORT = String(debugPort);
+app.commandLine.appendSwitch("remote-debugging-port", String(debugPort));
+app.commandLine.appendSwitch("remote-debugging-address", "127.0.0.1");
 require("../out/main/index.js");
 
 async function main() {
@@ -489,7 +495,7 @@ async function main() {
           const panel = document.querySelector(".agent-panel");
           if (!panel || Math.abs(panel.offsetWidth - width) > 1 || !matchMedia(`(prefers-color-scheme: ${theme})`).matches) return false;
           const bounds = (selector) => panel.querySelector(selector)?.getBoundingClientRect();
-          const capture = bounds(".session-screenshot"), send = bounds(".session-bar .send"), bar = bounds(".session-bar"), model = bounds(".model-switcher");
+          const capture = bounds(".session-screenshot"), send = bounds(".session-bar .send"), bar = bounds(".session-bar"), model = bounds(".model-switcher:not(.backend-switcher)");
           return capture?.width === 32 && capture.height === 32 && capture.top === send?.top && capture.right <= send.left &&
             capture.left >= bar.left && send.right <= bar.right && (width === 280 || model.right <= capture.left);
         }, { theme, width }));

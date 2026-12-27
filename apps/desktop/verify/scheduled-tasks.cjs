@@ -74,6 +74,17 @@ async function main() {
   const morning = new Date(2027, 0, 4, 9, 0).getTime();
   let clock = morning;
   Date.now = () => clock;
+  // Chromium reads --remote-debugging-port once, during browser startup, and silently ignores the
+  // switch once "ready" has fired. This in-process harness has awaited before importing the app
+  // module (server.listen / profile writes), so the app's own appendSwitch inside main() would lose
+  // that race and the agent-side browser tools would lose their CDP server. Pin the port here,
+  // during synchronous entry evaluation (always before browser startup finishes), and hand it to
+  // the app through the environment.
+  const debugPort = 20000 + Math.floor(Math.random() * 20000);
+  process.env.PI_BROWSER_DEBUG_PORT = String(debugPort);
+  app.commandLine.appendSwitch("remote-debugging-port", String(debugPort));
+  app.commandLine.appendSwitch("remote-debugging-address", "127.0.0.1");
+
   await import("../out/main/index.js");
   const win = await until("browser window", () => BrowserWindow.getAllWindows()[0]);
   win.setContentSize(780, 680);
