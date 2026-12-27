@@ -57,7 +57,10 @@ export class AgentCursor implements CursorInput {
     entry.queue.push(item);
     while (entry.queue.length > QUEUE_LIMIT) {
       const move = entry.queue.findIndex((queued) => queued.kind === "event" && (queued.event.kind === "move" || queued.event.kind === "drag"));
-      entry.queue.splice(move >= 0 ? move : 0, 1);
+      // A dropped hide leaves the overlay on the page: drop the oldest event instead, and only a
+      // queue of hides (identical, the newest suffices) drops its oldest hide.
+      const event = entry.queue.findIndex((queued) => queued.kind === "event");
+      entry.queue.splice(move >= 0 ? move : event >= 0 ? event : 0, 1);
     }
     if (entry.draining) return;
     entry.draining = true;

@@ -97,3 +97,27 @@ test("wheel and text labels, and a label on a standalone mouse move, end with th
     assert.deepEqual(gesture(state, [{ kind: "move", x: 4, y: 4 }, { kind: "press", x: 4, y: 4 }, { kind: "release", x: 4, y: 4 }]), [undefined, "Click", "Click"]);
   }
 });
+
+test("a queued hide survives queue overflow instead of being trimmed", { timeout: 10_000 }, async () => {
+  const { AgentCursor } = await import("../apps/desktop/src/main/agent-cursor.ts");
+  let release;
+  const stalled = new Promise((resolve) => { release = resolve; });
+  const calls = [];
+  const contents = {
+    id: 1,
+    isDestroyed: () => false,
+    executeJavaScriptInIsolatedWorld: async (_world, [{ code }]) => {
+      calls.push(code);
+      if (calls.length === 1) await stalled;
+      return true;
+    },
+  };
+  const cursor = new AgentCursor();
+  const labels = new CursorLabelState();
+  cursor.input(contents, { kind: "press", x: 1, y: 1 }, labels); // starts draining; the first page call stalls
+  cursor.hide(contents); // queued behind it
+  for (let i = 0; i < 16; i++) cursor.input(contents, { kind: "press", x: 2, y: 2 }, labels); // overflows the 16-item queue
+  release();
+  while (calls.length < 17) await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(calls[1], "window.__piAgentCursor ? (window.__piAgentCursor.hide(), true) : false");
+});

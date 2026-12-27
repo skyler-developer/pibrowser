@@ -1,12 +1,22 @@
 // Resolution hook for plain-Node tests that import agent-core/desktop TS sources directly: retries a
 // relative import the way the TypeScript build does — extensionless gets a .ts suffix, a .js
-// specifier maps to its .ts source. Workspace package names resolve to their src entry (they have
-// no built dist in the test tree). Loaded via module.register() from the tools tests; not part of
-// app code.
+// specifier maps to its .ts source, a `?raw` import reads the file as text. Workspace package names
+// resolve to their src entry (they have no built dist in the test tree). Main-process modules that
+// import electron at runtime get a stub with the locale, so tests can reach the logic around it.
+// Loaded via module.register() from the tools tests; not part of app code.
+
+import { readFile } from "node:fs/promises";
 
 const WORKSPACE_PREFIX = "@pibrowser/agent-core/src/";
+const ELECTRON_STUB = "pibrowser-test:electron";
+const RAW_SUFFIX = "?raw";
 
 export async function resolve(specifier, context, next) {
+  if (specifier === "electron") return { url: ELECTRON_STUB, shortCircuit: true };
+  if (specifier.startsWith(".") && specifier.endsWith(RAW_SUFFIX)) {
+    const file = new URL(specifier.slice(0, -RAW_SUFFIX.length), context.parentURL);
+    return { url: file.href + RAW_SUFFIX, shortCircuit: true };
+  }
   if (specifier === "@pibrowser/agent-core/cli") {
     const source = new URL("../packages/agent-core/src/cli-protocol.ts", import.meta.url).href;
     return await next(source, context);
@@ -23,4 +33,15 @@ export async function resolve(specifier, context, next) {
     if (!/\.[cm]?[jt]s$/.test(specifier)) return await next(`${specifier}.ts`, context);
     throw error;
   }
+}
+
+export async function load(url, context, next) {
+  if (url === ELECTRON_STUB) {
+    return { format: "module", source: 'export const app = { getLocale: () => "zh-CN" };\nexport const dialog = {};\n', shortCircuit: true };
+  }
+  if (url.endsWith(RAW_SUFFIX)) {
+    const text = await readFile(new URL(url.slice(0, -RAW_SUFFIX.length)), "utf8");
+    return { format: "module", source: `export default ${JSON.stringify(text)};`, shortCircuit: true };
+  }
+  return next(url, context);
 }
