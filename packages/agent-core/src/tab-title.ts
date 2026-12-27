@@ -12,6 +12,7 @@ export function tabTitle(open: Page, timeoutMs: number = TAB_TITLE_TIMEOUT_MS): 
     open.title().catch(() => ""), // past the deadline the original promise stays pending until page teardown; bounded, acceptable
     new Promise<string>((resolve) => {
       timer = setTimeout(() => resolve(""), timeoutMs);
+      timer.unref();
     }),
   ]).finally(() => {
     if (timer) clearTimeout(timer);

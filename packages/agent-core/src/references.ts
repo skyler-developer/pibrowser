@@ -37,6 +37,7 @@ async function boundedRead<T>(read: Promise<T>, signal: AbortSignal | undefined,
   const stopped = new Promise<null>((resolve) => {
     onAbort = () => resolve(null);
     timer = setTimeout(onAbort, timeoutMs);
+    timer.unref();
     if (signal?.aborted) onAbort();
     else signal?.addEventListener("abort", onAbort, { once: true });
   });

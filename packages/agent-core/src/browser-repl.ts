@@ -542,6 +542,7 @@ export class BrowserRepl {
           ? uncertain(stopReason.message, stopReason.source)
           : uncertain("Browser worker exited; verify page state before retrying.", this.closed ? "finish" : "worker_exit"));
         const timer = setTimeout(timedOut, deadlineMs);
+        timer.unref();
         const completed = (message: { type: string; result?: ReplWorkerResult; issue?: BrowserIssue }) => {
           if (message.type === "hostIssue" && message.issue) {
             streamedIssues.push(message.issue);

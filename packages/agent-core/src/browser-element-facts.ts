@@ -74,6 +74,7 @@ export function isActionabilityFailure(message: string): boolean {
 function withinBudget<T>(promise: Promise<T>, budgetMs: number): Promise<T | undefined> {
   return new Promise((resolve) => {
     const timer = setTimeout(() => resolve(undefined), budgetMs);
+    timer.unref();
     const done = (value: T | undefined) => {
       clearTimeout(timer);
       resolve(value);
