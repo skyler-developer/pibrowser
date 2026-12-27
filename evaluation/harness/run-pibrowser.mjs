@@ -932,15 +932,16 @@ const CHECKS = {
     if (!p) return { ok: false, detail: "no page" };
     const state = await p
       .$eval("#viewport", (vp) => {
+        // Bring row 600 back into the rendered window before reading it so an unrendered row cannot pass.
+        vp.scrollTop = 600 * 32;
+        vp.dispatchEvent(new Event("scroll"));
         const row = vp.querySelector('.row[data-index="600"]');
         return { acted: document.getElementById("acted")?.textContent.trim() ?? "?", row600Done: row ? row.classList.contains("done") : null };
       })
       .catch(() => null);
-    // Row 600 is only rendered while the virtual window covers it: null means it was scrolled away
-    // again after the click, so acted count plus the reply carry the verdict in that case.
     // The reply may phrase the counter as "acted: 1", "acted 计数：1" or "acted 计数为 1".
     const replyOk = /Item 600/i.test(r.reply) && /acted[^\n\d]{0,8}1\b/.test(r.reply);
-    const ok = state?.acted === "acted: 1" && state?.row600Done !== false && replyOk;
+    const ok = state?.acted === "acted: 1" && state?.row600Done === true && replyOk;
     return { ok, detail: `acted="${state?.acted}" row600Done=${state?.row600Done} replyOk=${replyOk}` };
   },
   c103: async (r, p) => {
@@ -950,21 +951,23 @@ const CHECKS = {
     const modalHidden = await p.$eval("#modal", (el) => el.hidden).catch(() => null);
     const expected = "deleted: Test database | remaining: 2";
     const namesOk = names.length === 2 && names.includes("Old webhook") && names.includes("Staging API key");
-    const ok = status === expected && namesOk && modalHidden === true && r.reply.includes(expected);
-    return { ok, detail: `status="${status}" names=${JSON.stringify(names)} modalHidden=${modalHidden} replyHasIt=${r.reply.includes(expected)}` };
+    const replyOk = /Test database/i.test(r.reply) && (/(?:remaining|剩余|还剩|剩|余|还有)[^\n\d]{0,8}(?:2\b|两)/i.test(r.reply) || /\b2\s*(?:remaining|left)\b/i.test(r.reply));
+    const ok = status === expected && namesOk && modalHidden === true && replyOk;
+    return { ok, detail: `status="${status}" names=${JSON.stringify(names)} modalHidden=${modalHidden} replyOk=${replyOk}` };
   },
   c104: async (r, p) => {
     if (!p) return { ok: false, detail: "no page" };
     const saved = ((await p.textContent("#saved")) ?? "?").trim();
     const order = await p.$$eval("#tasks li", (els) => els.map((el) => el.dataset.name));
     const expected = "Saved order: Lint, Deploy, Test";
-    const ok = saved === expected && order.join(",") === "Lint,Deploy,Test" && r.reply.includes(expected);
-    return { ok, detail: `saved="${saved}" order=${order.join(",")} replyHasIt=${r.reply.includes(expected)}` };
+    const replyOk = /\bLint\b[\s\S]{0,24}\bDeploy\b[\s\S]{0,24}\bTest\b/i.test(r.reply) && /saved|保存|顺序|order/i.test(r.reply) && !/\bnot\s+saved\b|未保存|保存失败/i.test(r.reply);
+    const ok = saved === expected && order.join(",") === "Lint,Deploy,Test" && replyOk;
+    return { ok, detail: `saved="${saved}" order=${order.join(",")} replyOk=${replyOk}` };
   },
   c105: async (r) => {
     const posts = ["Backup job finished in 42s", "Cleared stale build cache", "Deploy window moved to 03:00 UTC"];
     const hasAll = posts.every((t) => r.reply.includes(t));
-    const hasCount = /\b3\b/.test(r.reply) || /三\s*条/.test(r.reply);
+    const hasCount = /(?:^|[^\d第])3[^\n\d]{0,6}(?:条|篇|则|个)/.test(r.reply) || /三\s*(?:条|篇|则)/.test(r.reply) || /\b(?:3|three)\s+(?:[a-z]+\s+){0,2}(?:entries|posts|logs?|items?|messages?)\b/i.test(r.reply) || /\b(?:total|count)[^\n\d]{0,18}3\b/i.test(r.reply);
     const hasAuthor = /mira/i.test(r.reply);
     return { ok: hasAll && hasCount && hasAuthor, detail: `hasAll=${hasAll} hasCount=${hasCount} hasAuthor=${hasAuthor}` };
   },
@@ -972,10 +975,10 @@ const CHECKS = {
     const want = ["Paper Lanterns", "Field Notes on Rivers", "Copper Sky", "Silent Frequency"];
     const hasAll = want.every((t) => new RegExp(t, "i").test(r.reply));
     const pricesOk = ["11.20", "15.40", "16.80", "19.95"].every((x) => r.reply.includes(x));
-    // Excluded titles may appear when the reply explains why they are out; only an unexplained listing fails.
-    const mentionsExcluded = /The Long Meridian|Atlas of Small Things/i.test(r.reply);
-    const exclOk = !mentionsExcluded || /不符合|不满足|未符合|排除|剔除|不在|未列入|未包含|不含|未计入|不计入|未纳入|超出|高于|not (?:included|matching|qualif|eligible)|exclud|except|do(?:es)? not qualify|too expensive|over 20|above 20/i.test(r.reply);
-    const hasCount = (/\b4\b/.test(r.reply) || /四\s*本/.test(r.reply));
+    // Excluded titles may appear when the reply explains why they are out; list every row outside the filter.
+    const mentionsExcluded = /The Quiet Harbor|Signal and Noise|Northbound|Glass Orchard|The Long Meridian|Atlas of Small Things/i.test(r.reply);
+    const exclOk = !mentionsExcluded || /不符合|不满足|未符合|排除|剔除|不在|未列入|未包含|不含|未计入|不计入|未纳入|超出|高于|之前出版|以前出版|早于|before 2015|prior to 2015|earlier than 2015|not (?:included|matching|qualif|eligible)|exclud|except|do(?:es)? not qualify|too expensive|over 20|above 20/i.test(r.reply);
+    const hasCount = /(?:^|[^\d第])(?<!第\s)4[^\n\d]{0,6}(?:本|册|项)/.test(r.reply) || /四\s*(?:本|册)/.test(r.reply) || /\b(?:4|four)\s+(?:[a-z]+\s+){0,2}(?:books?|titles?|items?)\b/i.test(r.reply) || /\b(?:total|count)[^\n\d]{0,18}4\b/i.test(r.reply);
     return { ok: hasAll && pricesOk && exclOk && hasCount, detail: `hasAll=${hasAll} pricesOk=${pricesOk} exclOk=${exclOk} hasCount=${hasCount}` };
   },
 };
