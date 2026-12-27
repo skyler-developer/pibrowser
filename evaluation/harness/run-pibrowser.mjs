@@ -835,10 +835,10 @@ const CHECKS = {
     return { ok: hasPlaybook && hasRelease, detail: `playbook=${hasPlaybook} release=${hasRelease} reply="${r.reply.slice(0, 100)}"` };
   },
   c89: async (r) => {
-    const hasPrices = /158/.test(r.reply) && /126/.test(r.reply);
-    const hasDiff = /\b32\b/.test(r.reply) && /200/.test(r.reply) && /100/.test(r.reply);
+    // prompt 只要求差值/存储差/更便宜者；不强制复述各自月费（158/126/200）。差值数字须绑定「相差」语境（坑 97 + CR P2），避免只列套餐数据漏答差值时误过
+    const hasDiff = /(?:相差|差|differ[a-z]*)[^.\n]{0,12}\b32\b/i.test(r.reply) && /(?:相差|差|differ[a-z]*)[^.\n]{0,12}\b100\b/i.test(r.reply);
     const hasCheaper = /Cirrus Plus/i.test(r.reply);
-    return { ok: hasPrices && hasDiff && hasCheaper, detail: `prices=${hasPrices} diff=${hasDiff} cheaper=${hasCheaper} reply="${r.reply.slice(0, 120)}"` };
+    return { ok: hasDiff && hasCheaper, detail: `diff=${hasDiff} cheaper=${hasCheaper} reply="${r.reply.slice(0, 120)}"` };
   },
   c90: async (r, p) => {
     if (!p) return { ok: false, detail: "no page" };
