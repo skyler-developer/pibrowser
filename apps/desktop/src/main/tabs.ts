@@ -69,6 +69,9 @@ interface Tab {
   /** Set while a close the model asked for is underway: the page's beforeunload must not ask,
    * because the model cannot answer a native dialog and the modal loop freezes the CDP bridge. */
   taskCloseUnderway?: boolean;
+  /** Reopen Closed Tab entry a user close earns, recorded once the page is destroyed so a close
+   * the page's unload confirmation keeps leaves no phantom entry. */
+  closeHistory?: ClosedTab;
   /** Set while a task controls this page: decides whether a popup the page opens may join the
    * task's scope (absent for task pages, which may open any regular web page), and receives each
    * popup it opens, by tab id. Cleared when the task lets the page go. */
@@ -86,6 +89,13 @@ interface Tab {
 interface ClosedTab {
   url: string;
   title: string;
+}
+
+/** Whether leaving this page asks in the unload dialog (E7). The user's own tab asks, and a user
+ * close runs beforeunload so the question is reached at all; a page the task owns, a tab lent to a
+ * task, or a close the model asked for never asks (ADR 0036). */
+function asksBeforeUnload(tab: Tab): boolean {
+  return !tab.releaseTask && !tab.borrowedForTask && !tab.taskCloseUnderway;
 }
 
 const MAX_CLOSED_TABS = 25;
@@ -591,6 +601,16 @@ export class TabManager {
     view.webContents.on("destroyed", () => {
       tab.log.close();
       tab.consoleLog.close();
+      if (tab.closeHistory) {
+        this.closed.push(tab.closeHistory);
+        if (this.closed.length > MAX_CLOSED_TABS) this.closed.shift();
+      }
+      this.lastSelections.delete(id);
+      const recheck = this.selectionRechecks.get(id);
+      if (recheck) {
+        clearTimeout(recheck);
+        this.selectionRechecks.delete(id);
+      }
       const index = this.order.indexOf(id);
       this.tabs.delete(id);
       this.order = this.order.filter((tabId) => tabId !== id);
@@ -639,10 +659,9 @@ export class TabManager {
     // E7: preventDefault on 'will-prevent-unload' means "allow leaving" - the reverse of the DOM event.
     // The dialog is blocking so the answer is known synchronously.
     view.webContents.on("will-prevent-unload", (event) => {
-      // A page the task owns, a tab the user lent to a task, or a close the model asked for never
-      // asks: the model cannot answer a native dialog, which would block the main process and the
-      // task's CDP bridge with it (ADR 0036). Claiming the tab hands its unload decision to the task.
-      if (tab.releaseTask || tab.borrowedForTask || tab.taskCloseUnderway) {
+      // The model cannot answer a native dialog, which would block the main process and the task's
+      // CDP bridge with it (ADR 0036). Claiming the tab hands its unload decision to the task.
+      if (!asksBeforeUnload(tab)) {
         event.preventDefault();
         return;
       }
@@ -655,6 +674,8 @@ export class TabManager {
         detail: "所做的更改可能不会被保存。",
       });
       if (choice === 0) event.preventDefault();
+      // 留在本页: the tab stays, so this close earns no Reopen Closed Tab entry.
+      else tab.closeHistory = undefined;
     });
     // Chrome gives what a page launches with window.open / target=_blank a tab beside the opener.
     // With no handler Electron would create an unmanaged BrowserWindow instead. A task page (one
@@ -838,20 +859,17 @@ export class TabManager {
     this.activate(this.order[next] ?? null);
   }
 
+  /** Closes a tab the user chose to close (close button, Cmd-W, Close Other Tabs, an extension's
+   * tabs.remove). The page answers its beforeunload first: 留在本页 keeps the tab and no history
+   * entry; a page the task owns or a tab lent to a task closes directly. */
   close(id: string): void {
     const tab = this.tabs.get(id);
     if (!tab) return;
     if (this.order.length === 1 && this.options.beforeCloseLastTab()) return;
     const url = this.displayUrl(tab);
-    if (url && url !== HOME_URL) this.closed.push({ url, title: tab.view.webContents.getTitle() });
-    if (this.closed.length > MAX_CLOSED_TABS) this.closed.shift();
-    this.lastSelections.delete(id);
-    const recheck = this.selectionRechecks.get(id);
-    if (recheck) {
-      clearTimeout(recheck);
-      this.selectionRechecks.delete(id);
-    }
-    tab.view.webContents.close();
+    if (url && url !== HOME_URL) tab.closeHistory = { url, title: tab.view.webContents.getTitle() };
+    // Electron runs beforeunload only on request: without the option the page never gets to ask.
+    tab.view.webContents.close(asksBeforeUnload(tab) ? { waitForBeforeUnload: true } : undefined);
   }
 
   /** Closes the active tab (menu Close Tab / Cmd-W when the renderer has no focused element). */
