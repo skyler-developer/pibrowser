@@ -59,7 +59,7 @@ A → B → C 有依赖；D 在 C 之后；E 最后。
 
 | 阶段 | 验证方式 | 通过标准 |
 |---|---|---|
-| A | CDP 打开并操作三张页面 | 通过：两层 iframe 内可填表、可点按钮；虚拟列表滚到第 500 行只渲染附近行、可点击；终端用 canvas 渲染器（DOM 无输出文本）、可输入并回显。`@xterm/xterm@5.5.0` + addon-fit 0.10.0 + addon-canvas 0.7.0，均无安装脚本；运行时文件由 `pnpm --filter @oab/desktop vendor` 复制到 git 忽略的 `vendor/`。**已完成** |
+| A | CDP 打开并操作三张页面 | 通过：两层 iframe 内可填表、可点按钮；虚拟列表滚到第 500 行只渲染附近行、可点击；终端用 canvas 渲染器（DOM 无输出文本）、可输入并回显。`@xterm/xterm@5.5.0` + addon-fit 0.10.0 + addon-canvas 0.7.0，均无安装脚本；运行时文件由 `pnpm --filter @pibrowser/desktop vendor` 复制到 git 忽略的 `vendor/`。**已完成** |
 | B | 场景任务实跑 | 通过：`frame` 参数贯穿 9 个工具（`frameLocator`）；`page_keyboard_type` / `page_key_press` 可在终端输入；`page_scroll` 后 `page_read` 读到新行；`page_click` 加 `force`。工具数 14 → 18。**已完成** |
 | C | `verify:bench` 单次 | 首轮单跑：iframe 3/3、虚拟列表 3/3、终端 3/3。调优两处后耗时：F2 65 s → 9 s，T1 47 s → 11 s。**已完成** |
 | D | `verify:bench` 重复运行 | **9 轮完整重复，12 个任务 120/120 通过，0 失败**（原始记录：`2026-11-29-m0-capability-bench.jsonl`）。平均耗时：research 13.3 s、extract 6.7 s、batch 4.0 s、frames 3.5–4.6 s、list 3.1–7.3 s、term 10–20 s。**已完成** |

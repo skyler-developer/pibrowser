@@ -1,6 +1,6 @@
 # C-composer-project-selected — 项目已选态（B-013 对齐）
 
-对比日期：2026-12-12。驱动：CDP（Tabbit 9333 实例 / OAB 调试端口）。
+对比日期：2026-12-12。驱动：CDP（Tabbit 9333 实例 / PIB 调试端口）。
 
 ## 结论
 
@@ -15,12 +15,12 @@
 - 头部行右端为权限选择（完全访问 ∨），不属于项目选择本格。
 - 数据：`tabbit-chip-cdp.json`（样式链与子元素）、`tabbit-taskbar-topology.json`（composer 卡片子区拓扑：taskBar 在上、输入卡在下）。
 
-## OAB 改造后实测（CDP 截图与几何）
+## PIB 改造后实测（CDP 截图与几何）
 
 - 未选：`.composer-project-row` 内 folder 图标 +「选择项目」入口（前景全色，对齐 Tabbit 未选态白字；悬停 agent-hover 胶囊；未选态悬停不影响 folder）。
 - 已选：28px 胶囊 chip（999px 圆角、0 8px 内边距、13px/20px、14px folder 图标、截断，颜色映射 PIB token）；悬停 chip 时 folder 淡出、同位 ×（24×28，`left: 3px` 中心重合）淡入，移开恢复；行位于 `.agent-input` 卡外正上方（composer 网格 gap 8px + `margin-bottom: -2px` = 6px，与 Tabbit 一致）。
 - CDP 几何复验：未选行 y=694 h=28（底 722），输入卡 y=728 → 间距恰为 6px；hover 复核：默认 clear opacity 0/pointer-events none（folder 1），悬停 clear 1/folder 0，× 中心 295 = folder 中心 295，点击 × 解除关联回「选择项目」，未选态悬停 folder 不受影响。
-- 截图：`docs/research/ai-feature-clicktest/screenshots/2026-12-12/b013-oab/`（unselected / menu-open / selected）；hover 态截图见当轮验证记录（/tmp 已清理，形态同 Tabbit 截图）。
+- 截图：`docs/research/ai-feature-clicktest/screenshots/2026-12-12/b013-pib/`（unselected / menu-open / selected）；hover 态截图见当轮验证记录（/tmp 已清理，形态同 Tabbit 截图）。
 - 验证：`shell-ui` verify 全量 27/27 PASS（含项目选择段：cancel/persist/search/focus、id-only prompt binding、切换运行中会话开新草稿、取消关联按钮分支含 hover 门控默认隐藏断言）。
 
 ## 残留差异（进台账/矩阵）

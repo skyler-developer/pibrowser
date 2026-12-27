@@ -17,7 +17,7 @@
 
 - Tabbit 实测资料确认本地历史按项目分组、文件夹是本地任务授权维度；项目选择器的具体二级菜单未被实测覆盖。
 - DeepSeek Harness 将 Workspace 绑定到 Session cwd，切换是导航而非停止任务；PI-Desktop 在新建会话前激活项目，并保存最近项目与当前项目。
-- OAB 目前只有全局 `workspaceDir`，worker 从进程级 settings 读取 cwd 和交付物根；ADR 0013 已允许并行会话，因此项目路径必须成为会话配置，不能作为新的 worker 全局值。
+- PIB 目前只有全局 `workspaceDir`，worker 从进程级 settings 读取 cwd 和交付物根；ADR 0013 已允许并行会话，因此项目路径必须成为会话配置，不能作为新的 worker 全局值。
 - 会话仍归属标签页（ADR 0014）；项目选择只改变当前标签正在查看的对话，不移动浏览器标签。
 
 ## 4. 约束（Constraints）
@@ -71,7 +71,7 @@
 
 ## 10. 意外与发现（Surprises & Discoveries）
 
-- OAB 已有并行会话，直接增加全局 `activeProject` 并让 worker 从 settings 读取会造成真实的数据串写风险，因此实现必须先收拢 cwd 所有权，再增加 UI。
+- PIB 已有并行会话，直接增加全局 `activeProject` 并让 worker 从 settings 读取会造成真实的数据串写风险，因此实现必须先收拢 cwd 所有权，再增加 UI。
 - 现有内置 `write` 与 docx/xlsx 工具共用同一工作根；项目选择需要同时调整文件事件路径和 Finder reveal 白名单。
 - 真实 Electron 验收发现 280px 侧栏的模型行横向溢出，改为项目与模式/发送同行、模型/token 第二行；完整 280/360/560 矩阵随后通过。
 - 最近 24 项淘汰会让旧项目 id 无法解析；最终由主进程从匹配 sessionFile + projectId 的任务快照恢复并重新校验，不采信渲染层路径，也不改变默认项目。

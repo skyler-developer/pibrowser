@@ -60,7 +60,7 @@
 | 阶段 | 验证方式 | 通过标准 |
 |---|---|---|
 | A | 手动加 CDP 脚本 | 通过：经 CDP 在地址栏输入 `openai` 回车，当前标签页导航到 `https://www.bing.com/search?q=openai`，地址栏与标题同步更新；新标签页默认打开必应；前进/后退/刷新按钮按历史状态启用。**已完成（2026-11-29）** |
-| B | `pnpm dev` 加日志 | 通过：主进程按路径 fork `@oab/agent-core/worker`，经 `MessagePort` 推送标签页注册表；Agent 在真实壳里对激活标签页执行 `page_read` 成功。**已完成（2026-11-29）** |
+| B | `pnpm dev` 加日志 | 通过：主进程按路径 fork `@pibrowser/agent-core/worker`，经 `MessagePort` 推送标签页注册表；Agent 在真实壳里对激活标签页执行 `page_read` 成功。**已完成（2026-11-29）** |
 | C | 手动 | 通过：输入任务后状态变 running，工具调用逐条出现（含耗时），完成后回到 idle 并显示回复；面板显示激活标签页。**停止按钮**只验证了取消链路接通，未在任务进行中实际点过——留给阶段 E 试用。 |
 | D | 手动加 `verify:agent` 回归 | 工具已补齐 14 个（含 `page_type` / `page_press` / `page_select_option` / `page_hover` / `page_scroll_into_view` / `page_read`），人设提示词整理为 `src/prompt.ts`，权限门按决定不注册。三个试用场景待阶段 E 由用户实测。 |
 | E | 试用记录 | 用户试用未发现问题（含中文任务、搜索框填入并回车）；Stop 按钮经 CDP 在任务进行中实测：33 ms 内回到 idle、工具流水停止增长、之后可继续下任务。试用期间发现的两处显示问题已修（Agent 气泡尾部换行、工具调用「开始」行残留 running 样式）。**已完成（2026-11-29）** |

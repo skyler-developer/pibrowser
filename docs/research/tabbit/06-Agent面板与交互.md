@@ -91,7 +91,7 @@
 - 粘贴时原样保存（4000×4000 PNG 仍为 4000×4000）；原生层通过 `https://tabbit.local/__chat_image_attachment__/temp-<毫秒>-<随机>-<文件名>` 供预览，响应头 `content-type: image/png`、`x-tabbit-expires-at`（24 小时）；位图无文件名时叫 `image.png`，截图叫 `SelectedImage_<时间>.png`。
 - 本地任务发送时：原生层 `tabLocalAgent.persistImageAttachment` 把图片落盘到 `…/Local Agent/Temp Attachments/<会话 uuid>/<uuid>.png` 并复制到 `Audited/`；消息文本用 `@image.png` 占位，并追加 `<image name=[Image #1] path="…">` + base64 PNG；**送模型的是长边缩到 2048 的副本**（3014×1734 → 2048×1178），磁盘与预览仍是原图。
 - **发送后的回显**：历史列表的行只有标题文字，没有缩略图或图片角标；会话里的用户消息不放大图，图片是**行内小 chip**（20px 圆角缩略图 + `image.png`），与提问文字同处一个气泡、同一行，缩略图不可用时回退为回形针图标；指针移到 chip 上时，在 chip 下方浮出**原始尺寸预览**（320×200，非模态、压在正文上），移开即消失；点击 chip 没有其他动作。云端模式发送时图片上传到对象存储（带签名的 URL，约 2 天有效），重开会话后 chip 从该 URL 加载缩略图。
-- 对 OAB 的启示：粘贴时不动像素、发送时才缩放，OAB 直接复用 pi 的自动缩放（长边 2000）；回显采用同样的行内 chip 形态，并随任务保存草稿的文本形式以还原 chip 在文字中的位置。见 [ARCHITECTURE「Pasted images」](../../../ARCHITECTURE.md#pasted-images)。
+- 对 PIB 的启示：粘贴时不动像素、发送时才缩放，PIB 直接复用 pi 的自动缩放（长边 2000）；回显采用同样的行内 chip 形态，并随任务保存草稿的文本形式以还原 chip 在文字中的位置。见 [ARCHITECTURE「Pasted images」](../../../ARCHITECTURE.md#pasted-images)。
 
 ## 5. 引用与妙招调用 [实测]
 

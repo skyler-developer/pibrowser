@@ -2,7 +2,7 @@
 
 - 版本：v1.0
 - 性质：对标调研。核心材料为公众号逆向分析文章（非官方），Codex App 与 ego lite 的内部实现细节**均未经本仓库独立验证**；引用其结论时须保留此标注。
-- 回答的问题：新一代 Browser Use 的通用主链路是什么；Codex / ego lite / Tabbit / OpenAgentBrowser 在感知、执行、通道、安全四层的实现差异；对本项目的可借鉴点。
+- 回答的问题：新一代 Browser Use 的通用主链路是什么；Codex / ego lite / Tabbit / PI 浏览器在感知、执行、通道、安全四层的实现差异；对本项目的可借鉴点。
 
 ---
 
@@ -49,28 +49,28 @@ Tabbit 与两家同属 Code-Act 派，但在关键处走第三条路（对照 [t
 
 三方共同点印证了本仓库双范式设计的两个前提：原子工具路线的上下文经济学失败是行业共识；「模型写整段代码」必须配套结构化回执（receipt/outcome/nextAction）与任务级页面隔离。
 
-## 4. 与 OpenAgentBrowser 的对比（2026-12-07 时点快照）
+## 4. 与 PI 浏览器的对比（2026-12-07 时点快照）
 
-> 下表记录首版撰写时的实现状态，不反映 ADR 0018 之后的本机 per-task REPL + 真实 Playwright、ADR 0024 的对话单工具 `browser`（移除 `page_evaluate`）与 ADR 0030 的取消 bash 破坏性命令门；表中「OAB 现状」不作现行能力引用，现行实现见 [源码地图](../../ARCHITECTURE.md)。
+> 下表记录首版撰写时的实现状态，不反映 ADR 0018 之后的本机 per-task REPL + 真实 Playwright、ADR 0024 的对话单工具 `browser`（移除 `page_evaluate`）与 ADR 0030 的取消 bash 破坏性命令门；表中「PIB 现状」不作现行能力引用，现行实现见 [源码地图](../../ARCHITECTURE.md)。
 
-| 维度 | OAB 现状 | 文章方案 | 评估 |
+| 维度 | PIB 现状 | 文章方案 | 评估 |
 |---|---|---|---|
 | 工具形态 | 探索式：N 个 Playwright 薄镜像工具；批量：codemode 生成整段 JS | 单一 Code-Act 入口 | 探索式仍是「一动作一往返」，即文章批评的上下文经济学问题；批量范式已对齐。缓解方向见 §5.1 |
 | 感知层 | locator → 精简可交互 DOM → 截图+坐标；无编号树、无 diff | 编号树 + diff-only（Codex）/ 视口快照（ego） | 无自研快照层，单轮 token 成本高于 Codex 的 diff 路线；但符合 Tabbit「不发明表示」原则。两派取舍，非缺陷 |
-| Grounding | Playwright locator（引擎内穿透 Shadow DOM/iframe + actionability） | 编号反查（Codex）/ @ref+loc 双轨（ego） | OAB 与 ego 的 loc 选择器路线同源，三者中最简单；「training data > prompt」下 locator 是模型最熟的定位语法 |
-| 执行位置 | QuickJS 沙箱（pi codemode），工具 RPC 间接调用 | 全权 Node REPL（Codex/ego/Tabbit 均是） | OAB 是四方中唯一硬沙箱：ego 需 Proxy 拦截的「控制层误写 `document`」幻觉在 QuickJS 天然不存在。代价是每次工具调用一次 RPC 往返 + 状态 JSON ≤1MB（ADR 0002 已知取舍） |
+| Grounding | Playwright locator（引擎内穿透 Shadow DOM/iframe + actionability） | 编号反查（Codex）/ @ref+loc 双轨（ego） | PIB 与 ego 的 loc 选择器路线同源，三者中最简单；「training data > prompt」下 locator 是模型最熟的定位语法 |
+| 执行位置 | QuickJS 沙箱（pi codemode），工具 RPC 间接调用 | 全权 Node REPL（Codex/ego/Tabbit 均是） | PIB 是四方中唯一硬沙箱：ego 需 Proxy 拦截的「控制层误写 `document`」幻觉在 QuickJS 天然不存在。代价是每次工具调用一次 RPC 往返 + 状态 JSON ≤1MB（ADR 0002 已知取舍） |
 | 通道 | 回环随机端口 + `connectOverCDP`（ADR 0003） | CDP / Mojo IPC / 继承 fd | 暴露面四方最大，调研已标注待补 token 校验；去端口化（ego/Tabbit）是自有内核红利，Electron 壳拿不到 |
 | 安全 | 双模式权限（ADR 0005）+ 硬编码终点动作类别门（ADR 0006） | Guardian 分类器 / 内核硬拒绝 | Electron 无自有内核做不了 ego 的进程级拦截；终点门是硬编码类别启发式，比分类器粗糙但可预测、可解释 |
 | 防注入 | 无专门机制 | Codex：标签列表标 untrusted、@Tab 漂移 fail-closed | 可低成本借鉴，见 §5.3 |
 
-## 5. 对 OAB 的启示
+## 5. 对 PIB 的启示
 
 1. **探索式范式可局部 Code-Act 化**：不可预测任务单步决策仍走观察-动作循环，但「翻几页表格找一条记录」「填一个带下拉的表单」这类局部可预测片段，应允许规划器把多步打包成一段脚本下发（codemode 已具备执行条件），省往返。属规划器的粒度选择问题，不改变双范式架构。
 2. **回执语义**：工具返回值附带操作后 `outcome`（`urlChanged`、`pageCount` 等），错误附带 `nextAction`；与 Tabbit 回执设计同构，成本低的工程补丁。
 3. **prompt injection 防护**：把标签页列表等网页来源内容显式标注 untrusted；`@` 引用的标签页若 URL 漂移应 fail-closed 报错而不是继续用旧引用。落点在架构 §2.2 上下文管理器。
 4. **click probe 问题待验证**：桌面端后台窗口遮挡可致输入事件派发超时但实际生效，重试即双击。Electron 常驻用户桌面同样会遇到。应作为一条待验证项立项（架构设计 §12.1 已不再收新项，随任务写进对应 ExecPlan），用 `BrowserWindow` 失焦场景实测 Playwright `connectOverCDP` 是否复现。
 5. **「自有 Chromium 是巨大优势」的论断**：与 ADR 0003 及架构 §1「为后期 Chromium fork 留迁移路径」的设计预留一致——壳与 Agent 解耦、Playwright 只在 browser-adapter 侧，是保留这条迁移路径的前提，反向确认其长期价值。
-6. **ego 的无状态视口快照 vs Codex 的有状态 diff**：若未来 OAB 自研页面表示层（MVP 不做），无状态路线容错性更好，符合纯本地、多模型 BYOK 的产品定位——用户换模型不应导致 diff 状态错位。
+6. **ego 的无状态视口快照 vs Codex 的有状态 diff**：若未来 PIB 自研页面表示层（MVP 不做），无状态路线容错性更好，符合纯本地、多模型 BYOK 的产品定位——用户换模型不应导致 diff 状态错位。
 
 ## 来源
 
@@ -81,5 +81,5 @@ Tabbit 与两家同属 Code-Act 派，但在关键处走第三条路（对照 [t
 
 | 日期 | 版本 | 变更内容 |
 |---|---|---|
-| 2026-12-07 | v1.0 | 首版：整理文章主链路与两产品实现对比，交叉 Tabbit 实测调研与 OAB 架构，形成六条启示 |
+| 2026-12-07 | v1.0 | 首版：整理文章主链路与两产品实现对比，交叉 Tabbit 实测调研与 PIB 架构，形成六条启示 |
 | 2026-12-20 | v1.0（纠错） | §4 标题与表前注明为 2026-12-07 时点快照，补 ADR 0018/0024/0030 指针 |

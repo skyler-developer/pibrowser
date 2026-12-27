@@ -23,7 +23,7 @@
 
 ## 3. 背景（Context）
 
-Tabbit 2.0.45 的源码与本机实测证明：其优势是独立于脚本 return 自动记录 `issuesDelta`，而不是自动恢复所有任务；脚本 catch 后仍可为 succeeded，目标内容未就绪仍需显式核对。OAB 当前已有 120 秒死线、90 秒空闲、request_id JSONL 回执和专用页边界，但缺少结构化页面异常、取消证据和异步回执查询。
+Tabbit 2.0.45 的源码与本机实测证明：其优势是独立于脚本 return 自动记录 `issuesDelta`，而不是自动恢复所有任务；脚本 catch 后仍可为 succeeded，目标内容未就绪仍需显式核对。PIB 当前已有 120 秒死线、90 秒空闲、request_id JSONL 回执和专用页边界，但缺少结构化页面异常、取消证据和异步回执查询。
 
 当前工作区已有未提交的 REPL 实现与验证改动，本任务在其上增量完成，不回退、不覆盖无关修改。
 
@@ -87,7 +87,7 @@ Tabbit 2.0.45 的源码与本机实测证明：其优势是独立于脚本 retur
 
 - 已交付：导航/网络/页面异常自动留证，catch 不再吞掉导航错误；所有 XHR/fetch 方法（含 POST）均有失败证据；`queued/running/query_receipt` 与双预算可用；旧 journal fail closed；Stop 与 deadline 返回恢复字段。
 - UI 已交付：六种任务结局、当前 prompt 的回执状态、跨标签切换恢复、历史回放、scratch/result/login-handoff/user-original 角色和两种标签栏徽标；280/360/560px 不横向溢出。
-- 已验证：`pnpm typecheck`、`pnpm lint`、`pnpm test`（125/125）、`pnpm build`、`pnpm verify:task-browser`（含 worker_exit、同 ID 在途合并）、`electron verify/main.cjs --repl`（12/12）均通过；`OAB_VERIFY_ONLY=model ... verify:ui` 通过；历史回放单测覆盖回执折叠与警告结局。
+- 已验证：`pnpm typecheck`、`pnpm lint`、`pnpm test`（125/125）、`pnpm build`、`pnpm verify:task-browser`（含 worker_exit、同 ID 在途合并）、`electron verify/main.cjs --repl`（12/12）均通过；`PI_BROWSER_VERIFY_ONLY=model ... verify:ui` 通过；历史回放单测覆盖回执折叠与警告结局。
 - 独立 CR：初审无 P0，两个 P1（journal 拒绝未处理、跨 prompt 状态污染）已修复并补测试；复审通过。POST API 失败覆盖在复审后补齐并再次通过真实全链路。
 - 未全绿项：完整 `verify:ui` 在本次场景通过后，曾在既有 Markdown「代码下载」和「运行中切换项目并打开空白草稿」阶段超时；垂直标签栏也曾在另一轮出现一次新建标签超时，下一轮通过。未把这些未解决项记为通过，也未修改无关 Markdown 或项目选择实现。
 - 未覆盖：真实付费模型、token/成功率收益复测、真实登录/提交/支付。

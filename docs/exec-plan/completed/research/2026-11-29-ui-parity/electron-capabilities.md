@@ -1,6 +1,6 @@
 # Electron 45 浏览器 UI 特性覆盖度调研报告
 
-**项目**：OpenAgentBrowser（Electron 独立浏览器，React+TS 壳，主进程摆放原生 WebContentsView）
+**项目**：PI 浏览器（Electron 独立浏览器，React+TS 壳，主进程摆放原生 WebContentsView）
 **目标**：对每个 Chrome 桌面版（macOS）基础 UI 特性，给出精确 API 名、能拿到什么、缺什么、成熟度与已知问题。
 **文档基线**：electronjs.org/docs/latest（当前 stable 即 45.x 线；引用时以 `docs/latest` 链接给出，API 名均已逐一核对官方文档原文）。
 

@@ -9,7 +9,7 @@
 
 把当前「DeepSeek 或一个 OpenAI 兼容端点 + 全局单 Key + 手填模型 ID」升级为完整的 BYOK 模型配置：
 
-1. 供应商列表与聊天模型列表直接来自 OAB 当前锁定版本的 pi，不再为每个内置供应商手填 Base URL 或模型 ID。
+1. 供应商列表与聊天模型列表直接来自 PIB 当前锁定版本的 pi，不再为每个内置供应商手填 Base URL 或模型 ID。
 2. 用户按供应商保存独立 API Key，切换供应商后选择该供应商的模型；已保存的 Key 和上次模型选择互不覆盖。
 3. 支持添加多个自定义供应商，覆盖 `openai-completions` 与 `anthropic-messages` 两种响应格式；支持自动获取模型列表，失败时仍可手动维护模型。
 4. 设置页负责完整配置，Agent 输入区提供轻量模型切换；运行中的任务不被切换打断，任务记录能说明实际使用了哪个模型。
@@ -35,7 +35,7 @@
 - 不承诺首版支持 pi 的 Bedrock、Vertex、Azure、需要额外账号 ID 的供应商，以及只有 OAuth 的供应商。
 - 不开放 pi 的自定义 provider extension、任意响应协议、任意请求头或全部 `compat` 字段。
 - 不做 classifier、image generation 模型选择；本功能只选择 Agent 对话与工具调用所需的 chat models。
-- 不自动从 pi.dev 更新目录，不在后台访问供应商；目录随 OAB 锁定的 pi 版本更新。
+- 不自动从 pi.dev 更新目录，不在后台访问供应商；目录随 PIB 锁定的 pi 版本更新。
 - 不用付费的最小生成请求做「连接测试」，不把「Key 已保存」表述为「Key 已验证」。
 - 不做自动模型路由、按价格排序、失败自动切换模型、温度等采样参数配置。
 - 不新增顶层 package，不改变浏览器工具、权限模式或终端动作门。
@@ -55,7 +55,7 @@
 - `ModelRuntime.getProviders()` / `getModels(providerId)` 可读取不依赖凭据的本地目录；`getAvailable()` 会按认证状态过滤，不适合用来展示待配置的完整目录。
 - 内置模型带有名称、API、Base URL、输入模态、reasoning、上下文窗口、最大输出、价格等元数据。
 - 自定义供应商可通过公开的 `ModelRuntime.registerProvider()` 注入；`api` 支持 `openai-completions` 与 `anthropic-messages`，无需把 Key 写进 `models.json`。
-- pi 没有通用 `GET /models` 拉取器；动态发现由具体 provider 自己实现。因此 OAB 的自定义端点发现是一个薄适配层，不应假设所有兼容端点都实现该接口。
+- pi 没有通用 `GET /models` 拉取器；动态发现由具体 provider 自己实现。因此 PIB 的自定义端点发现是一个薄适配层，不应假设所有兼容端点都实现该接口。
 - pi 同时存在 API Key、OAuth、云环境凭据和额外配置等认证方式，不能把全部内置供应商无差别渲染成「只需 Key」。
 - 参考：pi 仓库的 `packages/coding-agent/docs/models.md`、`docs/models-configuration.md` 与 `src/core/model-runtime.ts`。
 
@@ -179,7 +179,7 @@
 | UI | 浅色 / 深色、设置页与 280 / 360 / 560px 面板、减少动态效果 | 无溢出、遮挡、点击穿透；键盘可完成；焦点可见且关闭菜单后归还；状态不依赖颜色 |
 | 真实 API（需用户同意） | 至少 DeepSeek 内置、一个 OpenAI 兼容自定义、一个 Anthropic 兼容自定义 | 各完成一次普通回复与一次浏览器工具调用；失败记录供应商原文但不泄露 Key |
 
-不逐一调用目录中的所有供应商。「来自 pi 目录」表示配置与协议来自 pi，不等于 OAB 已对每家供应商做真实账号兼容性认证。
+不逐一调用目录中的所有供应商。「来自 pi 目录」表示配置与协议来自 pi，不等于 PIB 已对每家供应商做真实账号兼容性认证。
 
 ## 7. 风险（Risks）
 
@@ -255,7 +255,7 @@
 ## 10. 意外与发现（Surprises & Discoveries）
 
 - pi 的 `getAvailable()` 与认证状态相关；设置页要展示「尚未配置 Key 的供应商有哪些模型」，必须使用 `getModels()` 并自行做供应商准入，而不是复用 `/model` 的可用列表语义。
-- pi 没有通用模型发现；`models.json` 的自定义供应商本质上是静态模型列表，自动获取需要 OAB 自己实现标准 models endpoint 的薄客户端。
+- pi 没有通用模型发现；`models.json` 的自定义供应商本质上是静态模型列表，自动获取需要 PIB 自己实现标准 models endpoint 的薄客户端。
 - 自定义 Anthropic 与 OpenAI 的默认鉴权头不同，且部分 Anthropic 兼容网关需要 Bearer，不能只换响应解析器。
 - 现有共享 `models.json` 写法在并行会话与多自定义供应商下会产生覆盖风险，公开 `registerProvider()` 是更合适的边界。
 - 现有「运行会话保留、空闲会话释放」不足以保证设置变更后的下一条消息使用新模型，需要显式配置版本。

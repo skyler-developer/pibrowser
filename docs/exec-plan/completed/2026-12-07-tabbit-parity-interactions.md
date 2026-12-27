@@ -40,7 +40,7 @@
 
 ## 4. 约束（Constraints）
 
-- 壳与 Agent 解耦：渲染层不接触 pi；新 IPC 通道同步改 `shared/ipc.ts` 常量表、`preload/index.ts`、`oab.d.ts` 三处。
+- 壳与 Agent 解耦：渲染层不接触 pi；新 IPC 通道同步改 `shared/ipc.ts` 常量表、`preload/index.ts`、`pibrowser.d.ts` 三处。
 - ADR 0013（多会话并发）与 0014（tab 绑定会话）：运行态按 task id 路由；F1 的 selection 事件、F5 的队列不得破坏现有事件路由。
 - F5 排队语义：补充消息在任务结束后作为同一会话的新 prompt 自动发出；若用户在任务结束前取消或分叉，队列随之作废。
 - UI 遵循 `docs/reference/ui-interaction-guidelines.md`：新控件命中区 ≥24×24、禁用不只靠变淡、错误文案「对象+下一步」、流式输出无入场动效；模式切换必须符合 §5「下次任务的选择不能被误读为已切换运行中任务」。

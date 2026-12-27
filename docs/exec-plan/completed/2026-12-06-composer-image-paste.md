@@ -18,7 +18,7 @@
   - 用户气泡显示图片；历史回放从任务目录读回图片；分叉会话时一并复制。
   - 当前模型不支持图片输入时给出明确错误并保留输入。
 - 不做：
-  - 拖拽文件、「+」上传文件、非图片文件（PDF/Office）：留待后续「本地文件作为上下文」专项。Finder 里复制的图片文件在剪贴板里同样是 `image/*` 文件项，OAB 按图片处理（Tabbit 实测对 Finder 文件粘贴无动作，这一点有意不与它对齐——用户已把图片放进剪贴板，没有理由忽略）。
+  - 拖拽文件、「+」上传文件、非图片文件（PDF/Office）：留待后续「本地文件作为上下文」专项。Finder 里复制的图片文件在剪贴板里同样是 `image/*` 文件项，PIB 按图片处理（Tabbit 实测对 Finder 文件粘贴无动作，这一点有意不与它对齐——用户已把图片放进剪贴板，没有理由忽略）。
   - 点击查看原图、图片编辑。
   - 截图工具（Tabbit 的「划词/截图提问」是另一条链路）。
 
@@ -40,7 +40,7 @@
 
 要点：Tabbit 的分工是「粘贴时原样保存 + 原生层按 URL 供预览；发送时才落盘、审计、缩放后送模型」。面板前端 bundle 不在磁盘缓存里（由原生层内嵌提供），本次没有拿到粘贴处理函数的源码；上述前端行为均为实机观察，后端行为为数据文件反推。
 
-### 3.2 OAB 现状
+### 3.2 PIB 现状
 
 - 输入框是普通 `<textarea>`（`AgentPanel.tsx`），`onPaste` 未处理，粘贴图片等同于粘贴了文件名文本或无动作。
 - `AgentApi.prompt(text, options)` → `IPC.AGENT_PROMPT` → `AgentProcess.prompt` → `HostToAgent` 的 `prompt` 消息只有 `text`。
@@ -63,7 +63,7 @@
 | B 主进程 | IPC 校验与透传；`TaskStore.begin` 落盘附件并写入元数据；`readConversation` 带回 data URL；`forkCopy` 复制附件文件 | `apps/desktop/src/main/{index,agent,task-store}.ts`、`shared/ipc.ts`、`preload/index.ts` |
 | C 渲染层 | `onPaste` 读取位图；缩略图条与移除；仅图片可发送；用户气泡与历史回放显示图片；非视觉模型报错 | `AgentPanel.tsx`、`conversations.ts`、`agent-entries.ts`、`ModelCatalogClient.ts`、`agent-panel.css` |
 | D 验证与回写 | 单测、真实 Electron 自动化、文档回写 | `tools/*.test.mjs`、`apps/desktop/verify/shell-ui.cjs`、ARCHITECTURE、UI 对齐矩阵、Tabbit 调研 06 |
-| F 图片回显对齐（2026-12-06 追加） | 实测 Tabbit 的历史回显：历史列表只显示标题；用户气泡里图片是行内小 chip（缩略图 + 文件名，缩略图不可用时回退回形针），悬停按原尺寸浮出预览（非模态、压在正文上）。OAB 改为同样的回显：发送时随任务保存草稿的文本形式 `markup`（每张图片以 `@文件名` 占位，主进程按 64 KB 上限校验），回放时据此把 chip 放回文字之间；抽出共用 `ImageChip`（草稿 chip 用回形针、消息 chip 用缩略图；预览先定位再渲染，草稿在上、消息在下） | `UserImages.tsx`、`ImageChip.tsx`、`shared/ipc.ts`、`main/prompt-images.ts`、`task-store.ts` |
+| F 图片回显对齐（2026-12-06 追加） | 实测 Tabbit 的历史回显：历史列表只显示标题；用户气泡里图片是行内小 chip（缩略图 + 文件名，缩略图不可用时回退回形针），悬停按原尺寸浮出预览（非模态、压在正文上）。PIB 改为同样的回显：发送时随任务保存草稿的文本形式 `markup`（每张图片以 `@文件名` 占位，主进程按 64 KB 上限校验），回放时据此把 chip 放回文字之间；抽出共用 `ImageChip`（草稿 chip 用回形针、消息 chip 用缩略图；预览先定位再渲染，草稿在上、消息在下） | `UserImages.tsx`、`ImageChip.tsx`、`shared/ipc.ts`、`main/prompt-images.ts`、`task-store.ts` |
 | E 输入框迁移（2026-12-06 追加） | 用户要求对齐 Tabbit 的行内 chip 形态：`textarea` → Lexical 纯文本编辑器，图片为 `DecoratorNode`；`verify/composer.cjs` 给验证脚本提供编辑器定位/设值/读值；`shell-ui.cjs` 12 处 textarea 操作改为编辑器操作 | `apps/desktop/src/renderer/src/{Composer,PanelIcon}.tsx`、`apps/desktop/verify/composer{,-images}.cjs`、ADR 0017 |
 
 ## 6. 验证（Verification）
@@ -102,7 +102,7 @@
 
 ## 10. 意外与发现（Surprises & Discoveries）
 
-- Tabbit 送给模型的图片是缩放副本而磁盘与预览是原图，这一点只能从会话记录反推，UI 与文档都没有说明；OAB 直接复用 pi 的自动缩放得到同样的效果。
+- Tabbit 送给模型的图片是缩放副本而磁盘与预览是原图，这一点只能从会话记录反推，UI 与文档都没有说明；PIB 直接复用 pi 的自动缩放得到同样的效果。
 - pi 对不支持图片的模型是「静默替换为占位文本」，不会报错，所以能力检查必须由调用方做。
 - 壳的启动顺序里 `remote-debugging-port` 开关在 `await freeLoopbackPort()` 之后才追加，与 `ready` 存在竞态：在 ready 之后导入构建产物时开关被忽略，agent 进程 `connectOverCDP` 被拒且 worker 的 `run()` 以未处理拒绝退出（目录请求 30 秒后超时、后续 prompt 无响应）。正常启动下端口先于 ready 就绪，本次未在真实启动中复现，但这是一个潜在的健壮性缺口，记录待单独处理。
 - 会话标题取自最旧一轮的 `text`；主进程 `CUSTOM_PROVIDER_ID` 要求自定义供应商 ID 以 `custom-` 开头；侧栏设为 280px 时渲染层量到 279px（边框取整），断言需留 1px 容差。

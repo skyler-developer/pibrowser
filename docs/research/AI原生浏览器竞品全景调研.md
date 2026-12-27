@@ -1,9 +1,9 @@
 # AI 原生浏览器竞品全景调研（Tabbit 之外）
 
 - 调研时间：2026-11-30
-- 版本：v1.2（2026-12-14 协议口径注记，见文末更新记录；正文为 2026-11-30 时点快照）
+- 版本：v1.2（2026-12-14 协议口径注记，见文末更新记录；正文数据为 2026-11-30 时点快照，品牌名已统一为现名）
 - 调研方式：查阅公开资料。
-- 用途：验证 OpenAgentBrowser 的差异化定位（独立 Electron 浏览器 + 纯 BYOK + 纯本地交付 + AGPL-3.0 开源）是否仍成立，为产品与架构决策提供参照
+- 用途：验证 PI 浏览器的差异化定位（独立 Electron 浏览器 + 纯 BYOK + 纯本地交付 + AGPL-3.0 开源）是否仍成立，为产品与架构决策提供参照
 - 关系：Tabbit 本身的拆解见[Tabbit 调研（模块化）](tabbit/README.md)系列，本文不重复；本文覆盖 Tabbit 之外的整个赛道
 
 ---
@@ -12,7 +12,7 @@
 
 1. **「独立 AI 浏览器」赛道在 2026 年出现明显退潮与分化**：OpenAI 的 ChatGPT Atlas 已于 2026-08-09 停运（存活 292 天），能力收回 ChatGPT/Codex；The Browser Company 的 Arc 也宣布 2026-12-22 停服。教训一致：**维护一款完整浏览器的基础成本（扩展、密码、IME、DevTools、安全更新）远超 AI 能力本身**。
 2. **闭源产品全部是云端聚合订阅模式**：Perplexity Comet（Max 订阅）、Dia、Opera Neon、夸克、360 均绑定自家模型与账号体系。**没有任何主流闭源产品做 BYOK**——Tabbit 调研结论在更大范围内成立。
-3. **开源路线存在两个近邻，但都没占住 OpenAgentBrowser 的位置**：BrowserOS 经物种修正更接近「面向 Agent 的浏览器」（见 §五.1），ego lite 浏览器本体闭源免费、只开源 skill。**「开源浏览器本体 + 纯 BYOK + 纯本地交付」的 AI 原生浏览器仍是空位**。
+3. **开源路线存在两个近邻，但都没占住 PI 浏览器的位置**：BrowserOS 经物种修正更接近「面向 Agent 的浏览器」（见 §五.1），ego lite 浏览器本体闭源免费、只开源 skill。**「开源浏览器本体 + 纯 BYOK + 纯本地交付」的 AI 原生浏览器仍是空位**。
 4. **Coding-first 执行范式获得独立佐证**：ego lite（2026 年开源、4-6 个月拿下 14.7K-18K star）的核心理念就是「Code Base，不是 CLI Base」——与 Tabbit CLI 的 Coding-first 转型相互印证，支持 [ADR 0002](../adr/0002-reuse-pi-agent.md) 的 pi codemode 决策。
 5. **「本地 CDP + 复用登录态」已成主流技术共识**：月之暗面 Kimi WebBridge（2026-05）明确采用原生 CDP 直连、会话镜像复用登录态、数据不出本机——与 [ADR 0003](../adr/0003-playwright-cdp-utility-process.md) 的 connectOverCDP 路线同向。
 
@@ -20,7 +20,7 @@
 
 按产品形态分三类：
 
-| 形态 | 代表 | 与 OpenAgentBrowser 的关系 |
+| 形态 | 代表 | 与 PI 浏览器的关系 |
 |---|---|---|
 | A. 独立 AI 浏览器（闭源云端） | ChatGPT Atlas（停）、Perplexity Comet、Dia、Opera Neon、Fellou、夸克、360 | 直接对标；差异在 BYOK/本地/开源 |
 | B. 面向 Agent 的浏览器（智能在浏览器外，供 Claude Code/Codex 等外部 Agent 操控） | chrome-devtools-mcp、Kimi WebBridge、browser4agent、Opera Browser Connector、BrowserOS（偏此类） | 非同物种；技术路线参照（本地 CDP、登录态复用、控制面设计） |
@@ -67,7 +67,7 @@
 ### 1. 夸克（阿里）
 
 - 阿里 AI 旗舰应用，2026-06 MAU 约 1.59 亿（全球 AI 应用第 5）；PC 端定位「AI 浏览器」，内置 Qwen/千问助手（侧边栏、划词、截屏），2025-03 升级「AI超级框」。
-- 与本项目相关的关键点：夸克**把浏览器、网页、网盘、文件处理能力开放给外部 AI Agent**——与 OpenAgentBrowser「能力开放而非封闭」方向一致，但它绑定自家账号与云端。
+- 与本项目相关的关键点：夸克**把浏览器、网页、网盘、文件处理能力开放给外部 AI Agent**——与 PI 浏览器「能力开放而非封闭」方向一致，但它绑定自家账号与云端。
 - 来源：https://baike.baidu.com/item/夸克/23394027 、https://mydown.yesky.com/pcsoft/413566915.html
 
 ### 2. 360
@@ -119,7 +119,7 @@
 
 - 来源：https://cloud.tencent.com/developer/article/2795061 、36kr 报道 https://36kr.com/p/3271114913128836
 
-## 六、对 OpenAgentBrowser 的启示
+## 六、对 PI 浏览器的启示
 
 1. **定位空位确认**：全部闭源产品都是「云端聚合 + 订阅 + 自家模型」；开源侧经物种修正后更空——BrowserOS 属 B 类「面向 Agent 的浏览器」，ego lite 浏览器本体闭源。「开源浏览器本体 + Electron（非内核 fork）+ 纯 BYOK + 纯本地交付」的 A 类 AI 原生浏览器位置在 2026-11 仍无人占据。
 2. **Atlas/Arc 双停运是本项目最重要的风险提示**：完整浏览器的地基成本（兼容性、IME、密码管理、DevTools、安全更新）是压垮 OpenAI 和 TBC 的主因。对策与现行架构一致——不自研/深度 fork 内核（Electron 跟随），UI 对齐 Chrome 基线降低用户预期差，把投入集中在 Agent 与交付物上。
@@ -131,6 +131,6 @@
 
 | 日期 | 版本 | 变更内容 |
 |---|---|---|
-| 2026-11-30 | v1.0 | 首次发布：Tabbit 之外的 AI 原生浏览器全景调研（Atlas/Comet/Dia/Opera Neon/Fellou/夸克/360/Kimi WebBridge/BrowserOS/ego lite/框架类），及对 OpenAgentBrowser 定位的六条启示 |
+| 2026-11-30 | v1.0 | 首次发布：Tabbit 之外的 AI 原生浏览器全景调研（Atlas/Comet/Dia/Opera Neon/Fellou/夸克/360/Kimi WebBridge/BrowserOS/ego lite/框架类），及对 PI 浏览器定位的六条启示 |
 | 2026-11-30 | v1.1 | 物种修正：新增「AI 原生浏览器 vs 面向 Agent 的浏览器」判别标准；BrowserOS 重分类为 B 类（控制面为主、内置 AI 薄）；新增 browser4agent 条目；启示 1 结论相应加强 |
-| 2026-12-14 | v1.2 | 口径注记（不改历史正文）：项目已更名 PI 浏览器（ADR 0023），开源许可证已由 AGPL-3.0 改为 Apache-2.0（ADR 0027）；正文的旧代号与 AGPL 定位描述为 2026-11-30 调研时点原貌，「AGPL 开源防闭源套壳」这条差异轴不再成立 |
+| 2026-12-14 | v1.2 | 口径注记：项目已更名 PI 浏览器（ADR 0023），开源许可证已由 AGPL-3.0 改为 Apache-2.0（ADR 0027）；正文品牌名已统一为现名，AGPL 定位描述为 2026-11-30 调研时点原貌，「AGPL 开源防闭源套壳」这条差异轴不再成立 |

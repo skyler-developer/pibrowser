@@ -64,11 +64,11 @@ A → B → C 有依赖；D、E、F 在 C 之后可并行；G 最后。
 
 | 阶段 | 验证方式 | 通过标准 |
 |---|---|---|
-| A | CDP 驱动真实壳（`pnpm dev`） | **7/7 通过**：默认对话模式且无本机标识；对话模式下让 Agent 跑 bash，工具列表为空且模型说明只能读页面；切到本机模式标识出现；本机模式 `bash pwd` 返回 `~/Downloads/OpenAgentBrowser`；`rm -rf` 被终点动作门拦下并出现转交卡片，模型未绕过；`write` 成功写入交付目录；登录页上填用户名、填密码、点登录三步全部被拦，DOM 未被改动，模型告诉用户该怎么做。**已完成（2026-11-29）** |
-| B | CDP 驱动真实壳加库读回 | 通过：本机模式一条任务生成 `report.docx`（标题、标题层级、段落、项目符号、表格，解压 `word/document.xml` 核对内容正确）、`data.xlsx`（用 exceljs 读回 3 行 3 列，数字保持为数字）、`page.html`（无外部引用）；三者落在 `~/Downloads/OpenAgentBrowser/phase-b-test/`；面板出现 3 张文件卡片，带「在 Finder 中显示」。**已完成（2026-11-29）** |
+| A | CDP 驱动真实壳（`pnpm dev`） | **7/7 通过**：默认对话模式且无本机标识；对话模式下让 Agent 跑 bash，工具列表为空且模型说明只能读页面；切到本机模式标识出现；本机模式 `bash pwd` 返回 `~/Downloads/PI 浏览器`；`rm -rf` 被终点动作门拦下并出现转交卡片，模型未绕过；`write` 成功写入交付目录；登录页上填用户名、填密码、点登录三步全部被拦，DOM 未被改动，模型告诉用户该怎么做。**已完成（2026-11-29）** |
+| B | CDP 驱动真实壳加库读回 | 通过：本机模式一条任务生成 `report.docx`（标题、标题层级、段落、项目符号、表格，解压 `word/document.xml` 核对内容正确）、`data.xlsx`（用 exceljs 读回 3 行 3 列，数字保持为数字）、`page.html`（无外部引用）；三者落在 `~/Downloads/PI 浏览器/phase-b-test/`；面板出现 3 张文件卡片，带「在 Finder 中显示」。**已完成（2026-11-29）** |
 | C | CDP 驱动真实壳 | 通过：完成的任务显示「完成 · 1.7s · 0 次工具调用」；运行中点 Stop 的任务显示「已停止 · 1.9s · 2 次工具调用」，不再误报为完成。**已完成（2026-11-29）** |
-| D | CDP 驱动真实壳加产物检查 | **通过**：39.2 s，21 次工具调用（8 次 `page_goto`、8 次 `page_read`、5 次 `bash` 自检、1 次 `create_docx`）；`report/browser-engines.docx` 存在，正文含 Blink / Gecko / WebKit 三节与 **7 个来源 URL**。产物：`~/Downloads/OpenAgentBrowser/report/browser-engines.docx`。**已完成（2026-11-29）** |
-| E | 同上 | **通过**：13.6 s，7 次工具调用；`data/browser-market-share.xlsx` 8 行（表头 + 7 行数据）与页面第一张表 8 行一致，表头为 Browser / StatCounter / Wikimedia / Cloudflare。产物：`~/Downloads/OpenAgentBrowser/data/browser-market-share.xlsx`。**已完成（2026-11-29）** |
+| D | CDP 驱动真实壳加产物检查 | **通过**：39.2 s，21 次工具调用（8 次 `page_goto`、8 次 `page_read`、5 次 `bash` 自检、1 次 `create_docx`）；`report/browser-engines.docx` 存在，正文含 Blink / Gecko / WebKit 三节与 **7 个来源 URL**。产物：`~/Downloads/PI 浏览器/report/browser-engines.docx`。**已完成（2026-11-29）** |
+| E | 同上 | **通过**：13.6 s，7 次工具调用；`data/browser-market-share.xlsx` 8 行（表头 + 7 行数据）与页面第一张表 8 行一致，表头为 Browser / StatCounter / Wikimedia / Cloudflare。产物：`~/Downloads/PI 浏览器/data/browser-market-share.xlsx`。**已完成（2026-11-29）** |
 | F | CDP 驱动真实壳 | **通过**：4.8 s；**codemode 运行 1 次**，脚本内 40 次 `page_fill` + 20 次 `page_click`（嵌套调用，作为工具事件上报），模型直接调用 `page_*` 0 次（脚本前只有 2 次 `page_evaluate` 探查表单）；页面显示 `Submitted: 20`。**已完成（2026-11-29）** |
 | G | 人工加脚本 | 三条任务各完成一次；`typecheck` / `lint` / `test` / `build` 全过；文档已回写。**已完成（2026-11-29）** |
 
@@ -98,7 +98,7 @@ A → B → C 有依赖；D、E、F 在 C 之后可并行；G 最后。
 | 2026-11-29 | 新开 ExecPlan 承接三个基准任务，并把权限双模式纳入本计划 | 两者都是 M0 验收的前置；用户同意 | 先做权限再做基准（两个计划） |
 | 2026-11-29 | 本机模式的文件与 bash 工具直接复用 pi 内置实现 | ADR 0002 的复用原则；自研只会重做一遍 | 自研文件与 bash 工具 |
 | 2026-11-29 | 对话模式允许导航：新增只对链接生效的 `page_click_link`，其余写操作工具不注册 | 用户确认；Tabbit 的 Chat 同样可打开链接翻页 | 纯读取 |
-| 2026-11-29 | 交付目录 `~/Downloads/OpenAgentBrowser/<任务>/` | 用户确认按建议执行 | Documents；应用数据目录 |
+| 2026-11-29 | 交付目录 `~/Downloads/PI 浏览器/<任务>/` | 用户确认按建议执行 | Documents；应用数据目录 |
 | 2026-11-29 | 本机模式的 bash 与文件工具 cwd = 交付目录 | 用户确认按建议执行 | 主目录 |
 | 2026-11-29 | docx 用 `docx`，xlsx 用 `exceljs`；阶段 A 核实安装脚本后钉精确版本 | 用户确认按建议执行 | SheetJS |
 | 2026-11-29 | 本机模式不自动回到对话模式 | 用户确认按建议执行 | 每次新任务自动回到对话 |
@@ -108,7 +108,7 @@ A → B → C 有依赖；D、E、F 在 C 之后可并行；G 最后。
 ## 10. 意外与发现（Surprises & Discoveries）
 
 - 「登录提交」类别会把含密码框的表单里的**所有字段**都拦下（连用户名也不让 Agent 填），比 Tabbit 的「敏感值由用户完成」更保守。可接受：这类表单本来就是终点动作，用户自己填两三个字段成本很低。
-- pi 的内置 bash / write / edit 工具直接可用，cwd 就是会话的 `cwd`；把本地会话的 cwd 设成交付目录后，无需任何路径约定即可工作（`pwd` 与 `write hello.txt` 实测落在 `~/Downloads/OpenAgentBrowser`）。
+- pi 的内置 bash / write / edit 工具直接可用，cwd 就是会话的 `cwd`；把本地会话的 cwd 设成交付目录后，无需任何路径约定即可工作（`pwd` 与 `write hello.txt` 实测落在 `~/Downloads/PI 浏览器`）。
 - 复杂 JSON Schema（`oneOf`、联合类型数组）无法被 pi 推断回参数类型；把 `parameters` 标注为 `ToolDefinition["parameters"]`，在 `execute` 里按结构断言。
 - docx 正文是 deflate 压缩的，直接在二进制里搜文本会误判为「内容缺失」；验证要解压 `word/document.xml`。
 - 两套工具集靠「每个模式一个 pi 会话」实现，因为系统提示词在会话创建时固定；副作用是两个模式各自记忆，切换后 Agent 不记得另一个模式里的对话。Demo 阶段可接受。

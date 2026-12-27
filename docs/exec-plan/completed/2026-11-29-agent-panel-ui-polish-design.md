@@ -23,7 +23,7 @@
 
 - 通过 CDP 连接运行中的应用（debug 端口 52941），脚本在 `packages/agent-core/verify/` 下，只读操作（不改 DOM 结构，不发送 prompt）。
 - 基线取自面板里一条**真实任务**（82 条 entry，含用户粘贴的 markdown 代码块、74 次工具调用、2 个文件、结果行），比例真实。
-- 截图目录：`/tmp/oab-ui-research/design-baseline/`
+- 截图目录：`/tmp/pib-ui-research/design-baseline/`
 - **限制**：① 深浅色只截到浅色为真实系统外观；深色用 `prefers-color-scheme` 在渲染进程内模拟（`light-dark()` 取值准确，原生窗口 chrome 不在其内）。② 有对话状态的深色截图缺失——采完对话态后为取空态执行了「新对话」，现有代码没有把历史事件回灌到面板的入口，故对话态仅有浅色。③ 「运行中」状态无法在不跑真实任务的前提下复现，相关规格按代码路径推导（`entriesFor` / `running` 分支）。
 
 | 文件 | 内容 |
@@ -379,7 +379,7 @@
 ### 5.4 链接行为
 
 - 只允许 `http:` / `https:` / `mailto:`；其他协议（`javascript:`、`file:`、`data:`）一律按纯文本渲染，不产生 `<a>`。
-- 点击：`preventDefault()` → `window.oab.tabs.create()` 后 `window.oab.tabs.navigate(url)`，在新标签打开，不劫持 Agent 正在操作的页面。
+- 点击：`preventDefault()` → `window.piBrowser.tabs.create()` 后 `window.piBrowser.tabs.navigate(url)`，在新标签打开，不劫持 Agent 正在操作的页面。
 - 裸 URL（不在 `[]()` 内的 `https://…`）本轮不自动识别，只认标准链接语法 `[文字](url)`。
 
 ### 5.5 与现有 `.entry` 结构的关系

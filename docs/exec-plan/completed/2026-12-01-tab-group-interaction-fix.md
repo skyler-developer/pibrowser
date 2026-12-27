@@ -21,7 +21,7 @@
 
 ## 4. 约束（Constraints）
 
-- 分组规则与状态属于 `@oab/plugin-tab-groups`，宿主不得增加分组专用业务分支。
+- 分组规则与状态属于 `@pibrowser/plugin-tab-groups`，宿主不得增加分组专用业务分支。
 - 宿主继续拥有真实标签身份、顺序、导航与 Chrome 标签菜单动作。
 - 产品 SDK 只增加通用有界菜单能力；主进程校验菜单结构，插件不能执行任意 Electron 菜单动作。
 - 保留用户已有的其他未提交改动，不修改已归档计划。
@@ -39,8 +39,8 @@
 | 阶段 | 验证方式 | 通过标准 |
 |---|---|---|
 | B | `pnpm typecheck`、`pnpm lint`、`pnpm test`、`pnpm build` | 全部通过 |
-| C | `pnpm --filter @oab/desktop verify:plugins` | 当前/非当前标签建组、加入/移出、实时编辑、折叠拖入、连续顺序、横竖切换、解散、非法菜单参数和停用回退通过 |
-| C | `pnpm --filter @oab/desktop verify:ui` 与 `verify/tab-visual.cjs` 截图 | 壳 UI 回归通过；横竖、深浅色和窄窗口无溢出或遮挡 |
+| C | `pnpm --filter @pibrowser/desktop verify:plugins` | 当前/非当前标签建组、加入/移出、实时编辑、折叠拖入、连续顺序、横竖切换、解散、非法菜单参数和停用回退通过 |
+| C | `pnpm --filter @pibrowser/desktop verify:ui` 与 `verify/tab-visual.cjs` 截图 | 壳 UI 回归通过；横竖、深浅色和窄窗口无溢出或遮挡 |
 
 ## 7. 风险（Risks）
 

@@ -22,12 +22,12 @@
 - 不做：
   - 不改 pi SDK 的 agent loop 本体（能力扩展走插件/工具层，见 ADR 0002 边界）
   - 不改权限模式与站点名单安全模型
-  - 不做 Tabbit 对齐类功能（本计划只解决 OAB 自身缺陷）
+  - 不做 Tabbit 对齐类功能（本计划只解决 PIB 自身缺陷）
   - 不动操作后验证读与交付目录机制（评测证明有效）
 
 ## 3. 背景（Context）
 
-- 评测结论与证据：`evaluation/methodology.md`（方法论）+ 本次 28 用例原始日志（OAB `tasks/*/task.jsonl`、`agent/sessions/local/*.jsonl`）
+- 评测结论与证据：`evaluation/methodology.md`（方法论）+ 本次 28 用例原始日志（PIB `tasks/*/task.jsonl`、`agent/sessions/local/*.jsonl`）
 - 关键实测数字：
   - c1「打开页面读标题」32.7s：1 次真实动作，同步窗口死等 20s（durationMs=20006）转异步，再 `query_receipt(wait_ms:30000)` 等 9.9s
   - c16 两页对比 65.4s：2 次动作 × 30s 回执等待；c11 嵌套 iframe 多步 455s，累计请求回执等待 ~870s；c18 研究类 ~1020s
@@ -35,7 +35,7 @@
   - c11 盲猜 `iframe[name=]`（实际 `id=`），20 轮诊断重试
   - c8 同 prompt 两次行为不同：一次 handoff（`not submitted`），一次直接跨域提交了 `user/pass`（`submitted as alice`）
   - c5 简单事实查询 140.7s（6 次工具过度研究）
-- 对比参照：同一 flash 模型下 OAB 中位数 11.4s vs Tabbit 18.0s，但重尾与简单导航类反慢；Tabbit 同类 wire 轨迹见 12-10 评测记录。
+- 对比参照：同一 flash 模型下 PIB 中位数 11.4s vs Tabbit 18.0s，但重尾与简单导航类反慢；Tabbit 同类 wire 轨迹见 12-10 评测记录。
 
 ## 4. 约束（Constraints）
 
@@ -54,7 +54,7 @@
 | C. 选择器先探后写（P1） | 提示词引导「先 1 次探测拿真实 selector，再一步写完整操作脚本」；对失败脚本返回结构化错误（真实 DOM 片段），减少串行盲试 | 提示词与错误返回格式；c11 类用例的轮次对比 |
 | D. 凭据表单确定性规则（P2） | 定义确定性判定：表单含 `type=password` 字段或语义登录/支付关键词时，提交一律 handoff（模型行为契约，与 AGENTS §5 对齐）；用户明确指令「提交此表单」时按显式授权放行并在 UI 标注 | handoff 判定规则 + 用例验证（合法表单 + 登录表单两类） |
 | E. 简单事实任务引导（P2） | 系统提示对「查一个事实/定义/版本号」类任务给「单源即答、可后续补充」引导，抑制过度研究 | 提示词更新；c5 类用例对比 |
-| F. 复评测与收口 | 重跑 28 用例（OAB 侧）+ 抽样 wire 对比；回写文档 | 评测数据 v2、结果回写本计划与 evaluation/methodology.md 坑清单 |
+| F. 复评测与收口 | 重跑 28 用例（PIB 侧）+ 抽样 wire 对比；回写文档 | 评测数据 v2、结果回写本计划与 evaluation/methodology.md 坑清单 |
 
 顺序：A → B/C（可并行）→ D/E → F。A 是协议改动必须先行，B/C 依赖 A 后的轮次基线。
 
@@ -118,15 +118,15 @@
 
 ## 10. 意外与发现（Surprises & Discoveries）
 
-- 评测中 OAB 会话数据落 `~/Library/Application Support/PI 浏览器/`（对外产品名目录），与内部代号 `@oab/desktop` 目录并存——排障与取证先确认实际 userData。
+- 评测中 PIB 会话数据落 `~/Library/Application Support/PI 浏览器/`（对外产品名目录），与改名前的应用数据目录并存——排障与取证先确认实际 userData。
 - c11 的 20 轮诊断中模型自发用 bash curl 读页面源码 + CDP session hack 绕过选择器失败——说明工具返回的错误信息不足以自纠，这是 C 阶段的直接动机。
-- Tabbit 会把工作区 AGENTS.md 注入其 system prompt（wire 抓包发现）；OAB 评测用例需避免依赖仓库上下文，保持双侧输入一致。
+- Tabbit 会把工作区 AGENTS.md 注入其 system prompt（wire 抓包发现）；PIB 评测用例需避免依赖仓库上下文，保持双侧输入一致。
 - **阶段 A 的关键新发现**：v1 评测归因于「同步窗口死等」只对了一半——实测日志显示 `dur=20007ms` 的 run 其实在等模型脚本里 Playwright 的默认 30s locator 超时（c1 的 `locator('h1')`，而新版 example.com 已无 h1）。真正修复 = 自适应 wait（省去 pending 往返）+ REPL 内短超时（让选择器失败 5s 暴露）；两者叠加后重尾用例从 30s+/轮降到 5s/轮。
 
 ## 11. 2026-12-11 评测闭环追加（用例集 v2.0）
 
-- 双侧全量（OAB 20/20 24.6s 均值 / Tabbit 19/19 修正口径 60.7s 均值；调用数 124 vs 287），报告见 `evaluation/evidence/2026-12-11_v2.0-caseset-bilateral/report.md`。
-- 新证据支持本计划主线：Tabbit 的劣势集中在「无原生读取/交付工具→多轮探索」，OAB 优势正是 read 聚合 + create_docx 一步交付；c18/c19/c32 调用差 +24/+15/+14 全部归因于此。
+- 双侧全量（PIB 20/20 24.6s 均值 / Tabbit 19/19 修正口径 60.7s 均值；调用数 124 vs 287），报告见 `evaluation/evidence/2026-12-11_v2.0-caseset-bilateral/report.md`。
+- 新证据支持本计划主线：Tabbit 的劣势集中在「无原生读取/交付工具→多轮探索」，PIB 优势正是 read 聚合 + create_docx 一步交付；c18/c19/c32 调用差 +24/+15/+14 全部归因于此。
 - 落码：`browser-repl-worker.ts` tabList 标题 5s 超时降级（c29 实测 93.8s 单次 list_tabs 阻塞 REPL 串行队列；修复后 c29 188.7s→79.3s）。验证：typecheck/lint/128 测试全绿 + c29/c33 复跑通过（该次复跑在 §12 弹窗收养改动之前，改动后的复跑见 §12 未验证项）。
 - 新 P1（待用户决策）：源页 window.open 弹窗对任务 scope 不可见（c29/c33 用 curl 绕道）——属 ADR 0018 权限边界（「任务专用页或显式借入的用户源页」是否涵盖衍生弹窗）。→ 已决策并实施，见 §12。
 - 新坑：评测代理可读仓库/harness 源码（c33 实证，只读未写）——评测隔离列 P2。

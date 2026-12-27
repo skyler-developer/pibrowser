@@ -25,7 +25,7 @@
 
 - 产品基线：[UI 对齐矩阵](../../reference/ui-parity-matrix.md)，浏览器基础 UI 对齐 Chrome，AI 面板对齐 Tabbit。
 - 交互约束：[UI 与交互规范](../../reference/ui-interaction-guidelines.md)。
-- 插件边界：`@oab/plugin-top-tabs`、`@oab/plugin-vertical-tabs`、`@oab/plugin-tab-groups` 各自拥有组件、业务状态和样式；宿主只提供公开标签快照与原子操作。
+- 插件边界：`@pibrowser/plugin-top-tabs`、`@pibrowser/plugin-vertical-tabs`、`@pibrowser/plugin-tab-groups` 各自拥有组件、业务状态和样式；宿主只提供公开标签快照与原子操作。
 - 参考优先级：Chrome 现有行为与 UI 矩阵 > `references/chrome-tabs` 的标签形态和拖拽反馈 > 其他参考仓库的壳层布局。无许可证仓库只看思路，不复制代码。
 
 ## 4. 约束（Constraints）
@@ -69,12 +69,12 @@
 
 - 2026-12-01：读取产品、研究、架构、UI 规范和插件 ADR；确认用户目标为尽量贴近 Chrome / Tabbit，而非新设计风格。
 - 2026-12-01：定位主要差距：横栏蓝色选中条和弱分隔不像 Chrome；竖栏状态反馈不足；分组使用独立详情视图而非原位组头/折叠，缺少颜色与 Chrome 式组菜单。
-- 2026-12-01：阶段 A 基线通过：Node 22 环境下 `pnpm build && pnpm --filter @oab/desktop verify:ui` 全过；后续检查显式切换 Node 24。
+- 2026-12-01：阶段 A 基线通过：Node 22 环境下 `pnpm build && pnpm --filter @pibrowser/desktop verify:ui` 全过；后续检查显式切换 Node 24。
 - 2026-12-01：阶段 B/C 首轮实现：普通横竖标签更新 Chrome 式状态与拖放；分组改为原位彩色组头、折叠、内联重命名、原生菜单和拖入/拖出。SDK 新增有界通用原生菜单契约，宿主不解析分组业务。
 - 2026-12-01：阶段 D 完成：工具栏、导航按钮、地址胶囊、建议选中态、书签栏与 Chat 开关统一 Chrome 式底色、密度和状态反馈；未改动 Agent 面板的 Tabbit 形态。
 - 2026-12-01：阶段 E 完成：普通横栏增加前置/末尾插入排序回归；分组重命名保存或 Escape 后焦点归还组头。真实 Electron 截图覆盖普通横栏浅色、分组横竖浅色/深色及 960px 窄窗口，未发现溢出、遮挡或原生网页几何错位。
 - 2026-12-01：阶段 F 完成：回写 UI 对齐矩阵、源码地图、技术架构 §12.2 与文档索引。
-- 最终验证（Node 24.14.0）：`pnpm typecheck`、`pnpm lint`、`pnpm test`（12/12）、`pnpm build`、`pnpm --filter @oab/desktop verify:ui`、`pnpm --filter @oab/desktop verify:plugins` 全部通过；`pnpm --filter @oab/desktop exec electron verify/tab-visual.cjs` 通过，6 张截图生成于 `/tmp/oab-*.png`。
+- 最终验证（Node 24.14.0）：`pnpm typecheck`、`pnpm lint`、`pnpm test`（12/12）、`pnpm build`、`pnpm --filter @pibrowser/desktop verify:ui`、`pnpm --filter @pibrowser/desktop verify:plugins` 全部通过；`pnpm --filter @pibrowser/desktop exec electron verify/tab-visual.cjs` 通过，6 张截图生成于 `/tmp/pib-*.png`。
 
 ## 9. 决策记录（Decision Log）
 

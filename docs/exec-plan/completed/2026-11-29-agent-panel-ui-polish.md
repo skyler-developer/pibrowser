@@ -71,7 +71,7 @@
 ## 7. 进展（Progress）
 
 - 2026-11-29 计划建立。
-- 2026-11-29 设计阶段：子代理（UI/交互设计 + 产品视角，只设计不写码）产出 [面板 v1 设计（历史附件）](2026-11-29-agent-panel-ui-polish-design.md)（594 行：10 条问题清单、4 的倍数尺度、字号三档、底部两层、markdown 九元素规格、可访问性、落地清单、bench 契约风险表），并发回 16 张基线截图（`/tmp/oab-ui-research/design-baseline/`）。
+- 2026-11-29 设计阶段：子代理（UI/交互设计 + 产品视角，只设计不写码）产出 [面板 v1 设计（历史附件）](2026-11-29-agent-panel-ui-polish-design.md)（594 行：10 条问题清单、4 的倍数尺度、字号三档、底部两层、markdown 九元素规格、可访问性、落地清单、bench 契约风险表），并发回 16 张基线截图（`/tmp/pib-ui-research/design-baseline/`）。
 - 2026-11-29 与用户逐条确认 5 个开放问题：用户消息走 markdown、淡 accent 气泡、结果行弱化但保留状态点、代码复制做/语言标签不做、上滚不打断 + 回到底部纳入本批。
 - 2026-11-29 实现（主代理，非子代理）：
   - 新增 `Markdown.tsx`：自研轻量渲染（h1–h3 / 段落 / 有序无序列表 / 围栏代码 / 引用 / 分隔线 / 表格；行内 code/粗/斜/链接），全 React 节点、无 `dangerouslySetInnerHTML`、无第三方依赖；代码块横向+纵向滚动、hover 复制（`navigator.clipboard` + `execCommand` 兜底）；链接白名单且开新标签。
@@ -89,7 +89,7 @@
 - 2026-11-29 六次复查：回灌后底部多出「完成 · N 次工具调用」与「已进入该会话…」两行，都是噪声。处理：回灌跳过 `done`/`cancelled` 事件，不再合成结果行（结果已写在顶部模式行「本机 · 完成 · 时间」里），也不追加提示行——只有任务没有 sessionFile 时才提示「新的提问会开启新对话」。附带修掉一个真 bug：抽屉关闭与新标签页挂载在同一 commit，新标签页搜索框的 autofocus 会把面板输入框的焦点抢走，改为下一帧聚焦。`replay-check.mjs` 断言 `result === 0`、`mode === 1`、无「已进入该会话」文案、输入框聚焦，PASS。
 - 2026-11-29 七次复查：会话区上下滚动要有触顶/触底回弹。处理：`useElasticScroll()`（`AgentPanel.tsx`）在 wheel 越过任一端时以 `tanh` 阻尼位移拖动日志本体，松手 120ms 后按 240ms `cubic-bezier(0.22,1,0.36,1)` 归位；`prefers-reduced-motion` 直接不启用。
   - 关键取舍：一开始把位移加在日志的**子元素**上，实测会污染可滚动溢出区——回弹时 `scrollHeight` 变大、松手后 `scrollTop` 被夹到新上限并「跳一下」。改为在日志外包一层 `overflow: hidden` 的 `.agent-log-viewport`，位移加在 `.agent-log` 自身，滚动偏移、滚动高度、自动跟随全部不受影响；裁剪层同时保证回弹不会盖住头部和输入区。
-  - 验证：新增 `packages/agent-core/verify/bounce-check.mjs`，断言触顶时位移为正（内容下移）、触底为负（内容上移）、`scrollTop` 与 `scrollHeight` 在回弹前后不变、松手归零、向内滚动不触发回弹，PASS。截图：`/tmp/oab-bounce-top.png`、`/tmp/oab-bounce-bottom.png`。
+  - 验证：新增 `packages/agent-core/verify/bounce-check.mjs`，断言触顶时位移为正（内容下移）、触底为负（内容上移）、`scrollTop` 与 `scrollHeight` 在回弹前后不变、松手归零、向内滚动不触发回弹，PASS。截图：`/tmp/pib-bounce-top.png`、`/tmp/pib-bounce-bottom.png`。
 - 2026-11-29 八次复查：自研回弹手感不自然，用户要求「像 web 页面上纵向滚动那样自然」。子代理调研结论：
   - **不需要自研**。Chromium 145 起（`cc/base/features.cc` 的 `kOverscrollEffectOnNonRootScrollers`，2025-12-19 翻为默认开启）在 macOS 上给**任意合成器滚动容器**提供原生弹性回弹；Electron 45 = Chromium 156，已在范围内。原生实现的常量：拉伸是线性 `round(force/20)`（无上限，越界位移累计 10px 才起效），回弹为 `x(t)=(x₀+v₀·t·0.31)·e^(−20t/1.6)`，动量阶段继续驱动拉伸、事件间隔超 0.10s 速度归零。老版本 `(1-1/(x·0.55/d+1))·d` 的 UIKit 曲线已不在 Chromium/WebKit 现行实现里。
   - 我们手感不自然的根因就是 `useElasticScroll` 在两端 `preventDefault()`，把原生手势喂断了。处理：删除该 hook、`--elastic`/`translate`/`[data-elastic]` 样式与 `.agent-log-viewport` 裁剪层（回弹由合成器绘制，不产生溢出，包层已无必要），`.agent-log` 恢复为普通 `flex:1; overflow-y:auto`，保留 `overscroll-behavior: contain`（允许本地回弹、不向上链式滚动）。
@@ -103,12 +103,12 @@
 - 遗留：历史抽屉工具行未做聚合（设计 B1，留后续）。
 - 2026-12-01 用户复查提出新目标：不完全接受 v1 的自行设计，要求全面对齐 Tabbit 侧边 AI 面板。建立 ADR 0012，计划继续推进 v2：四动作页头、暖灰 / 橙色视觉、棕色气泡与工具 chip、消息复制与模型署名、上下文条、大圆角 composer、自定义模式菜单、宽视图切换；同步更新依赖原生 `select` 的验证脚本。
 - 2026-12-01 v2 实现：四动作页头、宽视图、消息本地复制与模型署名、轻量执行步骤、页面上下文条、大圆角 composer 和圆形发送 / 停止 / 回到底部已落地；原生模式 `select` 改为可键盘操作的向上菜单。样式按 Tabbit 截图实测色值校正为中性灰面板、独立深色输入器、棕色用户气泡与工具 chip，浅色同步适配；280px 隐藏次要 URL 与 token，560px 使用宽视图 gutter。
-- 2026-12-01 v2 验证：`replay-check.mjs` 增加模式菜单方向键 / Home / End / Escape 焦点归还 / 外部点击关闭断言，并支持通过 `OAB_PANEL_SCREENSHOT_DIR` 输出面板截图；真实 Electron + 本地 mock 模型已生成 280 / 360 / 560px、深浅色、空态、对话、工具组与模式菜单截图（`/tmp/oab-panel-v2/`）。复制回答实测发现 `file://` 下异步剪贴板不可用，已复用 Markdown 代码复制的 fallback，并在复制后恢复键盘焦点。
+- 2026-12-01 v2 验证：`replay-check.mjs` 增加模式菜单方向键 / Home / End / Escape 焦点归还 / 外部点击关闭断言，并支持通过 `PI_BROWSER_PANEL_SCREENSHOT_DIR` 输出面板截图；真实 Electron + 本地 mock 模型已生成 280 / 360 / 560px、深浅色、空态、对话、工具组与模式菜单截图（`/tmp/pib-panel-v2/`）。复制回答实测发现 `file://` 下异步剪贴板不可用，已复用 Markdown 代码复制的 fallback，并在复制后恢复键盘焦点。
 - 2026-12-01 最终回归（Node 24.14）：`typecheck`、ESLint（排除第三方 `references/`）、单元测试 12/12、`verify:ui`、`verify:plugins`、Agent 回放全部通过。真实模型 benchmark 未运行（需要 API Key）；用户观感复查待完成。
 - 2026-12-01 新标签页对齐：删除独立的 `NewTabPage` 草稿/提交实现，复用同一 `AgentPanel` 作为全页新标签页表面。空态为暖色品牌标记与居中大输入器；提交后同页切换为消息流与底部输入器，不再同时显示侧边 Chat 输入面板。新建其他空白标签页开启新对话；历史、模式、停止、token 与 ⌘Enter 网页搜索保留，不添加未实现的推广、妙招或分享入口。`shell-ui.cjs` 覆盖全窗口/窄窗口与单输入器，`replay-check.mjs` 覆盖模拟模型的空态→全页对话及新标签页重置，并输出深浅色截图。
-- 2026-12-04 动效与拖拽专项：对比既有 Tabbit 实机调研后，确认 OAB 的主要差距是历史层和模式菜单只有入场、拖拽命中区窄且原生网页仅按 40ms 节流更新。侧栏历史会话改为带遮罩的浮动模态框，增加焦点循环、遮罩关闭、焦点即时归还和可中断入退场；新标签页历史栏仍为非模态。模式菜单补 120ms 退场和箭头反馈。侧栏抓取区扩至 12px，增加悬停/焦点/拖拽握柄，原生网页改为 `requestAnimationFrame` 按帧同步并在所有结束路径提交最终值。
-- 2026-12-04 验证：Node 24.14 下 `typecheck`、ESLint、单元测试 16/16、构建、`verify:ui` 和 `replay-check.mjs` 全部通过。真实 Electron 新增模态语义/焦点循环/遮罩/快速重开、拖拽状态与原生几何断言；`replay-check` 输出 280 / 360 / 560px、深浅色、历史与模式菜单截图到 `/tmp/oab-panel-motion/`。Tabbit 实时 Computer Use 窗口读取两次超时，竞品依据为仓库既有实机调研；未做本轮逐帧录像，动效可按「历史 → Esc/遮罩 → 快速重开」和「模式菜单 → Esc」步骤复验。
-- 2026-12-08 AI 观感专项续作：浏览器回执并入普通「执行步骤」组，完成组默认折叠但保留「结果未确认」摘要；模型/项目选择器限制在可用宽度内并补完整名称悬浮提示；工具栏 `Chat` 改为「对话」及品牌标记/收起图标双态；侧栏显隐以共享宽度同步驱动原生网页与 React 面板，支持快速反向切换与减少动态效果。真实 Electron 增加首帧、反向切换、回执分组和 280/360/560px 深浅色检查，截图输出 `/tmp/oab-ai-polish/`。全量 `verify:ui` 在无关的 API Key 设置用例受本机钥匙串交互权限阻挡，使用 `OAB_VERIFY_ONLY=shell` 完成本次相关回归。
+- 2026-12-04 动效与拖拽专项：对比既有 Tabbit 实机调研后，确认 PIB 的主要差距是历史层和模式菜单只有入场、拖拽命中区窄且原生网页仅按 40ms 节流更新。侧栏历史会话改为带遮罩的浮动模态框，增加焦点循环、遮罩关闭、焦点即时归还和可中断入退场；新标签页历史栏仍为非模态。模式菜单补 120ms 退场和箭头反馈。侧栏抓取区扩至 12px，增加悬停/焦点/拖拽握柄，原生网页改为 `requestAnimationFrame` 按帧同步并在所有结束路径提交最终值。
+- 2026-12-04 验证：Node 24.14 下 `typecheck`、ESLint、单元测试 16/16、构建、`verify:ui` 和 `replay-check.mjs` 全部通过。真实 Electron 新增模态语义/焦点循环/遮罩/快速重开、拖拽状态与原生几何断言；`replay-check` 输出 280 / 360 / 560px、深浅色、历史与模式菜单截图到 `/tmp/pib-panel-motion/`。Tabbit 实时 Computer Use 窗口读取两次超时，竞品依据为仓库既有实机调研；未做本轮逐帧录像，动效可按「历史 → Esc/遮罩 → 快速重开」和「模式菜单 → Esc」步骤复验。
+- 2026-12-08 AI 观感专项续作：浏览器回执并入普通「执行步骤」组，完成组默认折叠但保留「结果未确认」摘要；模型/项目选择器限制在可用宽度内并补完整名称悬浮提示；工具栏 `Chat` 改为「对话」及品牌标记/收起图标双态；侧栏显隐以共享宽度同步驱动原生网页与 React 面板，支持快速反向切换与减少动态效果。真实 Electron 增加首帧、反向切换、回执分组和 280/360/560px 深浅色检查，截图输出 `/tmp/pib-ai-polish/`。全量 `verify:ui` 在无关的 API Key 设置用例受本机钥匙串交互权限阻挡，使用 `PI_BROWSER_VERIFY_ONLY=shell` 完成本次相关回归。
 
 ## 8. 结果与复盘
 

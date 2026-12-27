@@ -13,14 +13,14 @@
 - 做：
   - 接入 `electron-chrome-extensions@4.10.0` 与 `electron-chrome-web-store@0.13.0`。
   - 主会话恢复已安装扩展；Chrome 应用商店安装、本地 unpacked 加载、启用/停用、卸载、选项页与扩展动作弹窗。
-  - 将扩展的 `tabs/windows` 操作映射到 OAB 的真实标签和窗口，补充扩展右键菜单。
-  - 设置页增加独立的 Chrome 扩展区，区分于 OAB 产品插件。
+  - 将扩展的 `tabs/windows` 操作映射到 PIB 的真实标签和窗口，补充扩展右键菜单。
+  - 设置页增加独立的 Chrome 扩展区，区分于 PIB 产品插件。
   - 用本地 MV3 夹具做确定性回归，并用代表性商店扩展做实测与兼容记录。
 - 不做：
   - Chrome 数据导入、从 Chrome 自动导入扩展列表、云同步、多 profile。
   - 不承诺完整 Chrome API 或 Top 20 全部兼容；MV2 仅按 Electron/上游实际能力保留，不作为首要验收。
   - 不向 Agent 注册扩展后台、扩展特权 API 或扩展管理工具。
-  - 不把 Chrome 扩展与 OAB 产品插件合并为同一权限或执行模型。
+  - 不把 Chrome 扩展与 PIB 产品插件合并为同一权限或执行模型。
 
 ## 3. 背景（Context）
 
@@ -31,7 +31,7 @@
 
 ## 4. 约束（Constraints）
 
-- 扩展只进入 `persist:oab-main`；临时窗口不加载、不管理扩展。
+- 扩展只进入 `persist:pibrowser-main`；临时窗口不加载、不管理扩展。
 - 商店安装展示扩展名称和权限，默认安全选项为取消；运行时额外权限请求同样显式确认。
 - 扩展文件与状态只存本机用户数据目录，商店安装从官方下载端点获取扩展，不经过项目服务器；自动更新暂缓，见决策记录。
 - `apps/desktop` 仍不得依赖 Playwright；Agent 与浏览器边界不变。
@@ -69,7 +69,7 @@
 
 **扩展宿主**
 
-- `apps/desktop/src/main/chrome-extensions.ts`：Chrome 应用商店与 unpacked 安装、注册表原子写入、启动恢复、启用/停用、确认卸载、选项页、action 弹窗桥接、`tabs/windows` 到 OAB 真实标签/窗口的映射、扩展右键菜单、`chrome_url_overrides.newtab`。
+- `apps/desktop/src/main/chrome-extensions.ts`：Chrome 应用商店与 unpacked 安装、注册表原子写入、启动恢复、启用/停用、确认卸载、选项页、action 弹窗桥接、`tabs/windows` 到 PIB 真实标签/窗口的映射、扩展右键菜单、`chrome_url_overrides.newtab`。
 - 本地扩展先复制到受管目录 `userData/Extensions/unpacked/<源路径 hash>`，源目录删除后仍可运行；重复安装与并发安装均被拒绝或串行处理。
 - 商店扩展保存在 `userData/Extensions/<id>/<version>_0`，重启只恢复清单中明确记录的版本，暂不自动更新。
 - 商店安装（`beforeInstall`）与运行时可选权限（`requestPermissions`）均使用原生确认框，默认按钮为取消/拒绝。
@@ -132,8 +132,8 @@
 - 使用 Node 24：`source ~/.nvm/nvm.sh && nvm use 24`。
 - 用户级 npm 代理指向不可用的 `127.0.0.1:7897`；需要联网 pnpm 时单次覆盖 `--config.proxy= --config.https-proxy=`，不要改全局配置。
 - Electron 真实验证会抢占焦点，`verify:ui`、`verify:plugins`、`verify:extensions` 必须串行运行；并行会出现与改动无关的焦点/超时假失败。
-- `verify:extensions:store` 依赖真实商店页面与网络，扩展版本或页面结构变化可能导致选择器失效；失败时先看 `/tmp/oab-chrome-store-compatibility.json` 与 Electron 日志。
-- 主进程代码改动后需要先 `pnpm build`；仅改验证脚本或夹具可直接运行对应 `verify:*`。若环境仅有 `corepack pnpm`，可先运行根目录 `./node_modules/.bin/tsc -b`，再用 `corepack pnpm --filter @oab/desktop` 调用相应脚本；运行 Electron 验证前清除进程继承的 `ELECTRON_RUN_AS_NODE`。
+- `verify:extensions:store` 依赖真实商店页面与网络，扩展版本或页面结构变化可能导致选择器失效；失败时先看 `/tmp/pibrowser-chrome-store-compatibility.json` 与 Electron 日志。
+- 主进程代码改动后需要先 `pnpm build`；仅改验证脚本或夹具可直接运行对应 `verify:*`。若环境仅有 `corepack pnpm`，可先运行根目录 `./node_modules/.bin/tsc -b`，再用 `corepack pnpm --filter @pibrowser/desktop` 调用相应脚本；运行 Electron 验证前清除进程继承的 `ELECTRON_RUN_AS_NODE`。
 
 ## 9. 决策记录（Decision Log）
 
@@ -141,7 +141,7 @@
 |---|---|---|---|
 | 2026-12-02 | 本轮先交付通用扩展宿主和代表扩展验证，不把“Top 20”当作未经验证的完成声明 | PRD 以白名单实际可用为验收，而非加载数量 | 一次性声明 Top 20 全部支持 |
 | 2026-12-02 | 临时窗口不加载扩展 | 避免持久扩展访问临时会话，符合隔离预期 | 所有窗口共享主扩展实例 |
-| 2026-12-02 | 扩展管理放在设置页独立分组，与 OAB 产品插件分开 | 两类扩展的能力、权限和运行时不同 | 复用产品插件清单和沙箱 |
+| 2026-12-02 | 扩展管理放在设置页独立分组，与 PIB 产品插件分开 | 两类扩展的能力、权限和运行时不同 | 复用产品插件清单和沙箱 |
 | 2026-12-02 | 扩展页面不进入 Agent 标签列表，Agent 工具拒绝 `chrome-extension:` URL | 扩展页面可调用特权 API，Agent 不应成为扩展权限的旁路 | 允许 Agent 读取扩展页面 |
 | 2026-12-02 | 在扩展 frame 与 worker 中把 `browser` 对齐到增强后的 `chrome` | uBOL 优先使用 `browser.*`，Electron 原生对象绕过兼容层导致后台崩溃 | 只注入 `chrome.*`，或实现独立 `browser` 适配层 |
 | 2026-12-02 | 本地扩展复制到受管目录，安装/启停/卸载串行化 | 避免源目录被移动后失效，避免并发操作旧快照覆盖新状态 | 直接引用源路径、无锁并发写入 |
@@ -159,6 +159,6 @@
 
 ## 11. 结果与复盘（Outcomes & Retrospective）
 
-功能层面已交付：主窗口可安装、管理并运行 Manifest V3 Chrome 扩展，代表性广告拦截、阅读样式与翻译扩展的核心路径均通过真实商店验证；扩展与 OAB 产品插件、临时窗口和 Agent 工具保持隔离。自动化覆盖了安装确认、持久化、启停、重启恢复、并发安装和卸载，真实扩展版本与验证范围已写入长期兼容文档。
+功能层面已交付：主窗口可安装、管理并运行 Manifest V3 Chrome 扩展，代表性广告拦截、阅读样式与翻译扩展的核心路径均通过真实商店验证；扩展与 PIB 产品插件、临时窗口和 Agent 工具保持隔离。自动化覆盖了安装确认、持久化、启停、重启恢复、并发安装和卸载，真实扩展版本与验证范围已写入长期兼容文档。
 
 独立 CR 的已确认阻断项均已修复并复审，相关改动已提交并推送；未纳入本轮的扩展兼容性不扩大声明。稳定行为已回写 `ARCHITECTURE.md` 和 [Chrome 扩展兼容现状](../../reference/chrome-extensions.md)。

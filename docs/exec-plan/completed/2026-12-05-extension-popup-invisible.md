@@ -11,7 +11,7 @@
 ## 2. 范围（Scope)
 
 - 做：electron-chrome-extensions PopupView 的兜底补丁（preferred-size-changed 不触发时也能显示 popup），回归验证
-- 不做：追查/修复 Chromium 层 `preferred-size-changed` 被抑制的根因；改动 agent 的 CDP 连接方式；改动 OAB 自身架构
+- 不做：追查/修复 Chromium 层 `preferred-size-changed` 被抑制的根因；改动 agent 的 CDP 连接方式；改动 PIB 自身架构
 
 ## 3. 背景（Context）
 
@@ -37,7 +37,7 @@
 | 阶段 | 验证方式 | 通过标准 |
 |---|---|---|
 | B | dev 实例点击 Dark Reader 图标 | popup 可见、尺寸 276×580、内容可交互 |
-| C | `pnpm verify:extensions`（含 OAB_VERIFY_EXTENSION_DIR 外置扩展模式） | 全部 PASS，fixture popup 行为不变 |
+| C | `pnpm verify:extensions`（含 PI_BROWSER_VERIFY_EXTENSION_DIR 外置扩展模式） | 全部 PASS，fixture popup 行为不变 |
 
 ## 7. 风险（Risks）
 
@@ -61,7 +61,7 @@
 诊断过程与证据（2026-12-05）：
 
 1. **点击链路正常**：CDP 实测点击后 popup 页面完整加载（readyState complete、正文 1126 字符、rAF/定时器正常），只是窗口从未显示。
-2. **失效点**：PopupView 以 `show: false` 创建窗口，只在 Chromium `preferred-size-changed` 事件里 show()；OAB 正常启动（`Electron .` / electron-vite dev）下该事件对 popup webContents 永不触发。
+2. **失效点**：PopupView 以 `show: false` 创建窗口，只在 Chromium `preferred-size-changed` 事件里 show()；PIB 正常启动（`Electron .` / electron-vite dev）下该事件对 popup webContents 永不触发。
 3. **触发条件**（A/B 对照）：移除主进程 `app.commandLine.appendSwitch("remote-debugging-port", …)` 后事件恢复（复验两次）；agent utility 进程启动即 `connectOverCDP` 并 auto-attach 到所有页面 target。杀掉 agent 后事件恢复过一次，但另一实例杀 agent 未恢复——失效表现为实例级粘性。
 4. **不充分的解释**：在最小 Electron 环境用相同 Playwright 连接序列（auto-attach + Emulation.setFocusEmulationEnabled + Target.getTargetInfo）无法复现；单独开调试端口也不复现。Chromium 层精确门控点未查明。
 5. **verify 脚本此前为何没抓到**：`verify/extensions.cjs` 走"包装器 import"路径，remote-debugging-port 注册时机晚于 app ready、端口未生效，agent 连不上 CDP，popup 一直正常——真实启动路径缺覆盖。

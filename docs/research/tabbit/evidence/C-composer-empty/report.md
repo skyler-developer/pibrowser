@@ -1,7 +1,7 @@
 # 状态格 C-composer-empty 候选差异报告
-- 两侧：tabbit（https://web.tabbit.com/newtab，2026-12-12T07:27:57.305Z） vs oab（http://localhost:5173/，2026-12-12T07:28:02.115Z）
+- 两侧：tabbit（https://web.tabbit.com/newtab，2026-12-12T07:27:57.305Z） vs PIB（http://localhost:5173/，2026-12-12T07:28:02.115Z）
 - 根元素：`[class*="HomeComposerAppearance_root"]` / `.agent-composer`；几何容差 8px
-- 骨架规模：tabbit 61 节点 / oab 30 节点
+- 骨架规模：tabbit 61 节点 / PIB 30 节点
 
 ## 候选差异（自动）
 ### 同语义节点几何或样式不同
@@ -22,23 +22,23 @@
 - 仅 tabbit：切换模型·gemini-4-hydrogen
 - 仅 tabbit：gemini-4-hydrogen
 - 仅 tabbit：高
-- 仅 oab：输入任务
-- 仅 oab：描述要处理的网页或本机任务
-- 仅 oab：@
-- 仅 oab：权限模式
-- 仅 oab：本机
-- 仅 oab：不关联项目
-- 仅 oab：deepseekv4.1flash
-- 仅 oab：发送
+- 仅 PIB：输入任务
+- 仅 PIB：描述要处理的网页或本机任务
+- 仅 PIB：@
+- 仅 PIB：权限模式
+- 仅 PIB：本机
+- 仅 PIB：不关联项目
+- 仅 PIB：deepseekv4.1flash
+- 仅 PIB：发送
 
 ## 结构概览（人工比对区）
 
 ### token 实测值
-- `--intensity-5`: tabbit rgba(255, 255, 255, 0.05) ／ oab rgb(24, 24, 27)
-- `--intensity-8`: tabbit rgba(255, 255, 255, 0.08) ／ oab rgb(24, 24, 27)
-- `--intensity-10`: tabbit rgba(255, 255, 255, 0.1) ／ oab rgb(24, 24, 27)
-- `--intensity-40`: tabbit rgba(255, 255, 255, 0.4) ／ oab rgb(24, 24, 27)
-- `--intensity-60`: tabbit rgba(255, 255, 255, 0.6) ／ oab rgb(24, 24, 27)
+- `--intensity-5`: tabbit rgba(255, 255, 255, 0.05) ／ PIB rgb(24, 24, 27)
+- `--intensity-8`: tabbit rgba(255, 255, 255, 0.08) ／ PIB rgb(24, 24, 27)
+- `--intensity-10`: tabbit rgba(255, 255, 255, 0.1) ／ PIB rgb(24, 24, 27)
+- `--intensity-40`: tabbit rgba(255, 255, 255, 0.4) ／ PIB rgb(24, 24, 27)
+- `--intensity-60`: tabbit rgba(255, 255, 255, 0.6) ／ PIB rgb(24, 24, 27)
 
 ### tabbit 骨架
 
@@ -99,7 +99,7 @@ svg .[object  [1087,368,18,18]
     div .RecommendationTransition_root__5q3F1  [0,0,0,0]
 ```
 
-### oab 骨架
+### PIB 骨架
 
 ```
 div .new-tab-mark  [280,319,840,112]

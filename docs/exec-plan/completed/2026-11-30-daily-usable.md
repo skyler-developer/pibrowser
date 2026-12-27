@@ -56,7 +56,7 @@ Electron `app.getPath("userData")` 下：
 userData/
   settings.json            设置（Key 不在此文件，见决策记录）
   secrets.json             Key，safeStorage 加密后的 base64
-  Partitions/oab-main/     持久浏览数据（登录态、存储、缓存）
+  Partitions/pibrowser-main/     持久浏览数据（登录态、存储、缓存）
   tasks/<taskId>/task.json  任务元数据（输入、模式、结局、会话文件）
   tasks/<taskId>/task.jsonl 任务事件，一行一条
   agent/sessions/<mode>/   pi 会话文件（pi 的 SessionManager 落盘格式），按模式分目录
@@ -74,7 +74,7 @@ userData/
 
 | 阶段 | 内容 | 产物 |
 |---|---|---|
-| A 会话持久化 | 主分区改 `persist:oab-main`；「新建临时窗口」用内存分区；首次启动提示；`清除浏览数据`（设置页触发，清 cookie / storage / 缓存，保留任务历史） | 重启后登录态保留；临时窗口关闭即清空 |
+| A 会话持久化 | 主分区改 `persist:pibrowser-main`；「新建临时窗口」用内存分区；首次启动提示；`清除浏览数据`（设置页触发，清 cookie / storage / 缓存，保留任务历史） | 重启后登录态保留；临时窗口关闭即清空 |
 | B 任务记录落盘 | 协议加 `task` 事件（开始 / 结束）；worker 与主进程把每个任务的事件流写成 `tasks/<id>/task.jsonl`；结局行与文件卡片的数据来源改为记录 | 任何任务结束后磁盘上有完整记录 |
 | C 历史与继续对话 | pi 会话改为落盘（`SessionManager` 文件模式，按模式分目录）；任务记录关联会话文件与消息序号；面板「历史」抽屉：列表（时间、模式、结局、首句）→ 详情（流水、文件、回复）→「继续对话」加载该会话 | 能从任意历史任务继续 |
 | D 设置页 | 渲染进程内一个设置视图（不是网页标签）：提供商（DeepSeek / OpenAI 兼容：baseUrl、模型 id）、Key（钥匙串）、默认模式、交付目录、清除浏览数据、AI 不可访问的网站名单；主进程经 IPC 读写，Key 用 `safeStorage` 加密落盘 | 不改 `.env` 也能换模型与 Key |
@@ -112,7 +112,7 @@ A 与 B 互相独立；C 依赖 B；D 可与 C 并行；E 在 B 之后；F 最�
 - 已完成：计划起草；未验证清单已落架构设计 §12.1。
 - 2026-11-30 阶段 A–E 开发与验证完成，阶段 F 文档回写完成（`ARCHITECTURE.md`、README、架构设计 v0.12 的 §2.5 / §10 / §12.1）。已提交推送。
 - 验证记录（均为本机实测，通过 CDP 脚本驱动 dev 应用）：
-  - A：主分区写入的 localStorage 标记在应用重启后读回；临时窗口关闭后 `Partitions/` 下只有 `oab-main`。**未验证**：「登录公开网站后重启仍登录」没有自动化，留用户试用。
+  - A：主分区写入的 localStorage 标记在应用重启后读回；临时窗口关闭后 `Partitions/` 下只有 `pibrowser-main`。**未验证**：「登录公开网站后重启仍登录」没有自动化，留用户试用。
   - B：任务结束后 `tasks/<id>/task.json`（outcome、sessionFile）与 `task.jsonl` 齐全，行数与面板条目对应。
   - C：新对话后问暗号 → `none`；历史 → 选中旧任务 → 继续对话 → 问暗号 → `blue-42`（跨应用重启同样成立）。
   - D：Key 加密落盘（文件不含明文）、设置持久、名单里的域名被 `page_navigate` 拒绝并出 `blocked` 事件、错误 Key / 未知模型 ID 都显示「失败」并给出原因。
@@ -133,7 +133,7 @@ A 与 B 互相独立；C 依赖 B；D 可与 C 并行；E 在 B 之后；F 最�
 | 2026-11-30 | 任务记录：每任务一目录 + 一条 JSONL 追加；字段借鉴 Tabbit 的 receipt 但做最小集 | 减少小文件、便于按行回放；Tabbit 的 outcome 增量字段等回放需求明确后再加 | 每步一个 JSON；SQLite |
 | 2026-11-30 | 历史会话用 pi 的 `SessionManager` 文件模式落盘，不自研对话存储 | 复用 pi（ADR 0002）；「继续对话」天然可用 | 自研消息表 |
 | 2026-11-30 | Key 用 Electron `safeStorage` 加密后落 `userData`；开发态保留 `.env` 作为回退 | 纯本地、无需新依赖；`AGENTS.md` 要求 Key 不进渲染进程 | `keytar`（已归档维护）；明文配置 |
-| 2026-11-30 | 设置页做成渲染进程内的视图，不用网页标签 | 设置需要访问 IPC，不该在 Agent 可操作的网页视图里 | `oab://settings` 页 |
+| 2026-11-30 | 设置页做成渲染进程内的视图，不用网页标签 | 设置需要访问 IPC，不该在 Agent 可操作的网页视图里 | `pibrowser://settings` 页 |
 | 2026-11-30 | 「AI 不可访问的网站名单」纳入本计划：导航与所有工具调用按域名拒绝，对两种模式都生效 | 用户确认；持久化登录态后最实用的保险 | 不做 |
 | 2026-11-30 | 历史任务按数量上限 500 条滚动删除，不做时间过期 | 用户确认按建议执行 | 永久保留；按时间过期 |
 | 2026-11-30 | 「继续对话」默认开启；继续时追加「页面状态可能已变，先 list_tabs」的提示 | 用户确认按建议执行 | 只读回看 |

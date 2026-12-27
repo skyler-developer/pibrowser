@@ -1,13 +1,13 @@
 # pi 与 DeepSeek Harness：扩展机制与实现原理
 
 > 版本：v0.1 · 调研日期：2026-12-01  
-> 范围：扩展如何交付、装载、执行和卸载，以及同一插件如何联动 UI 与功能。本文是源码调研，不新增或变更 OAB 的实现合同；当前合同见[技术架构 §12.2](../architecture/开源Agent浏览器-MVP技术架构设计.md#122-产品插件架构)与 [ADR 0009](../adr/0009-external-plugins.md)。
+> 范围：扩展如何交付、装载、执行和卸载，以及同一插件如何联动 UI 与功能。本文是源码调研，不新增或变更 PIB 的实现合同；当前合同见[技术架构 §12.2](../architecture/开源Agent浏览器-MVP技术架构设计.md#122-产品插件架构)与 [ADR 0009](../adr/0009-external-plugins.md)。
 
 ## 1. 结论先读
 
-- **pi 扩展的是 Agent 会话和终端交互。** 一个扩展工厂可以同时注册模型工具、斜杠命令、会话钩子和 TUI 组件，但它不是桌面浏览器 UI 插件框架。OAB 已在 Agent 进程内复用其工具注册和调用钩子。
+- **pi 扩展的是 Agent 会话和终端交互。** 一个扩展工厂可以同时注册模型工具、斜杠命令、会话钩子和 TUI 组件，但它不是桌面浏览器 UI 插件框架。PIB 已在 Agent 进程内复用其工具注册和调用钩子。
 - **DeepSeek Harness（下文简称 DSH）扩展的是应用组合。** 一个持久化 Bundle 可以用同一包交付 Host 插件和 Client 插件。Timeline 的任务工具、任务状态、右栏、设置页和输入区控件就是一个端到端实例：**同一个包安装启停，两侧分别执行，通过会话投影与 RPC 联动**。
-- **同包交付、UI 组合和安全隔离是三个不同的问题。** pi 的进程内 Node 扩展和 DSH 默认的 Host / 页面主执行环境都适合可信插件组合，但不能直接作为持有登录态和 BYOK 凭据的浏览器的第三方隔离边界。OAB 采用统一产品插件入口、宿主拥有 UI 与数据边界的方式，不照搬任一上游运行时。
+- **同包交付、UI 组合和安全隔离是三个不同的问题。** pi 的进程内 Node 扩展和 DSH 默认的 Host / 页面主执行环境都适合可信插件组合，但不能直接作为持有登录态和 BYOK 凭据的浏览器的第三方隔离边界。PIB 采用统一产品插件入口、宿主拥有 UI 与数据边界的方式，不照搬任一上游运行时。
 
 ## 2. pi：由会话消费扩展工厂
 
@@ -81,22 +81,22 @@ DSH 这版源码还保留了动态定义与运行机制，**不是 Timeline 等�
 
 证据：[两类机制的包组说明](https://github.com/deepseek-ai/deepseek-harness/blob/4b399c39a6d1479cd84ca591b4d7c88e24d38a96/packages/extensions/README.zh.md)、[动态 Host runner](https://github.com/deepseek-ai/deepseek-harness/blob/4b399c39a6d1479cd84ca591b4d7c88e24d38a96/packages/extensions/cordis-host-runner/README.zh.md)、[动态 Client 求值](https://github.com/deepseek-ai/deepseek-harness/blob/4b399c39a6d1479cd84ca591b4d7c88e24d38a96/packages/extensions/cordis-client-runner/src/client/evaluator.ts#L158-L185)。
 
-## 4. 对照 OAB：借鉴什么，不照搬什么
+## 4. 对照 PIB：借鉴什么，不照搬什么
 
-| 维度 | pi | DeepSeek Harness | OAB §12.2 / ADR 0009 |
+| 维度 | pi | DeepSeek Harness | PIB §12.2 / ADR 0009 |
 |---|---|---|---|
 | 交付与执行 | Pi Package 交付多种资源；扩展工厂在 Agent 宿主执行 | Bundle 可同时交付 Host / Client；两个运行时独立装配 | 一个 `plugin.json` 加一个入口，统一安装和启停；产品插件 API 与 pi API 分离 |
 | UI 贡献 | TUI、工具与消息的呈现 | 带所有者和作用域的类型化 Slot，可接入完整产品功能 | 宿主绘制菜单、工具栏和标签分组布局，插件提供声明和数据；独立面板 `ui.views` 尚非预览版合同 |
 | 功能贡献 | `registerTool()`、命令、会话与工具钩子 | Host 服务、工具、事件、会话投影，Client 通过投影或 RPC 联动 | Agent 内部仍复用可信 pi 扩展。外部预览版只开放产品命令和对应 UI；第三方 Agent 工具尚未开放 |
 | 权限与故障 | 信任安装来源，扩展与 Node 宿主同权限 | profile / Client 组合默认可信；审批和 guard 不等于运行隔离 | 外部脚本在专用 Worker 的 QuickJS/WASM 中处理 JSON；宿主校验与渲染，核心保有标签、导航、凭据及权限门；故障撤回贡献而不关闭标签 |
 
-**实际接入。** [`createBrowserAgentSession()`](../../packages/agent-core/src/index.ts) 用内存设置、应用提示词、宿主管理的凭据和显式工具列表构造 pi 会话；[`worker.ts`](../../packages/agent-core/src/worker.ts) 内联注册浏览器工具，在本机模式加入交付物工具、终点动作钩子与 `codemode`。这说明 OAB 以 pi 承载内部工具，与设置页安装的外部产品插件是两条路径。内联 `extensionFactories` 本身不关闭 pi 的磁盘扩展解析；当前会话工厂没有显式传 `noExtensions: true`，不能仅凭工厂是内联的就推断“上游的磁盘发现路径已全部禁用”。此处只记录静态配置差异，不推断实际装载结果，也不在本调研修改它。
+**实际接入。** [`createBrowserAgentSession()`](../../packages/agent-core/src/index.ts) 用内存设置、应用提示词、宿主管理的凭据和显式工具列表构造 pi 会话；[`worker.ts`](../../packages/agent-core/src/worker.ts) 内联注册浏览器工具，在本机模式加入交付物工具、终点动作钩子与 `codemode`。这说明 PIB 以 pi 承载内部工具，与设置页安装的外部产品插件是两条路径。内联 `extensionFactories` 本身不关闭 pi 的磁盘扩展解析；当前会话工厂没有显式传 `noExtensions: true`，不能仅凭工厂是内联的就推断“上游的磁盘发现路径已全部禁用”。此处只记录静态配置差异，不推断实际装载结果，也不在本调研修改它。
 
-**可以延续的设计。** 用 DSH 的「一个插件拥有一套相互关联的 UI 与行为」作为开发者模型；用具名贡献点、类型化输入和生命周期撤销来维护宿主边界。对浏览器功能，标签分组可以让第三方决定展示投影，真实标签仍由核心管理。这一原则也适用于将来的右侧面板：需要单独定义可读状态、可发动作和失败时的回退，而不是直接开放 React 组件、DOM 或通用 IPC。如果未来开放第三方 Agent 工具，`pi.registerTool()` 只是 OAB 可信适配器的注册落点，不是把产品插件装成 Node 扩展的理由。
+**可以延续的设计。** 用 DSH 的「一个插件拥有一套相互关联的 UI 与行为」作为开发者模型；用具名贡献点、类型化输入和生命周期撤销来维护宿主边界。对浏览器功能，标签分组可以让第三方决定展示投影，真实标签仍由核心管理。这一原则也适用于将来的右侧面板：需要单独定义可读状态、可发动作和失败时的回退，而不是直接开放 React 组件、DOM 或通用 IPC。如果未来开放第三方 Agent 工具，`pi.registerTool()` 只是 PIB 可信适配器的注册落点，不是把产品插件装成 Node 扩展的理由。
 
 ## 5. 取证范围
 
-- **pi**：以 OAB `packages/agent-core/package.json` 锁定、实际安装的 `@earendil-works/pi-coding-agent@1.7.0` 发布包为准，静态阅读其 `docs/` 与 `dist/`。本地 pi 源码 checkout 的版本标记是 1.5.2，不拿它充当 1.7.0 实现证据。
+- **pi**：以 PIB `packages/agent-core/package.json` 锁定、实际安装的 `@earendil-works/pi-coding-agent@1.7.0` 发布包为准，静态阅读其 `docs/` 与 `dist/`。本地 pi 源码 checkout 的版本标记是 1.5.2，不拿它充当 1.7.0 实现证据。
 - **DSH**：以本地上游提交 [`4b399c39a6`](https://github.com/deepseek-ai/deepseek-harness/commit/4b399c39a6d1479cd84ca591b4d7c88e24d38a96)（Timeline 清单为 `0.2.3-alpha.2`）为准，不将该快照中的动态 Runner 推广到其他版本或默认产品配置。
 - **验证方式**：静态对照清单、Loader、工具调用点、槽位声明与 Timeline 注册。没有启动两套上游应用、运行插件或验证沙箱安全性。
 
@@ -104,4 +104,4 @@ DSH 这版源码还保留了动态定义与运行机制，**不是 Timeline 等�
 
 | 日期 | 版本 | 变更内容 |
 |---|---|---|
-| 2026-12-01 | v0.1 | 记录 pi 扩展装载及工具执行，DSH 持久化 Bundle、Cordis Slot、Timeline 端到端实例和动态 Runner，并对照 OAB 的取舍。 |
+| 2026-12-01 | v0.1 | 记录 pi 扩展装载及工具执行，DSH 持久化 Bundle、Cordis Slot、Timeline 端到端实例和动态 Runner，并对照 PIB 的取舍。 |

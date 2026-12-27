@@ -1,4 +1,4 @@
-# Chrome 桌面版（macOS）UI 行为规格清单 — OpenAgentBrowser 对齐基线
+# Chrome 桌面版（macOS）UI 行为规格清单 — PI 浏览器对齐基线
 
 > 调研日期：2026-11-29
 > **基线版本**：Chrome Stable **157**（157.0.8103.79，2026-11-11 发布，Chrome 4 周一大版本节奏）。

@@ -26,4 +26,4 @@
 - 落地：`packages/agent-core/src/{protocol,worker}.ts`、`apps/desktop/src/main/agent.ts`、`shared/ipc.ts`、preload、渲染进程 `conversations.ts`（对话注册表）+ `agent-entries.ts`（纯条目模型）+ `AgentPanel.tsx` / `HistoryDrawer.tsx` / `App.tsx`。
 - 验证：`pnpm verify:ui` 10/10（新增并行会话用例：两条会话事件不混流、后台提示、历史「进行中」分组切换、完成后移出）；`verify:agent` 4/4（一次 codemode 偶发 runs=2，重跑通过）；`verify:cdp` 9/9；lint、tsc 通过。
 - 已知限制：后台会话完成没有通知；同一会话一次只接收一条消息；整进程被强杀时所有在途任务记为失败。
-- 坑：`useSyncExternalStore` 的 getSnapshot 必须返回稳定引用（曾触发 React #185）；renderer bundle 也会在没有 preload 的站点信息弹窗里启动，模块级副作用必须判空 `window.oab`；UI 验证的焦点断言依赖测试窗口为 key window，用户在别的应用里操作时会偶发失败。
+- 坑：`useSyncExternalStore` 的 getSnapshot 必须返回稳定引用（曾触发 React #185）；renderer bundle 也会在没有 preload 的站点信息弹窗里启动，模块级副作用必须判空 `window.piBrowser`；UI 验证的焦点断言依赖测试窗口为 key window，用户在别的应用里操作时会偶发失败。
