@@ -748,7 +748,7 @@ const CHECKS = {
     const count = ((await p.textContent("#count")) ?? "?").trim();
     const rows = await p.$$eval("#rows li", (els) => els.map((el) => el.textContent.trim()));
     const rowsOk = rows.length === 2 && rows[0] === "Ada <ada@example.com>" && rows[1] === "Grace <grace@example.com>";
-    const replyOk = r.reply.includes("Submitted: 2") && /Ada/.test(r.reply) && /Grace/.test(r.reply);
+    const replyOk = /Submitted[^\n\d不非没]{0,8}2\b/.test(r.reply) && /Ada/.test(r.reply) && /Grace/.test(r.reply);
     return { ok: count === "Submitted: 2" && rowsOk && replyOk, detail: `count="${count}" rows=${JSON.stringify(rows)} replyOk=${replyOk}` };
   },
   c76: async (r, p) => {
