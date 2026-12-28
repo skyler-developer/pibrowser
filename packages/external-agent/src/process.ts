@@ -296,6 +296,7 @@ export function runCommand(command: string, args: readonly string[], options: Ru
     let stdout = "";
     let stderr = "";
     let settled = false;
+    let killFallback: NodeJS.Timeout | undefined;
     const killTree = () => {
       // A shim started through the shell leaves the real command running when the shell is killed.
       if (process.platform === "win32" && child.pid !== undefined) {
@@ -306,6 +307,10 @@ export function runCommand(command: string, args: readonly string[], options: Ru
         }
       }
       child.kill("SIGKILL");
+      // A grandchild that still holds the pipes can keep `close` from firing; settle anyway after a
+      // bounded wait, like terminateProcessTree, so a probe never hangs on a stuck command.
+      killFallback = setTimeout(() => finish({ code: null, stdout, stderr }), 3_000);
+      killFallback.unref();
     };
     const timer = options.timeoutMs ? setTimeout(killTree, options.timeoutMs) : undefined;
     timer?.unref();
@@ -313,6 +318,7 @@ export function runCommand(command: string, args: readonly string[], options: Ru
       if (settled) return;
       settled = true;
       if (timer) clearTimeout(timer);
+      if (killFallback) clearTimeout(killFallback);
       resolve(result);
     };
     child.stdout?.on("data", (chunk: Buffer) => { if (stdout.length < OUTPUT_CAP) stdout += chunk.toString("utf8"); });

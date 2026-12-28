@@ -22,6 +22,10 @@ const require = createRequire(import.meta.url);
 const WORKER_PATH = require.resolve("@pibrowser/agent-core/worker");
 /** Grace period after a cancel before the process is killed outright. */
 const CANCEL_GRACE_MS = 2_000;
+/** The same grace for a prompt an external Agent backend answers: its adapter first asks the CLI to
+ *  interrupt and settles the turn itself only after the adapter's own grace (10 s) passes, so the
+ *  shell must wait longer before killing the whole agent process. */
+const EXTERNAL_CANCEL_GRACE_MS = 12_000;
 /** Most model runs one goal-mode task may take, the user's own prompt included (ADR 0029). One run
  *  is one pi agent run: it may hold many tool calls, and ends when the model stops. */
 const GOAL_MAX_TURNS = 8;
@@ -155,6 +159,8 @@ export class AgentProcess {
   private nextRequestId = 1;
   /** Display names of external Agent backends, as the last probe reported them (ADR 0040). */
   private readonly backendNames = new Map<string, string>();
+  /** Prompts answered by an external Agent backend (ADR 0040); their cancel grace is longer. */
+  private readonly externalPrompts = new Set<number>();
   /** External CLI tasks (ADR 0028): task name -> CLI task state. Ids are negative so they never
    * collide with prompt ids in the worker's replays map. */
   private readonly cliTasks = new Map<string, { id: number; taskDir: string }>();
@@ -384,6 +390,7 @@ export class AgentProcess {
     const promptId = this.nextPromptId++;
     this.tasksByPrompt.set(promptId, task.id);
     this.promptsByTask.set(task.id, promptId);
+    if (backend) this.externalPrompts.add(promptId);
     this.conversationsByPrompt.set(promptId, resume.conversation);
     if (companion) this.options.onCompanionTaskStarted?.(companion.deviceId, task.conversationId, task, Boolean(companion.taskId));
     // Announce the resolved model with the task established but before the prompt reaches the
@@ -594,15 +601,17 @@ export class AgentProcess {
   }
 
   /** Aborts the prompt behind a task; other conversations keep running. Fallback: if the worker has
-   * not yielded within CANCEL_GRACE_MS (stuck event loop, hung model stream) the process is killed
-   * outright, which also ends every other conversation running in it — all recorded as failed. */
+   * not yielded within the grace period (stuck event loop, hung model stream) the process is killed
+   * outright, which also ends every other conversation running in it — all recorded as failed. A
+   * prompt an external Agent backend answers gets the longer grace: its adapter waits out the CLI's
+   * own interrupt grace before settling the turn, and the kill must not beat it to the process. */
   cancel(taskId: string): void {
     const promptId = this.promptsByTask.get(taskId);
     if (promptId === undefined) return;
     if (this.cancelTimers.has(promptId)) return;
     this.port?.postMessage({ type: "cancel", id: promptId });
     // Repeated Stop requests keep the first deadline, including a retry after a lost reply.
-    const timer = setTimeout(() => this.kill(), CANCEL_GRACE_MS);
+    const timer = setTimeout(() => this.kill(), this.externalPrompts.has(promptId) ? EXTERNAL_CANCEL_GRACE_MS : CANCEL_GRACE_MS);
     timer.unref();
     this.cancelTimers.set(promptId, timer);
   }
@@ -1098,6 +1107,7 @@ export class AgentProcess {
     if (taskId) this.recordTaskOutcome(taskId, outcome, extra);
     this.tasksByPrompt.delete(promptId);
     if (taskId) this.promptsByTask.delete(taskId);
+    this.externalPrompts.delete(promptId);
     const conversation = this.conversationsByPrompt.get(promptId) ?? extra.sessionFile;
     this.conversationsByPrompt.delete(promptId);
     this.taskProgress.delete(promptId);
@@ -1195,6 +1205,7 @@ export class AgentProcess {
     this.cancelTimers.clear();
     this.conversationsByPrompt.clear();
     this.taskProgress.clear();
+    this.externalPrompts.clear();
     // The process died, so every conversation it held is gone: other windows may open them again.
     this.pendingClaims.clear();
     this.options.claims.releaseWindow(this.options.claimKey);

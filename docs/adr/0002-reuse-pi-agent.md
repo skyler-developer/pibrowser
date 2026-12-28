@@ -19,7 +19,7 @@
 
 ## 决策
 
-1. `packages/agent-core` 基于 `@earendil-works/pi-coding-agent` SDK 构建，**插件即 pi 扩展**：浏览器工具、文件工具、交付物工具、事件挂钩和命令都通过 pi 扩展注册。
+1. `packages/agent-core` 基于 `@earendil-works/pi-coding-agent` SDK 构建，**插件即 pi 扩展**：浏览器工具、文件工具、交付物工具、事件挂钩和命令都通过 pi 扩展注册。pi 会话是**默认后端与工具运行时**；用户连接的外部 Agent CLI（Codex / Claude Code / ACP）是并列实现，共用同一浏览器执行面与行为契约（[ADR 0040](0040-external-agent-backend.md)）。
 2. 自研范围限于 pi 没有的部分：规划器与范式选择、任务状态机、浏览器适配（`packages/browser-adapter`）、交付物生成、回放记录、BYOK 配置界面。
 3. **代码生成范式用 pi codemode**：模型生成 JavaScript 脚本，脚本里写循环、状态与断言，通过调用工具间接使用 Playwright。
 4. **浏览器工具是 Playwright `page` API 的薄镜像**：动词与参数名尽量照搬，描述注明等价的 Playwright 调用，让模型已有的 Playwright 知识可直接迁移；未覆盖的能力经 `eval_javascript` 兜底。

@@ -31,7 +31,7 @@ Tabbit 2.0.47/2.0.50 随包一手实测（已回写 07 号调研）给出了成�
 
 6. **落点与分发**：CLI 构建源码在新顶层包 `packages/cli`（按 ADR 0001 的「新增顶层包先确认」规则，本 ADR 一并确认）；产物随 App 分发，安装时写 `~/.local/bin/pibrowser-cli`（对齐 Tabbit 的 `~/.local/bin/tabbit-cli`；Tabbit 无仓库级对应物，`packages/cli` 是 PIB 的 monorepo 内部组织，分发形态对齐 Tabbit）。控制面归 `apps/desktop` 主进程——职责限于监听、鉴权、转发到既有 MessagePort，业务逻辑在 utility process，不破 thin orchestrator 边界。
 
-7. **外部任务的面板呈现对齐 Tabbit：任务组 + 机器可读 diagnose，不做任务列表条目**。外部任务新开或认领的标签页是真实标签页，按 PRD §10 第 47 项进入「任务：…」任务组；面板不增设外部任务列表条目，外部任务状态对 Agent 走 `diagnose` 的 `tasks` 字段（对齐 Tabbit：面板上无 CLI 任务的专属呈现，标签组即可视化容器）。
+7. **外部任务的面板呈现对齐 Tabbit：任务组 + 机器可读 diagnose，不做任务列表条目**。外部任务新开或认领的标签页是真实标签页，按 PRD §10 第 47 项进入「任务：…」任务组（实现现状：CLI 打开的任务页尚未自动入组，待用户决策，见 research backlog B-075）；面板不增设外部任务列表条目，外部任务状态对 Agent 走 `diagnose` 的 `tasks` 字段（对齐 Tabbit：面板上无 CLI 任务的专属呈现，标签组即可视化容器）。
 
 8. **一期不做**：create-magic-app 式自举 Skill（与插件优先 ADR 0009–0011 的关系另议）；WebMCP；大规模站点 playbook 包（先 1–2 站点验证收益，MIT 来源须带 NOTICE 溯源，可参考 ego-lite learnings——Tabbit 亦有同源先例）；MCP Server（架构预留，需求出现时另立 ADR）。
 

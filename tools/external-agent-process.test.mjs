@@ -11,7 +11,7 @@ import { test } from "node:test";
 
 register("./ts-resolve.mjs", import.meta.url);
 
-const { compareVersions, createJsonRpcTransport, parseVersion, quoteForCmd, spawnAgent, spawnFailure, versionAtLeast } = await import("../packages/external-agent/src/index.ts");
+const { compareVersions, createJsonRpcTransport, parseVersion, quoteForCmd, runCommand, spawnAgent, spawnFailure, versionAtLeast } = await import("../packages/external-agent/src/index.ts");
 
 test("process: an empty argument survives a Windows shell", () => {
   // A shell start joins the arguments with spaces, so an empty string would vanish and `--tools ""`
@@ -49,6 +49,21 @@ test("process: a version gate compares all three parts", () => {
   assert.equal(versionAtLeast("no version here", "2.1.0"), false);
   assert.deepEqual(parseVersion("v1.2.3"), { major: 1, minor: 2, patch: 3 });
   assert.equal(compareVersions({ major: 1, minor: 2, patch: 3 }, { major: 1, minor: 10, patch: 0 }) < 0, true);
+});
+
+test("process: a timed-out command settles even when a grandchild keeps the pipes", { timeout: 15_000 }, async () => {
+  // The command exits at once, but a detached grandchild inherits stdout and holds it open, so the
+  // child's `close` only fires when the grandchild leaves (8 s later). Without the fallback that
+  // settles the promise after the kill, a probe on such a command hangs for the grandchild's whole
+  // lifetime — or forever when nothing ever closes the pipe.
+  const script = "const { spawn } = require('node:child_process');"
+    + " spawn(process.execPath, ['-e', 'setTimeout(() => {}, 8000)'],"
+    + " { stdio: ['ignore', 'inherit', 'inherit'], detached: true }).unref();";
+  const startedAt = Date.now();
+  const result = await runCommand(process.execPath, ["-e", script], { timeoutMs: 200 });
+  const elapsed = Date.now() - startedAt;
+  assert.equal(result.code, null);
+  assert.ok(elapsed < 6_000, `settled after ${elapsed} ms, before the grandchild released the pipe`);
 });
 
 test("process: a CLI that cannot be started fails its session instead of this process", async () => {

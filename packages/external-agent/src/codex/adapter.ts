@@ -120,15 +120,20 @@ function serverArgs(base: readonly string[], policy?: StartOptions["policy"]): s
   return policy === "read-only" ? [...base, "--disable", "hooks"] : [...base];
 }
 
-function threadParams(options: StartOptions): CodexThreadStartParams {
+/** The params `thread/start` and `thread/resume` share; the resume request stops here because that
+ * method does not accept `dynamicTools` — a resumed thread keeps the tools it was created with. */
+function threadBaseParams(options: StartOptions): Omit<CodexThreadStartParams, "dynamicTools"> {
   return {
     cwd: options.cwd,
     ...policyParams(options.policy),
     ...(options.model ? { model: options.model } : {}),
     ...(options.instructions?.base ? { baseInstructions: options.instructions.base } : {}),
     ...(options.instructions?.developer ? { developerInstructions: options.instructions.developer } : {}),
-    dynamicTools: dynamicTools(options),
   };
+}
+
+function threadParams(options: StartOptions): CodexThreadStartParams {
+  return { ...threadBaseParams(options), dynamicTools: dynamicTools(options) };
 }
 
 interface ActiveTurn {
@@ -553,7 +558,7 @@ export function createCodexAdapter(options: CodexAdapterOptions = {}): ProviderA
       // keeps the tools, instructions and MCP servers it was created with. A read-only conversation
       // must therefore start a fresh isolated thread rather than inherit a wider one.
       if (resume && startOptions.policy !== "read-only") {
-        started = await transport.request("thread/resume", { ...params, threadId: resume }, THREAD_TIMEOUT_MS).catch(() => undefined) as CodexThreadStartResult | undefined;
+        started = await transport.request("thread/resume", { ...threadBaseParams(startOptions), threadId: resume }, THREAD_TIMEOUT_MS).catch(() => undefined) as CodexThreadStartResult | undefined;
         if (!started) emit({ type: "log", message: "无法恢复先前的 Codex 会话，已开始新会话。" });
       } else if (resume) {
         emit({ type: "log", message: "对话模式不续写先前的 Codex 线程（它无法重新隔离工具与指令），已开始新的隔离线程。" });

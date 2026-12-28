@@ -407,6 +407,9 @@ test("codex adapter: a resume cursor resumes the thread instead of starting one"
     assert.equal(session.resumeCursor(), "thr_old");
   });
   assert.equal(sent(log, "thread/resume")[0].params.threadId, "thr_old");
+  // `thread/resume` does not accept `dynamicTools`: sending it anyway would make a strict app
+  // server reject every resume, silently starting a new thread and losing the context.
+  assert.equal("dynamicTools" in sent(log, "thread/resume")[0].params, false);
   assert.equal(sent(log, "thread/start").length, 0);
 });
 
