@@ -146,7 +146,7 @@ async function main() {
       return order[0] === ids[0] && order[1] === ids[2] && order[2] === ids[1] &&
         await js((grouped) => document.querySelectorAll(`${grouped} .grouped-members .grouped-tab`).length === 2, grouped);
     });
-    await chooseGroupAction("Collapse Group");
+    await chooseGroupAction("折叠分组");
     await until("group collapses without hiding unrelated tabs", async () => await groupCount(1) && await exists(`${groupHeading}[data-active][aria-expanded=false]`));
 
     const dragIntoGroup = () => js((grouped) => {
@@ -169,7 +169,7 @@ async function main() {
     assert(await sendDrag("drop"));
     await until("drop into a collapsed group hides the moved member", () => groupCount(0));
     assert.deepEqual((await readTabs()).map(({ id }) => id), [ids[0], ids[2], ids[1]]);
-    await chooseGroupAction("Expand Group");
+    await chooseGroupAction("展开分组");
     await until("horizontal group expands all members inline", async () => await groupCount(3) &&
       await js((grouped) => document.querySelectorAll(`${grouped} .grouped-members .grouped-tab`).length === 3, grouped));
     await verifyCrowdedGroup(window, js, chooseGroupAction, openTabMenu, chooseNativeMenu, ids);
@@ -182,9 +182,9 @@ async function main() {
     });
     appItems("查看").find((item) => item.label === "显示垂直标签页").click();
     await until("same group and color in vertical region", () => exists(`${grouped}[data-product-region="window.verticalTabs"] .grouped-section[data-color="green"] .grouped-heading`));
-    await chooseGroupAction("Collapse Group");
+    await chooseGroupAction("折叠分组");
     await until("vertical group collapses inline", () => groupCount(1));
-    await chooseGroupAction("Expand Group");
+    await chooseGroupAction("展开分组");
     await until("vertical group expands inline again", () => groupCount(3));
     await openTabMenu(ids[0]);
     await chooseNativeMenu("Remove from Group");
@@ -203,7 +203,7 @@ async function main() {
           return members.length === 1 && members[0]?.getAttribute("data-tab-id") === id;
         }, grouped, ids[2]);
     });
-    await chooseGroupAction("Ungroup");
+    await chooseGroupAction("取消分组");
     await until("ungroup keeps every tab and removes the group header", async () => !await exists(groupHeading) && await groupCount(3));
     const before = await readTabs();
     await openSettings();
@@ -322,7 +322,7 @@ async function verifyCrowdedGroup(window, js, chooseGroupAction, openTabMenu, ch
     window.webContents.sendInputEvent({ type: "mouseDown", button: "left", clickCount: 1, ...plus });
     window.webContents.sendInputEvent({ type: "mouseUp", button: "left", clickCount: 1, ...plus });
     await until("the new-tab button opens a tab while the group overflows", () => js(() => document.querySelectorAll(".grouped-tab").length === 26));
-    await chooseGroupAction("Collapse Group");
+    await chooseGroupAction("折叠分组");
     await until("the group is collapsed", () => js(() => !document.querySelector(".grouped-members")));
     await js((id) => window.piBrowser.tabs.activate(id), added.at(-2));
     await until("selecting a hidden member expands the group and reveals the tab", () => js((id) => {
