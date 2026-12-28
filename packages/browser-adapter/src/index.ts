@@ -27,9 +27,26 @@ export type ConnectOptions = ({ debuggingPort: number; transport?: never } | { t
   onTrace?: (phase: "start" | "ok" | "error", durationMs?: number) => void;
 };
 
+/** Raw CDP calls carry none of Playwright's timeouts: a crashed page's target never answers, so
+ * without a deadline one wedged page would stall a whole reindex pass forever. Callers treat the
+ * rejection like any other session failure. The timer is unref'd: a losing race must not hold the
+ * process open. */
+const CDP_DEADLINE_MS = 2_000;
+
+function withCdpDeadline<T>(promise: Promise<T>): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`CDP call did not answer within ${CDP_DEADLINE_MS}ms`)), CDP_DEADLINE_MS);
+    timer.unref();
+    promise.then(
+      (value) => { clearTimeout(timer); resolve(value); },
+      (error) => { clearTimeout(timer); reject(error); },
+    );
+  });
+}
+
 export class BrowserAdapter {
   private readonly pagesByTargetId = new Map<string, Page>();
-  private readonly focusSessions = new Map<Page, CDPSession>();
+  private readonly focusSessions = new Map<Page, { session: CDPSession; targetId: string }>();
   private tabsById = new Map<string, TabInfo>();
   private activeTabId: string | null = null;
   /** In-flight reindex, so concurrent pageFor calls share one pass instead of racing on the index. */
@@ -93,7 +110,6 @@ export class BrowserAdapter {
     if (transport) {
       for (const context of browser.contexts()) denyRequest(context);
     } else {
-      for (const context of browser.contexts()) context.on("page", (page) => { void adapter.keepFocusable(page).catch(() => {}); });
       await adapter.reindex();
     }
     trace("ok");
@@ -104,6 +120,7 @@ export class BrowserAdapter {
   setTabs(tabs: readonly TabInfo[], activeTabId: string | null): void {
     this.tabsById = new Map(tabs.map((tab) => [tab.id, tab]));
     this.activeTabId = activeTabId;
+    this.releaseFocusOutsideRegistry();
   }
 
   tabs(): TabInfo[] {
@@ -115,27 +132,60 @@ export class BrowserAdapter {
     return (id && this.tabsById.get(id)) || null;
   }
 
-  /** Resolves a shell tab to the Playwright page behind it, re-indexing once if it is unknown. */
+  /** Resolves a shell tab to the Playwright page behind it, re-indexing once if it is unknown.
+   * The registry the shell pushes decides which pages exist for the agent, so focus emulation is
+   * granted here, per resolved tab, never blanket: shell-drawn internal views and unlisted tabs
+   * must keep reporting their real focus. */
   async pageFor(tabId: string): Promise<Page | null> {
     const tab = this.tabsById.get(tabId);
     if (!tab) return null;
-    const known = this.pagesByTargetId.get(tab.targetId);
-    if (known) return known;
-    await this.reindex();
-    return this.pagesByTargetId.get(tab.targetId) ?? null;
+    let page = this.pagesByTargetId.get(tab.targetId) ?? null;
+    if (!page) {
+      await this.reindex();
+      page = this.pagesByTargetId.get(tab.targetId) ?? null;
+    }
+    if (page) await this.keepFocusable(page, tab.targetId).catch(() => {});
+    return page;
   }
 
   /** noDefaults also skips Playwright's focus emulation, which background tabs need for the rAF-driven
-   * actionability checks behind click/fill. The override lives on this session for the page's life. */
-  private async keepFocusable(page: Page): Promise<void> {
+   * actionability checks behind click/fill. The override lives on this session for the page's life;
+   * `targetId` is the registry tab the page was resolved for, so a later registry change releases it
+   * even when the index has gone stale. */
+  private async keepFocusable(page: Page, targetId: string): Promise<void> {
     if (this.focusSessions.has(page)) return;
-    const session = await page.context().newCDPSession(page);
-    this.focusSessions.set(page, session);
+    const session = await withCdpDeadline(page.context().newCDPSession(page));
+    if (this.focusSessions.has(page)) {
+      // A concurrent grant won the race; keeping this spare session would evict the live one.
+      void session.detach().catch(() => {});
+      return;
+    }
+    this.focusSessions.set(page, { session, targetId });
     page.on("close", () => {
       this.focusSessions.delete(page);
       void session.detach().catch(() => {});
     });
-    await session.send("Emulation.setFocusEmulationEnabled", { enabled: true });
+    // A session whose grant did not land (crashed or wedged page) is dropped, not kept: the next
+    // resolved pageFor retries it instead of holding a dead session for the page's life.
+    await withCdpDeadline(session.send("Emulation.setFocusEmulationEnabled", { enabled: true })).catch(() => {
+      this.focusSessions.delete(page);
+      void session.detach().catch(() => {});
+    });
+  }
+
+  /** A page whose tab left the registry (closed or turned internal) stops reporting emulated focus,
+   * mirroring the release the transport path applies when a task lets a page go. The stored targetId
+   * decides, not the current index: a stale index must not keep a released page emulated. */
+  private releaseFocusOutsideRegistry(): void {
+    const registered = new Set([...this.tabsById.values()].map((tab) => tab.targetId));
+    for (const [page, { session, targetId }] of [...this.focusSessions]) {
+      if (registered.has(targetId)) continue;
+      this.focusSessions.delete(page);
+      void (async () => {
+        await withCdpDeadline(session.send("Emulation.setFocusEmulationEnabled", { enabled: false })).catch(() => {});
+        await session.detach().catch(() => {});
+      })();
+    }
   }
 
   /** Rebuilds the target id -> Page index from the browser's current pages. Concurrent calls share
@@ -152,18 +202,18 @@ export class BrowserAdapter {
         seen++;
         // Per page: a page that fails (closed mid-pass, session error) is skipped for this round and
         // retried by the next reindex, so one bad page cannot fail indexing for all the others.
-        try {
-          await this.keepFocusable(page);
+        // A crashed page's session never answers, and the finally-detach would join that hang, so
+        // the whole per-page probe runs under the CDP deadline and a wedged page is simply skipped.
+        const targetId = await withCdpDeadline((async () => {
           const session = await context.newCDPSession(page);
           try {
             const { targetInfo } = await session.send("Target.getTargetInfo");
-            index.set(targetInfo.targetId, page);
+            return targetInfo.targetId;
           } finally {
             await session.detach().catch(() => {});
           }
-        } catch {
-          // The failed page is simply absent from this round's index.
-        }
+        })()).catch(() => null);
+        if (targetId) index.set(targetId, page);
       }
     }
     // Swap the rebuilt index in only after the whole pass: pages that failed or closed mid-pass are

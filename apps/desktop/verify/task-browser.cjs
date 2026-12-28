@@ -1,7 +1,7 @@
 // Real Electron shell + utility + pi + REPL over the task-scoped transport, using only loopback fixtures.
 const assert = require("node:assert/strict");
 const { createServer } = require("node:http");
-const { existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } = require("node:fs");
+const { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, writeFileSync } = require("node:fs");
 const { tmpdir } = require("node:os");
 const { join } = require("node:path");
 const { setTimeout: delay } = require("node:timers/promises");
@@ -120,6 +120,16 @@ const server = createServer(async (req, res) => {
     });
     const request = (name, args) => stream(res, { tool_calls: [{ index: 0, id: `call-${requests.length}`, type: "function", function: { name, arguments: JSON.stringify(args) } }] }, "tool_calls");
     if (intent === "chat-mode") return stream(res, { content: "chat-ok" }, "stop");
+    if (intent === "chat-goto") {
+      if (turn === 0) return request("browser", { action: "list_tabs" });
+      if (turn === 1) {
+        const listed = JSON.parse(messages.findLast((message) => message.role === "tool").content);
+        const linkTab = listed.find((tab) => tab.url === `${base}/link-page`);
+        assert.ok(linkTab, "the link fixture tab is listed for the chat tool");
+        return request("browser", { action: "goto", tab: linkTab.id, url: `${base}/link-target` });
+      }
+      return stream(res, { content: "goto-ok" }, "stop");
+    }
     if (intent === "read-mode") return turn === 0 ? request("browser_js", { action: "read_source" }) : stream(res, { content: "read-ok" }, "stop");
     if (intent === "detached-source") {
       assert.ok(!text.includes("Original tab for this turn (metadata)"), "the detached original does not reach the model prompt");
@@ -432,6 +442,8 @@ const server = createServer(async (req, res) => {
   if (req.url === "/extra") return res.writeHead(200, headers).end(req.headers.cookie?.includes("demo=present") ? "cookie present" : "missing cookie");
   if (req.url === "/document-with-frame") return res.writeHead(200, headers).end('<iframe src="/nested"></iframe>');
   if (req.url === "/nested") return res.writeHead(200, headers).end("nested content");
+  if (req.url === "/link-page") return res.writeHead(200, headers).end('<!doctype html><title>Link fixture</title><p>link fixture page</p>');
+  if (req.url === "/link-target") return res.writeHead(200, headers).end('<!doctype html><title>Link target</title><p id="landed">link target content</p>');
   if (req.url === "/source-oopif") return res.writeHead(200, headers).end(`<!doctype html><title>Source OOPIF</title><iframe src="${oopifBase}/nested"></iframe>`);
   return res.writeHead(200, headers).end(`<!doctype html><title>Task fixture</title><button onclick="count.textContent=Number(count.textContent)+1">Apply</button><button id="open-source-popup" onclick="window.open('/source-popup')">Open popup</button><div id=count>0</div><input id=draft><p>${req.url === "/original" ? "Original-only content" : "Fixture content"}</p>`);
 });
@@ -544,7 +556,7 @@ async function main() {
   switched = true;
   assert.equal(await outcome(source), "done-warnings");
   const sourceResult = readLog(source, "browser-receipts.jsonl").find(({ result }) => result)?.result;
-  assert.equal(sourceResult.status, "ok");
+  assert.equal(sourceResult.status, "ok", sourceResult.message);
   assert.equal(sourceResult.value, "1");
   const sourceTraces = readLog(source, "task.jsonl").filter((event) => event.kind === "browser-trace").map((event) => event.trace);
   for (const stage of ["source.open", "source.policy", "source.attach", "adapter.connect", "cdp.send", "cdp.receive", "host.command", "script"]) {
@@ -915,6 +927,38 @@ async function main() {
   const chatTools = requests.find(({ intent }) => intent === "chat-mode").tools;
   assert.deepEqual([...chatTools].sort(), ["browser", "read"].sort());
 
+  // B-076 regression: the debug-port adapter grants focus emulation per agent-resolved tab
+  // (pageFor, gated by the tab registry the shell pushes), never blanket. The agent worker is
+  // connected from the tasks above, so an untouched background tab and a shell-drawn internal
+  // view keep reporting their real focus, the tab the chat tool navigated reports emulated
+  // focus, and a tab the user turns internal releases that emulation with the registry.
+  const linkTab = await js((url) => window.piBrowser.tabs.create(url), `${base}/link-page`);
+  await js((id) => window.piBrowser.tabs.activate(id), original.id);
+  await waitFor("link fixture page loaded", () => Boolean(webContents.getAllWebContents().find((contents) => contents.getURL() === `${base}/link-page` && !contents.isLoading())));
+  const hiddenFocus = async (tabId) => {
+    const summary = (await list()).find((tab) => tab.id === tabId);
+    const view = summary && webContents.getAllWebContents().find((item) => item.id === summary.webContentsId);
+    return view ? await view.executeJavaScript("document.hasFocus()") : undefined;
+  };
+  assert.equal(await hiddenFocus(linkTab.id), false, "an untouched background tab reports its real focus while the agent is connected");
+  const gotoTask = await run("chat-goto", "chat");
+  assert.equal(await outcome(gotoTask), "done");
+  assert.ok((await list()).some((tab) => tab.id === linkTab.id && tab.url === `${base}/link-target`), "the chat tool navigated a background tab");
+  assert.equal(await hiddenFocus(linkTab.id), true, "the tab the chat tool resolved reports emulated focus");
+  // Window focus is best effort (a background harness process may not get it): emulated focus
+  // reports true regardless, so the emulated-tab assertion above and the internal-view assertion
+  // below fail together under blanket emulation no matter the real focus state.
+  app.focus({ steal: true });
+  window.focus();
+  const settingsTab = await js((url) => window.piBrowser.tabs.create(url), "pibrowser://settings");
+  await waitFor("settings internal page", async () => (await list()).some((tab) => tab.id === settingsTab.id && tab.internalPage === "settings"));
+  assert.equal(await hiddenFocus(settingsTab.id), false, "a shell-drawn internal view reports its real focus while the agent is connected");
+  await js((id) => window.piBrowser.tabs.activate(id), linkTab.id);
+  await js((input) => window.piBrowser.tabs.navigate(input), "pibrowser://settings");
+  await waitFor("the link tab turned internal", async () => (await list()).some((tab) => tab.id === linkTab.id && tab.internalPage === "settings"));
+  await js((id) => window.piBrowser.tabs.activate(id), original.id);
+  await waitFor("emulated focus released with the registry", async () => (await hiddenFocus(linkTab.id)) === false, 8000);
+
   const oopifRounds = 12;
   const nativeRuntime = [];
   const sendCommand = origContents.debugger.sendCommand.bind(origContents.debugger);
@@ -951,6 +995,21 @@ async function main() {
 }
 
 main().then(() => 0, (error) => { console.error(error); return 1; }).then(async (code) => {
+  if (code) {
+    // A failing run must show which task died and why, before the temp profile goes away.
+    try {
+      const dir = join(profile, "tasks");
+      for (const name of existsSync(dir) ? readdirSync(dir).sort().slice(-3) : []) {
+        console.error(`--- ${name}/task.json`);
+        console.error(readFileSync(join(dir, name, "task.json"), "utf8").slice(0, 1200));
+        for (const file of ["task.jsonl", "browser-receipts.jsonl"]) {
+          if (existsSync(join(dir, name, file))) console.error(`--- ${name}/${file} (tail)\n${readFileSync(join(dir, name, file), "utf8").trim().split("\n").slice(-6).join("\n")}`);
+        }
+      }
+    } catch (dumpError) {
+      console.error(`task diagnostics unavailable: ${dumpError}`);
+    }
+  }
   server.close();
   server.closeAllConnections();
   oopifServer.close();

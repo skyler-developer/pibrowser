@@ -859,9 +859,12 @@ export class TaskBrowser {
       });
       const policyStartedAt = Date.now();
       this.trace({ stage: "source.policy", phase: "start", commandId });
+      // While the task holds it, the user's page is worked like a task page: the user may be on
+      // another tab, so it is told it has focus for locator actionability, and the borrow release
+      // turns the emulation back off (a claimed tab gets the same treatment).
       let releasePolicy: () => void;
       try {
-        releasePolicy = await this.applyPolicy(contents, false);
+        releasePolicy = await this.applyPolicy(contents, true);
         this.tabs.syncTaskViewport(tab.id);
         this.trace({ stage: "source.policy", phase: "ok", commandId, durationMs: Date.now() - policyStartedAt });
       } catch (error) {

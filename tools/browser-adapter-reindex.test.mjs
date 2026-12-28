@@ -18,6 +18,7 @@ function adapterWithPages(pages) {
     pages: () => pages,
     newCDPSession: async (page) => {
       if (page.failsCdp) throw new Error("Target closed");
+      if (page.wedgedCdp) return { send: () => new Promise(() => {}), detach: async () => {} };
       return {
         send: async (method) => (method === "Target.getTargetInfo" ? { targetInfo: { targetId: page.targetId } } : {}),
         detach: async () => {},
@@ -73,4 +74,52 @@ test("a round where every page fails keeps the previous index instead of emptyin
   good.failsCdp = false;
   await adapter.reindex();
   assert.equal(await adapter.pageFor("good"), good, "a later healthy round still swaps in a fresh index");
+});
+
+test("a wedged page's silent session cannot stall the pass", async () => {
+  // A crashed page's target never answers, and raw CDP calls carry no timeout: without the
+  // deadline this pass hangs forever and pageFor never returns for any later tab.
+  const wedged = { targetId: "target-wedged", wedgedCdp: true, on: () => {} };
+  const good = { targetId: "target-good", on: () => {} };
+  const adapter = adapterWithPages([wedged, good]);
+  adapter.setTabs([tab("wedged", "target-wedged"), tab("good", "target-good")], "good");
+
+  await adapter.reindex();
+
+  assert.equal(await adapter.pageFor("good"), good, "the page behind the wedged one is still indexed");
+  assert.equal(await adapter.pageFor("wedged"), null, "the wedged page stays out of this round's index");
+});
+
+test("a tab leaving the registry releases its emulated focus exactly once", async () => {
+  const page = { targetId: "target-focus", on: () => {} };
+  const sends = [];
+  const context = {
+    pages: () => [page],
+    newCDPSession: async () => ({
+      send: async (method, params) => {
+        sends.push({ method, params });
+        return method === "Target.getTargetInfo" ? { targetInfo: { targetId: "target-focus" } } : {};
+      },
+      detach: async () => { sends.push({ method: "session.detach" }); },
+    }),
+  };
+  page.context = () => context;
+  const adapter = new BrowserAdapter({ contexts: () => [context] });
+  adapter.setTabs([tab("focus", "target-focus")], "focus");
+  await adapter.reindex();
+  await adapter.pageFor("focus");
+  assert.ok(sends.some(({ method, params }) => method === "Emulation.setFocusEmulationEnabled" && params.enabled === true), "resolving a tab grants focus emulation");
+
+  adapter.setTabs([], null);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.ok(sends.some(({ method, params }) => method === "Emulation.setFocusEmulationEnabled" && params.enabled === false), "leaving the registry turns emulation off");
+  assert.ok(sends.some(({ method }) => method === "session.detach"), "the released session is detached");
+
+  adapter.setTabs([], null);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(sends.filter(({ params }) => params?.enabled === false).length, 1, "a repeated push does not release twice");
+
+  adapter.setTabs([tab("focus", "target-focus")], "focus");
+  await adapter.pageFor("focus");
+  assert.equal(sends.filter(({ params }) => params?.enabled === true).length, 2, "re-entering the registry grants a fresh session");
 });

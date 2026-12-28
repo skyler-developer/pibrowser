@@ -65,8 +65,9 @@ async function run(msg, rpc, port) {
   // Regression: connecting must not restyle the shell. Playwright's default media emulation would turn
   // `prefers-color-scheme` to light on every page of the default context, including the shell UI.
   // noDefaults also skips Playwright's focus emulation, which background tabs need for actionability
-  // checks (rAF-driven "stable"); the adapter re-enables it per page, so mirror that here.
-  for (const page of context.pages()) {
+  // checks (rAF-driven "stable"); the adapter grants it per agent-resolvable tab (pageFor, gated by
+  // the tab registry), never blanket, so mirror that here for the tabs under test.
+  for (const page of [a, b]) {
     const session = await context.newCDPSession(page);
     await session.send("Emulation.setFocusEmulationEnabled", { enabled: true });
   }
