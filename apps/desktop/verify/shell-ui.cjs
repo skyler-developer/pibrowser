@@ -1493,6 +1493,16 @@ async function verifyModelSwitcher(window, js, settingsFile) {
     const bar = [...document.querySelectorAll(".message-footer")].at(-1);
     return Boolean(bar) && /^(今天|昨天|\d+月\d+日) \d{2}:\d{2}$/.test(bar.querySelector(".message-time")?.textContent ?? "");
   }));
+  await until("the turn's result row shares that footer's line with the time", () => js(() => {
+    const bar = [...document.querySelectorAll(".message-footer")].at(-1);
+    const result = bar?.querySelector(".entry.result");
+    const time = bar?.querySelector(".message-time");
+    if (!result || !time) return false;
+    const row = result.getBoundingClientRect();
+    const clock = time.getBoundingClientRect();
+    return [...document.querySelectorAll(".entry.result")].at(-1)?.closest(".message-footer") === bar &&
+      row.height > 0 && Math.abs(row.top - clock.top) < row.height && clock.left >= row.right;
+  }));
 
   // A task that interleaves text with tool calls produces several messages, but the model line is a
   // caption on the finished reply, not on each message: none while the task runs, one under the

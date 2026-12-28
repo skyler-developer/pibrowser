@@ -19,7 +19,7 @@ export interface ProductTab {
   readonly taskGroup?: { id: string; name: string };
   /** True while the agent is operating this tab right now (a task-owned page, the borrowed
    * original tab, a claimed user tab or an adopted popup). Present only while a running task
-   * holds the tab; strips may flash it for the duration. */
+   * holds the tab; a strip names it in that tab's hover tooltip for the duration. */
   readonly taskOperating?: boolean;
 }
 

@@ -679,6 +679,18 @@ async function verify() {
       { focused: true, width: 120, radius: "28px", pad: "4px", gap: "2px", row: [112, 32], labels: ["重新回答", "切换模型"], inLog: true },
       "keyboard opens the regen popover on its first item with Tabbit's 120px panel and 112×32 rows inside the message log",
     );
+    // The row's fill belongs to the pointer (2026-12-28): an opened popover paints no row, the
+    // keyboard position reads as a focus ring, and a real pointer paints only the row it is over.
+    const rowPaint = () => ui.evaluate(() => [...document.querySelector(".regen-menu").querySelectorAll('[role="menuitem"]')]
+      .map((item) => `${getComputedStyle(item).backgroundColor}|${getComputedStyle(item).outlineStyle}`));
+    assert.deepEqual(await rowPaint(), ["rgba(0, 0, 0, 0)|solid", "rgba(0, 0, 0, 0)|none"],
+      "an opened popover paints no row: the focused one shows its focus ring, the other stays plain");
+    await ui.locator(".regen-menu [role='menuitem']").first().hover();
+    // The fill fades in, so the row counts as painted once its transition has settled.
+    await ui.waitForFunction(() => getComputedStyle(document.querySelector(".regen-menu [role='menuitem']")).backgroundColor !== "rgba(0, 0, 0, 0)");
+    const hovered = await rowPaint();
+    assert.notEqual(hovered[0].split("|")[0], "rgba(0, 0, 0, 0)", "hovering a row paints it");
+    assert.equal(hovered[1], "rgba(0, 0, 0, 0)|none", "the row next to the hovered one stays plain");
     await ui.keyboard.press("ArrowDown");
     assert.equal(await ui.evaluate(() => document.activeElement?.textContent?.trim()), "切换模型", "ArrowDown moves to the next regen menu item");
     await ui.keyboard.press("Escape");
@@ -689,8 +701,25 @@ async function verify() {
     await ui.evaluate(() => window.piBrowser.shell.setPanelWidth(280));
     await ui.waitForFunction(() => document.querySelector(".sidebar").clientWidth === 280);
     await regenTrigger.click();
+    await ui.locator(".regen-menu").waitFor();
+    // A click-opened popover paints nothing: the pointer sits on the trigger, not on a row, and
+    // the focused first row shows neither the fill nor the ring.
+    assert.deepEqual(await rowPaint(), ["rgba(0, 0, 0, 0)|none", "rgba(0, 0, 0, 0)|none"],
+      "a pointer-opened popover paints no row at all");
+    await ui.keyboard.press("ArrowDown");
+    assert.deepEqual(await rowPaint(), ["rgba(0, 0, 0, 0)|none", "rgba(0, 0, 0, 0)|solid"],
+      "the first key press hands the focus ring to the keyboard");
     await ui.locator(".regen-menu").getByRole("menuitem", { name: "切换模型", exact: true }).click();
     await ui.locator(".regen-menu.models").getByRole("menuitem").first().waitFor();
+    // The click that swapped the view left the pointer over the first model row; with the pointer
+    // away, the focused first row of the model list is plain too.
+    await ui.mouse.move(1, 1);
+    await ui.waitForFunction(() => getComputedStyle(document.querySelector(".regen-menu.models [role='menuitem']")).backgroundColor === "rgba(0, 0, 0, 0)");
+    assert.equal(
+      await ui.locator(".regen-menu.models [role='menuitem']").first().evaluate((item) => `${getComputedStyle(item).backgroundColor}|${getComputedStyle(item).outlineStyle}`),
+      "rgba(0, 0, 0, 0)|none",
+      "the model list opens with its first row plain once the pointer is off it",
+    );
     assert.equal(
       await ui.locator(".regen-menu.models").evaluate((menu) => {
         const panel = document.querySelector(".agent-panel").getBoundingClientRect();

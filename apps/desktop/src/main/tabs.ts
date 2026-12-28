@@ -1,9 +1,10 @@
 // Tab management for the shell: one WebContentsView per tab, stacked in the window's content view.
 // The agent process identifies tabs by CDP target id, so each tab records its target id at creation.
 
-import { dialog, WebContentsView, type Rectangle, type View, type WebContents } from "electron";
+import { dialog, nativeImage, WebContentsView, type Rectangle, type View, type WebContents } from "electron";
 import { randomUUID } from "node:crypto";
 import type { TabInfo } from "@pibrowser/agent-core";
+import productLogo from "../renderer/src/assets/product-logo.png?inline";
 import { internalPageForUrl, INTERNAL_PAGES, type InternalPage, type FindResult, type NavigationError, type SearchEngine, type TabSummary, type TaskPageRole } from "../shared/ipc";
 import { sessionTitleOverride } from "../shared/session-title";
 import { externalProtocolOf, resolveInput, safeDecodeURIComponent } from "./address";
@@ -77,6 +78,11 @@ interface Tab {
    * popup it opens, by tab id. Cleared when the task lets the page go. */
   taskPopupPolicy?: (details: Electron.HandlerDetails) => boolean;
   adoptTaskPopup?: (popupTabId: string) => void;
+  /** Set while a task controls a page the user is not looking at (a claimed tab, a popup it
+   * opened): the popups that page opens join the rail in the background instead of taking the
+   * front. Absent for the borrowed source page, whose popups activate like any page the user is
+   * using. */
+  taskPopupsInBackground?: boolean;
   /** Viewport override held by an active task: "hidden" is the host's non-paintable viewport,
    * "page" is one the page set through Playwright. */
   taskViewport?: "hidden" | "page";
@@ -284,13 +290,15 @@ export class TabManager {
   }
 
   /** Lets a task decide which popups its pages may open (a borrowed page inherits the user's site
-   * blocklist) and receive each popup its pages open, by tab id. Cleared when the task lets the
+   * blocklist) and receive each popup its pages open, by tab id. `popupsInBackground` keeps the
+   * popups of a page the user is not looking at out of the front. Cleared when the task lets the
    * page go, so the user's own popups are never routed to a task. */
-  setPopupHooks(id: string, adopt: (popupTabId: string) => void, policy?: (details: Electron.HandlerDetails) => boolean): void {
+  setPopupHooks(id: string, adopt: (popupTabId: string) => void, policy?: (details: Electron.HandlerDetails) => boolean, options?: { popupsInBackground?: boolean }): void {
     const tab = this.tabs.get(id);
     if (!tab) return;
     tab.adoptTaskPopup = adopt;
     tab.taskPopupPolicy = policy;
+    tab.taskPopupsInBackground = options?.popupsInBackground === true;
   }
 
   clearPopupHooks(id: string): void {
@@ -298,6 +306,7 @@ export class TabManager {
     if (!tab) return;
     tab.adoptTaskPopup = undefined;
     tab.taskPopupPolicy = undefined;
+    tab.taskPopupsInBackground = undefined;
   }
 
   /** Records a page-set viewport override (or clears it) for a task page. A hidden task view
@@ -436,8 +445,9 @@ export class TabManager {
     };
     tab.borrowedForTask = release;
     tab.revokeTaskBorrow = revoke;
-    // The borrow mark is renderer-visible (taskOperating), so the strip flashes the tab from the
-    // moment the task takes it; the same summary change on release ends the flash.
+    // The borrow mark is renderer-visible (taskOperating), so the strip names the agent in that
+    // tab's hover tooltip from the moment the task takes it; the same summary change on release
+    // ends the mark.
     this.notify();
     return release;
   }
@@ -789,8 +799,9 @@ export class TabManager {
         // Electron passes the page Chromium created; its typings leave this field out.
         const guest = (options as { webContents: WebContents }).webContents;
         // A task-created page is hidden; its popups must not surface over the user's work. A popup
-        // of the borrowed source page still activates, like a popup of any page the user is using.
-        this.openingInBackground = !opener.borrowedForTask;
+        // of the borrowed source page still activates, like a popup of any page the user is using;
+        // a claimed tab and the popups it opens are not in front either, so theirs stay behind too.
+        this.openingInBackground = !opener.borrowedForTask || opener.taskPopupsInBackground === true;
         try {
           this.wrapPopup(opener, details.url, details.disposition, guest, (popup) => opener.adoptTaskPopup?.(popup.id));
         } finally {
@@ -1360,7 +1371,8 @@ export class TabManager {
       page === "translation" ? t(INTERNAL_PAGES.translation.title, "Translation options") :
       page === "quick-translate" ? t(INTERNAL_PAGES["quick-translate"].title, "Quick translate") : internal?.title;
     // The in-shell new-tab surface uses the same URL as the renderer, even before commit.
-    const newTabTitle = !tab.fromPage && isNewTabPage(url) ? tab.titleOverride ?? "新标签页" : undefined;
+    const newTab = !tab.fromPage && isNewTabPage(url);
+    const newTabTitle = newTab ? tab.titleOverride ?? "新标签页" : undefined;
     return {
       id: tab.id,
       webContentsId: webContents.id,
@@ -1374,7 +1386,7 @@ export class TabManager {
       canGoForward: history.canGoForward(),
       loading: tab.loading,
       navigationError: tab.navigationError,
-      favicon: page ? INTERNAL_FAVICONS[page] : tab.favicon,
+      favicon: page ? INTERNAL_FAVICONS[page] : newTab ? newTabFavicon() : tab.favicon,
       audible: tab.audible,
       muted: this.mutedSites.has(host),
       pinned: tab.pinned,
@@ -1416,6 +1428,42 @@ const INTERNAL_FAVICONS: Record<InternalPage, string> = {
   "task-group": `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" fill="#b28f67"/></svg>')}`,
   projects: `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#707984" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>')}`,
 };
+
+/** The default tab's icon: the brand symbol without a plate, cropped to its ink so it fills the
+ * 16px favicon slot (the asset ships with transparent padding around the mark). Built on first use,
+ * so the image work happens after the app is ready. */
+let newTabIcon: string | undefined;
+function newTabFavicon(): string {
+  return (newTabIcon ??= brandSymbolFavicon(productLogo));
+}
+
+/** The brand symbol as a favicon: the tightest square around its ink, plus a hair of margin so the
+ * slot's rounded corners do not clip it, rendered at twice the slot size so it stays sharp on HiDPI
+ * screens. An asset with no ink, or one whose square would leave the canvas, is used as it is. */
+function brandSymbolFavicon(asset: string): string {
+  const image = nativeImage.createFromDataURL(asset);
+  const { width, height } = image.getSize();
+  const bitmap = image.toBitmap();
+  let left = width;
+  let top = height;
+  let right = -1;
+  let bottom = -1;
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      if ((bitmap[(y * width + x) * 4 + 3] ?? 0) < 8) continue;
+      if (x < left) left = x;
+      if (x > right) right = x;
+      if (y < top) top = y;
+      if (y > bottom) bottom = y;
+    }
+  }
+  if (right < 0) return asset;
+  const side = Math.round(Math.max(right - left + 1, bottom - top + 1) * 1.12);
+  const x = Math.round((left + right + 1) / 2 - side / 2);
+  const y = Math.round((top + bottom + 1) / 2 - side / 2);
+  if (x < 0 || y < 0 || x + side > width || y + side > height) return asset;
+  return image.crop({ x, y, width: side, height: side }).resize({ width: 32, height: 32, quality: "best" }).toDataURL();
+}
 
 /** The new tab opens on the in-shell Agent page (matrix N1), drawn by the renderer. */
 export const HOME_URL = "about:blank";

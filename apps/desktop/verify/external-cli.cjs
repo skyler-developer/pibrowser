@@ -469,10 +469,13 @@ async function main() {
   assert.ok(idleTab?.taskOperating, "an open CLI task marks its tab as operating");
   assert.ok(idleReceipt.recovery.retainedTabIds.includes(idleTab.id));
   const idleTabSelector = `[data-tab-id="${idleTab.id}"]`;
+  // The strips name the agent only in the tab's hover tooltip (2026-12-28); the tab itself carries
+  // no operating class or band any more. This harness never hovers or focuses a tab, so the shell
+  // tooltip layer never borrows (and removes) the title this reads.
   const idleTabOperating = () => window.webContents.executeJavaScript(
-    `document.querySelector(${JSON.stringify(idleTabSelector)})?.classList.contains("operating")`,
+    `(document.querySelector(${JSON.stringify(idleTabSelector)})?.getAttribute("title") ?? "").includes("Agent 使用中")`,
   );
-  await waitFor("idle task tab displays its operating mark", idleTabOperating);
+  await waitFor("idle task tab names the agent in its hover tooltip", idleTabOperating);
 
   // 3. nodejs (mutate, request-id idempotent): the same id replays the same receipt.
   const mutation = { type: "request", command: "nodejs", task: "Verify", effect: "mutate", requestId: "mut-1", code: "return 'mutated';" };
@@ -517,7 +520,7 @@ async function main() {
   const retained = expired.tabs.find((tab) => tab.tabId === idleTab.id);
   assert.equal(retained?.url, idleTab.url, "expiry keeps the original page open");
   assert.equal(retained.claimable, true, "expiry makes the retained tab claimable again");
-  await waitFor("retained tab loses its operating mark", async () => (await idleTabOperating()) === false);
+  await waitFor("retained tab loses the agent mark in its hover tooltip", async () => (await idleTabOperating()) === false);
   const idleJournal = cliJournal(idleRun.task);
   const savedIdleJournal = readFileSync(idleJournal, "utf8");
   assert.deepEqual(await cliCommand(endpoint, { ...idleRun, id: 38 }), { ...idleReceipt, replayed: true });

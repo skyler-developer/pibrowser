@@ -87,6 +87,18 @@ export function taskReplies(entries: readonly Entry[]): Map<number, Entry> {
   return replies;
 }
 
+/** The result row that closes each task, paired with the prompt that started it: the turn's last
+ * result row, which the closing reply's footer carries on the same line as its time. */
+export function taskResults(entries: readonly Entry[]): Map<number, Entry> {
+  const results = new Map<number, Entry>();
+  let prompt: Entry | undefined;
+  for (const entry of entries) {
+    if (entry.prompt) prompt = entry;
+    else if (entry.kind === "result" && prompt) results.set(prompt.key, entry);
+  }
+  return results;
+}
+
 export const MODE_LABEL: Record<AgentMode, string> = { chat: "对话", local: "本机" };
 
 export const OUTCOME_LABEL: Record<TaskOutcome, string> = {

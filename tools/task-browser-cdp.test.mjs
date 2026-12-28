@@ -234,7 +234,7 @@ test("--claim reserves the user's tabs before the task's first page exists", asy
   assert.deepEqual(taken.claimed, [{ claim: "tab:7", tabId: "tab-7", url: "https://example.com/tab-7" }]);
   assert.deepEqual(taken.refused, []);
   assert.deepEqual(browser.claimedTabIds, ["tab-7"], "the tab is lent when the worker connects");
-  assert.deepEqual(activated, ["tab-7"], "a claimed tab comes to the front, as a claim inside a script does");
+  assert.deepEqual(activated, [], "a claimed tab stays where the user left it");
 });
 
 test("a task whose claims all fail still gets the blank page its first script expects", async () => {
@@ -244,6 +244,8 @@ test("a task whose claims all fail still gets the blank page its first script ex
     isCrashed: () => false,
     getURL: () => "about:blank",
     getTitle: () => "",
+    backgroundThrottling: true,
+    setBackgroundThrottling: () => {},
     once: () => {},
     on: () => {},
     removeListener: () => {},

@@ -641,16 +641,22 @@ export class TaskBrowser {
     if (!active || this.released || (opener === "source") !== (active.scope === "source")) return;
     if (!tab || !tab.targetId || tab.view.webContents.isDestroyed()) return;
     if (this.targets.size >= MAX_PAGES) return;
+    const contents = tab.view.webContents;
+    // A popup of a claimed tab opens in the background like a task page's, so it needs the
+    // unthrottled background page a lent tab gets; the setting is given back when it leaves.
+    const throttling = opener === "claimed" ? contents.backgroundThrottling : undefined;
+    const restoreThrottling = () => { if (throttling !== undefined && !contents.isDestroyed()) contents.setBackgroundThrottling(throttling); };
     let releaseTab: (() => void) | undefined;
     let revoked = false;
     let release: (() => void) | undefined;
     try {
-      this.tabs.setPopupHooks(popupTabId, (id) => void this.adoptPopup(id, opener), opener === "task" ? undefined : (details) => !blockedTaskHost(details.url, this.blockedSites()));
+      this.tabs.setPopupHooks(popupTabId, (id) => void this.adoptPopup(id, opener), opener === "task" ? undefined : (details) => !blockedTaskHost(details.url, this.blockedSites()), { popupsInBackground: opener === "claimed" });
       releaseTab = this.tabs.borrowTaskTab(popupTabId, () => {
         revoked = true;
         const target = [...this.targets.values()].find((item) => item.tabId === popupTabId);
         if (target) this.dropAdopted(target);
       }, "scratch");
+      if (throttling !== undefined) contents.setBackgroundThrottling(false);
       // A popup a task page opened is task content: it joins the conversation's group too.
       if (opener === "task") {
         this.tabs.setOpenedByTask(popupTabId, true);
@@ -659,7 +665,7 @@ export class TaskBrowser {
       const releasePolicy = await this.applyPolicy(tab.view.webContents, true);
       // The borrow and the page policy land before anything can throw below: a popup that cannot
       // join must give both back, or it stays marked borrowed with task rules for the session.
-      release = () => { releasePolicy(); releaseTab?.(); };
+      release = () => { releasePolicy(); releaseTab?.(); restoreThrottling(); };
       this.tabs.syncTaskViewport(popupTabId);
       if (revoked) throw new Error("The user took the popup back while it was joining");
       if (this.connection !== active || this.released || tab.view.webContents.isDestroyed()) throw new Error("The popup changed while attaching");
@@ -679,7 +685,7 @@ export class TaskBrowser {
     } catch {
       // The popup closed or the task moved on before it could join; give back what was taken.
       if (release) release();
-      else releaseTab?.();
+      else { releaseTab?.(); restoreThrottling(); }
       this.tabs.clearPopupHooks(popupTabId);
     }
   }
@@ -717,8 +723,8 @@ export class TaskBrowser {
     return this.tabs.taskClaimBlock(tabId, this.blockedSites());
   }
 
-  /** Claims a user tab for the model (ADR 0021) and brings it to the front, as Tabbit does, so the
-   * user sees the page the task is working on. */
+  /** Claims a user tab for the model (ADR 0021) where the user left it: the tab keeps its place in
+   * the window, and the strip names the agent in that tab's hover tooltip while the task holds it. */
   private async claim(tabId: unknown, active: Connection): Promise<{ targetId: string; url: string; held?: boolean }> {
     if (typeof tabId !== "string" || !tabId) throw new Error("claimTab expects a tab id from tabList()");
     const held = [...this.claimed.keys()].find((target) => target.tabId === tabId);
@@ -732,7 +738,6 @@ export class TaskBrowser {
     this.tabs.setTaskGroup(tabId, undefined);
     this.tabs.setOpenedByTask(tabId, false);
     this.claimedTabIds.push(tabId);
-    this.tabs.activate(tabId);
     return { targetId: target.id, url: target.contents.getURL() };
   }
 
@@ -743,6 +748,10 @@ export class TaskBrowser {
     if (!tab?.targetId) throw new Error("The tab is not ready");
     const { targetId, view: { webContents: contents } } = tab;
     const blocklist = (details: Electron.HandlerDetails) => !blockedTaskHost(details.url, this.blockedSites());
+    // The claimed tab stays where the user left it, so the task drives it in the background. A
+    // backgrounded page throttles timers and reports itself hidden, which stalls the agent's waits
+    // and input; task pages get that at creation, a lent tab gets it for the lend only.
+    const throttling = contents.backgroundThrottling;
     let releaseTab: (() => void) | undefined;
     let releasePolicy: (() => void) | undefined;
     // Set when the user navigates, reloads or closes the tab while the claim is pending, so the
@@ -753,13 +762,20 @@ export class TaskBrowser {
     // one place because the borrow lands before the awaited policy does: a failure in between must
     // still give the tab back, or it stays marked borrowed for the rest of the session.
     let hooksArmed = false;
-    const release = () => { releasePolicy?.(); releaseTab?.(); if (hooksArmed) this.tabs.clearPopupHooks(tabId); };
+    const release = () => {
+      releasePolicy?.();
+      releaseTab?.();
+      if (hooksArmed) this.tabs.clearPopupHooks(tabId);
+      if (!contents.isDestroyed()) contents.setBackgroundThrottling(throttling);
+    };
     let lent: Target | undefined;
     try {
       releaseTab = this.tabs.borrowTaskTab(tabId, () => { revoked = true; this.revokeClaim(tabId); });
-      this.tabs.setPopupHooks(tabId, (popupId) => void this.adoptPopup(popupId, "claimed"), blocklist);
+      this.tabs.setPopupHooks(tabId, (popupId) => void this.adoptPopup(popupId, "claimed"), blocklist, { popupsInBackground: true });
       hooksArmed = true;
-      releasePolicy = await this.applyPolicy(contents, false);
+      contents.setBackgroundThrottling(false);
+      // The page is not in front any more, so it is told it has focus the way a task page is.
+      releasePolicy = await this.applyPolicy(contents, true);
       this.tabs.syncTaskViewport(tabId);
       if (revoked || this.connection !== active || this.released || contents.isDestroyed() || !tab.borrowedForTask) throw new Error("The tab changed while it was being claimed");
       this.checkSourceDocument(contents, "A claimed tab");
@@ -983,13 +999,12 @@ export class TaskBrowser {
 
   /** Remembers a claim made before the worker connected, exactly as a claim inside a script marks
    * the tab: it is the user's again in the strips, and `initialize` lends it on the first
-   * connection. */
+   * connection. The tab keeps its place in the window. */
   private reserveClaim(tabId: string): void {
     if (this.claimedTabIds.includes(tabId)) return;
     this.tabs.setTaskGroup(tabId, undefined);
     this.tabs.setOpenedByTask(tabId, false);
     this.claimedTabIds.push(tabId);
-    this.tabs.activate(tabId);
   }
 
   private async create(): Promise<Target> {

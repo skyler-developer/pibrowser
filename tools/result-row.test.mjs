@@ -10,7 +10,7 @@ import { register } from "node:module";
 // agent-core/desktop sources use .js specifiers for their .ts files; plain Node needs the hook.
 register("./ts-resolve.mjs", import.meta.url);
 
-const { entriesFor, formatElapsed, resultLabel, stepKind, TOOL_LABEL } = await import("../apps/desktop/src/renderer/src/agent-entries.ts");
+const { entriesFor, formatElapsed, resultLabel, stepKind, taskResults, TOOL_LABEL } = await import("../apps/desktop/src/renderer/src/agent-entries.ts");
 
 const resultText = (event, startedAt) => entriesFor(event, { current: 0 }, { startedAt })[0]?.text;
 
@@ -36,6 +36,21 @@ test("stopping and failing keep their own state words", () => {
 
 test("a prompt without a wall clock shows the state word alone", () => {
   assert.equal(resultText({ kind: "cancelled" }, 0), "已暂停生成");
+});
+
+test("the turn's closing result row pairs with the prompt that started it", () => {
+  const prompt = { key: 1, kind: "user", text: "问题", prompt: { mode: "chat", outcome: "done" } };
+  const reply = { key: 2, kind: "agent", text: "回答", at: Date.now() };
+  const [result] = entriesFor({ kind: "done", id: 1, text: "", sessionFile: "", completion: "done" }, { current: 2 }, { startedAt: Date.now() - 42_000 });
+  assert.deepEqual(taskResults([prompt, reply, result]).get(prompt.key), result);
+  // A turn that ended more than once (goal mode runs) closes on its last result row.
+  const earlier = { key: 4, kind: "result", text: "完成 · 1s" };
+  assert.equal(taskResults([prompt, earlier, result]).get(prompt.key), result);
+  // Rows that belong to no prompt, and the next turn's rows, stay out of it.
+  assert.equal(taskResults([result]).size, 0);
+  const next = { key: 6, kind: "user", text: "再问", prompt: { mode: "chat" } };
+  assert.equal(taskResults([prompt, result, next]).get(prompt.key), result);
+  assert.equal(taskResults([prompt, result, next]).has(next.key), false);
 });
 
 test("elapsed time reads as <1s, whole seconds, then minutes and seconds", () => {

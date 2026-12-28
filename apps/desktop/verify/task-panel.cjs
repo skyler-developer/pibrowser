@@ -140,9 +140,10 @@ async function main() {
   claimTarget = taskTabs[taskTabs.length - 1].id;
   await finishTask(await startTask("claim-task-tab", `Use claimTab to take over the tab with id ${claimTarget} (it is in tabList()), then reply done.`), "claim-task-tab");
   const claimed = (await list()).find((tab) => tab.id === claimTarget);
-  assert.ok(claimed?.active, "the claimed tab is in front");
+  assert.equal(claimed?.active, false, "claiming a tab leaves it where the user left it");
+  assert.ok((await list()).some((tab) => tab.id === user.id && tab.active), "the user's tab is still in front after a claim");
   assert.equal(claimed.taskGroup, undefined, "the claimed tab left its task group");
-  assert.equal((await layout()).panelVisible, true, "the panel stays open on the tab the agent claimed");
+  assert.equal((await layout()).panelVisible, true, "claiming a tab leaves the panel alone");
   console.log(`PASS [${TAB_LAYOUT}${REAL ? " real model" : ""}] task-opened tabs, kept tabs after settlement, and claimed tabs`);
 
   async function verifyDuringTask(taskTabs, openState, userWidthOpen) {

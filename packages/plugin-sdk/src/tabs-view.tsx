@@ -33,6 +33,17 @@ export function tabLabel(tab: Pick<ProductTab, "url" | "title">): string {
   return tab.title || tab.url;
 }
 
+/** The mark a tab's hover tooltip carries while a task operates it. It is the only place the
+ * strips name the agent: the tab itself keeps its ordinary look while the task holds it. */
+const AGENT_OPERATING_MARK = "Agent 使用中";
+
+/** The tab's hover tooltip: its label, followed by what the strip must say about it — the task
+ * group it belongs to, and the agent mark while a task operates it. */
+function tabTooltip(tab: Pick<ProductTab, "taskGroup" | "taskOperating">, label: string): string {
+  const notes = [tab.taskGroup?.name, tab.taskOperating ? AGENT_OPERATING_MARK : undefined].filter((note): note is string => Boolean(note));
+  return notes.length ? `${label}（${notes.join("，")}）` : label;
+}
+
 /** One entry of the strip/rail render order: a plain tab at its canonical index, or a task group
  * (its task row before its first member, followed by the member tabs). */
 export type StripEntry = { tab: ProductTab; index: number } | { group: { id: string; name: string }; tabs: Array<{ tab: ProductTab; index: number }> };
@@ -196,8 +207,8 @@ export function useTaskGroupCollapse(active: ProductTab | undefined) {
 /** The task's own row: an ordinary tab row (same box and hover as every other tab) whose favicon
  * slot holds the task dot and whose title is the conversation's group name. It is not a real tab —
  * no id to activate, close or drag — so clicking it only toggles its member tabs. While the task
- * operates any member tab, the dot pulses so a collapsed group still shows it. The chevron takes
- * the close button's slot and shows on hover, like a tab's close button. */
+ * operates any member tab, its hover tooltip carries the agent mark, so a collapsed group still
+ * says so. The chevron takes the close button's slot and shows on hover, like a tab's close button. */
 export function TabTaskRow({ group, memberCount, operating, collapsed, current, variant, onToggle }: {
   group: { id: string; name: string };
   memberCount: number;
@@ -216,7 +227,7 @@ export function TabTaskRow({ group, memberCount, operating, collapsed, current, 
     aria-expanded={!collapsed}
     aria-current={current || undefined}
     aria-label={action}
-    title={action}
+    title={operating ? `${action}，${AGENT_OPERATING_MARK}` : action}
     onClick={() => onToggle(group.id)}
     onKeyDown={(event) => {
       if (event.nativeEvent.isComposing || event.keyCode === 229) return;
@@ -226,7 +237,7 @@ export function TabTaskRow({ group, memberCount, operating, collapsed, current, 
       }
     }}
   >
-    <span className={`dot${operating ? " operating" : ""}`} aria-hidden />
+    <span className="dot" aria-hidden />
     <span className="name">{group.name}</span>
     <span className="chevron" aria-hidden><TabIcon name={collapsed ? "chevron-right" : "chevron-left"} /></span>
   </div>;
@@ -254,16 +265,19 @@ export function TabItem({ tab, index, itemCount, variant, showTitle, dragId, dro
   const horizontal = variant === "strip";
   const label = tabLabel(tab);
   const showsLabel = !tab.pinned && showTitle;
-  const tooltip = tab.taskGroup ? `${label}（${tab.taskGroup.name}）` : label;
+  const tooltip = tabTooltip(tab, label);
+  // A title shows on every hover; the overflow attribute only when the label is clipped. A tab the
+  // agent operates must say so on any hover, so it takes the title.
+  const titled = !showsLabel || Boolean(tab.taskGroup) || tab.taskOperating === true;
   return <div
     data-tab-id={tab.id}
-    className={`${variant}-tab ${tab.active ? "active" : ""} ${tab.pinned ? "pinned" : ""} ${dragId === tab.id ? "dragging" : ""} ${tab.taskOperating ? "operating" : ""} ${dropStyle}`}
-    title={!showsLabel || tab.taskGroup ? tooltip : undefined}
-    data-tooltip-overflow={showsLabel && !tab.taskGroup ? label : undefined}
+    className={`${variant}-tab ${tab.active ? "active" : ""} ${tab.pinned ? "pinned" : ""} ${dragId === tab.id ? "dragging" : ""} ${dropStyle}`}
+    title={titled ? tooltip : undefined}
+    data-tooltip-overflow={showsLabel && !titled ? label : undefined}
     role="tab"
     tabIndex={0}
     aria-selected={tab.active}
-    aria-label={`${label}${tab.pinned ? "，已固定" : ""}${tab.muted ? "，已静音" : tab.audible ? "，正在播放音频" : ""}${tab.taskGroup ? `，属于${tab.taskGroup.name}` : ""}${tab.taskOperating ? "，Agent 正在操作" : ""}`}
+    aria-label={`${label}${tab.pinned ? "，已固定" : ""}${tab.muted ? "，已静音" : tab.audible ? "，正在播放音频" : ""}${tab.taskGroup ? `，属于${tab.taskGroup.name}` : ""}`}
     onKeyDown={(event) => {
       if (event.target !== event.currentTarget || event.nativeEvent.isComposing || event.keyCode === 229) return;
       if (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey)) {

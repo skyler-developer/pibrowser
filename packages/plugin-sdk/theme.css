@@ -16,8 +16,10 @@
   --tab-control-hover: var(--pibrowser-tab-control-hover, light-dark(#dadce0, #5f6368));
   --tab-accent: var(--pibrowser-tab-accent, light-dark(#1d4ed8, #60a5fa));
   --tab-accent-soft: var(--pibrowser-tab-accent-soft, color-mix(in srgb, var(--tab-accent) 12%, var(--tab-panel)));
-  /* The agent-operating sweep band: same soft weight as accent-soft in light, stronger in dark
-     (12% -> 30% accent), where the 12% mix over the dark panel reads as barely-there. */
+  /* An agent-operating tint for a tab view that paints one: same soft weight as accent-soft in
+     light, stronger in dark (12% -> 30% accent), where the 12% mix over the dark panel reads as
+     barely-there. The bundled strip and rail paint no operating band — they name the agent in the
+     tab's hover tooltip — so this token stays for plugin views that still want a tint. */
   --tab-operating: var(--pibrowser-tab-operating,
     light-dark(color-mix(in srgb, var(--tab-accent) 12%, var(--tab-panel)),
                color-mix(in srgb, var(--tab-accent) 30%, var(--tab-panel))));

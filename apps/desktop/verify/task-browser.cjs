@@ -336,6 +336,15 @@ const server = createServer(async (req, res) => {
       ` });
       return stream(res, { content: "claim-ok" }, "stop");
     }
+    if (intent === "claim-popup-mode") {
+      if (turn === 0) return request("browser_js", { effect: "read", request_id: "claim-popup-open", code: `
+        const claimed = await claimTab(${JSON.stringify(claimTargetId)}); usePage(claimed);
+        const [popup] = await Promise.all([claimed.waitForEvent('popup'), claimed.locator('#open-source-popup').click()]);
+        await popup.waitForLoadState('domcontentloaded');
+        return pages().length;
+      ` });
+      return stream(res, { content: "claim-popup-ok" }, "stop");
+    }
     if (intent === "reuse-mode") return answered ? stream(res, { content: "reuse-ok" }, "stop") : request("browser_js", { effect: "read", request_id: "reuse-page", code: `
       assert.equal(pages().length, 1, 'the kept result page rejoins the turn');
       const kept = pages()[0]; assert.equal(kept.url(), ${JSON.stringify(base + "/kept")}); usePage(kept); await kept.reload(); return 'reused';
@@ -509,7 +518,10 @@ async function main() {
   await waitFor("model listed the claimed tab", () => claimListings().length >= 1);
   const claimListing = claimListings().at(-1).tabs.find((tab) => tab.url === `${base}/claim-target`);
   assert.deepEqual({ role: claimListing.role, offered: claimListing.claimable }, { role: "user-original", offered: undefined }, "a claimed tab is listed with the user's role and is not offered again");
-  assert.ok((await list()).some(({ active, id }) => active && id === claimTarget.id), "claiming a tab brings it to the front");
+  assert.ok(!(await list()).some(({ active, id }) => active && id === claimTarget.id), "claiming a tab leaves it where the user left it");
+  assert.ok((await list()).some(({ active, id }) => active && id === original.id), "the user's tab is still in front after a claim");
+  // The user takes the tab back by navigating it, which needs that tab in front.
+  await js((id) => window.piBrowser.tabs.activate(id), claimTarget.id);
   await js((url) => window.piBrowser.tabs.navigate(url), `${base}/user-moved-claim`);
   claimNavigated = true;
   await waitFor("claim-mode finished", () => readTask(claim).outcome === "done", 40_000);
@@ -833,6 +845,18 @@ async function main() {
 
   await claimChecks();
 
+  // A popup of a claimed tab joins the task in the background, like a task page's popup: the tab
+  // the user is on stays in front.
+  await js((id) => window.piBrowser.tabs.activate(id), original.id);
+  const popupsBefore = new Set((await list()).filter((tab) => tab.url === `${base}/source-popup`).map(({ id }) => id));
+  const claimPopup = await run("claim-popup-mode", "local");
+  assert.equal(await outcome(claimPopup), "done");
+  const popupTabs = (await list()).filter((tab) => tab.url === `${base}/source-popup`);
+  assert.ok(popupTabs.some((tab) => !popupsBefore.has(tab.id)), "the claimed tab's popup joined the window");
+  assert.ok(!(await list()).some(({ active, url }) => active && url === `${base}/source-popup`), "a popup of a claimed tab opens in the background");
+  assert.ok((await list()).some(({ active, id }) => active && id === original.id), "the user's tab stays in front after a claimed tab's popup");
+  for (const tab of popupTabs.filter((tab) => !popupsBefore.has(tab.id))) await js((id) => window.piBrowser.tabs.close(id), tab.id);
+
   const pinned = await run("pinned-viewport", "local");
   assert.equal(await outcome(pinned), "done");
   const pinnedReceipt = finalReceipt(pinned, "pinned-viewport");
@@ -852,11 +876,13 @@ async function main() {
   await js((id) => window.piBrowser.tabs.activate(id), original.id);
 
   const pageEvents = await run("page-events", "local");
-  // The agent is operating its task pages while the turn runs (taskOperating): the strip marks
-  // them, and the marks are gone once the turn ends and the task browser is released.
-  await waitFor("operating mark on the task's page while the turn runs", () => js(() => Boolean(document.querySelector(".strip-tab.operating, .rail-tab.operating"))));
+  // The agent is operating its task pages while the turn runs (taskOperating): each such tab's
+  // hover tooltip carries the mark, and the marks are gone once the turn ends and the task
+  // browser is released.
+  const markedTabs = () => js(() => [...document.querySelectorAll(".strip-tab, .rail-tab")].filter((tab) => (tab.getAttribute("title") ?? "").includes("Agent 使用中")).length);
+  await waitFor("operating mark in the task page's tooltip while the turn runs", async () => (await markedTabs()) > 0);
   assert.equal(await outcome(pageEvents), "done-warnings");
-  await waitFor("operating marks cleared after the turn", () => js(() => !document.querySelector(".strip-tab.operating, .rail-tab.operating")));
+  await waitFor("operating marks cleared after the turn", async () => (await markedTabs()) === 0);
   const pageEventCodes = finalReceipt(pageEvents, "page-events").issues.map((issue) => issue.code);
   assert.ok(pageEventCodes.includes("PAGE_SCRIPT_ERROR"));
   assert.ok(pageEventCodes.includes("BLOCKING_DIALOG"));

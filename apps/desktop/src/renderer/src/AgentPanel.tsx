@@ -6,7 +6,7 @@ import { resolveInput } from "../../shared/address";
 import { copyText, Markdown } from "./Markdown";
 import { Composer, segmentsHtml, segmentsMarkup, type ComposerHandle, type ComposerImage, type ComposerKeyContext, type ComposerReference, type ComposerValue } from "./Composer";
 import { conversations, type QueuedPrompt } from "./conversations";
-import { BROWSER_RUNNING_LABEL, conversationRows, formatClock, formatDuration, formatTokensExact, isVisibleStep, MODE_LABEL, OUTCOME_LABEL, recentOutput, runLabel, runningStatusLabel, runsOf, STAGE_LABEL, stageStatusLabel, stepKind, TASK_RUNNING_LABEL, taskReplies, toolCommand, toolStatusLabel, type ConversationRow, type Entry, type StageRow, type StepKind } from "./agent-entries";
+import { BROWSER_RUNNING_LABEL, conversationRows, formatClock, formatDuration, formatTokensExact, isVisibleStep, MODE_LABEL, OUTCOME_LABEL, recentOutput, runLabel, runningStatusLabel, runsOf, STAGE_LABEL, stageStatusLabel, stepKind, TASK_RUNNING_LABEL, taskReplies, taskResults, toolCommand, toolStatusLabel, type ConversationRow, type Entry, type StageRow, type StepKind } from "./agent-entries";
 import { imageOnlyText } from "./image-only-text";
 import { modelAcceptsImages, resolveModelName, useModelCatalog } from "./ModelCatalogClient";
 import { BackendModelSwitcher, BackendSwitcher, BUILTIN_BACKEND } from "./BackendSwitcher";
@@ -248,6 +248,9 @@ export const AgentPanel = forwardRef<
   const [regenMenuKey, setRegenMenuKey] = useState<number | null>(null);
   /** The regeneration popover shows two items first; 切换模型 swaps it to the model list. */
   const [regenMenuView, setRegenMenuView] = useState<"main" | "models">("main");
+  // The popover was opened by a pointer (a click carries a click count, a key press does not), so
+  // its focused row stays plain until a key moves the focus.
+  const [regenMenuPointer, setRegenMenuPointer] = useState(false);
   /** Flipped upward when the popover would run off the bottom of the message log, and capped to
    * the room on its opening side so a long model list never disappears below the log's fold. */
   const [regenMenuUp, setRegenMenuUp] = useState(false);
@@ -827,6 +830,7 @@ export const AgentPanel = forwardRef<
       .filter((element) => element.getClientRects().length > 0);
     if (!items.length) return;
     event.preventDefault();
+    setRegenMenuPointer(false);
     const current = items.indexOf(document.activeElement as HTMLButtonElement);
     const index = event.key === "Home" ? 0
       : event.key === "End" ? items.length - 1
@@ -1441,6 +1445,23 @@ export const AgentPanel = forwardRef<
 
   const replyPrompts = useMemo(() => taskReplies(entries), [entries]);
   const runningPrompt = active.running ? entries.findLast((entry) => entry.prompt) : undefined;
+  // The result row that closes a finished turn shares its reply's footer line with the time
+  // (`完成 · 42s ; 今天 17:21`). A turn still running, a search that hides rows and a reply folded
+  // into the execution group keep the row on its own.
+  const closingResults = useMemo(() => taskResults(entries), [entries]);
+  const footerResults = useMemo(() => {
+    const merged = new Map<number, Entry>();
+    if (matches) return merged;
+    for (const row of rows) {
+      if (row.kind !== "entry" || row.groupKey !== undefined || row.entry.kind !== "agent") continue;
+      const prompt = replyPrompts.get(row.entry.key);
+      if (!prompt || prompt === runningPrompt) continue;
+      const result = closingResults.get(prompt.key);
+      if (result) merged.set(row.entry.key, result);
+    }
+    return merged;
+  }, [rows, replyPrompts, closingResults, runningPrompt, matches]);
+  const footerResultKeys = useMemo(() => new Set([...footerResults.values()].map((result) => result.key)), [footerResults]);
   const canFork = (prompt?: Entry["prompt"]) => Boolean(active.sessionFile && !active.running && prompt?.taskId && prompt.sessionEndId);
   const canRegenerate = (prompt?: Entry["prompt"]) => canFork(prompt) && prompt?.sessionStartId !== undefined;
 
@@ -1591,6 +1612,7 @@ export const AgentPanel = forwardRef<
         const turn = groupKey === undefined ? replyPrompts.get(entry.key) : undefined;
         const canForkTurn = canFork(turn?.prompt);
         const canRegenerateTurn = canRegenerate(turn?.prompt);
+        const footerResult = footerResults.get(entry.key);
         return (
           <div key={entry.key} className={`entry agent ${process ? "process" : ""} ${entry.error ? "error" : ""} ${entry.streaming ? "streaming" : ""}`} aria-busy={entry.streaming || undefined}>
             <Markdown text={entry.text} />
@@ -1637,6 +1659,7 @@ export const AgentPanel = forwardRef<
                   onClick={(event) => {
                     if (!canRegenerateTurn) return;
                     regenTriggerRef.current = event.currentTarget;
+                    setRegenMenuPointer(event.detail > 0);
                     if (regenMenuKey === entry.key) closeRegenMenu(false);
                     else {
                       setRegenMenuKey(entry.key);
@@ -1652,9 +1675,20 @@ export const AgentPanel = forwardRef<
                     <PanelIcon name="fork" />
                   </button>
                 ) : null}
-                {entry.at ? <time className="message-time" dateTime={new Date(entry.at).toISOString()}>{formatClock(entry.at)}</time> : null}
+                {footerResult || entry.at ? (
+                  <span className="message-meta">
+                    {footerResult ? (
+                      <span className={`entry result${footerResult.error ? " error" : ""}`}>
+                        <span className="result-dot" aria-hidden />
+                        <span>{footerResult.text}</span>
+                      </span>
+                    ) : null}
+                    {footerResult && entry.at ? <span className="message-sep" aria-hidden>;</span> : null}
+                    {entry.at ? <time className="message-time" dateTime={new Date(entry.at).toISOString()}>{formatClock(entry.at)}</time> : null}
+                  </span>
+                ) : null}
                 {turn && canRegenerateTurn && regenMenuKey === entry.key ? (
-                  <div ref={regenMenuRef} className={`regen-menu${regenMenuView === "models" ? " models" : ""}${regenMenuUp ? " up" : ""}`} style={regenMenuMaxH === null ? undefined : { maxHeight: regenMenuMaxH }} role="menu" aria-label="重新回答或切换模型" tabIndex={-1} onKeyDown={onRegenMenuKeyDown}>
+                  <div ref={regenMenuRef} className={`regen-menu${regenMenuView === "models" ? " models" : ""}${regenMenuUp ? " up" : ""}`} data-pointer-open={regenMenuPointer ? "" : undefined} style={regenMenuMaxH === null ? undefined : { maxHeight: regenMenuMaxH }} role="menu" aria-label="重新回答或切换模型" tabIndex={-1} onKeyDown={onRegenMenuKeyDown}>
                     {regenMenuView === "main" ? (
                       <>
                         <button type="button" role="menuitem" tabIndex={-1} className="regen-option" onClick={() => { closeRegenMenu(true); void regenerateFromReply(turn); }}>
@@ -1663,7 +1697,7 @@ export const AgentPanel = forwardRef<
                         {/* An external backend runs its own models, so the pi model list would
                             change nothing here; the row is left out instead of pretending. */}
                         {backendSelection ? null : (
-                          <button type="button" role="menuitem" tabIndex={-1} className="regen-option" disabled={regenOptions.length === 0} title={regenOptions.length === 0 ? "没有可切换的模型，请先在设置中添加模型" : undefined} onClick={openRegenModels}>
+                          <button type="button" role="menuitem" tabIndex={-1} className="regen-option" disabled={regenOptions.length === 0} title={regenOptions.length === 0 ? "没有可切换的模型，请先在设置中添加模型" : undefined} onClick={(event) => { setRegenMenuPointer(event.detail > 0); openRegenModels(); }}>
                             切换模型
                           </button>
                         )}
@@ -1737,6 +1771,8 @@ export const AgentPanel = forwardRef<
           </div>
         );
       case "result":
+        // The row its reply's footer already carries on the time's line renders once, there.
+        if (footerResultKeys.has(entry.key)) return null;
         return (
           <div key={entry.key} className={`entry result ${entry.error ? "error" : ""}`}>
             <span className="result-dot" aria-hidden />

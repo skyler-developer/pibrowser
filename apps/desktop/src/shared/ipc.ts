@@ -105,7 +105,7 @@ export interface TabSummary {
   taskGroup?: { id: string; name: string };
   /** True while a running task owns this tab (its own page) or borrows it (the user's original
    * tab, a claimed tab, an adopted popup): the agent is operating it right now, and the strips
-   * mark it until the task lets the tab go. */
+   * name it in that tab's hover tooltip until the task lets the tab go. */
   taskOperating?: boolean;
   /** Opened by the page itself (window.open / target=_blank), so its about:blank is page content. */
   fromPage: boolean;
