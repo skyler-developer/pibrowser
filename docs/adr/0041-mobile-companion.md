@@ -44,17 +44,19 @@
 - 正面：零新增服务器、零托管依赖的手机伴侣；配对、撤销、准入复核、幂等与限流都有明确边界；原始工具与浏览器证据不出桌面；断线不丢任务。
 - 代价：新增两个顶层位置与一份版本化协议——手机与桌面**分开分发、异步升级**，版本协商与向后兼容是持续维护面；Tailscale 成为外部依赖（用户须自备）；桌面在线、唤醒与保留窗口是手机使用的硬前提；`apps/mobile` 进入 CI（`pnpm --filter @pibrowser/mobile typecheck`）。
 - 已知边界（2026-12-28 每日审查登记，未修）：任务开始后不再逐步复核设备归属，撤销的执行力依赖取消路径；WS 升级在鉴权前计入连接配额（可用性问题，鉴权不受影响）；停止任务接口校验任务与会话匹配，但不校验发起设备归属；`fullHistory` 响应不受会话数上限约束；token 摘要以 `===` 比较（比较对象是 SHA-256 摘要，时序侧信道不可反推，与回环网关的 timingSafeEqual 口径不一）；endpoint 配置不合法时设备名单被静默丢弃；Windows 全链路未实机验证。
-- 后续关注：预览验收后的正式化（是否随安装包分发、是否进应用商店）；Tailscale 之外的内网穿透（用户诉求出现再评估）；协议 v2 的演进（版本协商已就位）。
+- 后续关注：正式化路径已定（2026-12-28 用户确认）：**单独打包 iOS / Android 安装包**，不并入桌面安装包，是否上架应用商店另行决策——Android 走本地打包（`pnpm dist:mobile:android`，APK 以调试密钥签名，商店分发需发布密钥），iOS 经 `pnpm prebuild:mobile:ios` 生成 Xcode 工程后归档签名（需完整 Xcode 与 Apple Developer 身份）；Tailscale 之外的内网穿透（用户诉求出现再评估）；协议 v2 的演进（版本协商已就位）。
 
 ## 验证
 
 - 端到端：`pnpm verify:companion`（真实 Electron 外壳）：配对与比对号、设备隔离、准入与撤销、幂等 / 冲突 / uncertain、流式回复、断线恢复、续聊、停止、历史分组与只读标记；`PI_BROWSER_COMPANION_EXPO_URL` 指向本地 Expo Web 预览时同一脚本走完手机侧 UI（抽屉、搜索、宽屏侧栏、项目历史与分页），`PI_BROWSER_COMPANION_PREVIEW=1` 只保活预览供人工核对。
 - 单测：`tools/conversation-model.test.mjs`（手机轮次与桌面会话的并发归属）、`tools/history-actions.test.mjs`（设备变更后的记录与回执跟随发送方、重启后 companionRecord/companionReceipt 的设备隔离）、`tools/boundary-rules.test.mjs`（`apps/mobile` 只许引用 `@pibrowser/companion-protocol` 的包边界例外）。
 - 类型：`pnpm --filter @pibrowser/mobile typecheck`（CI 单列步骤，根 `pnpm typecheck` 不含 mobile）。
-- 未跑（待验收）：版本不匹配停连（关闭码 4426 与手机侧停连处理只有代码路径，未入自动化用例）；Windows 全链路；真机（iOS / Android）上的 Expo 构建与商店分发。
+- 打包（2026-12-28 实测）：`pnpm dist:mobile:android` 在 macOS 上用 Homebrew JDK 17 + `~/Library/Android/sdk` 完成本地 APK 构建（首跑 52 分钟，含 NDK 27.1 与 Build-Tools 36 的自动安装）；产物 `apps/mobile/android/app/build/outputs/apk/release/app-release.apk`（87 MB，调试密钥签名，可侧载安装）。
+- 未跑（待验收）：版本不匹配停连（关闭码 4426 与手机侧停连处理只有代码路径，未入自动化用例）；Windows 全链路；iOS 归档与签名（本机只有 CommandLineTools，无完整 Xcode）；真机安装验证（Android APK 侧载与 iOS 安装）；发布密钥签名。
 
 ## 更新记录
 
 | 日期 | 变更内容 |
 |---|---|
 | 2026-12-28 | 补录 2026-12-27 完成、随 77df4a0（2026-12-28 提交）落地的手机伴侣决策：形态与范围、两个新顶层位置、回环 + Tailscale 传输、邀请码 + 比对号 + 摘要存储的配对、配对即授权与准入复核、内置 Agent 与两种模式、有界事件面、协议版本协商、幂等与限流、断线不取消；同步登记 ADR 索引、PRD §10 第 86 项、AGENTS.md 仓库形态、源码地图与文档地图 |
+| 2026-12-28 | 正式化路径决策（用户确认）：手机伴侣单独打包 iOS / Android 安装包，不并入桌面安装包，应用商店另行决策；新增 `pnpm dist:mobile:android`（expo prebuild + assembleRelease，本地 APK，调试密钥签名）与 `pnpm prebuild:mobile:ios`（生成 Xcode 工程，归档签名需完整 Xcode 与 Apple Developer 身份）构建命令，源码地图与命令表同步 |

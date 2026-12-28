@@ -7,7 +7,9 @@
   "scripts": {
     "start": "expo start",
     "typecheck": "tsc --noEmit",
-    "export": "expo export"
+    "export": "expo export",
+    "dist:android": "expo prebuild -p android && cd android && ./gradlew assembleRelease",
+    "prebuild:ios": "expo prebuild -p ios"
   },
   "dependencies": {
     "@expo/metro-runtime": "~58.0.19",

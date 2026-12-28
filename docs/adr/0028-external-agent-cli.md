@@ -31,7 +31,7 @@ Tabbit 2.0.47/2.0.50 随包一手实测（已回写 07 号调研）给出了成�
 
 6. **落点与分发**：CLI 构建源码在新顶层包 `packages/cli`（按 ADR 0001 的「新增顶层包先确认」规则，本 ADR 一并确认）；产物随 App 分发，安装时写 `~/.local/bin/pibrowser-cli`（对齐 Tabbit 的 `~/.local/bin/tabbit-cli`；Tabbit 无仓库级对应物，`packages/cli` 是 PIB 的 monorepo 内部组织，分发形态对齐 Tabbit）。控制面归 `apps/desktop` 主进程——职责限于监听、鉴权、转发到既有 MessagePort，业务逻辑在 utility process，不破 thin orchestrator 边界。
 
-7. **外部任务的面板呈现对齐 Tabbit：任务组 + 机器可读 diagnose，不做任务列表条目**。外部任务新开或认领的标签页是真实标签页，按 PRD §10 第 47 项进入「任务：…」任务组（实现现状：CLI 打开的任务页尚未自动入组，待用户决策，见 research backlog B-075）；面板不增设外部任务列表条目，外部任务状态对 Agent 走 `diagnose` 的 `tasks` 字段（对齐 Tabbit：面板上无 CLI 任务的专属呈现，标签组即可视化容器）。
+7. **外部任务的面板呈现对齐 Tabbit：任务组 + 机器可读 diagnose，不做任务列表条目**。外部任务新开或认领的标签页是真实标签页，按 PRD §10 第 47 项进入「任务：…」任务组（任务名充当会话名，2026-12-28 用户确认自动入组并落地，B-075；结果页按任务名保留，同名单任务重开时复用，ADR 0019 语义）；面板不增设外部任务列表条目，外部任务状态对 Agent 走 `diagnose` 的 `tasks` 字段（对齐 Tabbit：面板上无 CLI 任务的专属呈现，标签组即可视化容器）。
 
 8. **一期不做**：create-magic-app 式自举 Skill（与插件优先 ADR 0009–0011 的关系另议）；WebMCP；大规模站点 playbook 包（先 1–2 站点验证收益，MIT 来源须带 NOTICE 溯源，可参考 ego-lite learnings——Tabbit 亦有同源先例）；MCP Server（架构预留，需求出现时另立 ADR）。
 
@@ -71,3 +71,4 @@ Tabbit 2.0.47/2.0.50 随包一手实测（已回写 07 号调研）给出了成�
 | 2026-12-20 | `nodejs` 帧必须显式声明 `effect`（省略即拒绝，不再按 request-id 推断）；删除从未实现的 `finish --discard` 标志 |
 | 2026-12-24 | Windows 适配落地：控制面在 Windows 使用每次启动随机命名的 named pipe（`endpoint.json` 的 `transport` 为 `"named_pipe"`，无临时目录）；启动器为 `~/.local/bin/pibrowser-cli.cmd`（UTF-8 批处理，保留调用方代码页，`%*` 转发参数）；CLI 的 `defaultUserData()` 按平台解析（Windows 为 `%APPDATA%\PI 浏览器`） |
 | 2026-12-26 | `--claim tab:<id>` 真正生效：任务未开时先校验并预约这些标签页再建页，认领成功即不再开隐式首页（首个被认领标签页即 `page`），全部认领在 worker 连接时失败才补开；任一标签页不可认领则整条命令以退出码 1 拒绝，任务与页面都不创建；已开任务上的 `--claim` 立即认领。任务结束时关闭从未离开空白文档的任务页（隐式首页、首次导航未提交、`context.newPage()` 后未导航），其余页面一律留给用户。契约细节见 [外部 Agent CLI 契约](../reference/external-agent-cli.md) |
+| 2026-12-28 | B-075 落地（用户确认自动入组）：`openCliTask()` 以任务名作 `TaskBrowser` 的 conversation——隐式页、新页与弹窗进入「任务：<任务名>」组，组名在任务结束后仍可解析（AgentProcess 记录 `groupedCliTasks`）；结果页按任务名保留（ADR 0019 语义），同名单任务重开时复用；PRD §10 第 52 项与 ARCHITECTURE 的待决策标注移除，`verify:external-cli` 增入组与结组后断言 |

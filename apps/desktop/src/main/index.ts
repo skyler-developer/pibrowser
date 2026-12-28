@@ -1091,7 +1091,10 @@ export class ShellApp {
       // Tabbit names the group 任务：<conversation title>; without a title the strips fall back.
       taskGroupName: (conversation) => {
         const title = this.tasks.titleForSession(conversation);
-        return title ? `任务：${title}` : undefined;
+        if (title) return `任务：${title}`;
+        // An external CLI task's group is keyed by its task name (ADR 0028, B-075); the name stays
+        // resolvable past finish for the pages the task left behind in the group.
+        return shellRecord.agent && shellRecord.agent.cliGroupedTask(conversation) ? `任务：${conversation}` : undefined;
       },
       bounds: () => this.contentBounds(shellRecord),
       onLayout: () => {

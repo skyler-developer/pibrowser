@@ -164,6 +164,9 @@ export class AgentProcess {
   /** External CLI tasks (ADR 0028): task name -> CLI task state. Ids are negative so they never
    * collide with prompt ids in the worker's replays map. */
   private readonly cliTasks = new Map<string, { id: number; taskDir: string }>();
+  /** CLI task names whose pages were grouped (B-075): live tasks and names kept past finish, so
+   * the strips keep the group's title for the pages a finished task left behind. */
+  private readonly groupedCliTasks = new Set<string>();
   /** Names whose openCliTask is between its check and its cliTasks.set(); reserves the name. */
   private readonly openingCliTasks = new Set<string>();
   private nextCliTaskId = -1;
@@ -745,10 +748,12 @@ export class AgentProcess {
 
   /** Opens an external CLI task (ADR 0028): the same task-browser machinery a local prompt gets,
   * minus the model and the session. The CLI task claims no source tab; pages it opens join the
-   * task group keyed by the task name, like panel tasks (PRD §10 第 47 项). `--claim tab:<id>`
-   * claims the user's tabs before the implicit page exists, so a task that works in tabs the user
-   * already has open leaves no blank tab behind; a script can still claim more with claimTab,
-   * exactly as panel prompts do. */
+  * task group keyed by the task name, like panel tasks (PRD §10 第 47 项), and result pages it
+  * keeps are retained under that name, so a task reopened with the same name reuses them — the
+  * task name plays the conversation's role (ADR 0019). `--claim tab:<id>` claims the user's
+  * tabs before the implicit page exists, so a task that works in tabs the user already has open
+  * leaves no blank tab behind; a script can still claim more with claimTab, exactly as panel
+  * prompts do. */
   async openCliTask(task: string, claims: readonly string[] = []): Promise<{ claimed: ClaimedTab[]; refused: RefusedClaim[] }> {
     await this.start();
     if (!this.port) throw new Error("agent process unavailable");
@@ -760,7 +765,7 @@ export class AgentProcess {
       const taskDir = this.options.tasks.cliReceiptDirectory(task);
       const browser = new TaskBrowser(this.options.tabs, null, () => this.options.blockedSites(), (contents) => this.options.ownTaskPage(contents, () => { /* CLI tasks surface blocks through receipts, not panel events. */ }), (targets) => {
         if (this.port) this.port.postMessage({ type: "task.browser.targets", id, targets });
-      }, undefined, undefined, false, new AgentCursor());
+      }, task, undefined, false, new AgentCursor());
       this.taskBrowsers.set(id, browser);
       // The name is published only after the task's first pages (its claims, or the implicit page)
       // and the worker's REPL task both exist: until then the reservation makes a concurrent
@@ -792,6 +797,7 @@ export class AgentProcess {
         throw error;
       }
       this.cliTasks.set(task, { id, taskDir });
+      this.groupedCliTasks.add(task);
       return { claimed, refused: [] };
     } finally {
       this.openingCliTasks.delete(task);
@@ -850,6 +856,11 @@ export class AgentProcess {
   /** The CLI task map for the bridge: names and liveness. */
   cliTaskNames(): string[] {
     return [...this.cliTasks.keys()];
+  }
+
+  /** Whether a task-group id names a CLI task this process grouped (B-075), live or finished. */
+  cliGroupedTask(name: string): boolean {
+    return this.groupedCliTasks.has(name);
   }
 
   private cliRequest(task: string, frame: (id: number, callId: number) => HostToAgent): Promise<unknown> {

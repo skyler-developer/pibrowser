@@ -13,6 +13,8 @@
     "dist:win": "pnpm build && pnpm --filter @pibrowser/desktop dist:win",
     "dev": "tsc -b && pnpm --filter @pibrowser/desktop dev",
     "dev:mobile": "pnpm --filter @pibrowser/companion-protocol build && pnpm --filter @pibrowser/mobile start",
+    "dist:mobile:android": "pnpm --filter @pibrowser/companion-protocol build && pnpm --filter @pibrowser/mobile dist:android",
+    "prebuild:mobile:ios": "pnpm --filter @pibrowser/companion-protocol build && pnpm --filter @pibrowser/mobile prebuild:ios",
     "typecheck": "tsc -b && pnpm --filter @pibrowser/desktop typecheck",
     "typecheck:mobile": "pnpm --filter @pibrowser/companion-protocol build && pnpm --filter @pibrowser/mobile typecheck",
     "lint": "eslint .",

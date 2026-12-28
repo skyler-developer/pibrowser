@@ -275,6 +275,11 @@ async function main() {
   const tabs = () => window.webContents.executeJavaScript("window.piBrowser.tabs.list()");
   const background = (await tabs()).find((tab) => tab.url === base + "/popups.html");
   assert(background?.taskOperating, "the CLI task still owns the background tab");
+  // B-075: the CLI task's pages join the task group keyed by the task name, like a conversation's,
+  // and the strips render the group's task tab.
+  assert.equal(background?.taskGroup?.id, "Verify", "the CLI task page joins the group keyed by its task name");
+  assert.equal(background?.taskGroup?.name, "任务：Verify", "the CLI group carries the task's name");
+  await waitFor("the strips render the CLI task's group tab", () => window.webContents.executeJavaScript("Boolean(document.querySelector('.strip-task, .rail-task'))"));
   const tabView = (tab) => window.contentView.children.find((view) => view.webContents?.id === tab.webContentsId);
   const opener = await window.webContents.executeJavaScript("window.piBrowser.tabs.create(" + JSON.stringify(base + "/download-opener.html") + ")");
   const source = tabView(opener).webContents;
@@ -501,6 +506,11 @@ async function main() {
     /No CLI task with this name is open/,
     "commands after finish name a task that is gone"
   );
+  // Past finish the kept page keeps its group and its title (B-075): the name stays resolvable so
+  // the chip does not degrade to the generic title.
+  const keptGroup = (await tabs()).find((tab) => tab.url === base + "/popups.html");
+  assert.equal(keptGroup?.taskGroup?.id, "Verify", "the kept page keeps the CLI task's group past finish");
+  assert.equal(keptGroup?.taskGroup?.name, "任务：Verify", "the group keeps its title past finish");
 
   const journal = cliJournal(mutation.task);
   const lines = readFileSync(journal, "utf8").trimEnd().split("\n");
@@ -527,7 +537,7 @@ async function main() {
   assert.equal(readFileSync(idleJournal, "utf8"), savedIdleJournal, "reopening the expired name replays the receipt without running the script");
   assert.equal((await cliCommand(endpoint, { type: "request", command: "finish", id: 39, task: idleRun.task })).value, "task-finished");
 
-  console.log("PASS external agent CLI: endpoint.json + token-gated local socket (unix socket or named pipe), diagnose/nodejs(run+mutate+idempotent replay)/resume/receipt/finish, hidden viewport, popup opener, artifacts, fetchPage, worker recovery, failed-control Element line, input statement, background request noise, idle expiry releases tabs and keeps receipts");
+  console.log("PASS external agent CLI: endpoint.json + token-gated local socket (unix socket or named pipe), diagnose/nodejs(run+mutate+idempotent replay)/resume/receipt/finish, CLI task groups keyed by task name past finish (B-075), hidden viewport, popup opener, artifacts, fetchPage, worker recovery, failed-control Element line, input statement, background request noise, idle expiry releases tabs and keeps receipts");
 }
 
 main().then(() => 0, (error) => { console.error(error); return 1; }).then(async (code) => {

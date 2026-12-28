@@ -178,7 +178,7 @@ apps/desktop/            Electron shell
                          main.cjs is the `verify:cdp` entry, vendor.mjs vendors the files the verify pages load
                          over file:// (`pnpm --filter @pibrowser/desktop vendor`), cleanup-profile.cjs removes a
                          verify profile, and pages/, plugins/ and extension-fixture/ hold the fixtures
-apps/mobile/            Expo and React Native companion for iOS and Android, with a local Expo Web preview (ADR 0041)
+apps/mobile/            Expo and React Native companion for iOS and Android, packaged as standalone installers per platform, with a local Expo Web preview (ADR 0041)
 packages/companion-protocol/  Versioned companion message schemas shared by Electron and Expo, with no platform dependencies (ADR 0041)
 packages/agent-core/     Agent core on the pi SDK. No Electron, no Playwright.
   src/path-utils.ts      Windows/POSIX path containment and safe task-artifact name segments
@@ -320,7 +320,7 @@ Chrome extensions are a separate runtime owned by `chrome-extensions.ts`, `elect
 
 - `main.tsx` 装配 `product-plugins/index.ts` 的内置清单；清单通过包名引入插件与样式，`App.tsx` 提供窗口几何和 `ProductUiSlot`。`@pibrowser/plugin-sdk` 定义区域、标签快照和原子 API；`product-plugin-host/tabs.ts` 将私有 `TabSummary` 映射成公开快照，并注入新建、激活、关闭、移动和打开原生菜单等操作。插件不引用桌面 IPC，也不直接调用 `window.piBrowser`。
 - 标签上下文菜单由宿主提供 Chrome 标签动作。产品插件可通过 `openContextMenu(id, items?)` 追加通用有界展示项，并只收到自己所贡献项的选择 ID；宿主动作仍由宿主执行。独立坐标菜单 `openMenu` 也只接收有界展示数据并返回所选 ID。主进程校验菜单项数量、层级、ID/标签长度和坐标，不理解分组等插件业务，也不暴露任意 Electron 菜单动作。
-- `@pibrowser/plugin-top-tabs` 和 `@pibrowser/plugin-vertical-tabs` 分别提供默认横栏和竖栏。任务打开的标签页在这两个默认栏中按会话自动收进「任务：<会话名>」任务组（面板任务如此；外部 Agent CLI（ADR 0028）打开的任务页目前不自动入组，见 backlog B-075 待决策）（Tabbit 对齐形态 B-034，2026-12-15 改版：一枚普通样式的任务标签页打头——圆点占 favicon 槽位、组名为标题、折叠箭头占关闭按钮槽位——成员标签作为普通标签紧随其后，点击任务标签页只折叠/展开成员，组首页 `pibrowser://task-group/<id>` 从成员标签右键「Open Task Group Home」或插件 SDK `tabs.openGroup` 进入）；`taskRole` 保留内部语义（result 保留复用、login-handoff 交接），不再渲染逐 tab 文字徽标；任务正在操作（借入或自建）的标签页由宿主在标签摘要上标记 `taskOperating`，两个默认栏不在标签上画常驻标记，只在该标签页悬停弹出的提示里写明「Agent 使用中」，任务释放后提示即恢复默认（PRD §10 第 55 项）。`@pibrowser/plugin-tab-groups` 是可选内置包，启用后替换两个区域，拥有自己的分组状态、UI 和样式；标签右键负责建组/加入/移出，点击原位组头编辑名称与颜色，组头右键折叠/展开或解散，并支持拖入/拖出和连续成员排序，横竖切换保留组状态。停用后恢复默认标签栏，不改真实标签或激活状态。分组和开关仅保留在当前窗口，不跨重启保存。
+- `@pibrowser/plugin-top-tabs` 和 `@pibrowser/plugin-vertical-tabs` 分别提供默认横栏和竖栏。任务打开的标签页在这两个默认栏中按会话自动收进「任务：<会话名>」任务组（外部 Agent CLI 的任务以任务名充当会话名入组，B-075；其结果页也按任务名保留，同名单任务复用）（Tabbit 对齐形态 B-034，2026-12-15 改版：一枚普通样式的任务标签页打头——圆点占 favicon 槽位、组名为标题、折叠箭头占关闭按钮槽位——成员标签作为普通标签紧随其后，点击任务标签页只折叠/展开成员，组首页 `pibrowser://task-group/<id>` 从成员标签右键「Open Task Group Home」或插件 SDK `tabs.openGroup` 进入）；`taskRole` 保留内部语义（result 保留复用、login-handoff 交接），不再渲染逐 tab 文字徽标；任务正在操作（借入或自建）的标签页由宿主在标签摘要上标记 `taskOperating`，两个默认栏不在标签上画常驻标记，只在该标签页悬停弹出的提示里写明「Agent 使用中」，任务释放后提示即恢复默认（PRD §10 第 55 项）。`@pibrowser/plugin-tab-groups` 是可选内置包，启用后替换两个区域，拥有自己的分组状态、UI 和样式；标签右键负责建组/加入/移出，点击原位组头编辑名称与颜色，组头右键折叠/展开或解散，并支持拖入/拖出和连续成员排序，横竖切换保留组状态。停用后恢复默认标签栏，不改真实标签或激活状态。分组和开关仅保留在当前窗口，不跨重启保存。
 - **依赖方向**：`desktop` 依赖独立插件包和 SDK，插件依赖公开 SDK 与 React，不反向引用桌面源码。各插件通过 `styles.css` 入口交付样式，使用 SDK 的默认主题与 `--pibrowser-tab-*` 覆盖变量，不依赖宿主的 `app.css`。
 - `pnpm pack` 可分别交付 SDK 和插件的 JS、类型声明及 CSS；仓外消费需要可解析的 SDK、React 和支持包内 CSS 导入的构建工具。PI 浏览器目前只在构建时注册这些可信包，已安装的 PI 浏览器不能通过「安装本地插件」导入它们。编译期集成与第三方命令插件是不同的交付路径。
 - **已安装的第三方命令插件（开发者预览）**：宿主读取本地 `plugin.json` 与一个自包含 JavaScript 入口，复制到用户配置目录，不执行安装脚本；安装后默认停用，启用即授权清单能力，版本与启用状态持久化，命令状态按窗口保存但不跨重启，临时窗口不加载第三方贡献，目录逐条校验现行清单，格式无效的条目跳过并记录警告。`contributes.commands` 声明命令，宿主按 `pluginId` 与命令 ID 路由；经验证的 `ui.menus` 与 `ui.toolbar` 由宿主绘制，不提供第三方 React 挂载。声明 `tabs.read` 后只能读到当前窗口的 `{id, active, pinned}`，不含标题、URL 或网页内容。
@@ -531,6 +531,8 @@ Run these commands from the repository root after [setting up the development en
 | `pnpm dist:win` | Same build, then packages an NSIS installer and zip into `apps/desktop/dist/` (x64, unsigned); must run on Windows |
 | `pnpm typecheck` | Type-checks packages and both shell tsconfigs |
 | `pnpm typecheck:mobile` | Builds the shared protocol and checks the Expo client |
+| `pnpm dist:mobile:android` | Builds the standalone Android APK (`expo prebuild` + `assembleRelease`, JDK 17 and `ANDROID_HOME` required; the APK is debug-key signed — a release keystore is needed for store distribution). Windows: run `gradlew.bat` in `apps/mobile/android` instead. Re-running prebuild on an existing `apps/mobile/android` updates it in place; `expo prebuild -p android --clean` regenerates it. |
+| `pnpm prebuild:mobile:ios` | Generates the iOS Xcode project (`expo prebuild -p ios`); archive and sign from `apps/mobile/ios` in Xcode — full Xcode plus an Apple Developer identity required |
 | `pnpm dev:mobile --web --localhost --port 8081` | Starts the local Expo preview. In an unpackaged desktop build, open Settings → AI and agent → Mobile connection, enable local preview and copy its pairing link. |
 | `pnpm verify:companion` | Real Electron with a disposable profile and a streaming fixture model verifies pairing, shared history continuation, per-device request receipts, streaming, reconnect, stop and revocation; set `PI_BROWSER_COMPANION_EXPO_URL=http://localhost:8081` for the Expo UI test or `PI_BROWSER_COMPANION_PREVIEW=1` for an interactive fixture desktop |
 | `pnpm lint` | ESLint over the whole repo, including boundary rules |
