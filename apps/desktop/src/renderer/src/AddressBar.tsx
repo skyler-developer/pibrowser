@@ -1,5 +1,5 @@
 import { t } from "./ui-text";
-import { IS_MAC, MOD_KEY } from "./platform";
+import { IS_MAC } from "./platform";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { isUrlInput } from "../../shared/address";
 import { internalPageForUrl, type NavigateDisposition, type OmniboxPopupState, type OmniboxSuggestion, type TabSummary } from "../../shared/ipc";
@@ -619,7 +619,6 @@ export function AddressBar({ active, tabs, showFullUrls, bookmarked, translation
         <div className="omnibox-actions">
           <button
             className={`nav star ${bookmarked ? "on" : ""}`}
-            title={bookmarked ? t(`取消收藏（${MOD_KEY}D）`, `Remove bookmark (${MOD_KEY}D)`) : t(`收藏此页（${MOD_KEY}D）`, `Bookmark this page (${MOD_KEY}D)`)}
             aria-label={t("收藏此页", "Bookmark this page")}
             aria-pressed={bookmarked}
             disabled={url.startsWith("about:") || !url || Boolean(internalPageForUrl(url))}
@@ -632,7 +631,6 @@ export function AddressBar({ active, tabs, showFullUrls, bookmarked, translation
             type="button"
             className={`nav translation-trigger ${translationPanel === active.id ? "on" : ""}`}
             aria-label={t("翻译此页", "Translate this page")}
-            title={translationPanel === active.id ? undefined : t("翻译此页", "Translate this page")}
             aria-haspopup="dialog"
             aria-expanded={translationPanel === active.id}
             onClick={(event) => {
