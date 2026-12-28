@@ -1,7 +1,7 @@
 ---
 name: pibrowser
 description: Drive PI 浏览器 (a real Chromium browser with the user's logins) from any agent that can run shell commands. Use it when the user asks to browse, read, fill, scrape or automate web pages with their existing sessions — the CLI takes whole Playwright JavaScript programs on stdin and returns JSON receipts.
-version: 0.1.14
+version: 0.1.16
 ---
 
 # PI 浏览器 CLI
@@ -101,7 +101,11 @@ reads the registry and creates no task, worker or blank tab.
 6. **Wait for the state you read.** `domcontentloaded` can fire while the content, list or
    counter your script reads is still loading. Before returning data, wait for the element or
    condition you depend on (`locator.waitFor()`, `page.waitForSelector()`, `page.waitForURL()`,
-   `page.waitForFunction()`); never replace that wait with `waitForTimeout()`.
+   `page.waitForFunction()`); never replace that wait with `waitForTimeout()`. Wait for the
+   content you read, not for some text at all: a generic `document.body.innerText.length` check
+   passes while the article is still empty (menus and headers already exceed it), and some
+   pages render their content only after scrolling — when the container you read stays empty,
+   scroll inside `page.evaluate`, then wait for it again.
 
 Injected in every script: `page` (the task's implicit page — the first one is open when the
 first script runs, or the first tab `--claim` took), `context`, `pages()`, `usePage(page)`,
@@ -135,7 +139,11 @@ assert(fetched.ok, `HTTP ${fetched.status}`);
 return fetched.text;
 ```
 
-These are real Playwright objects — write ordinary Playwright code.
+These are real Playwright objects — write ordinary Playwright code. The script itself runs in
+Node, not inside the page: `document`, `window` and `location` are undefined in it (a bare
+`document.title` fails with `document is not defined`), and Web APIs Node itself provides, such
+as `navigator`, return Node's values, not the page's. Read page state through
+`page.evaluate(() => ...)` or a Playwright API such as `page.title()` or `page.url()`.
 
 Three Playwright traps to avoid: an unquoted attribute value in a CSS selector fails with
 `while parsing css selector` (quote it as `button[aria-label="Sign up"]`, or use

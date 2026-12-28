@@ -46,8 +46,11 @@ task is unnecessary; use it to inspect the window or recover after a restart.
 
 Reads the whole script from stdin and runs it as an async function body in the named task:
 `page`, the other injected values and properties set on `globalThis` survive between calls;
-plain `var`/`let`/`const` declarations are local to one call. Injected values are
-real Playwright objects, including `writeArtifact(name, data, encoding?)`, which creates the
+plain `var`/`let`/`const` declarations are local to one call. The script runs in Node, not
+inside the page: `document`, `window` and `location` are undefined in it, and Web APIs Node
+itself provides (`navigator`) are not the page's — read page state through
+`page.evaluate(() => ...)` or a Playwright API (`page.title()`, `page.url()`). Injected values
+are real Playwright objects, including `writeArtifact(name, data, encoding?)`, which creates the
 task's artifact directory and writes a deliverable file there (`artifactPath(name)` only returns
 the path; the name may add relative subdirectories, for example `data/books.csv`, with no
 absolute paths or `..`). `fetchPage(url, {as, savePath, maxBytes, page?})` fetches a URL in the

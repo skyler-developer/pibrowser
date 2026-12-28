@@ -94,6 +94,7 @@ Windows 上 `address` 为 `\\.\pipe\pibrowser-<hex32>`、`transport` 为 `"named
 
 - 外部任务权限 = 面板本机任务：站点名单、终点动作行为契约、认领页规则全部适用（ADR 0028 决策 3）。`help` 输出自带最小示例、注入名与隐式任务页说明，并指明自动化只经此 CLI、调试端口不是自动化入口（`debug-port` 文件供评测与验证脚本使用，见 ADR 0003 已知风险）。
 - `nodejs` 的 effect：`--effect read|mutate` 必须显式声明本次运行是否变更（省略即拒绝，退出码 1，控制面 `CLI_INVALID_ARGUMENT`）。`effect` 为 `mutate` 的帧必须带 `--request-id`，否则 CLI 侧按参数错误拒绝（退出码 1），控制面以 `CLI_INVALID_ARGUMENT` 拒绝（与任务 REPL 对变更脚本的规则一致）；读运行（`--effect read`）不幂等，失败回执也不带「可能已产生变更」提示。`--request-id` 的幂等 journal 按任务名持久化，`finish` 与同名重建任务后仍保留：同一脚本、effect 与 scope 复用同一 id 返回旧回执而不执行，脚本不同则拒绝；清理等每轮新动作必须使用唯一 id；重放已结算回执带 `replayed: true`。每个任务目录的 journal 在打开时压缩至最新 500 条：更早的 request-id 落出窗口后按全新请求处理（读脚本会重新执行），因此长任务也不要复用很久以前的 id。
+- 脚本在任务的 Node REPL 中执行，不在页面内：`document`、`window`、`location` 在脚本层未定义，裸引用报 `… is not defined`（错误回执按已知模式附 `Hint:`，指向 `page.evaluate(() => ...)` 或 Playwright API）；Node 自身提供的 Web API（如 `navigator`）取到的是 Node 的值而非页面的。页面状态须经 `page.evaluate(() => ...)` 读取，或改用 `page.title()`、`page.url()` 等 Playwright API。
 - 任务名限非空且不超过 200 字符，单独的 `.` 与 `..` 被拒绝；回执目录名取任务名的路径安全形式（非字母、数字、下划线、点、连字符的字符换成 `-`，去掉首尾的点与连字符，空时用 `task`）。
 - `diagnose` 读取宿主 tab registry，不启动任务或 worker；正在被任务使用的页面以不可认领及原因返回。
 - `nodejs` / `claim` 首次开新任务时预开一个隐式任务首页（对齐 Tabbit 的 implicitPage），首个脚本可以直接使用 `page`；`diagnose` 不开页（见 ExecPlan 12 节真机验收）。

@@ -101,6 +101,17 @@ test("the shipped skill explains the Element line, the input statement and backg
   assert.match(recovery, /`selectOption`, `setInputFiles` and a\s+promise the script left running/);
 });
 
+test("the shipped skill explains the Node REPL context and lazy-render waits", () => {
+  const skill = readFileSync(join(import.meta.dirname, "../packages/cli/skill/SKILL.md"), "utf8");
+  assert.match(skill, /runs in\s+Node, not inside the page/);
+  assert.match(skill, /`document`, `window` and `location` are undefined in it/);
+  assert.match(skill, /Web APIs Node itself provides, such\s+as `navigator`, return Node's values, not the page's/);
+  assert.match(skill, /document\.body\.innerText\.length`\s+check\s+passes while the article is still empty/);
+  assert.match(skill, /scroll inside `page\.evaluate`, then wait for it again/);
+  const cli = readFileSync(join(import.meta.dirname, "../packages/cli/skill/references/cli.md"), "utf8");
+  assert.match(cli, /runs in Node, not\s+inside the page/);
+});
+
 test("uninstall removes ours and is safe when absent; a foreign same-name directory is refused", (t) => {
   const source = skillSource(t);
   const root = installRoot(t);
