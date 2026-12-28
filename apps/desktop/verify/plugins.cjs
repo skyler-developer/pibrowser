@@ -89,6 +89,18 @@ async function main() {
       });
       await until("plugin settings tab closes", async () => !await exists(".settings"));
     };
+    // The plugin settings entry is hidden while its UI is reworked (2026-12-28); this run drives
+    // that UI, so it steps aside with a clear note instead of timing out.
+    await js(() => window.piBrowser.settings.open());
+    await until("settings navigation", () => js(() => Boolean(document.querySelector(".settings:not([hidden]) .settings-nav button"))));
+    const pluginEntry = await js(() => [...document.querySelectorAll(".settings:not([hidden]) .settings-nav button")].some((button) => button.textContent.trim() === "插件"));
+    await closeSettings();
+    if (!pluginEntry) {
+      console.log("SKIP: 插件设置入口暂时隐藏（UI 体验差，待优化），插件验收本次不执行");
+      // A machine-readable marker, so a run that covered nothing is never mistaken for a green one.
+      console.log("VERIFY-SKIPPED plugins: 插件设置入口暂时隐藏（UI 体验差，待优化）");
+      return;
+    }
     await until("default tabs ready", () => exists(".strip-tab.active").catch(() => false));
     const restored = await view();
     assert.deepEqual(restored.installed.map(({ id, status }) => [id, status]), [[restoredId, "enabled"]], "only a current, valid plugin is restored");

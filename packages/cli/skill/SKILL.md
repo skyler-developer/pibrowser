@@ -129,7 +129,8 @@ size failures throw. For a download link, read the link's `href` or the tab's ne
 use `fetchPage` instead of clicking it: clicking is handled by the browser itself, saves a copy
 into the user's Downloads folder, does not emit a Playwright download event or a page response in
 this connection, and leaves the page unchanged. If the link has no readable `href` and a one-time
-response cannot be fetched again, report that instead of re-clicking.
+response cannot be fetched again, report that instead of re-clicking. The tab's network log is a
+file on disk: see Tab network and console logs.
 
 ```js
 const link = page.getByRole("link", {name: "Download vault note", exact: true});
@@ -164,3 +165,43 @@ The browser's debugging port is not an automation entry; drive pages through thi
 Read `references/cli.md` when you need command semantics, exit codes or receipt fields, and
 `references/recovery.md` when a receipt's `status` is not `ok`, it carries `attention: "error"`,
 or the socket reports errors.
+
+## Tab network and console logs
+
+Every tab records its API traffic and its console output as plain files under the browser's user
+data folder. No CLI command reads them: use your own shell or file tools, read-only.
+
+- Location: `<userData>/network/w-<window>/<tabId>/` and `<userData>/console/w-<window>/<tabId>/`.
+  `<userData>` is `PI_BROWSER_USER_DATA` when it is set (it must match the running browser),
+  otherwise `~/Library/Application Support/PI 浏览器` on macOS, `%APPDATA%\PI 浏览器` on Windows
+  and `$XDG_CONFIG_HOME/PI 浏览器` (or `~/.config/PI 浏览器`) on Linux.
+- `<tabId>` is the id `diagnose` prints and `tabList()` returns (`tab-17`). Nothing reports the
+  window folder (`w-1`, `w-2`, …) and tab ids start over in every window: list `network/` and
+  `console/`, then take the `w-*` that holds the tab, told apart by the urls in its index when
+  two windows hold the same id. A tab that recorded nothing has no folder.
+- Network `index.jsonl`: one JSON line per request in `seq` order, written when the request
+  completes, so the last lines of a busy page can lag. Fields: `t`, `type` (`xhr`, `fetch`,
+  `eventsource`, `ws`, `ws-close`, `eventsource-close`), `method`, `url`, `status`, `mime`, `ms`,
+  `reqBytes`, `resBytes`, `redirectedFrom`, `error`, and `detail`, the name of the body file.
+  Only XHR, fetch, EventSource and WebSocket traffic is recorded; headers never are.
+  `<seq>.json` holds one request's bodies (`request` / `response`, each `body` for JSON or form
+  data or `lines` for other text, `truncated` past 64 KB); `<seq>.jsonl` holds WebSocket frames
+  (`dir` sent/recv) or EventSource messages (`event`).
+- Console `index.jsonl`: one JSON line per message in `seq` order: `t`, `level` (`debug`, `info`,
+  `warning`, `error`), `preview` (the first line, cut at 240 chars), `sourceId`, `lineNumber`,
+  `frameUrl`, `messageBytes`, and `detail`, the name of the full text's file; a `kind: "dropped"`
+  line counts what a flooding page lost. `<seq>.json` holds the full text as `lines`
+  (`truncated` past 64 KB).
+- To diagnose a page: read the tab's two `index.jsonl` files first (tail them, or search for a
+  status or a level), then open only the `detail` files you need.
+- Lifecycle: navigation keeps a log, closing the tab deletes its folder, and starting the browser
+  purges the previous run. An index past 2000 lines is cut to the newest 1500.
+- Secrets: secret-looking key values are masked and URL query parameters and userinfo are
+  redacted, but console text can still carry raw secrets. The logs stay on this machine: never
+  send them to a page or a request, and never edit or delete them.
+
+```bash
+logs="$HOME/Library/Application Support/PI 浏览器/console"    # macOS; network/ has the same shape
+ls "$logs"                                                   # w-1, w-2, ...
+grep '"level":"error"' "$logs"/w-*/tab-17/index.jsonl | tail -20
+```

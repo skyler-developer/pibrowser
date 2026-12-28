@@ -52,6 +52,7 @@ function fakeProvider(behaviour = {}) {
     },
     async start(options, host) {
       state.starts.push(options);
+      if (behaviour.failStart) throw new Error("未找到 fake 可执行文件。");
       if (behaviour.slowStart) await new Promise((resolve) => { state.release = resolve; });
       const cursor = options.resumeCursor ?? "cursor-1";
       host.onEvent({ type: "session", resumeCursor: cursor });
@@ -466,7 +467,9 @@ test("runner: a failed turn reports the provider error", async () => {
   try {
     await runner.prompt(promptMessage());
     const error = eventsOf(events, "error")[0];
-    assert.equal(error.message, "boom");
+    assert.match(error.message, /^boom（/u);
+    // A turn the backend itself failed carries the way to its settings row.
+    assert.match(error.message, /设置 → AI 与 Agent → Agent 后端/u);
     assert.equal(eventsOf(events, "done").length, 0);
   } finally {
     unregisterProvider("fake");
@@ -477,7 +480,61 @@ test("runner: an unknown backend fails the prompt", async () => {
   const { events, deps } = runnerDeps();
   const runner = createExternalSessionRunner(deps);
   await runner.prompt(promptMessage({ backend: { id: "missing" } }));
-  assert.match(eventsOf(events, "error")[0].message, /未找到外部 Agent 后端 missing/);
+  const message = eventsOf(events, "error")[0].message;
+  assert.match(message, /未找到外部 Agent 后端 missing/);
+  // That is the host's own refusal, not a connection failure: no settings hint is added.
+  assert.doesNotMatch(message, /设置 → AI 与 Agent/);
+});
+
+test("runner: a backend whose session cannot be started points at the settings page", async () => {
+  const { adapter } = fakeProvider({ failStart: true });
+  registerProvider(adapter);
+  const { events, deps } = runnerDeps();
+  const runner = createExternalSessionRunner(deps);
+  try {
+    await runner.prompt(promptMessage());
+    const error = eventsOf(events, "error")[0];
+    assert.match(error.message, /未找到 fake 可执行文件。/u);
+    // The panel has no Agent control, so the message names the settings row that has one.
+    assert.match(error.message, /设置 → AI 与 Agent → Agent 后端/u);
+  } finally {
+    unregisterProvider("fake");
+  }
+});
+
+test("runner: a turn without a resume cursor says the backend starts without context", async () => {
+  const { adapter } = fakeProvider();
+  registerProvider(adapter);
+  const { events, deps } = runnerDeps();
+  const runner = createExternalSessionRunner(deps);
+  try {
+    await runner.prompt(promptMessage());
+    const sessionFile = eventsOf(events, "session")[0].sessionFile;
+    runner.releaseIdle();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    // A continued conversation resumes from its recorded cursor: nothing to say.
+    await runner.prompt(promptMessage({ id: 2, conversation: sessionFile, continued: true }));
+    assert.equal(eventsOf(events, "notice").length, 0);
+
+    // A fork has no cursor the backend may resume from (two conversations must not drive one CLI
+    // session), so the panel is told this turn starts without the history.
+    runner.releaseIdle();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    runner.markForked(sessionFile, "chat");
+    await runner.prompt(promptMessage({ id: 3, conversation: sessionFile, continued: true }));
+    const notices = eventsOf(events, "notice");
+    assert.equal(notices.length, 1);
+    assert.match(notices[0].text, /Fake Agent/);
+    assert.match(notices[0].text, /没有可续写的上下文/);
+    assert.equal(notices[0].tone, "warning");
+
+    // The session that turn opened is the context the next one continues: said once, not per turn.
+    await runner.prompt(promptMessage({ id: 4, conversation: sessionFile, continued: true }));
+    assert.equal(eventsOf(events, "notice").length, 1);
+  } finally {
+    unregisterProvider("fake");
+  }
 });
 
 test("runner: settings can list backends and their models", async () => {

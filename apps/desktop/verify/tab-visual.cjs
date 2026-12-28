@@ -64,6 +64,21 @@ async function main() {
       if (first) paths.push(await capture("group-editor-horizontal-light"));
       await js(() => document.querySelector('.grouped-edit button[aria-label="完成分组编辑"]').click());
     };
+    // The plugin settings entry is hidden while its UI is reworked (2026-12-28); the grouped tab
+    // views it switches on cannot be reached, so this capture steps aside with a clear note.
+    await js(() => window.piBrowser.settings.open());
+    await until("settings navigation", () => js(() => Boolean(document.querySelector(".settings:not([hidden]) .settings-nav button"))));
+    const pluginEntry = await js(() => [...document.querySelectorAll(".settings-nav button")].some((button) => button.textContent.trim() === "插件"));
+    await js(async () => {
+      const active = (await window.piBrowser.tabs.list()).find((tab) => tab.active);
+      if (active?.url === "pibrowser://settings") await window.piBrowser.tabs.close(active.id);
+    });
+    if (!pluginEntry) {
+      console.log("SKIP: 插件设置入口暂时隐藏（UI 体验差，待优化），标签分组截图本次不执行");
+      // A machine-readable marker, so a run that covered nothing is never mistaken for a green one.
+      console.log("VERIFY-SKIPPED tab-visual: 插件设置入口暂时隐藏（UI 体验差，待优化）");
+      return;
+    }
     await until("tab strip ready", () => js(() => Boolean(document.querySelector(".strip-tab.active"))));
     const titles = ["Gmail", "PI 浏览器", "Design review", "Project roadmap with a long title", "Research notes", "New Tab"];
     for (const title of titles) {

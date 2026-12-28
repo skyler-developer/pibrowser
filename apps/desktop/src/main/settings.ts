@@ -6,7 +6,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { DEFAULT_AGENT_MODE, LAYOUT, type AgentMode, type CustomModelConfig, type CustomProviderConfig, type ModelProviderSettings, type SearchEngine, type TabLayout, type ThemePreference } from "../shared/ipc";
+import { DEFAULT_AGENT_MODE, LAYOUT, SETTINGS_CHANGED_ELSEWHERE, type AgentMode, type CustomModelConfig, type CustomProviderConfig, type ModelProviderSettings, type SearchEngine, type TabLayout, type ThemePreference } from "../shared/ipc";
 import { HISTORY_COLUMN_WIDTH, clampHistoryColumnWidth } from "../shared/history-column";
 import { CUSTOM_PROVIDER_ID } from "./discovery-request";
 import { readTranslationPreferences, type TranslationPreferences } from "../shared/translation";
@@ -49,8 +49,14 @@ export interface AppSettings {
   /** The Chrome profile imported last, for the settings page to show. */
   lastChromeImport: { profileId: string; profileName: string; at: string } | null;
   /** External Agent CLI control plane (ADR 0028): the token-gated socket serving pibrowser-cli.
-   * Off by default; the skill package installs separately via `pibrowser-cli skill install`. */
+   * On by default in a packaged build; the skill package installs separately via
+   * `pibrowser-cli skill install`. */
   externalAgentCli: boolean;
+  /** Which Agent answers the panel's next message (ADR 0040): empty is the built-in agent, any other
+   * value is the id of a local Agent CLI. The settings page is the only place that picks it. */
+  agentBackend: string;
+  /** The model that CLI runs its next turn with; empty leaves the choice to the CLI itself. */
+  agentBackendModel: string;
   translation: TranslationPreferences;
 }
 
@@ -73,7 +79,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
   historyColumnWidth: HISTORY_COLUMN_WIDTH.default,
   chromeImportPromptDismissed: false,
   lastChromeImport: null,
-  externalAgentCli: false,
+  externalAgentCli: true,
+  agentBackend: "",
+  agentBackendModel: "",
   translation: readTranslationPreferences(null),
 };
 
@@ -110,6 +118,19 @@ function isAvailableSelection(selection: AppSettings["selectedModel"], providers
 
 function isWorkspaceDir(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0 && value.length <= 1024;
+}
+
+/** The shape of an external Agent provider id, or empty for the built-in agent; a hand-edited file
+ * must not put an arbitrary string past the disk boundary. Whether the id names a registered
+ * provider is decided where the backend is used (the agent process) and by the settings row, which
+ * probes and falls back to the built-in agent when the stored id cannot answer. */
+function isAgentBackendId(value: unknown): value is string {
+  return typeof value === "string" && value.length <= 64 && (value === "" || /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(value));
+}
+
+/** A model id handed to that backend; empty leaves the choice to the backend itself. */
+function isAgentBackendModel(value: unknown): value is string {
+  return typeof value === "string" && value.length <= 256;
 }
 
 function readField<T>(value: unknown, parse: (input: unknown) => T, fallback: T): T {
@@ -191,7 +212,22 @@ function parseCustomModel(value: unknown, providerLabel: string, modelIndex: num
   return model;
 }
 
-type SettingsUpdate = Partial<Pick<AppSettings, "defaultMode" | "workspaceDir" | "warnBeforeQuit" | "searchEngine" | "alwaysShowFullUrls" | "tabLayout" | "externalAgentCli" | "blockedSites" | "selectedModel" | "modelByProvider" | "customProviders">>;
+type SettingsUpdate = Partial<Pick<AppSettings, "defaultMode" | "workspaceDir" | "warnBeforeQuit" | "searchEngine" | "alwaysShowFullUrls" | "tabLayout" | "externalAgentCli" | "agentBackend" | "agentBackendModel" | "blockedSites" | "selectedModel" | "modelByProvider" | "customProviders">>;
+
+/** The stored values a save expects; only the fields it names are compared. */
+function parseSettingsExpectation(value: unknown): { agentBackend?: string; agentBackendModel?: string } {
+  if (!isRecord(value)) throw new Error("无效的设置期望值");
+  const expected: { agentBackend?: string; agentBackendModel?: string } = {};
+  if (value.agentBackend !== undefined) {
+    if (!isAgentBackendId(value.agentBackend)) throw new Error("无效的 Agent 后端");
+    expected.agentBackend = value.agentBackend;
+  }
+  if (value.agentBackendModel !== undefined) {
+    if (!isAgentBackendModel(value.agentBackendModel)) throw new Error("无效的 Agent 后端模型");
+    expected.agentBackendModel = value.agentBackendModel;
+  }
+  return expected;
+}
 
 /** Decodes the fields the renderer is allowed to change; the rest are owned by the shell. */
 function parseSettingsUpdate(value: unknown): SettingsUpdate {
@@ -209,6 +245,14 @@ function parseSettingsUpdate(value: unknown): SettingsUpdate {
     if (value[key] === undefined) continue;
     if (typeof value[key] !== "boolean") throw new Error("无效的开关设置");
     update[key] = value[key];
+  }
+  if (value.agentBackend !== undefined) {
+    if (!isAgentBackendId(value.agentBackend)) throw new Error("无效的 Agent 后端");
+    update.agentBackend = value.agentBackend;
+  }
+  if (value.agentBackendModel !== undefined) {
+    if (!isAgentBackendModel(value.agentBackendModel)) throw new Error("无效的 Agent 后端模型");
+    update.agentBackendModel = value.agentBackendModel;
   }
   if (value.searchEngine !== undefined) {
     if (!isSearchEngine(value.searchEngine)) throw new Error("无效的搜索引擎");
@@ -293,11 +337,13 @@ export class SettingsStore {
   private readonly userData: string;
   private readonly encryption: KeyEncryption;
   private readonly defaultWorkspaceDir: string;
+  private readonly defaultExternalAgentCli: boolean;
 
-  constructor(userData: string, encryption: KeyEncryption, defaultWorkspaceDir = DEFAULT_SETTINGS.workspaceDir) {
+  constructor(userData: string, encryption: KeyEncryption, defaultWorkspaceDir = DEFAULT_SETTINGS.workspaceDir, defaultExternalAgentCli = DEFAULT_SETTINGS.externalAgentCli) {
     this.userData = userData;
     this.encryption = encryption;
     this.defaultWorkspaceDir = defaultWorkspaceDir;
+    this.defaultExternalAgentCli = defaultExternalAgentCli;
   }
 
   private get secretsFile(): string {
@@ -344,18 +390,34 @@ export class SettingsStore {
       historyColumnWidth: typeof fileFields.historyColumnWidth === "number" ? clampHistoryColumnWidth(fileFields.historyColumnWidth) : DEFAULT_SETTINGS.historyColumnWidth,
       chromeImportPromptDismissed: fileFields.chromeImportPromptDismissed === true,
       lastChromeImport: lastChromeImport(fileFields.lastChromeImport),
-      externalAgentCli: fileFields.externalAgentCli === true,
+      externalAgentCli: readBoolean(fileFields.externalAgentCli, this.defaultExternalAgentCli),
+      agentBackend: isAgentBackendId(fileFields.agentBackend) ? fileFields.agentBackend : DEFAULT_SETTINGS.agentBackend,
+      agentBackendModel: isAgentBackendModel(fileFields.agentBackendModel) ? fileFields.agentBackendModel : DEFAULT_SETTINGS.agentBackendModel,
       translation: readTranslationPreferences(fileFields.translation),
     };
   }
 
   /** Prepares a supplied deliverables directory before publishing the new settings to disk or the shell. */
-  update(current: AppSettings, value: unknown): AppSettings {
+  update(current: AppSettings, value: unknown, expect?: unknown): AppSettings {
+    // Saves run one at a time, so this check and the write below are one step: a caller that
+    // decided from a snapshot it read cannot overwrite a decision another window made since.
+    if (expect !== undefined) {
+      const expected = parseSettingsExpectation(expect);
+      if ((expected.agentBackend !== undefined && expected.agentBackend !== current.agentBackend)
+        || (expected.agentBackendModel !== undefined && expected.agentBackendModel !== current.agentBackendModel)) {
+        throw new Error(SETTINGS_CHANGED_ELSEWHERE);
+      }
+    }
     const update = parseSettingsUpdate(value);
     const next = { ...current, ...update };
     if (!isAvailableSelection(next.selectedModel, next.customProviders)) throw new Error("所选的自定义供应商或模型不存在");
     if (update.selectedModel || update.modelByProvider) {
       next.modelByProvider = rememberSelection({ ...current.modelByProvider, ...update.modelByProvider }, next.selectedModel);
+    }
+    // A model belongs to the backend it was picked for: a save that switches the Agent backend
+    // without naming a model leaves the choice to the new backend instead of carrying the old id.
+    if (update.agentBackend !== undefined && update.agentBackend !== current.agentBackend && update.agentBackendModel === undefined) {
+      next.agentBackendModel = DEFAULT_SETTINGS.agentBackendModel;
     }
     if (update.workspaceDir !== undefined) mkdirSync(update.workspaceDir, { recursive: true });
     this.save(next);

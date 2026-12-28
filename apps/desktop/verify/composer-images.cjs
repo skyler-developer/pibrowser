@@ -495,7 +495,7 @@ async function main() {
           const panel = document.querySelector(".agent-panel");
           if (!panel || Math.abs(panel.offsetWidth - width) > 1 || !matchMedia(`(prefers-color-scheme: ${theme})`).matches) return false;
           const bounds = (selector) => panel.querySelector(selector)?.getBoundingClientRect();
-          const capture = bounds(".session-screenshot"), send = bounds(".session-bar .send"), bar = bounds(".session-bar"), model = bounds(".model-switcher:not(.backend-switcher)");
+          const capture = bounds(".session-screenshot"), send = bounds(".session-bar .send"), bar = bounds(".session-bar"), model = bounds(".model-switcher");
           return capture?.width === 32 && capture.height === 32 && capture.top === send?.top && capture.right <= send.left &&
             capture.left >= bar.left && send.right <= bar.right && (width === 280 || model.right <= capture.left);
         }, { theme, width }));

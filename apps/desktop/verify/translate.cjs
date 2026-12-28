@@ -8,7 +8,7 @@ const { join } = require("node:path");
 const { app, BrowserWindow, clipboard, Menu, nativeTheme, webContents } = require("electron");
 const { removeProfile } = require("./cleanup-profile.cjs");
 
-const watchdog = setTimeout(() => { console.error("translate verification timed out"); app.exit(1); }, 120_000);
+const watchdog = setTimeout(() => { console.error("translate verification timed out"); app.exit(1); }, 180_000);
 
 const targetLanguage = "中文";
 const fakeModelId = "translation-fixture";
@@ -106,6 +106,10 @@ async function main() {
       response.on("close", () => clearTimeout(timer));
       return;
     }
+    request.on("error", () => {});
+    response.on("error", () => {});
+    // A main-frame navigation that stays pending long enough to drive the shell while it waits.
+    if (request.url.startsWith("/slow")) await new Promise((resolve) => setTimeout(resolve, 8000));
     response.setHeader("content-type", "text/html; charset=utf-8");
     const sameLanguagePage = `<!doctype html><html lang="${app.getLocale()}"><title>Same language</title><body style="margin:0;font:16px sans-serif"><div id="menu-space" style="height:24px"></div><p id="only">${paragraphText(0)}</p></body></html>`;
     response.end(request.url === "/same-language" ? sameLanguagePage : request.url === "/second" ? secondPage : request.url.startsWith("/rules/") ? rulesPage : page);
@@ -231,7 +235,7 @@ async function main() {
       const rows = [...root.querySelectorAll(".translation-popup-row")].map((row) => Math.round(row.getBoundingClientRect().y));
       return { width: box.width, height: Math.round(box.height), rows, auto: root.querySelector('[aria-label="自动翻译"]').getAttribute("aria-checked") };
     });
-    assert.deepEqual(panelMetrics, { width: 320, height: 328, rows: [8, 52, 96, 140, 184, 236, 280], auto: "true" }, "the empty native panel matches the measured rows");
+    assert.deepEqual(panelMetrics, { width: 320, height: 372, rows: [8, 52, 96, 140, 184, 228, 280, 324], auto: "true" }, "a page that cannot be translated says so in the panel's own row");
     await js(() => window.piBrowser.translation.updatePreferences({ minimumLength: 3, preloadDistance: 5000 }));
 
     // Mixed-language content can be translated even when the document declares the target language.
@@ -903,10 +907,68 @@ async function main() {
     await until("returning to an allowed route re-applies its rule", async () => (await pageBlock("near")) === translatedText(englishPost));
     await js(() => window.piBrowser.translation.updatePreferences({ alwaysSites: [], neverSites: [], excludedSites: [], alwaysLanguages: [] }));
 
+    // A main-frame navigation that has not committed holds the command back: the document on screen
+    // is about to be replaced, and whatever the pending navigation left behind goes with the commit.
+    const slowUrl = `${base}/slow`;
+    const slowTab = await openTab(`${base}/page`);
+    const settled = (url) => js((id, target) => window.piBrowser.tabs.list().then((tabs) =>
+      tabs.some((tab) => tab.id === id && !tab.loading && tab.url === target)), slowTab.summary.id, url);
+    const spentBeforePending = requests.length;
+    await slowTab.contents.executeJavaScript(`location.href = ${JSON.stringify(slowUrl)}`);
+    await until("the navigation is pending", async () => js((id, url) => window.piBrowser.tabs.list().then((tabs) =>
+      tabs.some((tab) => tab.id === id && tab.active && tab.loading && tab.url === url)), slowTab.summary.id, slowUrl));
+    await openPanel();
+    assert.deepEqual(await bubbleJs(() => ({
+      disabled: document.querySelector(".translation-primary").disabled,
+      message: document.querySelector(".translation-message-row .translation-status")?.textContent ?? null,
+    })), { disabled: true, message: "页面即将跳转，新页面打开后可翻译" }, "a pending navigation disables the command and says why");
+    assert.equal(await bubbleClick("翻译"), false, "the held-back command cannot start a translation");
+    assert.equal(await blocks(slowTab.contents).catch(() => 0), 0, "the outgoing document is left alone while the navigation is pending");
+    assert.equal(requests.length, spentBeforePending, "nothing is spent on the document that is about to be replaced");
+    await until("the pending navigation commits", () => settled(slowUrl), 20_000);
+    await until("the panel goes with the commit", async () => (await bubbleText()) === "");
+    assert.equal(await blocks(slowTab.contents), 0, "the committed document carries no translation");
+    await openPanel();
+    assert.equal(await bubbleJs(() => document.querySelector(".translation-primary").disabled), false, "the committed page can be translated");
+    assert.deepEqual(await bubbleJs(() => {
+      const root = document.querySelector(".translation-popup");
+      const box = root.getBoundingClientRect();
+      return { width: box.width, height: Math.round(box.height), rows: [...root.querySelectorAll(".translation-popup-row")].map((row) => Math.round(row.getBoundingClientRect().y)) };
+    }), { width: 320, height: 328, rows: [8, 52, 96, 140, 184, 236, 280] }, "an idle panel on a translatable page keeps the measured rows");
+
+    // Stopping the pending navigation (Esc) leaves the document in place: the panel follows it back.
+    const stoppedUrl = `${slowUrl}?stopped`;
+    const spentBeforeStop = requests.length;
+    await slowTab.contents.executeJavaScript(`location.href = ${JSON.stringify(stoppedUrl)}`);
+    await until("the second navigation is pending", async () => js((id, url) => window.piBrowser.tabs.list().then((tabs) =>
+      tabs.some((tab) => tab.id === id && tab.loading && tab.url === url)), slowTab.summary.id, stoppedUrl));
+    await openPanel();
+    assert.equal(await bubbleJs(() => document.querySelector(".translation-primary").disabled), true, "the open panel still reports the pending navigation");
+    let stopped = false;
+    for (let attempt = 0; attempt < 3 && !stopped; attempt++) {
+      slowTab.contents.sendInputEvent({ type: "keyDown", keyCode: "Escape" });
+      slowTab.contents.sendInputEvent({ type: "keyUp", keyCode: "Escape" });
+      const end = Date.now() + 1200;
+      while (Date.now() < end && !stopped) {
+        stopped = await settled(slowUrl);
+        if (!stopped) await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+    }
+    assert.equal(stopped, true, "Esc stops the pending navigation and leaves the document in place");
+    await until("the panel follows the document that stayed", async () => bubbleJs(() => document.querySelector(".translation-primary")?.disabled === false));
+    assert.equal(await bubbleJs(() => document.querySelector(".translation-message-row .translation-status")?.textContent ?? null), null, "no loading message is left behind");
+    assert.equal(await blocks(slowTab.contents), 0, "the stopped navigation translated nothing");
+    assert.equal(requests.length, spentBeforeStop, "a stopped navigation spends nothing either");
+    await js(() => window.piBrowser.translation.closePanel());
+
     const scratch = await js(() => window.piBrowser.tabs.create("about:blank"));
     await until("the new tab is active", async () => js((id) => window.piBrowser.tabs.list().then((tabs) => tabs.some((tab) => tab.id === id && tab.active)), scratch.id));
     await openPanel();
-    assert.equal(await bubbleJs(() => document.querySelector(".translation-primary").textContent), "翻译", "a blank tab opens the same translation controls");
+    assert.deepEqual(await bubbleJs(() => ({
+      text: document.querySelector(".translation-primary").textContent,
+      disabled: document.querySelector(".translation-primary").disabled,
+      message: document.querySelector(".translation-message-row .translation-status")?.textContent ?? null,
+    })), { text: "翻译", disabled: true, message: "当前页面不支持整页翻译" }, "a blank tab says the page cannot be translated instead of offering a dead command");
     assert.equal(await bubbleClick("快速翻译"), true);
     await until("quick translation is reachable directly from a new tab", async () => js(() => Boolean(document.querySelector(".translation-page:not([hidden]) .quick-translation"))));
     assert.ok(requests.some(({ body, prompt }) => body.model === fakeModelId && /from English into Japanese/.test(prompt)), "explicit page languages reach the configured provider");

@@ -13,7 +13,7 @@
 - 做：
   - 新增顶层包 `packages/external-agent`：provider 契约（`ProviderAdapter` / `BackendSession` / `ToolBridge`）、6 个浏览器工具的声明、Codex 适配器、Claude Code 适配器、通用 ACP 适配器（以 DeepSeek Harness 为首个验证目标）、注册表与 conformance 测试。
   - `packages/agent-core` 接线：窄事件到既有 `AgentEvent` 的单点映射、后端选择、`BrowserToolHost` 实现（标签清单、只读页面快照、整段脚本运行、认领、回执查询、结束任务）。
-  - 桌面接线：设置页「Agent 后端」管理与面板的后端选择；macOS 与 Windows 同批。
+  - 桌面接线：设置页「Agent 后端」管理（2026-12-28 起后端选择与该后端自己的模型都在设置页，面板输入框不再提供 Agent 后端选项）；macOS 与 Windows 同批。
   - 文档回写：`ARCHITECTURE.md` 源码地图、对外契约文档、PRD §10 与 ADR 索引（ADR 与 PRD 已先行）。
 - 不做：
   - pi Agent 委派外部 CLI 作为子代理。
@@ -80,6 +80,10 @@
 - 已完成（五续）：提交前的第五轮独立 CR 抓到 1 项阻塞与 6 项重要问题——**子进程缺 `'error'` 监听**（spawn 失败会打死整个 agent 进程）、Codex `hooks/list` 的 fail-open（忽略 `errors`，只认 `enabled: true`；警告改为只上屏提示）、Claude 的工具面守卫只在有轮次时生效、网关对 `tools/call` 没有上限、Codex 的 `turn/completed` 不校验轮次 id、轮次结束或被停止后仍向宿主请求审批、Claude 的临时配置文件在异常路径残留、ACP 在 resume 重放期间丢弃档位通知——全部修复并补测试。
 - 已完成（六续）：提交前复审又抓到 2 项重要问题与 10 项小问题——Claude 读流回调里的同步 `rmSync` 会在 Windows 上重演「打死 agent 进程」、工具面复核的 5 秒预算偏紧且判定后无法自愈——以及 `hooks/list` 的 `warnings` 会误拒真实会话、外部会话守卫漏掉只写了 `providerId` 的旧任务且排在排队分支之后、ACP 回退新会话时沿用重放期的档位、网关取消键撞键、`onResult` 的未处理拒绝等，全部修复并补测试（轮次 id 护栏、`mcp_status` 不被支持、进程存活各一条）。
 - 已完成（七续）：第二轮复审的 1 项重要问题（ACP 重放期上报的档位会跳过钉档确认）与 8 项小问题全部修复，并补了 ACP 重放档位、网关取消键、`hooks` 条目形状三条用例。
+- 已完成（八续，2026-12-28）：用户要求把 Agent 设置只放在设置页——面板输入框底部的后端切换器与外部后端模型切换器移除（`BackendSwitcher.tsx` 删除），选择与该后端自己的模型改在设置页「Agent 后端」行完成并随 `settings.json` 保存（`agentBackend` / `agentBackendModel`，在磁盘边界收窄，切换后端时清掉旧模型）；面板只读取已保存的选择并随下一条消息发送，外部 Agent 回答时不显示内置模型切换器；已保存的后端在设置页探测后不再可用时切回内置 Agent 并在行内说明；由外部 Agent 回答过的会话改回内置后端时，拒绝提示改为指向设置页。`verify:external-agent` 改为经设置页切换后端并选择模型，断言设置页的模型选择真的到达 Codex 的 `thread/start` 与 dsh 的 `session/set_config_option`，并覆盖「已保存的后端不可用 → 切回内置」；Windows 待验收。
+- 已完成（九续，2026-12-28）：独立 CR（只读子代理）抓到 1 项阻塞与 3 项重要问题——**设置行会用过期探测结果把另一个窗口刚选中的后端写回内置 Agent**、用户不打开设置页时面板既不回退也不指路、设置页隐藏期间不重新探测、跨 Agent 续写会静默丢上下文——以及点击后界面弹回、读盘失败提示不清、回退提示先于落盘等小问题。全部修复：回退只在探测结果不早于当前选择时写入，否则先重新探测（首次读盘不算变更，避免每次打开设置页探测两遍）；点击即时生效、作废在飞的读盘并以当前列表为据，保存失败时显示实际存的值；设置页重新显示时重新探测，读写失败与探测失败分开提示；单选的可执行文件与探测细节挂 `aria-describedby`；外部后端在别的 Agent 回答过的会话上开新会话时面板给出提示行，后端会话起不来时的报错指向设置页；`verify:external-agent` 补上工具条无任何后端控件/文案、切换后端清模型、目标模式被清除与 `settings.json` 落盘断言，agent-core 补「会话起不来时指向设置页」用例。
+- 已完成（十续，2026-12-28）：复审（第二轮独立 CR）确认第一轮的阻塞**只被收窄、没有被关死**——探测结果在「返回时」盖章，探测在飞期间落地的选择变更（另一个窗口刚选中的后端）仍会被当作新鲜证据写回内置 Agent——另有「点击的保存期间 settle 被挡掉后没人重跑」「回合期失败（最常见的 CLI 已登出）不带指路」「跨 Agent 提示漏掉分叉（重新回答每次都分叉）」三项重要问题。全部修复：探测结果按**发起时**的选择盖章，在飞期间落地的变更一律重新探测；保存完成后重跑 settle；无游标（别的 Agent 回答过或分叉）的回合由 agent-core 发 `notice`（主进程侧按任务记录的启发式判定撤掉），后端自身的失败（会话起不来或回合失败）都带设置页路径；读盘重试不再留下过期定时器；`verify:external-agent` 增加「选择变更落在探测在飞期间」「点击落在重新检测在飞期间」两条竞态用例——把盖章改回「返回时」复跑即失败，证明用例不空转。
+- 已完成（十一续，2026-12-28）：第三轮独立 CR（只读）确认第二轮各项已关闭、没有新的阻塞项，但指出回退写仍是「盲写」——别的窗口的更新决定若尚未被本行观察到（本行读盘之前，或主进程写盘后尚未广播），回退仍会覆盖它——以及回退提示会被自己的写入回声当作「别人的决定」而偶发丢失、无上下文提示在存活会话上每轮重复。修复：`settings.save` 增加期望值（`agentBackend` / `agentBackendModel`），`SettingsStore.update` 在串行保存里与磁盘比对，不一致即拒绝（`SETTINGS_CHANGED_ELSEWHERE`），回退带上它并在被拒时安静重读；回退先在界面上生效、成功后再给提示；`startsWithoutContext` 发完即清；点击保存改为计数并补卸载守卫，模型行在后端不可用时禁用。新增 `tools/settings-store.test.mjs` 用例「期望值不符的保存被拒绝且不落盘」，agent-core 用例补「同一存活会话第 2 轮不再提示」。把探测盖章改回「返回时」复跑 `verify:external-agent` 会失败，说明两条竞态用例不空转。
 - 当前状态：阶段 G（验证与回写）进行中——文档回写完成，剩余真实账号回合、Windows 与评测复跑。
 - 下一步：真实登录后的 Codex / Claude Code 回合与 Windows 验收；评测固定回归组复跑。
 
@@ -97,6 +101,7 @@
 | 2026-12-27 | 对话模式下 Claude 不加载用户设置（`--setting-sources ""`），并且关掉 hooks（`--settings {"disableAllHooks":true}`）与用 `--restricted` 再收一层 | 只读契约要协议级成立；实测 `--setting-sources ""` 只挡设置源，已安装插件自带的 hooks 仍会在只读会话里执行命令 | 只靠 `--setting-sources ""`；`--bare`（强制 API-key，订阅账号不可用）；`--safe-mode`（会连本网关一起关掉） |
 | 2026-12-27 | 探测不出的登录态按「未知」处理（仍可选择），首次回合给出登录提示 | 探测命令可能超时或被钥匙串阻塞；直接隐藏会让已登录用户找不到入口 | 未知即不可用 |
 | 2026-12-27 | 外部后端下隐藏目标模式与「切换模型」入口 | 这些是 pi 的能力，外部后端没有对应开关，展示即假入口 | 保留并忽略 |
+| 2026-12-28 | Agent 后端的选择与该后端自己的模型只在设置页，面板输入框底部不提供该选项 | 用户要求 | 保留面板切换器 |
 | 2026-12-27 | ACP 后端进入对话模式必须钉到 agent 自己声明的只读档位，否则拒绝该轮 | 只读是硬契约；只靠「网关只给只读工具 + 拒绝权限请求」管不住 agent 自带工具 | 接受风险；按 agent 是否请求权限来推断 |
 | 2026-12-27 | Claude 只读档不传 `--permission-mode`，并用 `--allowedTools` 预批本网关工具 | CLI 的档位里没有 `default`；`--permission-prompts none` 会把需要询问的工具一并拒掉 | 传 `plan`（会连只读工具一起禁掉） |
 | 2026-12-27 | 探测结果用结构化原因码，文案由界面本地化 | 适配器在 worker 里，拿不到界面语言 | 适配器直接出中文句子 |
@@ -138,3 +143,14 @@
 ## 11. 结果与复盘（Outcomes & Retrospective）
 
 进行中（阶段 G）。已验证与待验收见 ADR 0040 的「验证」一节；本计划的偏差与决策见 §9、§10。
+
+## 12. 合并提交 CR 的挂账项（2026-12-28）
+
+把两条工作线合并成一个提交推送前，独立 CR（只读子代理）对整份 diff 提了 2 条阻塞与 6 条应修。阻塞（插件入口隐藏的记录与 `VERIFY-SKIPPED` 标记、安装版外部 Agent CLI 默认开启的后果披露）与应修里的交付目录停顿自动保存、设置读失败时静默回落到内置 Agent 已在本次提交内处理；下列各项确认存在、暂不在本次提交内修，记在这里待后续处理：
+
+- 图标抓取只查站点名单（`apps/desktop/src/main/index.ts` 的 `faviconAllowed` 对非任务页直接放行），没有按页面自身的网络策略收窄：任意标签页声明的 http(s)/file 图标地址都会由宿主带着该分区的 cookie 与 Referer 发出，任务页还少了它自己的 scheme 白名单。
+- 书签把图标字节写进 `bookmarks.json`：`selfContained` 只对 `pibrowser-icon:` 地址限 256KB，页面自己声明的 `data:` 图标原样透传、写入时不校验长度，也没有总量上限（`apps/desktop/src/main/favicons.ts`、`apps/desktop/src/main/bookmarks.ts`）；该文件每次启动整读、每次书签变更整写，会无界增长，`favicons.ts` 的 `failures` 表也按（分区, 地址）无上限增长。
+- 全局焦点环 CSS 的实际范围超出规范文字：`input:not([type=checkbox], …)` 把 `number` / `date` / `range` / `file` / `color` 也去掉了焦点环，并整条删掉了地址栏 `.input` 的聚焦描边（`apps/desktop/src/renderer/src/app.css`）；规范 v3.38 只承诺文本类 `input` 与 `textarea`。
+- 重新加载按钮的悬停提示被删（`apps/desktop/src/renderer/src/AddressBar.tsx`），右键与长按的三种刷新失去唯一发现入口，文档未记录该移除。
+- 建议项：图标被 LRU 逐出后不会自愈（`packages/plugin-sdk/src/tabs-view.tsx`）；旧图标跨导航残留会触发对上一页站点的再次请求（`apps/desktop/src/main/tabs.ts` 的 `page-favicon-updated`）；`verify/external-agent.cjs` 的两个竞态用例用同窗口 `settings.save` 模拟「另一个窗口」；`ARCHITECTURE.md` 删掉了 `pnpm dist:mobile:android` 的「重复 prebuild 就地更新 / `-clean` 重新生成」说明。
+- 第二轮 CR 追加的建议项：`agent.ts` 的守卫只挡「没带后端而设置有后端」，不挡反向——渲染进程快照过期（另一窗口刚切回内置或换了后端）时，带旧 `backend` 的提示照样放行；`verify/external-agent.cjs` 的两个竞态用例用绝对计数（`probes() >= 4` / `>= 5`）判断再探测，前面探测次数一变就失去区分力。

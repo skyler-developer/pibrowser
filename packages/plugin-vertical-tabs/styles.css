@@ -172,3 +172,16 @@
 .rail-tab .close { display: grid; place-items: center; padding: 0; }
 
 .rail-tab:focus-visible, .rail-task:focus-visible, .rail-tab .close:focus-visible { outline-offset: -2px; }
+
+/* The task's own row breathes its dot while the task operates any member tab, so a collapsed
+   group still shows it. */
+.rail-task .dot.operating { animation: pibrowser-dot-operating 1.45s ease-in-out infinite; }
+
+@keyframes pibrowser-dot-operating {
+  0%, 100% { opacity: 0.35; }
+  50% { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rail-task .dot.operating { animation: none; opacity: 1; }
+}

@@ -1,5 +1,5 @@
 import { useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent } from "react";
-import { TabIcon, TabTransitions, tabLabel, useActiveTabReveal, type ProductMenuItem, type ProductTabs, type ProductUiRegions } from "@pibrowser/plugin-sdk";
+import { TabFavicon, TabIcon, TabTransitions, tabLabel, useActiveTabReveal, type ProductMenuItem, type ProductTabs, type ProductUiRegions } from "@pibrowser/plugin-sdk";
 
 type Props = ProductUiRegions["window.topTabs" | "window.verticalTabs"];
 type Tab = ProductTabs["items"][number];
@@ -268,7 +268,7 @@ export function GroupedTabs(props: Props) {
         }}
       >
         {tab.loading ? <span className="spinner" aria-label="加载中" /> : tab.favicon
-          ? <img className="favicon" alt="" draggable={false} src={tab.favicon} />
+          ? <TabFavicon className="favicon" src={tab.favicon} />
           : <span className="favicon fallback" aria-hidden><TabIcon name="page" size={16} /></span>}
         {!slim && !tab.pinned && <span className="grouped-label" data-tooltip-label>{tabLabel(tab)}</span>}
         {!slim && !tab.pinned && (tab.audible || tab.muted) && <span className="audio" aria-hidden><TabIcon name={tab.muted ? "muted" : "audio"} size={16} /></span>}

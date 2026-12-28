@@ -90,7 +90,8 @@ export interface TabSummary {
   loading: boolean;
   /** The failed navigation displayed in the shell instead of the native page. */
   navigationError?: NavigationError;
-  /** Last favicon the page announced, if any. */
+  /** The icon the shell can render for this tab: an address the host serves from bytes it fetched
+   * with the tab's own session, or the page's own data: icon. Null while there is none. */
   favicon: string | null;
   /** The tab is currently playing audio (Chrome shows the speaker indicator). */
   audible: boolean;
@@ -808,6 +809,11 @@ export interface AppSettingsView {
   warnBeforeQuit: boolean;
   /** External Agent CLI control plane (ADR 0028): token-gated socket for pibrowser-cli. */
   externalAgentCli: boolean;
+  /** Which Agent answers the panel's next message (ADR 0040): empty is the built-in agent, any other
+   * value is the id of a local Agent CLI. Chosen on the settings page only. */
+  agentBackend: string;
+  /** The model that CLI runs its next turn with; empty leaves the choice to the CLI itself. */
+  agentBackendModel: string;
   /** Where the app-managed pibrowser-cli launcher lives and how to verify it. */
   externalAgentCliInstall: { path: string; installed: boolean; verifyCommand: string };
   /** Default search engine for omnibox searches and the new-tab page fallback. */
@@ -827,13 +833,26 @@ export interface AppSettingsView {
   lastChromeImport: { profileName: string; at: string } | null;
 }
 
-/** Settings the page may write back; key state is read-only. Absent model-selection fields keep the
- * stored selection. */
-export type AppSettingsUpdate = Omit<AppSettingsView, "hasApiKeys" | "keyStorageAvailable" | "theme" | "selectedModel" | "modelByProvider" | "customProviders" | "chromeImportPrompt" | "lastChromeImport" | "externalAgentCliInstall">
-  & Partial<Pick<AppSettingsView, "selectedModel" | "modelByProvider" | "customProviders">>;
+/** Settings the page may write back; key state is read-only. Absent model-selection and Agent-backend
+ * fields keep the stored values: the settings page's own draft never carries the backend choice,
+ * which the Agent-backend row owns and saves on its own. */
+export type AppSettingsUpdate = Omit<AppSettingsView, "hasApiKeys" | "keyStorageAvailable" | "theme" | "selectedModel" | "modelByProvider" | "customProviders" | "agentBackend" | "agentBackendModel" | "chromeImportPrompt" | "lastChromeImport" | "externalAgentCliInstall">
+  & Partial<Pick<AppSettingsView, "selectedModel" | "modelByProvider" | "customProviders" | "agentBackend" | "agentBackendModel">>;
 
 /** A model-selection-only save: the Agent panel's quick switcher writes exactly these two fields. */
 export type ModelSelectionUpdate = Pick<AppSettingsView, "selectedModel" | "modelByProvider">;
+
+/** What a save expects to find on disk. A caller that decided from a snapshot it read (the Agent
+ * backend row falls back only when the backend it saw is unusable) passes what it saw; a save that
+ * finds something else is refused instead of overwriting the newer decision. */
+export interface SettingsExpectation {
+  agentBackend?: string;
+  agentBackendModel?: string;
+}
+
+/** The message a refused save carries. The renderer matches on it to tell "another window saved
+ * first" from a real failure; it is an error marker, not UI text. */
+export const SETTINGS_CHANGED_ELSEWHERE = "设置已被其他窗口更新";
 
 export interface SettingsApi {
   /** Opens a settings tab in this window, or switches to its existing settings tab. */
@@ -841,7 +860,7 @@ export interface SettingsApi {
   get(): Promise<AppSettingsView>;
   onChanged(listener: () => void): () => void;
   onReload(listener: (tabId: string) => void): () => void;
-  save(settings: Partial<AppSettingsUpdate>): Promise<void>;
+  save(settings: Partial<AppSettingsUpdate>, expect?: SettingsExpectation): Promise<void>;
   setTheme(theme: ThemePreference): Promise<void>;
   onThemeChanged(listener: (theme: ThemePreference) => void): () => void;
   /** Stores one provider's API key. */
@@ -1027,6 +1046,8 @@ export interface BrowserMenuState {
   extensions: { tabId: number; x: number; y: number } | null;
   pluginCommands: { label: string; enabled: boolean }[];
   focusLast: boolean;
+  /** The trigger was clicked with a pointer: the menu keeps its focused first row ringless until a key moves the focus. */
+  pointerOpen: boolean;
   maxHeight: number;
 }
 
@@ -1078,7 +1099,7 @@ export interface ShellApi {
   setTabTitle(tabId: string, title: string | null): Promise<void>;
   newTemporaryWindow(): Promise<void>;
   /** Opens the toolbar menu. Only shell-rendered actions are returned to the trigger. */
-  popupBrowserMenu(right: number, bottom: number, focusLast: boolean, canFindInPage: boolean): Promise<BrowserMenuPageAction | "restore-focus" | null>;
+  popupBrowserMenu(right: number, bottom: number, focusLast: boolean, canFindInPage: boolean, pointerOpen: boolean): Promise<BrowserMenuPageAction | "restore-focus" | null>;
   dismissBrowserMenu(restoreFocus?: boolean): Promise<void>;
   /** Opens the native tab context menu, optionally including bounded product-provider items. */
   popupTabMenu(id: string, items?: readonly ProductMenuItem[]): Promise<string | null>;

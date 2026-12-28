@@ -890,6 +890,9 @@ body.browser-menu-view #root { background: transparent; }
 .browser-menu-row:not(:disabled):hover { background: var(--hover); }
 .browser-menu-row:not(:disabled):active { background: var(--pressed); }
 .browser-menu-row:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: -2px; }
+/* Chromium can still report the keyboard position as :focus-visible after a click opened the
+ * menu; a pointer-opened menu shows no ring until a key moves the focus. */
+.browser-menu[data-pointer-open] .browser-menu-row:focus-visible { outline: none; }
 .browser-menu-row .panel-icon { width: 16px; height: 16px; color: var(--muted); }
 .browser-menu-label { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .browser-menu-shortcut { flex: none; white-space: nowrap; color: var(--muted); font-size: 12px; }
@@ -1191,7 +1194,7 @@ body.permission-popup-view #root { background: transparent; }
 .translation-selection-float button:focus-visible,
 .translation-page :is(button, a, [tabindex], input[type="radio"]):focus-visible { outline: 2px solid var(--accent-ink); outline-offset: -2px; }
 .translate-bubble select:focus-visible,
-.translation-page :is(input:not([type="radio"]), select, textarea):focus-visible { outline: 2px solid var(--input-focus); outline-offset: -2px; }
+.translation-page select:focus-visible { outline: 2px solid var(--input-focus); outline-offset: -2px; }
 .translation-select { min-width: 0; }
 .translation-select .settings-select-trigger { gap: 8px; min-height: 0; font-weight: 400; text-align: start; }
 .translation-select .settings-select-caret { width: 12px; }
@@ -1477,11 +1480,17 @@ body.panel-dragging { cursor: col-resize; user-select: none; }
 .search-pill > input::placeholder { color: var(--search-placeholder); opacity: 1; }
 
 /* Shared shell states. Window geometry is deliberately not animated. */
-:where(button, a[href], input, select, textarea, [tabindex="0"]):focus-visible {
+/* Text fields (text-like inputs and textareas) show no focus ring and keep their resting border
+   (2026-12-28): the caret is the focus cue. Checkboxes, radios, buttons, selects and the other
+   controls keep their ring. */
+:where(button, a[href], input:is([type="checkbox"], [type="radio"], [type="button"], [type="submit"], [type="reset"]), select, [tabindex="0"]):focus-visible {
   outline: 2px solid var(--accent-ink);
   outline-offset: 2px;
 }
-:where(input:not([type="checkbox"], [type="radio"], [type="button"], [type="submit"], [type="reset"]), select, textarea):focus-visible {
+:where(input:not([type="checkbox"], [type="radio"], [type="button"], [type="submit"], [type="reset"]), textarea):focus-visible {
+  outline: none;
+}
+:where(select):focus-visible {
   outline-color: var(--input-focus);
 }
 
@@ -1528,7 +1537,6 @@ body.panel-dragging { cursor: col-resize; user-select: none; }
 .strip-actions .nav.on { color: var(--fg); background: var(--hover); }
 .suggest-row.on { color: var(--fg); background: var(--hover); }
 .strip-actions { flex: none; align-items: center; }
-.input:focus-visible { border-color: var(--input-focus); outline: 2px solid var(--input-focus); outline-offset: -2px; }
 .suggest-icon { flex: none; opacity: 1; color: var(--muted); }
 .zoom-panel, .findbar, .permission-pop {
   -webkit-app-region: no-drag;
@@ -1705,18 +1713,6 @@ body.panel-dragging { cursor: col-resize; user-select: none; }
 }
 .settings[hidden] { display: none; }
 
-.settings-head {
-  min-height: 60px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 0 24px;
-  border-bottom: 1px solid var(--line);
-  background: var(--panel);
-}
-
-.settings-head h1,
 .settings-page-heading h3 {
   margin: 0;
   font-size: 20px;
@@ -1724,9 +1720,6 @@ body.panel-dragging { cursor: col-resize; user-select: none; }
   font-weight: 600;
 }
 
-.settings-save-state { color: var(--muted); font-size: 12px; line-height: 16px; white-space: nowrap; }
-.settings-save-state.dirty { color: var(--warning); }
-.settings-save-state.error { color: var(--danger); }
 .settings-modal-head .settings-close { width: 32px; height: 32px; border-radius: 50%; }
 
 .settings-layout {
@@ -1845,7 +1838,7 @@ body.panel-dragging { cursor: col-resize; user-select: none; }
   color: var(--fg);
   font: inherit;
 }
-.settings-body :is(input, select, textarea):not(:where(.settings-switch, .search-pill > input)):focus-visible { outline: 2px solid var(--input-focus); outline-offset: 1px; border-color: var(--input-focus); }
+.settings-body select:focus-visible { outline: 2px solid var(--input-focus); outline-offset: 1px; border-color: var(--input-focus); }
 .settings-body .settings-switch:focus-visible { outline-offset: 1px; }
 .settings-body input:disabled,
 .settings-body select:disabled { opacity: 0.65; }
@@ -2002,7 +1995,6 @@ body.panel-dragging { cursor: col-resize; user-select: none; }
   color: var(--fg);
   font: inherit;
 }
-.settings-modal :is(input, textarea):focus-visible { outline: 2px solid var(--input-focus); outline-offset: 1px; border-color: var(--input-focus); }
 .settings-modal .settings-secret-field input { padding-right: 40px; }
 .settings-modal .settings-select { width: 100%; }
 .settings-field { display: grid; gap: 4px; }
@@ -2067,11 +2059,20 @@ body.panel-dragging { cursor: col-resize; user-select: none; }
 .settings-cli-row { display: flex; align-items: flex-start; gap: 12px; }
 .settings-cli-install { display: grid; gap: 2px; min-width: 0; flex: 1; }
 .settings-cli-install code { font-family: ui-monospace, monospace; font-size: 12px; overflow-wrap: anywhere; }
-/* Agent 后端 (ADR 0040): one block per probed CLI, each with its state line, command and hint. */
+/* Agent 后端 (ADR 0040): one radio row per agent — the built-in one and each probed CLI, with its
+   state line, command and hint under it — plus the model row of the chosen CLI. */
 .settings-agent-backends { display: grid; gap: 8px; justify-items: start; }
-.settings-backend-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
-.settings-backend-list li { display: grid; gap: 2px; }
-.settings-backend-list strong { font-weight: 500; color: var(--fg); }
+.settings-backend-options { display: grid; gap: 8px; justify-items: start; min-width: 0; }
+.settings-backend-entry { display: grid; gap: 2px; justify-items: start; min-width: 0; }
+.settings-backend-detail { min-width: 0; }
+.settings-backend-option { display: flex; align-items: flex-start; gap: 8px; color: var(--muted); font-size: 13px; line-height: 20px; cursor: pointer; }
+.settings-backend-option input { flex: none; width: 16px; height: 16px; margin: 2px 0 0; accent-color: var(--accent); }
+.settings-backend-option strong { font-weight: 500; color: var(--fg); }
+.settings-backend-option:has(input:disabled) { cursor: default; }
+.settings-backend-option:has(input:disabled) strong { color: var(--muted); }
+.settings-backend-model { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.settings-backend-model label { color: var(--fg); font-size: 13px; line-height: 20px; font-weight: 500; }
+.settings-backend-model .settings-select { flex: 0 1 320px; width: auto; min-width: 200px; }
 .settings-button {
   min-height: 34px;
   width: fit-content;
@@ -2188,8 +2189,6 @@ body.panel-dragging { cursor: col-resize; user-select: none; }
 }
 
 @container (max-width: 520px) {
-  .settings-head { min-height: 56px; padding: 0 14px; }
-  .settings-save-state.saved { display: none; }
   .settings-layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
   .settings-sidebar { padding: 12px; overflow: visible; border-bottom: 1px solid var(--line); }
   .settings-search { margin: 0 0 12px; }
@@ -2263,7 +2262,7 @@ body.panel-dragging { cursor: col-resize; user-select: none; }
   width: 12px;
   height: 12px;
   border-radius: 50%;
-  background: var(--tab-task-dot, #b28f67);
+  background: var(--tab-task-dot, var(--accent-ink));
 }
 
 .task-group-head h1 {
@@ -2307,7 +2306,7 @@ body.panel-dragging { cursor: col-resize; user-select: none; }
   overflow: hidden;
 }
 
-.task-group-card.active { border-color: var(--tab-task-dot, #b28f67); }
+.task-group-card.active { border-color: var(--tab-task-dot, var(--accent-ink)); }
 
 .task-group-card .open {
   display: flex;
@@ -2358,7 +2357,7 @@ body.panel-dragging { cursor: col-resize; user-select: none; }
   font-size: 13px;
 }
 
-.task-group-new:hover { color: var(--fg); border-color: var(--tab-task-dot, #b28f67); }
+.task-group-new:hover { color: var(--fg); border-color: var(--tab-task-dot, var(--accent-ink)); }
 .task-group-new .plus { font-size: 22px; line-height: 1; }
 
 /* ---- 我的项目 manager page (pibrowser://projects; Tabbit 2.1.39.0 live CDP alignment) ---- */

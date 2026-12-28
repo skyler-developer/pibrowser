@@ -1,4 +1,5 @@
 import { forwardRef, useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { TabFavicon } from "@pibrowser/plugin-sdk";
 import { DEFAULT_AGENT_MODE, ELEMENT_REFERENCE_DETACHED, ELEMENT_REFERENCE_STALE, MAX_PROMPT_IMAGES, MAX_PROMPT_REFERENCES, type AgentMode, type AgentState, type AreaCaptureResult, type ConversationDetail, type ModelSelectionUpdate, type ProjectRef, type PromptImage, type PromptReference, type TabSummary } from "../../shared/ipc";
 import { t } from "./ui-text";
 import { CAPTURE_SHORTCUT, IS_MAC } from "./platform";
@@ -9,7 +10,6 @@ import { conversations, type QueuedPrompt } from "./conversations";
 import { BROWSER_RUNNING_LABEL, conversationRows, formatClock, formatDuration, formatTokensExact, isVisibleStep, MODE_LABEL, OUTCOME_LABEL, recentOutput, runLabel, runningStatusLabel, runsOf, STAGE_LABEL, stageStatusLabel, stepKind, TASK_RUNNING_LABEL, taskReplies, taskResults, toolCommand, toolStatusLabel, type ConversationRow, type Entry, type StageRow, type StepKind } from "./agent-entries";
 import { imageOnlyText } from "./image-only-text";
 import { modelAcceptsImages, resolveModelName, useModelCatalog } from "./ModelCatalogClient";
-import { BackendModelSwitcher, BackendSwitcher, BUILTIN_BACKEND } from "./BackendSwitcher";
 import { ModelSwitcher, type ModelSelectionView } from "./ModelSwitcher";
 import { PanelIcon, type PanelIconName } from "./PanelIcon";
 import { ProjectPicker } from "./ProjectPicker";
@@ -161,8 +161,8 @@ export interface AgentPanelHandle {
 // The sidebar follows the conversation tail only while the reader is at the bottom.
 export const AgentPanel = forwardRef<
   AgentPanelHandle,
-  { activeTab?: TabSummary; modelView: ModelSelectionView | null; onModelSave: (patch: ModelSelectionUpdate) => Promise<void>; onOpenSettings: () => void; variant?: "sidebar" | "newTab"; historyOpen: boolean; onToggleHistory: (trigger: HTMLButtonElement) => void; onPromptSent: () => void; inert?: boolean; pageContextActions?: readonly PageContextActionContribution[] }
->(function AgentPanel({ activeTab, modelView, onModelSave, onOpenSettings, variant = "sidebar", historyOpen, onToggleHistory, onPromptSent, inert = false, pageContextActions }, ref) {
+  { activeTab?: TabSummary; modelView: ModelSelectionView | null; agentBackend?: { id: string; model: string } | null; onModelSave: (patch: ModelSelectionUpdate) => Promise<void>; onOpenSettings: () => void; variant?: "sidebar" | "newTab"; historyOpen: boolean; onToggleHistory: (trigger: HTMLButtonElement) => void; onPromptSent: () => void; inert?: boolean; pageContextActions?: readonly PageContextActionContribution[] }
+>(function AgentPanel({ activeTab, modelView, agentBackend, onModelSave, onOpenSettings, variant = "sidebar", historyOpen, onToggleHistory, onPromptSent, inert = false, pageContextActions }, ref) {
   // Entries and usage come from the conversation on screen; other conversations keep recording
   // in the store while the panel shows this one (ADR 0020).
   const active = useSyncExternalStore(conversations.subscribe, conversations.active);
@@ -183,14 +183,15 @@ export const AgentPanel = forwardRef<
    *  off once that prompt was accepted, so every goal is an explicit choice. */
   const [goalMode, setGoalMode] = useState(false);
   /** Which brain answers the next message (ADR 0040): the built-in pi session, or a local Agent CLI
-   *  the user connected. A phone conversation always stays on the built-in agent, whose path is the
-   *  only one the companion protocol drives. */
-  const [backendId, setBackendId] = useState(BUILTIN_BACKEND);
-  /** The model that CLI runs its next turn with; empty leaves the choice to the CLI itself. */
-  const [backendModel, setBackendModel] = useState("");
-  const backendSelection = backendId && !active.companionId
-    ? { id: backendId, ...(backendModel ? { model: backendModel } : {}) }
+   *  the settings page selected; the model that CLI runs its next turn with is the one saved beside
+   *  it, and empty leaves the choice to the CLI itself. A phone conversation always stays on the
+   *  built-in agent, whose path is the only one the companion protocol drives. */
+  const backendSelection = agentBackend?.id && !active.companionId
+    ? { id: agentBackend.id, ...(agentBackend.model ? { model: agentBackend.model } : {}) }
     : undefined;
+  // Goal mode is a pi-agent feature; a backend chosen in settings has no such switch, so one left
+  // on for the built-in agent must not come back when the settings page switches back.
+  useEffect(() => { if (agentBackend?.id) setGoalMode(false); }, [agentBackend?.id]);
   const [initialRetry, setInitialRetry] = useState(0);
   const actionLock = useRef(false);
   const stopLock = useRef(false);
@@ -696,10 +697,12 @@ export const AgentPanel = forwardRef<
       setPageAction(null);
     }
   }, [pageActionScope]);
+  /** A conversation is on screen: it has entries, a task is running, or it carries a session. */
+  const conversationStarted = active.entries.length > 0 || active.running || Boolean(active.sessionFile) || active.fromHistory;
   /** The conversation's project is fixed from its first send on: the picker serves only empty
    * drafts, so a started conversation never re-points its project (or silently opens a new draft
    * beside the running one) by picking another one. Mirrors `selectProject`'s pristine-draft rule. */
-  const projectLocked = active.entries.length > 0 || active.running || Boolean(active.sessionFile) || active.fromHistory;
+  const projectLocked = conversationStarted;
   /** Once the conversation on screen has a sticky mode (F5), the pills speak for that
    * conversation: the pressed pill is the mode its next prompt runs in. Switching re-points the
    * sticky mode, so it takes effect on this conversation's next task, not only on future ones. */
@@ -710,7 +713,9 @@ export const AgentPanel = forwardRef<
   const hasPastedPaths = [...pastedFilePaths].some((path) => input.includes(path));
   const canSearchDraft = !hasReferences && !hasPastedPaths;
   const draftIsUrl = variant === "newTab" && canSearchDraft && !attachments.length && Boolean(draft) && resolveInput(draft, "bing").kind === "url";
-  const showComposerActions = variant === "newTab" && canSearchDraft && !tabPicker && Boolean(draft) && !composerActionsDismissed;
+  // The actions under the composer belong to the blank new tab (2026-12-28): once a conversation is
+  // on screen the next draft is a follow-up, so the menu and its Bing suggestions stay away.
+  const showComposerActions = variant === "newTab" && !conversationStarted && canSearchDraft && !tabPicker && Boolean(draft) && !composerActionsDismissed;
   const tabId = activeTab?.id;
   // 取消引用 (B-020) follows the attached page: switching the active tab attaches a new page with a
   // fresh grant, so a detached state must not silently drop the next page's context.
@@ -2109,7 +2114,7 @@ export const AgentPanel = forwardRef<
             // and flips the button to 恢复引用; the next prompt then carries no page context. Only a
             // local task borrows the source tab, so the button renders in local mode only.
             <div className={`agent-page${pageDetached ? " agent-page-detached" : ""}`} title={page.title && page.title !== page.url ? `${pageTitle}\n${page.url}` : page.url}>
-              {page.favicon ? <img className="agent-page-favicon" src={page.favicon} alt="" /> : <PanelIcon name="page" />}
+              {page.favicon ? <TabFavicon className="agent-page-favicon" src={page.favicon} fallback={<PanelIcon name="page" />} /> : <PanelIcon name="page" />}
               <span className="agent-page-title" role="status" aria-live="polite">{pageActionStatus ?? pageTitle}</span>
               {visiblePageActions?.map(({ id, View }) => (
                 <View key={id + ":" + pageActionScope} tab={page} active={pageAction?.id === id && pageAction.scope === pageActionScope}
@@ -2188,7 +2193,7 @@ export const AgentPanel = forwardRef<
                   const index = localReferenceActions.length + Number(showAllTabs) + offset;
                   return (
                     <button key={tab.id} type="button" data-reference-option={index} data-active={index === activeReferenceIndex} title={tab.url} onPointerMove={() => setReferenceIndex(index)} onClick={() => pickTabs([tab])}>
-                      {tab.favicon ? <img src={tab.favicon} alt="" /> : <PanelIcon name="globe" />}
+                      {tab.favicon ? <TabFavicon src={tab.favicon} fallback={<PanelIcon name="globe" />} /> : <PanelIcon name="globe" />}
                       <span className="tab-picker-title">{tab.title || tab.url}</span>
                       <span className="tab-picker-kind">{t("– 标签页", "– Tab")}</span>
                     </button>
@@ -2257,29 +2262,10 @@ export const AgentPanel = forwardRef<
               ) : null}
             </div>
             <div className="bar-right">
-              <BackendSwitcher
-                id="agent-backend-switcher"
-                value={backendId}
-                onChange={(next) => {
-                  setBackendId(next);
-                  setBackendModel("");
-                  // Goal mode is a pi-agent feature; an external backend has no such switch.
-                  if (next) setGoalMode(false);
-                }}
-                disabled={running || Boolean(active.companionId)}
-                disabledReason={active.companionId ? t("手机会话固定使用内置 Agent", "Mobile chats always use the built-in agent") : undefined}
-                onOpenSettings={onOpenSettings}
-                onError={setActionError}
-              />
-              {backendSelection ? (
-                <BackendModelSwitcher
-                  id="agent-backend-model-switcher"
-                  backendId={backendSelection.id}
-                  value={backendModel}
-                  onChange={setBackendModel}
-                  disabled={running}
-                />
-              ) : (
+              {/* The Agent that answers is chosen on the settings page, never here (2026-12-28): an
+                  external backend runs its own models, so the built-in model list would mislead and
+                  is left out while one answers. */}
+              {backendSelection ? null : (
                 <ModelSwitcher
                   id="agent-model-switcher"
                   view={modelView}

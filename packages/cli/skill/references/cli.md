@@ -61,6 +61,7 @@ HTTP errors return `ok: false`, while network, parsing and size failures throw. 
 link, read its `href` or the tab's network log and use `fetchPage` instead of clicking it:
 clicking is handled by the browser itself, saves a copy into the user's Downloads folder, emits
 no Playwright download event or page response in this connection, and leaves the page unchanged.
+The tab's network log is a file on disk: see Tab network and console logs in SKILL.md.
 Dynamic `import()`
 works inside scripts. `--effect` declares whether the run reads or mutates; it is required on
 every `nodejs` call. `--effect mutate` without `--request-id` is refused before anything runs,

@@ -73,6 +73,9 @@ export interface AgentProcessOptions {
   onTaskFinished?(taskId: string, outcome: TaskOutcome): void;
   onState(state: AgentState): void;
   onMode(mode: AgentMode): void;
+  /** The Agent backend the settings page saved (ADR 0040), read fresh for every prompt: a prompt
+   * that names none while one is saved must not quietly run on the built-in agent. */
+  savedBackend?(): { id: string; model: string };
 }
 
 interface PromptOptions {
@@ -104,6 +107,9 @@ interface PromptOptions {
   queueId?: string;
   /** A queued follow-up may run after this task settles, unless the user stopped it. */
   afterTaskId?: string;
+  /** A caller that answers with the built-in agent by design (a scheduled task) is not held to the
+   * backend the settings page saved. */
+  builtinByDesign?: boolean;
 }
 
 interface CompanionPrompt {
@@ -245,7 +251,7 @@ export class AgentProcess {
   }
 
   private async submitPrompt(text: string, options: PromptOptions, draining?: QueuedPrompt, remote?: CompanionPrompt): Promise<string> {
-    const { project: selectedProject = null, images, markup, references, matchReferenceUrls, htmlContent, modelOverride, mode, source = this.captureSourceTab(), sourceDetached = false, title, taskPagesOnly, goal, queueId, afterTaskId, companionId, ...resume } = options;
+    const { project: selectedProject = null, images, markup, references, matchReferenceUrls, htmlContent, modelOverride, mode, source = this.captureSourceTab(), sourceDetached = false, title, taskPagesOnly, goal, queueId, afterTaskId, companionId, builtinByDesign = false, ...resume } = options;
     let project = selectedProject;
     const elementReference = references?.find((reference) => reference.type === "element");
     const hasLocalReferences = references?.some((reference) => reference.type === "element" || "path" in reference);
@@ -293,11 +299,18 @@ export class AgentProcess {
     if (remote && !remote.admitted()) throw new Error("mobile connection ended");
     if (draining && (!resume.conversation || !this.queued.get(resume.conversation)?.includes(draining) || this.steering.has(draining.id))) return "queued";
     if (afterTaskId && !this.maySendFollowUp(afterTaskId)) throw new Error("上一轮任务已停止，输入已保留。");
+    // A prompt that names no backend while the settings page saved one must not quietly fall back to
+    // the built-in agent (ADR 0040): the window may not have read the setting yet, or read it and
+    // failed. A queued prompt keeps the backend it was accepted with, phone chats stay built-in, and
+    // a caller that answers with the built-in agent by design says so.
+    if (!builtinByDesign && !draining && !companionTask && !resume.backend && this.options.savedBackend?.().id) {
+      throw new Error(t("设置页已选择外部 Agent 后端，但这条消息没有带上它；请在设置 → AI 与 Agent → Agent 后端确认后重试。", "Settings select an external agent backend, but this message does not carry it. Confirm it under Settings → AI and agent → Agent backends, then send again."));
+    }
     // A conversation an external Agent answered is not the built-in agent's to continue (ADR 0040
     // decision 3): its transcript and resume cursor live in a session file pi cannot read back, so a
     // message that does not name that backend is refused here — before a running task could queue it.
     if (resume.conversation && !resume.backend && !companionTask && this.options.tasks.usesExternalBackendSession(resume.conversation)) {
-      throw new Error(t("该会话由外部 Agent 回答过，请在 Agent 后端里切回对应后端后再发送。", "An external agent answered this conversation; switch the agent backend back to it before sending."));
+      throw new Error(t("该会话由外部 Agent 回答过，请在设置 → AI 与 Agent → Agent 后端里切回对应后端后再发送。", "An external agent answered this conversation; switch back to that backend under Settings → AI and agent → Agent backends before sending."));
     }
     // A running task on the same session file keeps its turn: the follow-up queues behind it.
     const running = resume.conversation ? this.runningPromptFor(resume.conversation) : null;

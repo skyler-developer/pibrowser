@@ -81,12 +81,11 @@ async function launchShell(profile) {
     ],
   });
   const handle = ipcMain.handle.bind(ipcMain);
-  // The BackendSwitcher poll would otherwise start the real agent, whose CDP connection applies
-  // focus emulation to every new page (B-076) and breaks the focus-contract checks below; the
-  // canned list also keeps the switcher's UI coverage independent of what this machine has
-  // installed. The real backend probe is covered by the external-agent suites.
+  // The settings page's Agent backend row would otherwise start the real agent when it probes, whose
+  // CDP connection applies focus emulation to every new page (B-076) and breaks the focus-contract
+  // checks below; the canned list also keeps that row's coverage independent of what this machine
+  // has installed. The real backend probe is covered by the external-agent suites.
   const backendsHandler = () => ([
-    { id: "builtin", displayName: "PI 浏览器", available: true },
     { id: "claude", displayName: "Claude Code", available: true, version: "2.1.335" },
     { id: "codex", displayName: "Codex", available: false, reason: "signed-out", version: "0.179.0" },
   ]);
@@ -125,7 +124,7 @@ async function main() {
     await writeFile(settingsFile, JSON.stringify({ workspaceDir, chromeImportPromptDismissed: true }));
     const { window, js } = await launchShell(profile);
     const only = process.env.PI_BROWSER_VERIFY_ONLY;
-    if (only && !["model", "downloads", "history", "shell", "newtab", "visual", "omnibox", "browser-menu", "projects", "tooltip", "tabs", "execution", "quit"].includes(only)) throw new Error(`Unknown PI_BROWSER_VERIFY_ONLY: ${only}`);
+    if (only && !["model", "downloads", "history", "shell", "newtab", "visual", "omnibox", "browser-menu", "projects", "tooltip", "tabs", "favicons", "execution", "quit"].includes(only)) throw new Error(`Unknown PI_BROWSER_VERIFY_ONLY: ${only}`);
     if (only === "model") await verifyModelSwitcher(window, js, settingsFile);
     else if (only === "execution") {
       await verifyExecutionFolding(window, js);
@@ -150,6 +149,7 @@ async function main() {
       await verifyBundledVerticalTabs(window, js);
       await verifyTabInteractions(window, js);
     }
+    else if (only === "favicons") await verifyTabFavicons(window, js);
     else if (only === "shell") {
       await verifyModelSwitcher(window, js, settingsFile);
       await verifyShellUi(window, js);
@@ -175,6 +175,7 @@ async function main() {
       await verifyPagePopups(window, js);
       await verifyServerAsks(window, js);
       await verifyTabInteractions(window, js);
+      await verifyTabFavicons(window, js);
       await verifyLastTabClosesWindow(window, js);
     }
   } finally {
@@ -323,8 +324,8 @@ async function verifyTooltips(window, js) {
     await expectNoTooltip(".browser-menu-trigger");
     await expectNoTooltip(".tab-new");
     assert(await js(() => document.querySelector(".tab-new").getAttribute("aria-label")), "the new tab button still has an accessible name");
-    await hover(".address button.nav:not(.arrow)");
-    await until("reload keeps its options tooltip", async () => view.getVisible() && (await tooltipText()).includes("重新加载"));
+    await expectNoTooltip(".address button.nav:not(.arrow)");
+    assert(await js(() => document.querySelector(".address button.nav:not(.arrow)").getAttribute("aria-label")), "the reload button still has an accessible name");
     await expectNoTooltip(tabLabel);
 
     // Make just the text overflow, keeping the real tab, focus target and close button in place.
@@ -455,6 +456,31 @@ async function verifyBrowserMenu(window, js) {
       key(menu, "Escape");
       await closed();
       await until("Escape restores the menu trigger", triggerFocused);
+    }
+    // A menu opened by a pointer keeps its focused first row ringless (2026-12-28); the first
+    // navigation key brings the ring back on the moved-to row.
+    const pointerDebugger = window.webContents.debugger;
+    pointerDebugger.attach("1.3");
+    try {
+      const point = await js(() => {
+        const rect = document.querySelector(".browser-menu-trigger").getBoundingClientRect();
+        return { x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height / 2) };
+      });
+      const mouse = (type, buttons) => pointerDebugger.sendCommand("Input.dispatchMouseEvent", { type, x: point.x, y: point.y, button: "left", buttons, clickCount: 1 });
+      await mouse("mouseMoved", 0);
+      await mouse("mousePressed", 1);
+      await mouse("mouseReleased", 0);
+      await until("the pointer click opens the menu", async () => Boolean(browserMenuView(window)) &&
+        await browserMenuView(window).webContents.executeJavaScript('document.activeElement?.dataset?.menuAction === "new-tab"'));
+      const ring = () => browserMenuView(window).webContents.executeJavaScript(`(() => { const active = document.activeElement; return { action: active?.dataset?.menuAction ?? null, outline: getComputedStyle(active).outlineStyle, pointerOpen: document.querySelector(".browser-menu").hasAttribute("data-pointer-open") }; })()`);
+      assert.deepEqual(await ring(), { action: "new-tab", outline: "none", pointerOpen: true }, "a pointer-opened menu shows no ring on its focused first row");
+      key(browserMenuView(window).webContents, "Down");
+      await until("ArrowDown moves to 新建窗口", () => browserMenuView(window).webContents.executeJavaScript('document.activeElement?.dataset?.menuAction === "new-window"'));
+      assert.deepEqual(await ring(), { action: "new-window", outline: "solid", pointerOpen: false }, "the first navigation key brings the ring back");
+      key(browserMenuView(window).webContents, "Escape");
+      await closed();
+    } finally {
+      if (pointerDebugger.isAttached()) pointerDebugger.detach();
     }
     const menu = await openBrowserMenu(window, js);
     await menu.executeJavaScript(`document.querySelector('[data-menu-action="extensions"]').focus()`);
@@ -971,7 +997,7 @@ async function verifySettingsTab(window, js) {
   if (process.platform === "darwin") Menu.getApplicationMenu().items[0].submenu.items.find((item) => item.label === "设置…").click();
   else await js(() => window.piBrowser.settings.open());
   await until("settings command reselects the existing tab without resetting its section", () => js(() =>
-    document.querySelector(".settings:not([hidden]) .settings-nav [aria-current=page]")?.textContent === "插件"));
+    document.querySelector(".settings:not([hidden]) .settings-nav [aria-current=page]")?.textContent === "快捷键与手势"));
   assert.equal((await tabs()).find((tab) => tab.active).id, settings.id);
   assert.equal((await tabs()).length, initialCount + 1);
   await closeSettingsTab(js);
@@ -1008,8 +1034,11 @@ async function verifySettingsExperience(window, js, settingsFile) {
   window.setContentSize(1280, 800);
   await chooseBrowserMenu(window, js, "settings");
   await until("redesigned settings ready", () => js(() => Boolean(document.querySelector('.settings:not([hidden]) #settings-provider'))));
-  // Six sections since the Chrome import settings (ai/appearance/privacy/import/shortcuts/plugins).
-  assert.equal(await js(() => document.querySelectorAll(".settings-nav button").length), 6);
+  // Five sections (ai/appearance/privacy/import/shortcuts); the plugin section is hidden for now.
+  assert.equal(await js(() => document.querySelectorAll(".settings-nav button").length), 5);
+  assert.equal(await js(() => Boolean(document.querySelector(".settings-head"))), false, "the settings page has no top banner");
+  assert.equal(await js(() => [...document.querySelectorAll(".settings-nav button")].some((button) => button.textContent === "插件")), false,
+    "the plugin section stays hidden");
 
   if (!window.isFocused()) {
     app.focus({ steal: true });
@@ -1023,10 +1052,10 @@ async function verifySettingsExperience(window, js, settingsFile) {
   await until("search navigates and focuses the setting", () => js(() => document.activeElement?.id === "settings-full-urls" && document.querySelector("#settings-full-urls").getAttribute("role") === "switch"));
   await click("#settings-full-urls");
   await until("switch preference saves immediately", async () => JSON.parse(await readFile(settingsFile, "utf8")).alwaysShowFullUrls === true &&
-    await js(() => document.querySelector(".settings-save-state")?.textContent === "所有更改已保存"));
+    await js(() => !document.querySelector(".settings-save-error")));
   await click("#settings-full-urls");
   await until("switch preference restores immediately", async () => JSON.parse(await readFile(settingsFile, "utf8")).alwaysShowFullUrls === false &&
-    await js(() => document.querySelector(".settings-save-state")?.textContent === "所有更改已保存"));
+    await js(() => !document.querySelector(".settings-save-error")));
 
   await openSection("AI 与 Agent");
   await until("model settings ready with the default provider", () => js(() => Boolean(document.querySelector('#settings-provider[data-value="deepseek"]'))));
@@ -1064,7 +1093,7 @@ async function verifySettingsExperience(window, js, settingsFile) {
   await until("provider switch saves a default model for the provider", async () => {
     const saved = JSON.parse(await readFile(settingsFile, "utf8")).selectedModel;
     return saved.providerId === "anthropic" && typeof saved.modelId === "string" && saved.modelId.length > 0 &&
-      await js((modelId) => document.querySelector(".settings-save-state")?.textContent === "所有更改已保存" && document.querySelector("#settings-model")?.dataset.value === modelId, saved.modelId);
+      await js((modelId) => document.querySelector("#settings-model")?.dataset.value === modelId, saved.modelId);
   });
   const firstAnthropicModel = JSON.parse(await readFile(settingsFile, "utf8")).selectedModel.modelId;
 
@@ -1079,7 +1108,7 @@ async function verifySettingsExperience(window, js, settingsFile) {
   await until("model change saves immediately", async () => {
     const saved = JSON.parse(await readFile(settingsFile, "utf8")).selectedModel;
     return saved.providerId === "anthropic" && saved.modelId !== firstAnthropicModel &&
-      await js(() => document.querySelector(".settings-save-state")?.textContent === "所有更改已保存");
+      await js(() => !document.querySelector(".settings-save-error"));
   });
 
   // Switching providers restores the remembered model (modelByProvider), both directions.
@@ -1109,6 +1138,14 @@ async function verifySettingsExperience(window, js, settingsFile) {
   }));
   await setInput("#custom-provider-name", "验证用本地端点");
   await setInput("#custom-provider-base-url", "http://127.0.0.1:9/v1");
+  assert.deepEqual(await js(() => ["#custom-provider-name", "#custom-provider-base-url"].map((selector) => {
+    const input = document.querySelector(selector);
+    if (!input) return null;
+    input.blur();
+    const resting = getComputedStyle(input).borderColor;
+    input.focus();
+    return [getComputedStyle(input).outlineStyle, getComputedStyle(input).borderColor === resting];
+  })), [["none", true], ["none", true]], "the custom provider dialog fields show no focus ring");
   await js(() => [...document.querySelectorAll(".settings-modal button")].find((button) => button.textContent === "手动添加模型")?.click());
   await until("manual model row appears", () => js(() => Boolean(document.querySelector(".custom-model-id"))));
   await setInput(".custom-model-id", "verify-model");
@@ -1195,7 +1232,28 @@ async function verifySettingsExperience(window, js, settingsFile) {
   await until("invalid settings stay open with a recoverable error", () => js(() => Boolean(document.querySelector(".settings")) && document.querySelector(".settings-save-error")?.textContent.includes("交付目录不能为空")));
   await setInput("#settings-workspace", originalWorkspaceDir);
   await key("Enter");
-  await until("validation error clears after correction", () => js(() => !document.querySelector(".settings-save-error") && document.querySelector(".settings-save-state")?.textContent === "所有更改已保存"));
+  await until("validation error clears after correction", async () => JSON.parse(await readFile(settingsFile, "utf8")).workspaceDir === originalWorkspaceDir &&
+    await js(() => !document.querySelector(".settings-save-error")));
+  // A field whose value has a side effect on disk waits for a commit: a pause must not create a
+  // folder for a half-typed path (2026-12-28).
+  const typedDir = dirname(settingsFile);
+  await setInput("#settings-workspace", typedDir);
+  await new Promise((resolve) => setTimeout(resolve, 1200));
+  assert.equal(JSON.parse(await readFile(settingsFile, "utf8")).workspaceDir, originalWorkspaceDir, "a pause does not save a half-typed folder");
+  await key("Enter");
+  await until("the commit saves the typed folder", async () => JSON.parse(await readFile(settingsFile, "utf8")).workspaceDir === typedDir);
+  await setInput("#settings-workspace", originalWorkspaceDir);
+  await key("Enter");
+  await until("the restored draft saves on its commit too", async () => JSON.parse(await readFile(settingsFile, "utf8")).workspaceDir === originalWorkspaceDir);
+  // 文本输入框聚焦时不画边框（2026-12-28 用户要求）：保持平时的边框，只有光标。
+  assert.deepEqual(await js(() => ["#settings-workspace", "#settings-mobile-endpoint", "#settings-api-key"].map((selector) => {
+    const input = document.querySelector(selector);
+    if (!input) return null;
+    input.blur();
+    const resting = getComputedStyle(input).borderColor;
+    input.focus();
+    return [getComputedStyle(input).outlineStyle, getComputedStyle(input).borderColor === resting];
+  })), [["none", true], ["none", true], ["none", true]], "the settings text fields show no focus ring");
 
   await openSection("隐私与安全");
   const blockedValue = "bank.example.com\n\ninternal.example.com\n";
@@ -1223,6 +1281,13 @@ async function verifySettingsExperience(window, js, settingsFile) {
     input.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
   });
   await until("domain list restored", async () => JSON.parse(await readFile(settingsFile, "utf8")).blockedSites.length === 0);
+  assert.deepEqual(await js(() => {
+    const input = document.querySelector("#settings-blocked-sites");
+    input.blur();
+    const resting = getComputedStyle(input).borderColor;
+    input.focus();
+    return [getComputedStyle(input).outlineStyle, getComputedStyle(input).borderColor === resting];
+  }), ["none", true], "the domain list shows no focus ring");
   await click("#settings-clear-data");
   await until("destructive action focuses the safe choice", () => js(() => document.querySelector(".settings-confirm") && document.activeElement?.textContent === "取消"));
   await key("Escape");
@@ -1339,8 +1404,7 @@ async function verifyModelSwitcher(window, js, settingsFile) {
   // the keyboard position moves off it, the current model is marked only by the check mark.
   await key("ArrowDown");
   await until("the switcher highlights neither the trigger nor the current model with the accent color", () => js(() => {
-    // BackendSwitcher reuses the model-switcher classes; scope to the built-in switcher only.
-    const root = document.querySelector(".model-switcher:not(.backend-switcher)");
+    const root = document.querySelector(".model-switcher");
     const selected = root.querySelector('.settings-select-option[aria-selected="true"]');
     const probe = document.createElement("span");
     probe.style.color = "var(--accent-ink)";
@@ -1775,7 +1839,7 @@ async function verifyModelSwitcher(window, js, settingsFile) {
           const controls = [
             bar.querySelector(".session-reference"),
             bar.querySelector(".mode-pills"),
-            bar.querySelector(".model-switcher:not(.backend-switcher)"),
+            bar.querySelector(".model-switcher"),
             bar.querySelector(".send, .stop"),
             bar.querySelector(".bar-pill.static"),
           ].filter(Boolean);
@@ -2531,7 +2595,7 @@ async function verifyNewTabWindow(window, js) {
     const panel = document.querySelector(".agent-panel.new-tab.empty");
     const input = panel.querySelector(".agent-input");
     const bar = panel.querySelector(".agent-bar");
-    const trigger = panel.querySelector(".model-switcher:not(.backend-switcher) .settings-select-trigger");
+    const trigger = panel.querySelector(".model-switcher .settings-select-trigger");
     const rect = input.getBoundingClientRect();
     const style = getComputedStyle(input);
     return {
@@ -2559,7 +2623,7 @@ async function verifyNewTabWindow(window, js) {
     const reference = style(".session-reference");
     const activeMode = style('.mode-pills button[aria-pressed="true"]');
     const idleMode = style('.mode-pills button[aria-pressed="false"]');
-    const model = style(".model-switcher:not(.backend-switcher) .settings-select-trigger");
+    const model = style(".model-switcher .settings-select-trigger");
     return reference.color === "rgba(255, 255, 255, 0.75)" &&
       /rgba\(255, 255, 255, 0\.17\) 0px 0px 0px 0\.5px inset/.test(reference.shadow) &&
       activeMode.color === "rgba(255, 255, 255, 0.75)" && activeMode.background === "rgba(0, 0, 0, 0)" &&
@@ -2755,6 +2819,8 @@ async function verifyNewTabComposerActions(window, js) {
     // A conversation takes one prompt at a time; wait for the stubbed task to settle before the next.
     await until("first prompt settles", () => js(() => !document.querySelector(".agent-thread")?.dataset.taskId));
     await setDraft("用回车发送");
+    assert.equal(await js(() => Boolean(document.querySelector(".composer-actions"))), false,
+      "a conversation's next draft opens no input actions");
     await key("Enter");
     await until("plain Enter still dispatches a prompt", () => prompts.length === 2);
     assert.deepEqual(prompts, [query, "用回车发送"]);
@@ -2771,6 +2837,9 @@ async function verifyNewTabComposerActions(window, js) {
     }, query));
 
     for (const [draft, useShortcut] of [[query, false], ["https://example.com/path?x=1&y=2", true]]) {
+      // The input actions belong to a blank new tab (2026-12-28), so each search starts on one.
+      await js(() => window.piBrowser.tabs.create());
+      await until("another new tab is ready", () => js(() => Boolean(document.querySelector('.agent-panel.new-tab.empty .mode-pills button[aria-label="对话"]:not(:disabled)'))));
       await setDraft(draft);
       if (useShortcut) await key("Enter", process.platform === "darwin" ? { metaKey: true } : { ctrlKey: true });
       else await js(() => document.querySelector(".composer-action:last-child").click());
@@ -2784,9 +2853,9 @@ async function verifyNewTabComposerActions(window, js) {
         const active = (await window.piBrowser.tabs.list()).find((tab) => tab.active);
         return active?.title === "Bing fixture";
       }));
-      await js(() => window.piBrowser.tabs.create());
-      await until("another new tab is ready", () => js(() => Boolean(document.querySelector('.agent-panel.new-tab.empty .mode-pills button[aria-label="对话"]:not(:disabled)'))));
     }
+    await js(() => window.piBrowser.tabs.create());
+    await until("another new tab is ready", () => js(() => Boolean(document.querySelector('.agent-panel.new-tab.empty .mode-pills button[aria-label="对话"]:not(:disabled)'))));
     assert.deepEqual(prompts, [query, "用回车发送"], "Bing click and shortcut do not submit a prompt");
 
     // A URL-like draft navigates this tab instead of becoming a task (matrix N1); the menu gains 打开网址
@@ -3509,6 +3578,76 @@ async function verifyTabInteractions(window, js) {
   }
 }
 
+/** A site that only serves its icon to a signed-in browser still shows that icon in its tab: the
+ * shell fetches the icon with the tab's own session instead of loading it in its own views, which
+ * hold none of the tab's login state. A page whose icon address answers with something that is not
+ * an image shows the page glyph rather than Chromium's broken-image placeholder. */
+async function verifyTabFavicons(window, js) {
+  const icon = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==', 'base64');
+  const requested = [];
+  const serve = (mode) => createServer((request, response) => {
+    const url = new URL(request.url, 'http://127.0.0.1');
+    requested.push({ mode, path: url.pathname, cookie: request.headers.cookie ?? null, referer: request.headers.referer ?? null });
+    if (url.pathname === '/favicon.ico') {
+      // What an SSO-gated site does: an icon for a signed-in browser, a JSON error for anyone else.
+      if (mode === 'gated' && (request.headers.cookie ?? '').includes('sso=ok')) {
+        response.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'no-store' });
+        response.end(icon);
+      } else {
+        response.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+        response.end(JSON.stringify({ status: 401, data: { message: 'auth failed' } }));
+      }
+      return;
+    }
+    response.writeHead(200, { 'Content-Type': 'text/html' });
+    response.end('<!doctype html><html><head><title>Icon page</title></head><body>page</body></html>');
+  });
+  const gated = serve('gated');
+  const never = serve('never');
+  try {
+    await Promise.all([gated, never].map((server) => new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))));
+    const gatedOrigin = `http://127.0.0.1:${gated.address().port}`;
+    const neverOrigin = `http://127.0.0.1:${never.address().port}`;
+    await session.fromPartition('persist:pibrowser-main').cookies.set({ url: gatedOrigin, name: 'sso', value: 'ok' });
+    const iconState = (id) => js((tabId) => {
+      const row = document.querySelector(`[role="tab"][data-tab-id="${tabId}"]`);
+      const img = row?.querySelector('img.favicon');
+      return {
+        src: img?.getAttribute('src') ?? null,
+        complete: img?.complete ?? false,
+        width: img?.naturalWidth ?? 0,
+        fallback: Boolean(row?.querySelector('.favicon.fallback')),
+      };
+    }, id);
+    const signedInTab = await js((url) => window.piBrowser.tabs.create(url), `${gatedOrigin}/page`);
+    await until('the tab shows the icon only a signed-in browser is served', async () => {
+      const state = await iconState(signedInTab.id);
+      return state.src?.startsWith('pibrowser-icon://') === true && state.complete && state.width > 0;
+    });
+    const iconRequest = requested.find((hit) => hit.mode === 'gated' && hit.path === '/favicon.ico' && (hit.cookie ?? '').includes('sso=ok'));
+    assert(iconRequest, 'the icon request carried the login cookie of the tab session');
+    assert((iconRequest.referer ?? '').endsWith('/page'), 'the icon request referred from the page that announced it');
+    const noIconTab = await js((url) => window.piBrowser.tabs.create(url), `${neverOrigin}/page`);
+    await until('a page whose icon is not an image shows the page glyph', async () => {
+      const state = await iconState(noIconTab.id);
+      return state.fallback && state.src === null;
+    });
+    // A bookmark has to outlive the tab's cached bytes, so it keeps the icon itself.
+    await js(async (tabId) => {
+      const tab = (await window.piBrowser.tabs.list()).find((item) => item.id === tabId);
+      await window.piBrowser.bookmarks.add(tab.title || tab.url, tab.url, tab.favicon);
+    }, signedInTab.id);
+    const saved = (await js(() => window.piBrowser.bookmarks.list())).find((entry) => entry.kind === 'bookmark' && entry.url === `${gatedOrigin}/page`);
+    assert(saved?.favicon?.startsWith('data:image/png;base64,'), 'a bookmark keeps the icon bytes instead of the address that serves them');
+    await js((id) => window.piBrowser.bookmarks.remove(id), saved.id);
+    for (const id of [signedInTab.id, noIconTab.id]) await js((tabId) => window.piBrowser.tabs.close(tabId), id);
+    console.log('PASS: a tab shows the icon its own session is served, falls back to a glyph when there is none, and bookmarks keep the bytes');
+  } finally {
+    gated.close();
+    never.close();
+  }
+}
+
 async function verifyThemePreference(window, js, settingsFile) {
   const themeSelect = "#settings-theme";
   const openAppearance = async () => {
@@ -4208,7 +4347,7 @@ async function verifyShellUi(window, js) {
     const activeMode = modes.querySelector('.bar-pill[aria-pressed="true"]');
     const idleMode = modes.querySelector('.bar-pill[aria-pressed="false"]');
     const indicator = getComputedStyle(modes, "::before");
-    const model = panel.querySelector(".model-switcher:not(.backend-switcher) .settings-select-trigger");
+    const model = panel.querySelector(".model-switcher .settings-select-trigger");
     const modelRect = model.getBoundingClientRect();
     const modelIcon = model.querySelector(".model-switcher-icon");
     const S = (element) => getComputedStyle(element);

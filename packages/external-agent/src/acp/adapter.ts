@@ -257,7 +257,7 @@ export function createAcpAdapter(descriptor: AcpProviderDescriptor, options: Acp
   }
 
   async function openSession(gateway: McpGateway, startOptions: StartOptions, host: BackendHost, resumeCursor: string | undefined, turnState: { signal?: AbortSignal }, abandon: () => void): Promise<BackendSession> {
-    // The panel only offers a backend its probe found usable; a queued follow-up or a session
+    // The settings page only offers a backend its probe found usable; a queued follow-up or a session
     // reopened after a settings change must not slip past that gate onto an older agent.
     const state = await probe();
     if (!state.available) throw new Error(`未找到 ${descriptor.command} 可执行文件。`);

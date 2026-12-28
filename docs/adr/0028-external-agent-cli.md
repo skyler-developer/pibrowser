@@ -27,7 +27,7 @@ Tabbit 2.0.47/2.0.50 随包一手实测（已回写 07 号调研）给出了成�
 
 4. **页面归属复用 ADR 0021**：`diagnose` 列出当前窗口全部标签页（是否可认领及原因），输出含 `tasks`（已开 CLI 任务名数组；owned/claimed/idle 细分尚未提供，列为契约文档的已知限制；2026-12-20 修订）；CLI 任务与面板任务共用同一认领池，一个标签页同一时间只归一个任务；认领页不可关闭、用户导航即归还。多实例选择（Tabbit 的 `TABBIT_PLAYWRIGHT_INSTANCE` 等价物）一期不做，PIB 单实例。
 
-5. **Skill 分发按 `~/.agents/skills/pibrowser` 用户级协议**：SKILL.md 主文档保持短 + `references/` 分层按需读；文件由应用托管，版本更新整体替换（同 Tabbit `.tabbit-dance-managed` 思路，标记「应用管理、勿手改」）。**安装是显式动作**：设置页开关（默认关，只管控制面启停）或 `pibrowser-cli skill install`（复制+整体替换，带托管标记）；不做 25 类宿主自动探测、不默认抢占外部 Agent 的浏览器默认路径（Tabbit 的社区抱怨点，明确不采纳）。
+5. **Skill 分发按 `~/.agents/skills/pibrowser` 用户级协议**：SKILL.md 主文档保持短 + `references/` 分层按需读；文件由应用托管，版本更新整体替换（同 Tabbit `.tabbit-dance-managed` 思路，标记「应用管理、勿手改」）。**控制面开关与 Skill 安装分开**：设置页开关只管控制面启停与启动器刷新，**安装版默认开**（2026-12-28 用户确认；未打包的开发与验收运行默认关，避免临时 profile 把开发态启动器写进用户真实的 `~/.local/bin`；已保存的开关值一律优先，不做存量迁移）；Skill 包仍由 `pibrowser-cli skill install` 显式安装（复制+整体替换，带托管标记）；不做 25 类宿主自动探测、不默认抢占外部 Agent 的浏览器默认路径（Tabbit 的社区抱怨点，明确不采纳）。
 
 6. **落点与分发**：CLI 构建源码在新顶层包 `packages/cli`（按 ADR 0001 的「新增顶层包先确认」规则，本 ADR 一并确认）；产物随 App 分发，安装时写 `~/.local/bin/pibrowser-cli`（对齐 Tabbit 的 `~/.local/bin/tabbit-cli`；Tabbit 无仓库级对应物，`packages/cli` 是 PIB 的 monorepo 内部组织，分发形态对齐 Tabbit）。控制面归 `apps/desktop` 主进程——职责限于监听、鉴权、转发到既有 MessagePort，业务逻辑在 utility process，不破 thin orchestrator 边界。
 
@@ -52,7 +52,7 @@ Tabbit 2.0.47/2.0.50 随包一手实测（已回写 07 号调研）给出了成�
 ## 后果
 
 - 正面：任何能跑 shell 的 Agent 可复用 PIB 的登录态浏览器执行面；与 Codex / CatPaw / Claude Code / ego-lite 生态同协议互通（`~/.agents/skills` 公共目录）；面板与外部任务共享运行时与认领池，无第二套浏览器执行路径需要维护。
-- 代价：主进程新增 socket 监听（需守住只转发不处理的边界）；`packages/cli` 是新的顶层包（本次确认）；`~/.local/bin` 写入与 endpoint.json 成为新的本机攻击面——缓解为 0600 + 0700 随机目录 + 每次启动轮换 token + 拒绝跨用户读取。
+- 代价：主进程新增 socket 监听（需守住只转发不处理的边界）；`packages/cli` 是新的顶层包（本次确认）；`~/.local/bin` 写入与 endpoint.json 成为新的本机攻击面——缓解为 0600 + 0700 随机目录 + 每次启动轮换 token + 拒绝跨用户读取。2026-12-28 起安装版默认开启，该攻击面与启动器写入成为默认态（用户确认接受），关闭开关只停控制面、启动器保留。
 - 后续关注：外部任务与用户手动操作同一认领页的竞争；CLI 任务的空闲过期与面板任务死线参数是否共用一套预算；浏览器重启后 endpoint.json 轮换，进行中的 CLI 命令需明确报错而非挂起。
 - 已确认项（2026-12-15，用户拍板对齐 Tabbit）：① `packages/cli` 落点（Tabbit 无对应物，构建源码在 packages/cli、产物随 App 分发）；② token 文件为用户数据目录 `LocalAgent/endpoint.json`（0600，含随机 unix socket 地址 + token，每次启动轮换）；③ CLI 安装到 `~/.local/bin/pibrowser-cli`；④ 面板呈现为任务组，不做任务列表条目。
 
@@ -71,4 +71,5 @@ Tabbit 2.0.47/2.0.50 随包一手实测（已回写 07 号调研）给出了成�
 | 2026-12-20 | `nodejs` 帧必须显式声明 `effect`（省略即拒绝，不再按 request-id 推断）；删除从未实现的 `finish --discard` 标志 |
 | 2026-12-24 | Windows 适配落地：控制面在 Windows 使用每次启动随机命名的 named pipe（`endpoint.json` 的 `transport` 为 `"named_pipe"`，无临时目录）；启动器为 `~/.local/bin/pibrowser-cli.cmd`（UTF-8 批处理，保留调用方代码页，`%*` 转发参数）；CLI 的 `defaultUserData()` 按平台解析（Windows 为 `%APPDATA%\PI 浏览器`） |
 | 2026-12-26 | `--claim tab:<id>` 真正生效：任务未开时先校验并预约这些标签页再建页，认领成功即不再开隐式首页（首个被认领标签页即 `page`），全部认领在 worker 连接时失败才补开；任一标签页不可认领则整条命令以退出码 1 拒绝，任务与页面都不创建；已开任务上的 `--claim` 立即认领。任务结束时关闭从未离开空白文档的任务页（隐式首页、首次导航未提交、`context.newPage()` 后未导航），其余页面一律留给用户。契约细节见 [外部 Agent CLI 契约](../reference/external-agent-cli.md) |
+| 2026-12-28 | 开关默认值改为安装版默认开（用户确认）：`DEFAULT_SETTINGS.externalAgentCli` 为 `true`，读取按「已保存的布尔值优先、缺省取默认」，不做存量迁移（已保存 `false` 的 profile 保持关闭）；未打包运行（`pnpm dev`、验收脚本、评测 harness）默认仍关，避免临时 profile 启动控制面并把开发态启动器覆盖到用户真实的 `~/.local/bin/pibrowser-cli`；Skill 安装仍显式（`pibrowser-cli skill install`）。默认开启的两项后果——每次启动写/刷新 `~/.local/bin/pibrowser-cli`（Windows 为 `.cmd`，带托管标记、不覆盖用户自建文件）与常驻只监听本机的控制面（unix socket / 命名管道 + 每次启动轮换的令牌，同一用户下的进程可凭令牌驱动浏览器）——设置页该行已逐项写明；关闭开关只停控制面、启动器保留 |
 | 2026-12-28 | B-075 落地（用户确认自动入组）：`openCliTask()` 以任务名作 `TaskBrowser` 的 conversation——隐式页、新页与弹窗进入「任务：<任务名>」组，组名在任务结束后仍可解析（AgentProcess 记录 `groupedCliTasks`）；结果页按任务名保留（ADR 0019 语义），同名单任务重开时复用；PRD §10 第 52 项与 ARCHITECTURE 的待决策标注移除，`verify:external-cli` 增入组与结组后断言 |

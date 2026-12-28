@@ -2,7 +2,7 @@
 // view): one icon set, one tab-label rule, one group render order, one tab row and one drop-index
 // computation. The plugins own their layout and CSS; only the behavior that must not drift lives
 // here, next to the ProductTab snapshot contract it renders.
-import { Component, createRef, useLayoutEffect, useState, type DragEvent as ReactDragEvent, type RefObject } from "react";
+import { Component, createRef, useLayoutEffect, useState, type DragEvent as ReactDragEvent, type ReactNode, type RefObject } from "react";
 import type { ProductTab, ProductTabs } from "./tabs.js";
 
 /** The icon names the tab views share; `chevron-left`/`chevron-right` point sideways (group
@@ -23,6 +23,15 @@ export function TabIcon({ name, size }: { name: TabIconName; size?: number }) {
     {name === "chevron-down" ? <path d="m5 6 3 3 3-3" /> : null}
     {name === "check" ? <path d="m3 8 3 3 7-7" /> : null}
   </svg>;
+}
+
+/** One tab's favicon, with the fallback its surface shows when the icon cannot be loaded: an <img>
+ * that fails leaves Chromium's broken-image placeholder in the slot, which no browser surface
+ * shows. `fallback` defaults to the shared page glyph, and a new `src` is tried again. */
+export function TabFavicon({ src, className, fallback }: { src: string; className?: string; fallback?: ReactNode }) {
+  const [failed, setFailed] = useState<string | null>(null);
+  if (failed === src) return <>{fallback ?? <span className="favicon fallback" aria-hidden><TabIcon name="page" size={16} /></span>}</>;
+  return <img className={className} src={src} alt="" draggable={false} onError={() => setFailed(src)} />;
 }
 
 /** The tab's label. The in-shell new-tab page has no document title, so Chrome's "New Tab" label
@@ -207,8 +216,9 @@ export function useTaskGroupCollapse(active: ProductTab | undefined) {
 /** The task's own row: an ordinary tab row (same box and hover as every other tab) whose favicon
  * slot holds the task dot and whose title is the conversation's group name. It is not a real tab —
  * no id to activate, close or drag — so clicking it only toggles its member tabs. While the task
- * operates any member tab, its hover tooltip carries the agent mark, so a collapsed group still
- * says so. The chevron takes the close button's slot and shows on hover, like a tab's close button. */
+ * operates any member tab, the dot breathes and its hover tooltip carries the agent mark, so a
+ * collapsed group still says so. The chevron takes the close button's slot and shows on hover, like
+ * a tab's close button. */
 export function TabTaskRow({ group, memberCount, operating, collapsed, current, variant, onToggle }: {
   group: { id: string; name: string };
   memberCount: number;
@@ -237,7 +247,7 @@ export function TabTaskRow({ group, memberCount, operating, collapsed, current, 
       }
     }}
   >
-    <span className="dot" aria-hidden />
+    <span className={`dot${operating ? " operating" : ""}`} aria-hidden />
     <span className="name">{group.name}</span>
     <span className="chevron" aria-hidden><TabIcon name={collapsed ? "chevron-right" : "chevron-left"} /></span>
   </div>;
@@ -323,7 +333,7 @@ export function TabItem({ tab, index, itemCount, variant, showTitle, dragId, dro
     {tab.loading ? (
       <span className="spinner" aria-label="加载中" />
     ) : tab.favicon ? (
-      <img className="favicon" src={tab.favicon} alt="" draggable={false} />
+      <TabFavicon className="favicon" src={tab.favicon} />
     ) : (
       <span className="favicon fallback" aria-hidden><TabIcon name="page" size={16} /></span>
     )}

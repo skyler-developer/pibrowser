@@ -949,7 +949,7 @@ its icon with no × to show. */
 .history-rename-close:focus-visible, .history-rename-button:focus-visible { outline: 2px solid var(--agent-accent); outline-offset: 1px; }
 .history-rename-field { padding: 12px 20px 0; }
 .history-rename-field input { box-sizing: border-box; width: 100%; height: 36px; padding: 0 12px; border: 1px solid var(--agent-control-line); border-radius: 12px; background: light-dark(rgb(0 0 0 / 3%), rgb(255 255 255 / 3%)); color: var(--fg); font-size: 14px; line-height: 20px; text-overflow: ellipsis; }
-.history-rename-field input:focus { border-color: var(--input-focus); outline: none; }
+.history-rename-field input:focus { outline: none; }
 .history-rename-actions { display: flex; justify-content: flex-end; gap: 10px; padding: 20px; }
 .history-rename-button { min-width: 80px; height: 32px; padding: 0 12px; border: 0; border-radius: 999px; background: light-dark(rgb(0 0 0 / 8%), rgb(255 255 255 / 10%)); color: var(--fg); font: inherit; font-weight: 500; line-height: 20px; }
 .history-rename-button:hover { background: light-dark(rgb(0 0 0 / 12%), rgb(255 255 255 / 14%)); }
@@ -1098,13 +1098,6 @@ its icon with no × to show. */
   min-width: 0;
   max-width: none;
 }
-/* The Agent backend switchers (ADR 0040) reuse the model switcher's panel styling by carrying its
-   class, so in the sidebar each one only needs an anchor name of its own: two triggers cannot
-   share one, and a menu anchored to the neighbour's trigger would open over the wrong control. */
-.agent-panel:not(.new-tab) .backend-switcher .settings-select-trigger { anchor-name: --sidebar-backend-trigger; }
-.agent-panel:not(.new-tab) .backend-switcher .settings-select-menu { position-anchor: --sidebar-backend-trigger; }
-.agent-panel:not(.new-tab) .backend-model-switcher .settings-select-trigger { anchor-name: --sidebar-backend-model-trigger; }
-.agent-panel:not(.new-tab) .backend-model-switcher .settings-select-menu { position-anchor: --sidebar-backend-model-trigger; }
 @container panel (max-width: 340px) {
   /* The nested groups become direct grid tracks at 280px: reference and modes stay beside Send;
      the model and its real token meter move to a second row instead of disappearing. The project

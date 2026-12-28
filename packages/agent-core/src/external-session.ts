@@ -64,12 +64,29 @@ interface ExternalConversation {
   lastUsed: number;
   configVersion: number;
   repl: BrowserRepl | null;
+  /** The session file was continued but holds no resume cursor for this backend: another agent
+   * answered it, or it is a fork, so this turn starts without the conversation's context. */
+  startsWithoutContext: boolean;
 }
 
 const CURSOR_ENTRY = "pibrowser.external-agent.session";
 const FORK_ENTRY = "pibrowser.external-agent.forked";
 const REPLY_ENTRY = "pibrowser.external-agent.reply";
 type TranscriptMessage = Parameters<SessionManager["appendMessage"]>[0];
+
+/** The backend's own session could not be started at all (its CLI is missing or too old, spawn or
+ * handshake failed). The panel has no Agent control to fix that from, so the message says where the
+ * connection is checked and where another agent is chosen. */
+class BackendStartError extends Error {}
+
+/** Where the user checks a backend's connection and picks another agent; the panel's composer has
+ * no Agent control (2026-12-28). */
+const BACKEND_SETTINGS_HINT = "若这个 Agent 已不可用，可在设置 → AI 与 Agent → Agent 后端 里检查连接或切回内置 Agent";
+
+/** A backend-side failure carries the way to its settings row; the panel cannot offer one itself. */
+function withSettingsHint(reason: string): string {
+  return `${reason}（${BACKEND_SETTINGS_HINT}）`;
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -148,6 +165,7 @@ export function createExternalSessionRunner(deps: ExternalSessionDeps): External
       lastUsed: Date.now(),
       configVersion: deps.configVersion(),
       repl: null,
+      startsWithoutContext: false,
     };
     conversation.host = createExternalHost({
       promptId: () => conversation.promptId,
@@ -161,15 +179,20 @@ export function createExternalSessionRunner(deps: ExternalSessionDeps): External
       policy: mode === "local" ? "workspace" : "read-only",
     });
     const cursor = readResumeCursor(sessionManager, backendId);
-    conversation.session = await adapter.start({
-      cwd,
-      policy: mode === "local" ? "workspace" : "read-only",
-      ...(model ? { model } : {}),
-      ...(effort ? { effort } : {}),
-      ...(cursor ? { resumeCursor: cursor } : {}),
-      instructions: { developer: externalInstructions(mode, settings.blockedSites) },
-      tools: browserToolDeclarations(mode),
-    }, conversation.host);
+    conversation.startsWithoutContext = Boolean(conversationFile) && !cursor;
+    try {
+      conversation.session = await adapter.start({
+        cwd,
+        policy: mode === "local" ? "workspace" : "read-only",
+        ...(model ? { model } : {}),
+        ...(effort ? { effort } : {}),
+        ...(cursor ? { resumeCursor: cursor } : {}),
+        instructions: { developer: externalInstructions(mode, settings.blockedSites) },
+        tools: browserToolDeclarations(mode),
+      }, conversation.host);
+    } catch (error) {
+      throw new BackendStartError(String((error as Error)?.message ?? error));
+    }
     conversations.set(conversation.sessionFile, conversation);
     return conversation;
   };
@@ -182,9 +205,19 @@ export function createExternalSessionRunner(deps: ExternalSessionDeps): External
     let terminal: Extract<AgentEvent, { kind: "done" | "cancelled" | "error" }>;
     let announced = false;
     let startLeaf: string | null = null;
+    /** The failure came from the backend itself (its turn failed), not from the host. */
+    let backendTurnFailure = false;
     try {
       conversation = await open(backend.id, message.mode, message.conversation, message.projectPath, backend.model, backend.effort);
       conversation.promptId = promptId;
+      if (conversation.startsWithoutContext) {
+        // The transcript in this file belongs to another agent, or to a fork whose backend session
+        // must not be shared: say that the turn starts fresh instead of letting the user believe
+        // the history carried over.
+        deps.emit({ kind: "notice", text: `${conversation.adapter.displayName} 在这段对话里没有可续写的上下文，本次从新会话开始。`, tone: "warning" }, promptId);
+        // Said once: the session this turn opened is the context the next turn continues.
+        conversation.startsWithoutContext = false;
+      }
       await deps.refreshTabs(deps.cancelSignal(promptId)).catch(() => {});
 
       if (message.mode === "local") {
@@ -265,6 +298,7 @@ export function createExternalSessionRunner(deps: ExternalSessionDeps): External
         // broken: drop it so the next message opens a fresh session from the recorded cursor
         // instead of reusing a dead one.
         await disposeConversation(conversation, false);
+        backendTurnFailure = true;
         throw error;
       }
       conversation.host.flush("final_answer");
@@ -282,11 +316,12 @@ export function createExternalSessionRunner(deps: ExternalSessionDeps): External
       if (cursor) conversation.sessionManager.appendCustomEntry(CURSOR_ENTRY, { backend: backend.id, resumeCursor: cursor });
 
       if (deps.isCancelled(promptId)) terminal = { kind: "cancelled", id: promptId, sessionFile: conversation.sessionFile };
-      else if (outcome.status === "failed") terminal = { kind: "error", id: promptId, message: outcome.error ?? "外部 Agent 未能完成这一轮。" };
+      else if (outcome.status === "failed") terminal = { kind: "error", id: promptId, message: withSettingsHint(outcome.error ?? "外部 Agent 未能完成这一轮。") };
       else terminal = { kind: "done", id: promptId, text: outcome.text, sessionFile: conversation.sessionFile };
     } catch (error) {
       conversation?.host.flush("commentary");
-      terminal = { kind: "error", id: promptId, message: String((error as Error)?.message ?? error) };
+      const reason = String((error as Error)?.message ?? error);
+      terminal = { kind: "error", id: promptId, message: error instanceof BackendStartError || backendTurnFailure ? withSettingsHint(reason) : reason };
     } finally {
       const repl = conversation?.repl ?? null;
       if (conversation && repl) {

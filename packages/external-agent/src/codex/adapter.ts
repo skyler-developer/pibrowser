@@ -236,7 +236,7 @@ export function createCodexAdapter(options: CodexAdapterOptions = {}): ProviderA
   }
 
   async function start(startOptions: StartOptions, host: BackendHost): Promise<BackendSession> {
-    // The panel only offers a backend its probe found usable; a queued follow-up or a session
+    // The settings page only offers a backend its probe found usable; a queued follow-up or a session
     // reopened after a settings change must not slip past that gate onto an older CLI.
     const state = await probe();
     if (!state.available) throw new Error("未找到 codex 可执行文件。");

@@ -54,7 +54,7 @@ export interface SearchableFooterAction {
   onSelect: () => void;
 }
 
-export function SearchableSelect({ id, value, options, onChange, onOpen, describedBy, disabled = false, disabledReason, searchable = true, searchPlaceholder, listLabel, emptyText = t("无匹配项", "No matches"), loadingText = t("正在加载…", "Loading…"), status = "ready", onRetry, footerActions, selectedLabel, className, forceUp = false, note, leading, triggerIcon, highlightOnOpen = true }: {
+export function SearchableSelect({ id, value, options, onChange, onOpen, describedBy, disabled = false, disabledReason, searchable = true, searchPlaceholder, listLabel, emptyText = t("无匹配项", "No matches"), loadingText = t("正在加载…", "Loading…"), status = "ready", onRetry, footerActions, selectedLabel, className, forceUp = false, note, leading, triggerIcon, triggerTooltip = true, highlightOnOpen = true }: {
   id: string;
   highlightOnOpen?: boolean;
   value: string;
@@ -90,6 +90,9 @@ export function SearchableSelect({ id, value, options, onChange, onOpen, describ
   leading?: ReactNode;
   /** Icon-only trigger content. The value label still names the control and its tooltip. */
   triggerIcon?: ReactNode;
+  /** `false` gives the trigger no `title`, so neither pointer nor keyboard shows a tooltip: for a
+   * control whose visible label already says what it is (the project chip). */
+  triggerTooltip?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [up, setUp] = useState(false);
@@ -320,7 +323,7 @@ export function SearchableSelect({ id, value, options, onChange, onOpen, describ
         aria-describedby={describedBy}
         aria-activedescendant={searchable ? undefined : activeDescendant}
         aria-label={triggerIcon ? label : undefined}
-        title={disabled && disabledReason ? disabledReason : label}
+        title={triggerTooltip ? (disabled && disabledReason ? disabledReason : label) : undefined}
         disabled={disabled}
         onClick={() => (open ? close(true) : openMenu())}
         onKeyDown={onTriggerKeyDown}

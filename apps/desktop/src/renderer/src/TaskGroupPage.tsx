@@ -1,5 +1,6 @@
 import { t } from "./ui-text";
 import type { TabSummary } from "../../shared/ipc";
+import { TabFavicon } from "@pibrowser/plugin-sdk";
 
 // The task group home (Tabbit parity, B-034): one card per member tab of the conversation's task
 // group — favicon, title, close — plus 收藏全部 and a new-tab card. The shell draws this page over
@@ -29,7 +30,7 @@ export function TaskGroupPage({ groupId, tabs }: { groupId: string; tabs: TabSum
         {members.map((tab) => (
           <div key={tab.id} className={`task-group-card ${tab.active ? "active" : ""}`}>
             <button type="button" className="open" title={tab.url} onClick={() => void window.piBrowser.tabs.activate(tab.id)}>
-              {tab.favicon ? <img className="favicon" src={tab.favicon} alt="" draggable={false} /> : <span className="favicon fallback" aria-hidden />}
+              {tab.favicon ? <TabFavicon className="favicon" src={tab.favicon} fallback={<span className="favicon fallback" aria-hidden />} /> : <span className="favicon fallback" aria-hidden />}
               <span className="title">{tab.title || tab.url}</span>
             </button>
             <button type="button" className="close" aria-label={t(`关闭 ${tab.title || tab.url}`, `Close ${tab.title || tab.url}`)} onClick={() => void window.piBrowser.tabs.close(tab.id)}>

@@ -121,10 +121,11 @@ Windows 上 `address` 为 `\\.\pipe\pibrowser-<hex32>`、`transport` 为 `"named
 
 ## Skill 包（`~/.agents/skills/pibrowser`）
 
-- 设置页「AI 与 Agent → Agent → 外部 Agent 命令行」开关默认关；开启后启动控制面并安装/刷新启动器（macOS/Linux `~/.local/bin/pibrowser-cli`，Windows `~/.local/bin/pibrowser-cli.cmd`），关闭只停控制面（启动器保留）；`pibrowser-cli skill install` 独立安装 Skill 包。
+- 设置页「AI 与 Agent → Agent → 外部 Agent 命令行」开关在安装版默认开（未打包的开发与验收运行默认关；已保存的开关值优先，不做存量迁移）；开启后启动控制面并安装/刷新启动器（macOS/Linux `~/.local/bin/pibrowser-cli`，Windows `~/.local/bin/pibrowser-cli.cmd`），关闭只停控制面（启动器保留）；`pibrowser-cli skill install` 独立安装 Skill 包。
 - SKILL.md 短主文档 + `references/{cli,recovery}.md` 分层按需读 + `agents/openai.yaml` 宿主元数据；示例用完整路径，不假设 `~/.local/bin` 在 PATH 中；Windows 使用 `%USERPROFILE%\.local\bin\pibrowser-cli.cmd`。
+- SKILL.md 末节说明标签网络日志与控制台日志的落盘位置（`<userData>/network|console/w-<窗口>/<tabId>/`）与文件格式，供外部 Agent 用自己的 shell 或文件工具只读读取；CLI 不提供日志命令，`diagnose` 也不返回日志路径与窗口目录。
 - 文件由应用托管，更新整体替换，带应用管理标记（勿手改）。
-- 安装显式：设置页开关（默认关）只管控制面启停；Skill 包经 `pibrowser-cli skill install`；不自动铺宿主目录，卸载拒绝删非托管同名目录。
+- 安装显式：设置页开关只管控制面启停；Skill 包经 `pibrowser-cli skill install`；不自动铺宿主目录，卸载拒绝删非托管同名目录。
 
 ## 验证
 

@@ -6,6 +6,10 @@ export interface ProductTab {
   readonly active: boolean;
   readonly pinned: boolean;
   readonly loading: boolean;
+  /** The tab's icon as an address a shell view can load. The host serves it from bytes it fetched
+   * with the tab's own session, so it is not necessarily the address the page announced; null when
+   * the tab has no icon. Render it with `TabFavicon`, so an icon that fails to load falls back
+   * instead of leaving a broken image in the slot. */
   readonly favicon: string | null;
   readonly audible: boolean;
   readonly muted: boolean;

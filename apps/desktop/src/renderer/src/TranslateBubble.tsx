@@ -153,14 +153,19 @@ export const translationDisplayChoices = [
 ] as const;
 
 function PagePanel({ state, act }: { state: Extract<TranslationOverlayState, { kind: "page" }>; act: OverlayAction }) {
-  const { options, canTranslatePage, job, detected, hasHover, hover, hoverKey, autoTranslate, siteRule, hasSite } = state;
+  const { options, canTranslatePage, pending, job, detected, hasHover, hover, hoverKey, autoTranslate, siteRule, hasSite } = state;
   const hoverOptions = (hoverKey === "Meta" ? [...translationHoverKeys, "Meta" as const] : translationHoverKeys).map((value) => ({
     value, label: t(`鼠标悬停 + ${translationHoverKeyName(value)} 来翻译段落`, `Hover + ${translationHoverKeyName(value)} to translate a paragraph`),
   }));
   const translating = job?.phase === "extracting" || job?.phase === "translating";
   const translated = translating || job?.phase === "translated" || hasHover;
   const sameLanguage = options.source !== "auto" && options.source === options.target;
-  const disabled = siteRule === "disabled" || (!canTranslatePage && hasSite) || sameLanguage && !translated;
+  // A page that cannot be translated says so instead of offering a button that does nothing, and a
+  // pending navigation holds the command back: the document on screen is about to be replaced.
+  const unavailable = !canTranslatePage && siteRule !== "disabled";
+  const siteDisabled = siteRule === "disabled";
+  const loading = pending && !unavailable && !siteDisabled;
+  const disabled = siteRule === "disabled" || unavailable || loading || (sameLanguage && !translated);
   const hasProgress = job && (translating || job.done > 0) && job.phase !== "failed";
   return <>
     <div className="translation-language-pair translation-popup-row">
@@ -182,10 +187,12 @@ function PagePanel({ state, act }: { state: Extract<TranslationOverlayState, { k
         {translating && job.done === 0 ? t("正在翻译…", "Translating…") : t(`已翻译 ${job.done} 段`, `${job.done} paragraphs translated`)}
       </p>
     </div> : null}
-    {job?.phase === "failed" || (!canTranslatePage && hasSite && siteRule !== "disabled") || (sameLanguage && !translated) ? <div className="translation-popup-row translation-message-row">
+    {job?.phase === "failed" || unavailable || loading || siteDisabled || (sameLanguage && !translated) ? <div className="translation-popup-row translation-message-row">
       {job?.phase === "failed" ? <p role="alert" className="translation-error">{job.error}</p> : null}
-      {!canTranslatePage && hasSite && siteRule !== "disabled" ? <p className="translation-status">{t("当前页面不支持整页翻译", "Page translation is unavailable here")}</p> : null}
-      {sameLanguage && !translated ? <p className="translation-status">{t("来源语言和目标语言相同", "Source and target languages are the same")}</p> : null}
+      {unavailable ? <p className="translation-status" role="status">{t("当前页面不支持整页翻译", "Page translation is unavailable here")}</p> : null}
+      {loading ? <p className="translation-status" role="status">{t("页面即将跳转，新页面打开后可翻译", "This page is navigating. You can translate the new page once it opens.")}</p> : null}
+      {siteDisabled ? <p className="translation-status" role="status">{t("此站点已设为完全禁用翻译", "Translation is disabled for this site")}</p> : null}
+      {sameLanguage && !translated ? <p className="translation-status" role="status">{t("来源语言和目标语言相同", "Source and target languages are the same")}</p> : null}
     </div> : null}
     <div className="translation-popup-row">
       <span>{t("自动翻译", "Auto translate")}</span>

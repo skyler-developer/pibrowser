@@ -291,3 +291,66 @@ test("hand-edited settings outside their allowed values fall back to defaults", 
   assert.equal(saved.showBookmarksBar, false);
   assert.equal(saved.warnBeforeQuit, true);
 });
+
+test("the external Agent CLI switch defaults on, keeps a saved value and follows the store's default", () => {
+  const { store, dir } = newStore();
+  assert.equal(store.load().externalAgentCli, true);
+  write(dir, "settings.json", { externalAgentCli: false });
+  assert.equal(store.load().externalAgentCli, false);
+  write(dir, "settings.json", { externalAgentCli: true });
+  assert.equal(store.load().externalAgentCli, true);
+  write(dir, "settings.json", { externalAgentCli: "yes" });
+  assert.equal(store.load().externalAgentCli, true);
+  const unpackaged = new SettingsStore(dir, fakeEncryption, undefined, false);
+  assert.equal(unpackaged.load().externalAgentCli, false);
+});
+
+test("the Agent backend choice round-trips, is narrowed at the disk boundary and drops a stale model", () => {
+  const { store, dir } = newStore();
+  const fresh = store.load();
+  assert.equal(fresh.agentBackend, "");
+  assert.equal(fresh.agentBackendModel, "");
+  // A saved backend and the model it runs come back as saved.
+  const chosen = store.update(fresh, { agentBackend: "codex", agentBackendModel: "gpt-5.1-codex-max" });
+  assert.equal(chosen.agentBackend, "codex");
+  assert.equal(chosen.agentBackendModel, "gpt-5.1-codex-max");
+  const reloaded = store.load();
+  assert.equal(reloaded.agentBackend, "codex");
+  assert.equal(reloaded.agentBackendModel, "gpt-5.1-codex-max");
+  // A save that switches the backend without naming a model leaves the choice to the new backend.
+  const switched = store.update(reloaded, { agentBackend: "dsh" });
+  assert.equal(switched.agentBackend, "dsh");
+  assert.equal(switched.agentBackendModel, "");
+  // The built-in agent is the empty id, and a model named for it in the same save is kept.
+  const builtIn = store.update(switched, { agentBackend: "", agentBackendModel: "" });
+  assert.equal(builtIn.agentBackend, "");
+  assert.equal(builtIn.agentBackendModel, "");
+  // Values outside the allowed shape are refused before anything is written.
+  assert.throws(() => store.update(builtIn, { agentBackend: "codex --yolo" }), /无效的 Agent 后端/u);
+  assert.throws(() => store.update(builtIn, { agentBackend: "x".repeat(65) }), /无效的 Agent 后端/u);
+  assert.throws(() => store.update(builtIn, { agentBackendModel: 42 }), /无效的 Agent 后端模型/u);
+  // A hand-edited file falls back to the built-in agent instead of putting it past the boundary.
+  write(dir, "settings.json", { agentBackend: "codex --yolo", agentBackendModel: 7 });
+  const hand = store.load();
+  assert.equal(hand.agentBackend, "");
+  assert.equal(hand.agentBackendModel, "");
+});
+
+test("a save that expects a different stored Agent backend is refused instead of overwriting it", () => {
+  const { store } = newStore();
+  const chosen = store.update(store.load(), { agentBackend: "codex", agentBackendModel: "m1" });
+  // The expectation matches what is stored: the save goes through.
+  const kept = store.update(chosen, { agentBackendModel: "m2" }, { agentBackend: "codex" });
+  assert.equal(kept.agentBackendModel, "m2");
+  // Another writer changed the backend first: a save that still expects the old one is refused, and
+  // nothing of it reaches the disk.
+  const other = store.update(kept, { agentBackend: "dsh", agentBackendModel: "" });
+  assert.throws(() => store.update(other, { agentBackend: "", agentBackendModel: "" }, { agentBackend: "codex" }), /已被其他窗口更新/u);
+  assert.equal(store.load().agentBackend, "dsh");
+  // The model is compared as well when the expectation names it.
+  assert.throws(() => store.update(other, { agentBackend: "" }, { agentBackendModel: "m2" }), /已被其他窗口更新/u);
+  assert.equal(store.load().agentBackend, "dsh");
+  // A malformed expectation is refused before anything is written.
+  assert.throws(() => store.update(other, { agentBackend: "" }, { agentBackend: "codex --yolo" }), /无效的 Agent 后端/u);
+  assert.equal(store.load().agentBackend, "dsh");
+});

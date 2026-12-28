@@ -496,7 +496,6 @@ export function AddressBar({ active, tabs, showFullUrls, bookmarked, translation
       <button
         className="nav"
         aria-label={t("重新加载", "Reload")}
-        title={t("重新加载（右键或长按：普通/硬刷新/清缓存硬刷新）", "Reload (right-click or long-press: normal, hard, or empty-cache hard reload)")}
         onClick={() => void window.piBrowser.tabs.reload()}
         onContextMenu={(event) => {
           event.preventDefault();

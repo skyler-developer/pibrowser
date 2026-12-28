@@ -238,3 +238,16 @@
 }
 
 .strip-tab:focus-visible, .strip-task:focus-visible, .strip-tab .close:focus-visible { outline-offset: -2px; }
+
+/* The task's own tab breathes its dot while the task operates any member tab, so a collapsed
+   group still shows it. */
+.strip-task .dot.operating { animation: pibrowser-dot-operating 1.45s ease-in-out infinite; }
+
+@keyframes pibrowser-dot-operating {
+  0%, 100% { opacity: 0.35; }
+  50% { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .strip-task .dot.operating { animation: none; opacity: 1; }
+}

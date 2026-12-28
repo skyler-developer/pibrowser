@@ -164,6 +164,9 @@ export function ProjectPicker({ project, disabled, locked, onSelected, onPending
         id={id}
         className={`project-switcher${project ? " has-project" : ""}`}
         leading={<PanelIcon name="folder" />}
+        // The chip already shows the project name (or 选择项目): no hover or focus tooltip on it or
+        // on its unlink × (2026-12-28 user request).
+        triggerTooltip={false}
         value={project?.id ?? TRIGGER_EMPTY}
         selectedLabel={pending ? t("正在选择项目…", "Choosing a project…") : locked && !project ? t("不关联项目", "No project") : project?.name ?? t("选择项目", "Choose a project")}
         options={options}
@@ -194,7 +197,6 @@ export function ProjectPicker({ project, disabled, locked, onSelected, onPending
         <button
           type="button"
           className="composer-project-clear"
-          title={t("取消关联项目", "Unlink project")}
           aria-label={t(`取消关联项目 ${project.name}`, `Unlink project ${project.name}`)}
           disabled={disabled || pending}
           onClick={() => choose(NO_PROJECT)}

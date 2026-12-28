@@ -328,7 +328,7 @@ export interface TranslateState {
 }
 
 export type TranslationOverlayState =
-  | { kind: "page"; tabId: string; token: number; options: PageTranslationOptions; canTranslatePage: boolean; hover: boolean; hoverKey: TranslationHoverKey; autoTranslate: boolean; siteRule: TranslationSiteRule; hasSite: boolean; hasHover: boolean; job: TranslateState | null; detected: TranslationLanguage | null }
+  | { kind: "page"; tabId: string; token: number; options: PageTranslationOptions; canTranslatePage: boolean; pending: boolean; hover: boolean; hoverKey: TranslationHoverKey; autoTranslate: boolean; siteRule: TranslationSiteRule; hasSite: boolean; hasHover: boolean; job: TranslateState | null; detected: TranslationLanguage | null }
   | { kind: "selection-tool"; tabId: string; token: number }
   | { kind: "selection-card"; tabId: string; token: number; text: string; sourceLanguage: TranslationLanguage | null; target: TranslationLanguage; view: "translation" | "context"; phase: "translating" | "translated" | "failed"; translation: string; error?: string };
 

@@ -197,6 +197,15 @@ export class TranslateManager {
     return isWebUrl(url) && !blockedTaskHost(url, this.options.blockedSites()) && translationSiteRule(url, this.options.preferences()) !== "disabled";
   }
 
+  /** True while a main-frame navigation has started and not committed: the document on screen is
+   * about to be replaced, so nothing is spent on it. Starting here used to translate the outgoing
+   * page and leave a translation state behind for a page that never showed it. It reads the tab's
+   * pending address, which a commit or a stopped navigation clears; an aborted navigation that never
+   * reports a stop would keep the command held back with it. */
+  private navigating(tabId: string): boolean {
+    return Boolean(this.options.tabs.tab(tabId)?.pendingUrl);
+  }
+
   private visualSettings(tabId: string) {
     const { preset, customStyle, styleText } = this.options.preferences();
     return { display: this.settings(tabId).display, preset, customStyle, styleText };
@@ -206,6 +215,9 @@ export class TranslateManager {
   async documentReady(tabId: string): Promise<void> {
     const tab = this.options.tabs.tab(tabId);
     if (!tab || tab.navigationError || this.options.tabs.activeTabId() !== tabId) return;
+    // A document that is about to be replaced must not be recorded as readied: a navigation that is
+    // stopped afterwards leaves the same key, and the rule would never be evaluated again.
+    if (this.navigating(tabId)) return;
     const wc = tab.view.webContents;
     if (!this.canTranslate(wc)) return;
     const prefs = this.options.preferences();
@@ -272,6 +284,9 @@ export class TranslateManager {
   handleShortcut(tabId: string, input: Electron.Input): boolean {
     const tab = this.options.tabs.tab(tabId);
     if (!tab || !shortcutMatches(input, this.options.preferences().shortcut) || !this.canTranslate(tab.view.webContents)) return false;
+    // The command is held back while a navigation is pending; the panel says why instead of the key
+    // doing nothing at all.
+    if (this.navigating(tabId)) { this.openPanel(tabId); return true; }
     if (this.entries.get(tabId)?.phase === "failed") void this.retry(tabId);
     else if (this.pageHadTranslation(tabId)) void this.restore(tabId);
     else void this.start(tabId);
@@ -366,6 +381,16 @@ export class TranslateManager {
 
   closed(tabId: string): void { this.navigated(tabId); }
 
+  /** A new document committed. What a pending navigation left behind (a panel opened meanwhile, a
+   * job that raced the commit) belongs to a page that no longer exists. */
+  committed(tabId: string): void { this.navigated(tabId); }
+
+  /** A pending navigation ended without committing (Esc, stop): the overlay's loading state is stale. */
+  refresh(tabId?: string): void {
+    if (tabId && this.panel?.tabId !== tabId && this.selection?.tabId !== tabId) return;
+    this.publish();
+  }
+
   urlChanged(tabId: string): void {
     this.readied.delete(tabId);
     const contents = this.options.tabs.tab(tabId)?.view.webContents;
@@ -383,7 +408,7 @@ export class TranslateManager {
   async start(tabId: string, showPanel = true): Promise<void> {
     const tab = this.options.tabs.tab(tabId);
     const previous = this.entries.get(tabId);
-    if (!tab || tab.navigationError || !this.canTranslate(tab.view.webContents) || (previous && previous.phase !== "failed")) return;
+    if (!tab || tab.navigationError || this.navigating(tabId) || !this.canTranslate(tab.view.webContents) || (previous && previous.phase !== "failed")) return;
     if (showPanel && this.panel?.tabId !== tabId) this.openPanel(tabId);
     const settings = this.settings(tabId);
     if (settings.source === settings.target) return;
@@ -614,7 +639,7 @@ export class TranslateManager {
   selectionGesture(tabId: string): void {
     clearTimeout(this.selectionTimer);
     const contents = this.options.tabs.tab(tabId)?.view.webContents;
-    if (!contents || !this.selectionAllowed(contents)) return;
+    if (!contents || this.navigating(tabId) || !this.selectionAllowed(contents)) return;
     this.selectionTimer = setTimeout(() => void this.readSelection(tabId), 50);
   }
 
@@ -625,7 +650,7 @@ export class TranslateManager {
   async readSelection(tabId: string, manual?: PageContextMenu): Promise<void> {
     clearTimeout(this.selectionTimer);
     const tab = this.options.tabs.tab(tabId);
-    if (!tab || !this.options.tabs.pageViewPaints(tabId)) return;
+    if (!tab || this.navigating(tabId) || !this.options.tabs.pageViewPaints(tabId)) return;
     const contents = tab.view.webContents;
     if (!this.selectionAllowed(contents, !manual)) return;
     if (this.panel && !manual) return;
@@ -750,7 +775,7 @@ export class TranslateManager {
 
   private async translateHovered({ x, y, tabId }: NonNullable<TranslateManager["pointer"]>): Promise<void> {
     const tab = this.options.tabs.tab(tabId);
-    if (!tab || !this.options.tabs.pageViewPaints(tabId) || this.entries.has(tabId) || this.hoverJobs.has(tabId)) return;
+    if (!tab || this.navigating(tabId) || !this.options.tabs.pageViewPaints(tabId) || this.entries.has(tabId) || this.hoverJobs.has(tabId)) return;
     const contents = tab.view.webContents;
     if (!this.options.preferences().hover || !this.canTranslate(contents) || this.selection) return;
     const settings = this.settings(tabId);
@@ -854,7 +879,7 @@ export class TranslateManager {
       const hasSite = Boolean(contents && !contents.isDestroyed() && isWebUrl(contents.getURL()));
       const prefs = this.options.preferences();
       this.options.publish({ kind: "page", tabId, token, options: { source, target, display }, canTranslatePage, detected, hover, hoverKey,
-        hasSite, siteRule: hasSite && contents ? translationSiteRule(contents.getURL(), prefs) : "default", autoTranslate: prefs.autoTranslate,
+        hasSite, pending: this.navigating(tabId), siteRule: hasSite && contents ? translationSiteRule(contents.getURL(), prefs) : "default", autoTranslate: prefs.autoTranslate,
         job: this.stateOf(tabId) ?? null, hasHover: this.hoverResults.has(tabId) }, anchor);
       return;
     }

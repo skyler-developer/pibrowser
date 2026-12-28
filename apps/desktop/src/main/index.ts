@@ -69,6 +69,7 @@ import { SerializedQueue } from "./serialized-queue";
 import { isManagedSessionFilePath } from "./session-file";
 import { clampHistoryColumnWidth } from "../shared/history-column";
 import { HOME_URL, TabManager, type PageContextMenu } from "./tabs";
+import { attachFaviconProtocol, favicons } from "./favicons";
 import { StatusBubble } from "./status-bubble";
 import { ShellTooltip } from "./shell-tooltip";
 import { PermissionPromptView } from "./permission-prompt-view";
@@ -287,7 +288,9 @@ export class ShellApp {
     private readonly userData: string,
   ) {
     // app.getPath("downloads") follows the OS's real Downloads folder, including Windows folder redirection.
-    this.settingsStore = new SettingsStore(userData, safeStorageKeyEncryption, join(app.getPath("downloads"), "PI 浏览器"));
+    // A packaged build defaults the external Agent CLI on; unpackaged dev and verify runs stay off
+    // so a throwaway profile never installs a dev launcher over ~/.local/bin/pibrowser-cli.
+    this.settingsStore = new SettingsStore(userData, safeStorageKeyEncryption, join(app.getPath("downloads"), "PI 浏览器"), app.isPackaged);
     this.tasks = new TaskStore(userData, () => this.runningTaskIds());
     this.companion = new CompanionService({
       userData,
@@ -361,7 +364,7 @@ export class ShellApp {
 
   private runScheduledTask(owner: Shell, task: ScheduleDraft): Promise<string> {
     return owner.agent.prompt(task.prompt, {
-      title: task.name, mode: "local", source: null, sourceDetached: true, taskPagesOnly: true,
+      title: task.name, mode: "local", source: null, sourceDetached: true, taskPagesOnly: true, builtinByDesign: true,
     });
   }
 
@@ -382,14 +385,16 @@ export class ShellApp {
   async start(): Promise<void> {
     this.settings = this.settingsStore.load();
     nativeTheme.themeSource = this.settings.theme;
-    const updateWindowBackgrounds = () => {
-      for (const { win } of this.shells.values()) {
+    const applyColorScheme = () => {
+      for (const { win, tabs } of this.shells.values()) {
         win.setBackgroundColor(shellBackgroundColor());
         if (IS_WINDOWS) win.setTitleBarOverlay(windowControlsOverlay());
+        // The scheme also decides the task group home's icon, which the summaries carry.
+        tabs.refresh();
       }
     };
-    nativeTheme.on("updated", updateWindowBackgrounds);
-    app.once("will-quit", () => nativeTheme.off("updated", updateWindowBackgrounds));
+    nativeTheme.on("updated", applyColorScheme);
+    app.once("will-quit", () => nativeTheme.off("updated", applyColorScheme));
     // Network logs die with their tabs; whatever is on disk is from a crashed or killed previous run.
     await NetworkLog.purge(this.userData);
     await ConsoleLog.purge(this.userData);
@@ -416,6 +421,7 @@ export class ShellApp {
     this.attachSession(browserSession);
     // The shell's own views use the default session, separate from the browser-tab partitions.
     session.defaultSession.setUserAgent(SHELL_USER_AGENT);
+    attachFaviconProtocol(session.defaultSession);
     this.chromeExtensions = new ChromeExtensionHost({
       userData: this.userData,
       partition: MAIN_PARTITION,
@@ -449,8 +455,8 @@ export class ShellApp {
     this.registerIpc();
     this.chromeExtensionsReady = this.chromeExtensions.start();
     await this.chromeExtensionsReady;
-    // External Agent CLI control plane (ADR 0028), off by default: the settings switch is the
-    // explicit act; failing to start never blocks the browser, the CLI just reports it down.
+    // External Agent CLI control plane (ADR 0028): failing to start never blocks the browser, the
+    // CLI just reports it down.
     app.once("will-quit", () => {
       this.cliShuttingDown = true;
       this.stopExternalAgentCli();
@@ -1088,6 +1094,9 @@ export class ShellApp {
     const tabs = new TabManager({
       contentView: win.contentView,
       partition: options.partition,
+      // A task page's network policy also decides which icons the shell may fetch for it: the icon
+      // request is the host's own, so nothing else would apply the site's blocklist to it.
+      faviconAllowed: (contents, url) => !this.taskPagePolicies.has(contents.id) || !blockedTaskHost(url, this.settings.blockedSites),
       // Tabbit names the group 任务：<conversation title>; without a title the strips fall back.
       taskGroupName: (conversation) => {
         const title = this.tasks.titleForSession(conversation);
@@ -1124,7 +1133,11 @@ export class ShellApp {
         shellRecord.translate?.pageScrolled();
         shellRecord.translate?.scheduleViewport();
       },
-      onPageLoaded: (tabId) => void shellRecord.translate?.documentReady(tabId),
+      onPageLoaded: (tabId) => {
+        void shellRecord.translate?.documentReady(tabId);
+        // A stopped navigation (Esc) leaves the overlay's loading state stale.
+        shellRecord.translate?.refresh(tabId);
+      },
       onPageSelectionGesture: (tabId) => shellRecord.translate?.selectionGesture(tabId),
       onPageModifier: (tabId, input) => {
         if (!input.isAutoRepeat && !input.isComposing) shellRecord.translate?.hoverKey(input.code === "Backquote" ? "Backquote" : input.key, input.type === "keyDown");
@@ -1159,6 +1172,7 @@ export class ShellApp {
         shellRecord.translate?.navigated(tabId);
         this.cancelPermissions(tabId, "navigated");
       },
+      onPageCommitted: (tabId) => shellRecord.translate?.committed(tabId),
       onMainFrameUrlChanged: (tabId) => shellRecord.translate?.urlChanged(tabId),
       onTabClosed: (tabId) => {
         shellRecord.translate?.closed(tabId);
@@ -1273,6 +1287,7 @@ export class ShellApp {
       networkDir: networkLog.root,
       consoleDir: consoleLog.root,
       settings: () => this.agentSettings(),
+      savedBackend: () => ({ id: this.settings.agentBackend, model: this.settings.agentBackendModel }),
       tabs,
       tasks: this.tasks,
       verifyElementReferences: (references, detached) => elementPicker.verifyReferences(references, detached),
@@ -1397,7 +1412,7 @@ export class ShellApp {
   }
 
   /** Stack the toolbar menu over native pages without changing their bounds or visibility. */
-  private popupBrowserMenu(owner: Shell, right: unknown, bottom: unknown, focusLast: unknown, canFindInPage: unknown): Promise<BrowserMenuResult> {
+  private popupBrowserMenu(owner: Shell, right: unknown, bottom: unknown, focusLast: unknown, canFindInPage: unknown, pointerOpen: unknown): Promise<BrowserMenuResult> {
     const anchor = finitePoint(right, bottom);
     if (!anchor || owner.browserMenu) return Promise.resolve(null);
     const { win, tabs } = owner;
@@ -1422,6 +1437,7 @@ export class ShellApp {
       extensions: owner.temporary ? null : { tabId: active?.webContentsId ?? -1, x, y },
       pluginCommands: toolbar.map(({ label, needsTab }) => ({ label, enabled: !needsTab || Boolean(active) })),
       focusLast: focusLast === true,
+      pointerOpen: pointerOpen === true,
       maxHeight,
     };
     const view = new WebContentsView({ webPreferences: {
@@ -2138,6 +2154,8 @@ export class ShellApp {
       blockedSites: this.settings.blockedSites,
       warnBeforeQuit: this.settings.warnBeforeQuit,
       externalAgentCli: this.settings.externalAgentCli,
+      agentBackend: this.settings.agentBackend,
+      agentBackendModel: this.settings.agentBackendModel,
       externalAgentCliInstall: this.cliInstallView(),
       searchEngine: this.settings.searchEngine,
       alwaysShowFullUrls: this.settings.alwaysShowFullUrls,
@@ -2597,7 +2615,9 @@ export class ShellApp {
     ipcMain.handle(IPC.BROWSER_HISTORY_RELOAD, perWindow((s, tabId) => s.win.webContents.send(IPC.BROWSER_HISTORY_RELOAD, tabId)));
     ipcMain.handle(IPC.BOOKMARKS_LIST, () => this.bookmarks.list());
     ipcMain.handle(IPC.BOOKMARKS_ADD, (_e, title: string, url: string, favicon: string | null) =>
-      this.bookmarks.add(String(title), String(url), favicon ? String(favicon) : null),
+      // A tab's icon address only means something while its bytes are cached, so a bookmark keeps
+      // the bytes instead of the address (favicons.ts).
+      this.bookmarks.add(String(title), String(url), favicon ? favicons.selfContained(String(favicon)) : null),
     );
     ipcMain.handle(IPC.BOOKMARKS_REMOVE, (_e, id: number) => this.bookmarks.remove(Number(id)));
     // The bookmarks bar sits above the page views, so its menus are native menus the main process opens.
@@ -2753,7 +2773,7 @@ export class ShellApp {
 
     ipcMain.handle(IPC.SHELL_POPUP_TAB_MENU, perWindow((s, id, items) => this.popupTabMenu(s, String(id), items)));
     ipcMain.handle(IPC.SHELL_POPUP_PRODUCT_MENU, perWindow((s, request) => this.popupProductMenu(s, request)));
-    ipcMain.handle(IPC.SHELL_POPUP_BROWSER_MENU, perWindow((s, right, bottom, focusLast, canFindInPage) => this.popupBrowserMenu(s, right, bottom, focusLast, canFindInPage)));
+    ipcMain.handle(IPC.SHELL_POPUP_BROWSER_MENU, perWindow((s, right, bottom, focusLast, canFindInPage, pointerOpen) => this.popupBrowserMenu(s, right, bottom, focusLast, canFindInPage, pointerOpen)));
     ipcMain.handle(IPC.SHELL_DISMISS_BROWSER_MENU, perWindow((s, restore) => s.browserMenu?.close(restore === true ? "restore-focus" : null)));
     ipcMain.handle(IPC.SHELL_GET_LAYOUT, perWindow((s) => this.layoutState(s)));
     ipcMain.handle(IPC.SHELL_SET_RAIL_COLLAPSED, perWindow((s, collapsed) => {
@@ -2941,9 +2961,9 @@ export class ShellApp {
 
     ipcMain.handle(IPC.SETTINGS_OPEN, perWindow((s) => s.tabs.openInternalPage("settings")));
     ipcMain.handle(IPC.SETTINGS_GET, () => this.settingsView());
-    ipcMain.handle(IPC.SETTINGS_SAVE, (_e, next: unknown) => this.settingsUpdates.run(async () => {
+    ipcMain.handle(IPC.SETTINGS_SAVE, (_e, next: unknown, expect?: unknown) => this.settingsUpdates.run(async () => {
       const previousMode = this.settings.defaultMode;
-      this.settings = this.settingsStore.update(this.settings, next);
+      this.settings = this.settingsStore.update(this.settings, next, expect);
       this.rebuildMenu();
       // A changed default mode applies to every window's new conversations now (the settings page's
       // defaults are for new tasks); a save that leaves it alone keeps each window's composer choice.

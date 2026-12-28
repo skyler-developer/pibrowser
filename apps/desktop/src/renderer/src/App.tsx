@@ -110,6 +110,9 @@ export function App({ productPlugins, workbenchPages, pageContextActions }: { pr
   const [importPrompt, setImportPrompt] = useState<{ known: boolean; pending: boolean }>({ known: false, pending: false });
   const [bookmarks, setBookmarks] = useState<BookmarkEntry[]>([]);
   const [modelView, setModelView] = useState<ModelSelectionView | null>(null);
+  /** Which Agent the settings page selected for the panel's next message (ADR 0040); null until the
+   * first settings snapshot arrives, which the panel reads as the built-in agent. */
+  const [agentBackend, setAgentBackend] = useState<{ id: string; model: string } | null>(null);
   const [findOpen, setFindOpen] = useState(false);
   const findTrigger = useRef<HTMLElement | null>(null);
   const activeDownloads = useActiveDownloadCount();
@@ -300,23 +303,38 @@ export function App({ productPlugins, workbenchPages, pageContextActions }: { pr
   // Settings can change with the tab in the background or in another window.
   useEffect(() => {
     let request = 0;
+    let attempts = 0;
+    let retry: number | null = null;
     const refresh = () => {
+      // One read at a time: a retry another read superseded must not fire later.
+      if (retry !== null) {
+        window.clearTimeout(retry);
+        retry = null;
+      }
       const id = ++request;
       void window.piBrowser.settings.get().then((view) => {
       if (id !== request) return;
+      attempts = 0;
       setModelView({
         selectedModel: view.selectedModel,
         modelByProvider: view.modelByProvider,
         customProviders: view.customProviders,
         hasApiKeys: view.hasApiKeys,
       });
+      setAgentBackend({ id: view.agentBackend, model: view.agentBackendModel });
       setImportPrompt({ known: true, pending: view.chromeImportPrompt });
       setBlockedSites(view.blockedSites);
-      }).catch(() => undefined);
+      }).catch(() => {
+        // A snapshot that could not be read leaves the window on the built-in agent, which is not
+        // what the settings say: retry a few times before waiting for the next settings change.
+        if (id !== request || attempts >= 3) return;
+        retry = window.setTimeout(refresh, 1000 * 2 ** attempts);
+        attempts += 1;
+      });
     };
-    const off = window.piBrowser.settings.onChanged(refresh);
+    const off = window.piBrowser.settings.onChanged(() => { attempts = 0; refresh(); });
     refresh();
-    return () => { ++request; off(); };
+    return () => { ++request; if (retry !== null) window.clearTimeout(retry); off(); };
   }, []);
 
   // Saves a selection picked in the panel's model switcher; the switcher keeps its previous
@@ -484,7 +502,7 @@ export function App({ productPlugins, workbenchPages, pageContextActions }: { pr
     setFindOpen(true);
   }, [internalActive, internalSearch]);
 
-  const toggleBrowserMenu = async (trigger: HTMLButtonElement, focusLast = false) => {
+  const toggleBrowserMenu = async (trigger: HTMLButtonElement, focusLast = false, pointerOpen = false) => {
     if (browserMenuPending.current) {
       void window.piBrowser.shell.dismissBrowserMenu(true).catch(() => undefined);
       return;
@@ -496,7 +514,7 @@ export function App({ productPlugins, workbenchPages, pageContextActions }: { pr
     browserMenuPending.current = true;
     setBrowserMenuOpen(true);
     try {
-      const action = await window.piBrowser.shell.popupBrowserMenu(right, bottom + 4, focusLast, canFindInPage);
+      const action = await window.piBrowser.shell.popupBrowserMenu(right, bottom + 4, focusLast, canFindInPage, pointerOpen);
       if (!action) return;
       trigger.focus({ preventScroll: true });
       switch (action) {
@@ -644,7 +662,7 @@ export function App({ productPlugins, workbenchPages, pageContextActions }: { pr
           </button> : null}
           <button ref={browserMenuTrigger} type="button" className="nav browser-menu-trigger" aria-haspopup="menu" aria-expanded={browserMenuOpen}
             aria-label={activeDownloads ? t(`浏览器菜单，${activeDownloads} 个未完成的下载`, `Browser menu, ${activeDownloads} downloads in progress`) : t("浏览器菜单", "Browser menu")}
-            onClick={(event) => void toggleBrowserMenu(event.currentTarget)}
+            onClick={(event) => void toggleBrowserMenu(event.currentTarget, false, event.detail > 0)}
             onKeyDown={(event) => {
               if (event.nativeEvent.isComposing || !["ArrowDown", "ArrowUp"].includes(event.key)) return;
               event.preventDefault();
@@ -716,7 +734,7 @@ export function App({ productPlugins, workbenchPages, pageContextActions }: { pr
       <aside id="agent-sidebar" className={`sidebar ${workbenchSurface ? "new-tab-surface" : ""} ${workbenchPageActive ? "workspace-navigation-layer" : ""}`}
         hidden={sidebarWidth <= 0 && !newTabSurface && !showWorkbenchDrawer} aria-label={t("AI 助手", "AI assistant")}
         style={workbenchSurface ? { "--history-column-width": `${historyColumnWidth}px` } as CSSProperties : { width: sidebarWidth }}>
-        <AgentPanel ref={panel} variant={newTabSurface ? "newTab" : "sidebar"} inert={(!sidebarVisible && !newTabSurface) || (overlay === "taskHistory" && !newTabSurface)} modelView={modelView} onModelSave={saveModelSelection} onOpenSettings={() => openSettings()} activeTab={internalActive ? undefined : active} historyOpen={overlay === "taskHistory"} onToggleHistory={(trigger) => { if (overlayRef.current === "taskHistory") closeOverlay(); else openOverlay("taskHistory", trigger); }} onPromptSent={() => { if (overlayRef.current === "taskHistory" && !newTabSurface) closeOverlay(false); }}
+        <AgentPanel ref={panel} variant={newTabSurface ? "newTab" : "sidebar"} inert={(!sidebarVisible && !newTabSurface) || (overlay === "taskHistory" && !newTabSurface)} modelView={modelView} agentBackend={agentBackend} onModelSave={saveModelSelection} onOpenSettings={() => openSettings()} activeTab={internalActive ? undefined : active} historyOpen={overlay === "taskHistory"} onToggleHistory={(trigger) => { if (overlayRef.current === "taskHistory") closeOverlay(); else openOverlay("taskHistory", trigger); }} onPromptSent={() => { if (overlayRef.current === "taskHistory" && !newTabSurface) closeOverlay(false); }}
           pageContextActions={blockedTaskHost(active?.url ?? "", blockedSites) ? undefined : pageContextActions} />
         {workbenchPageActive && overlay === "taskHistory" ? <button type="button" tabIndex={-1} className="workspace-navigation-backdrop" aria-label={t("收起侧边栏", "Collapse sidebar")}
           onPointerDown={(event) => event.preventDefault()} onClick={() => closeOverlay()} /> : null}

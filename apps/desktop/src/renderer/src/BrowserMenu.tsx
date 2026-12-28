@@ -17,6 +17,8 @@ export function BrowserMenu({ api }: { api: BrowserMenuPopupApi }) {
 
 function BrowserMenuList({ api, state }: { api: BrowserMenuPopupApi; state: BrowserMenuState }) {
   const [extensionsOpen, setExtensionsOpen] = useState(false);
+  /** Set while the menu was opened by a click: the focused first row shows no ring until a key moves the focus. */
+  const [pointerOpen, setPointerOpen] = useState(state.pointerOpen);
   const surface = useRef<HTMLDivElement>(null);
   const extensionsTrigger = useRef<HTMLButtonElement>(null);
   const previousPanel = useRef(false);
@@ -53,6 +55,8 @@ function BrowserMenuList({ api, state }: { api: BrowserMenuPopupApi; state: Brow
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+    // From the first navigation key on, the ring marks the keyboard position again.
+    if (["ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) setPointerOpen(false);
     if (event.key === "Escape" || (event.key === "ArrowLeft" && extensionsOpen)) {
       event.preventDefault();
       if (extensionsOpen) setExtensionsOpen(false);
@@ -102,7 +106,7 @@ function BrowserMenuList({ api, state }: { api: BrowserMenuPopupApi; state: Brow
   const extensions = state.extensions;
 
   return (
-    <div className="browser-menu" ref={surface} role="menu" aria-label={extensionsOpen ? t("扩展", "Extensions") : t("浏览器菜单", "Browser menu")}
+    <div className="browser-menu" ref={surface} role="menu" aria-label={extensionsOpen ? t("扩展", "Extensions") : t("浏览器菜单", "Browser menu")} data-pointer-open={pointerOpen ? "" : undefined}
       style={{ maxHeight: state.maxHeight }} onKeyDown={onKeyDown}>
       {extensionsOpen && extensions ? <>
         <button className="browser-menu-row" type="button" role="menuitem" tabIndex={-1} data-menu-action="back" onClick={() => setExtensionsOpen(false)}>

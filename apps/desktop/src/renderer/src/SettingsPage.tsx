@@ -13,6 +13,10 @@ import { ChromeImportSettings } from "./ChromeImportSettings";
 import { CompanionSettings } from "./CompanionSettings";
 
 type Section = "ai" | "appearance" | "privacy" | "import" | "shortcuts" | "plugins";
+/** 插件设置暂时不展示（2026-12-28 用户要求）：插件实现的 UI 体验差，待优化。恢复展示时改回 true。 */
+const SHOW_PLUGIN_SETTINGS = false;
+/** A typed edit saves itself after a short pause, so no field needs an explicit commit. */
+const AUTO_SAVE_DELAY_MS = 600;
 /** Another part of the shell asks the page to open on one section; `sequence` tells a new request from one already handled. */
 export type SettingsSectionRequest = { sequence: number; section: "import" };
 type SaveState = "saved" | "dirty" | "saving" | "error";
@@ -139,8 +143,8 @@ function NoticeText({ notice, scope }: { notice: Notice | null; scope: Notice["s
   return <p className={`settings-notice ${notice.tone}`} role={notice.tone === "error" ? "alert" : "status"}>{notice.text}</p>;
 }
 
-// The settings tab is drawn by the shell. Preferences apply immediately; text fields commit on
-// blur/Enter or when the user leaves the tab.
+// The settings tab is drawn by the shell. Preferences apply immediately; typed text saves itself
+// after a short pause, and blur/Enter or leaving the tab still commits whatever is pending.
 export function SettingsPage({ tabId, visible, temporary, productPluginOptions, sectionRequest, onOpenExtensions }: {
   tabId: string;
   visible: boolean;
@@ -178,6 +182,7 @@ export function SettingsPage({ tabId, visible, temporary, productPluginOptions, 
   const mounted = useRef(true);
   const actionPending = useRef(false);
   const themeRequest = useRef(0);
+  const autoSaveTimer = useRef<number | null>(null);
   const bodyRef = useRef<HTMLElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const clearTriggerRef = useRef<HTMLButtonElement>(null);
@@ -262,6 +267,10 @@ export function SettingsPage({ tabId, visible, temporary, productPluginOptions, 
 
   const persist = useCallback(async (reportValidation = false): Promise<boolean> => {
     if (!draftRef.current) return false;
+    if (autoSaveTimer.current !== null) {
+      window.clearTimeout(autoSaveTimer.current);
+      autoSaveTimer.current = null;
+    }
     while (savePromise.current) {
       const pending = savePromise.current;
       const saved = await pending;
@@ -331,14 +340,20 @@ export function SettingsPage({ tabId, visible, temporary, productPluginOptions, 
     }
   }, []);
 
-  const updateDraft = (patch: Partial<AppSettingsUpdate>, saveImmediately = false) => {
+  const updateDraft = (patch: Partial<AppSettingsUpdate>, saveImmediately = false, commitOnly = false) => {
     if (!draftRef.current) return;
     const next = { ...draftRef.current, ...patch };
     draftRef.current = next;
     setDraft(next);
     setSaveState("dirty");
     setSaveError("");
+    if (autoSaveTimer.current !== null) window.clearTimeout(autoSaveTimer.current);
+    autoSaveTimer.current = null;
+    // Every edit saves by default (2026-12-28): switches and selects at once, typed text after a pause.
+    // A field whose value has a side effect on disk (the deliverables folder is created for it) is
+    // committed by the user instead: a half-typed path must not become a folder after a pause.
     if (saveImmediately) void persist();
+    else if (!commitOnly) autoSaveTimer.current = window.setTimeout(() => { autoSaveTimer.current = null; void persist(); }, AUTO_SAVE_DELAY_MS);
   };
 
   const commitOnEnter = (event: ReactKeyboardEvent<HTMLInputElement>) => {
@@ -416,7 +431,7 @@ export function SettingsPage({ tabId, visible, temporary, productPluginOptions, 
   });
 
   const searchItems = useMemo(() => [
-    ...SEARCH_ITEMS.filter((item) => !temporary || item.target !== "settings-mobile-endpoint"),
+    ...SEARCH_ITEMS.filter((item) => (!temporary || item.target !== "settings-mobile-endpoint") && (SHOW_PLUGIN_SETTINGS || item.section !== "plugins")),
     {
       open: onOpenExtensions,
       label: t("扩展管理页", "Extensions page"),
@@ -488,14 +503,9 @@ export function SettingsPage({ tabId, visible, temporary, productPluginOptions, 
   };
 
   const currentSection = SECTIONS.find((item) => item.id === section) ?? SECTIONS[0]!;
-  const saveText = saveState === "saving" ? t("正在保存…", "Saving…") : saveState === "dirty" ? t("有未保存的更改", "Unsaved changes") : saveState === "error" ? t("设置未保存", "Settings not saved") : t("所有更改已保存", "All changes saved");
 
   return (
     <div className="settings" hidden={!visible} onKeyDown={onSurfaceKeyDown}>
-      <header className="settings-head">
-        <h1 id="settings-title">{t("设置", "Settings")}</h1>
-        <span className={`settings-save-state ${saveState}`} role="status" aria-live="polite">{saveText}</span>
-      </header>
       <div className="settings-layout">
         <aside className="settings-sidebar">
           <div className="settings-search">
@@ -538,7 +548,7 @@ export function SettingsPage({ tabId, visible, temporary, productPluginOptions, 
             ) : null}
           </div>
           <nav className="settings-nav" aria-label={t("设置分组", "Settings sections")}>
-            {SECTIONS.map((item) => (
+            {SECTIONS.filter((item) => item.id !== "plugins" || SHOW_PLUGIN_SETTINGS).map((item) => (
               <button key={item.id} className={section === item.id ? "on" : ""} aria-current={section === item.id ? "page" : undefined} onClick={() => selectSection(item.id)}>
                 <SettingsIcon name={item.icon} />
                 <span>{item.label}</span>
@@ -546,7 +556,7 @@ export function SettingsPage({ tabId, visible, temporary, productPluginOptions, 
             ))}
           </nav>
         </aside>
-        <main className="settings-body" ref={bodyRef} aria-labelledby="settings-title" tabIndex={-1}>
+        <main className="settings-body" ref={bodyRef} aria-label={t("设置", "Settings")} tabIndex={-1}>
           <div className="settings-content" key={section}>
             <header className="settings-page-heading">
               <h3>{currentSection.label}</h3>
@@ -587,13 +597,13 @@ export function SettingsPage({ tabId, visible, temporary, productPluginOptions, 
                   </SettingRow>
                   <SettingRow id="settings-workspace" title={t("交付目录", "Deliverables folder")} description={t("Agent 生成的文件保存在这里。任务发起时，此目录路径会作为工作目录信息提供给所选模型。", "Files the agent produces are saved here. When a task starts, this folder is given to the chosen model as the working directory.")} stacked>
                     <div className="settings-directory-editor">
-                      <input id="settings-workspace" aria-describedby="settings-workspace-description" value={draft.workspaceDir} spellCheck={false} onChange={(event) => updateDraft({ workspaceDir: event.target.value })} onBlur={() => void persist(true)} onKeyDown={commitOnEnter} />
+                      <input id="settings-workspace" aria-describedby="settings-workspace-description" value={draft.workspaceDir} spellCheck={false} onChange={(event) => updateDraft({ workspaceDir: event.target.value }, false, true)} onBlur={() => void persist(true)} onKeyDown={commitOnEnter} />
                       <button className="settings-button" onClick={() => void pickDirectory()} disabled={!!busy}>{busy === t("选择交付目录", "Choose the deliverables folder") ? t("正在选择…", "Choosing…") : t("选择目录…", "Choose folder…")}</button>
                     </div>
                     <NoticeText notice={notice} scope="directory" />
                   </SettingRow>
                   {!temporary ? <CompanionSettings /> : null}
-                  <BackendSettings />
+                  <BackendSettings visible={visible} />
                   <SettingRow id="settings-external-cli" title={t("外部 Agent 命令行（pibrowser-cli）", "External agent CLI (pibrowser-cli)")} description={t("允许本机其他 Agent（Codex、Claude Code 等）通过命令行复用本浏览器的登录态执行网页任务，权限与面板本机任务相同。开启后会把 pibrowser-cli 启动器安装到 ~/.local/bin（Windows 为 %USERPROFILE%\\.local\\bin\\pibrowser-cli.cmd）；给外部 Agent 安装使用说明需运行一次 pibrowser-cli skill install。", "Lets other agents on this computer (Codex, Claude Code, …) drive this browser's logins over the CLI, with the same permissions as panel local tasks. Turning this on installs the pibrowser-cli launcher in ~/.local/bin (%USERPROFILE%\\.local\\bin\\pibrowser-cli.cmd on Windows); run pibrowser-cli skill install once to give those agents the usage skill.")} stacked>
                     <div className="settings-cli-row">
                       <SettingToggle id="settings-external-cli" checked={draft.externalAgentCli} onChange={(externalAgentCli) => updateDraft({ externalAgentCli }, true)} />
@@ -604,6 +614,7 @@ export function SettingsPage({ tabId, visible, temporary, productPluginOptions, 
                         {view.externalAgentCliInstall.installed ? (
                           <p className="settings-status-line">{t("验证：", "Verify: ")}<code>{view.externalAgentCliInstall.verifyCommand}</code></p>
                         ) : null}
+                        <p className="settings-status-line">{t("安装版默认开启：开启期间本机会常驻一个只监听本机的控制面（unix socket / 命名管道，每次启动轮换令牌），同一用户下的其他进程可凭令牌驱动浏览器；关闭开关只停控制面，启动器保留。", "On by default in installed builds: while it is on, a local-only control plane keeps running (unix socket / named pipe, token rotated at every start), so other processes of the same user can drive the browser with that token; turning it off stops the control plane and keeps the launcher.")}</p>
                       </div>
                     </div>
                   </SettingRow>

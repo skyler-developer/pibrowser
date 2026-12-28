@@ -1,7 +1,7 @@
 // Tab management for the shell: one WebContentsView per tab, stacked in the window's content view.
 // The agent process identifies tabs by CDP target id, so each tab records its target id at creation.
 
-import { dialog, nativeImage, WebContentsView, type Rectangle, type View, type WebContents } from "electron";
+import { dialog, nativeImage, nativeTheme, session, WebContentsView, type Rectangle, type View, type WebContents } from "electron";
 import { randomUUID } from "node:crypto";
 import type { TabInfo } from "@pibrowser/agent-core";
 import productLogo from "../renderer/src/assets/product-logo.png?inline";
@@ -10,6 +10,7 @@ import { sessionTitleOverride } from "../shared/session-title";
 import { externalProtocolOf, resolveInput, safeDecodeURIComponent } from "./address";
 import type { PageMenuContext } from "./page-menu";
 import { describeNavigationError } from "./error-page";
+import { favicons } from "./favicons";
 import type { NetworkLog, TabNetworkLog } from "./network-log";
 import type { ConsoleLog, TabConsoleLog } from "./console-log";
 import { taskPageCommand } from "./task-page-cdp";
@@ -104,6 +105,13 @@ function asksBeforeUnload(tab: Tab): boolean {
   return !tab.releaseTask && !tab.borrowedForTask && !tab.taskCloseUnderway;
 }
 
+/** Whether a page's address may be sent as the Referer of its own icon request, the way a browser
+ * sends it. An internal or blank document has no address to refer from. */
+function isReferablePageUrl(url: string): boolean {
+  const protocol = URL.parse(url)?.protocol;
+  return protocol === "http:" || protocol === "https:" || protocol === "file:";
+}
+
 const MAX_CLOSED_TABS = 25;
 /** Delayed second read of a tab's selection after a click (F1), in ms: long enough for the page's
  * own click handlers to have cleared a selection, short enough to feel like it vanished at once. */
@@ -119,6 +127,9 @@ export interface TabManagerOptions {
   bounds: ContentBounds;
   /** Session partition for every tab. Without a `persist:` prefix it is in-memory only. */
   partition: string;
+  /** Whether the shell may fetch this icon for the page. A task page's own network policy answers:
+   * the icon request is the host's, so nothing else would apply the site's blocklist to it. */
+  faviconAllowed?: (contents: WebContents, url: string) => boolean;
   /** Resolves the display name of a task group (a conversation, by session file) for the strips. */
   taskGroupName?: (conversation: string) => string | undefined;
   /** The search engine new searches go to (settings, matrix decision). */
@@ -182,6 +193,9 @@ export interface TabManagerOptions {
   /** A tab's main frame started navigating to a new document (not an in-page navigation): what the
    * page carried is gone; the shell resets per-page state (page translation). */
   onMainFrameNavigated?: (tabId: string) => void;
+  /** A tab's main frame committed a new document: nothing of the outgoing one may survive, including
+   * what a pending navigation left behind (a page-translation panel opened while it was pending). */
+  onPageCommitted?: (tabId: string) => void;
   onMainFrameUrlChanged?: (tabId: string) => void;
   /** A tab's page was destroyed (closed): the shell drops its per-tab state and cancels its work. */
   onTabClosed?: (tabId: string) => void;
@@ -531,8 +545,9 @@ export class TabManager {
         this.scheduleSelectionRecheck(tab);
       }
     });
-    view.webContents.on("page-favicon-updated", (_e, favicons: string[]) => {
-      tab.favicon = favicons[favicons.length - 1] ?? tab.favicon;
+    view.webContents.on("page-favicon-updated", (_e, icons: string[]) => {
+      tab.favicon = icons[icons.length - 1] ?? tab.favicon;
+      this.loadFavicon(tab);
       this.notify();
     });
     // Chrome's spinner runs from commit until load completes (verified on-device), not until "interactive".
@@ -557,6 +572,8 @@ export class TabManager {
       tab.pendingUrl = undefined;
       this.applyVisibility();
       this.onVisitIfLoaded(tab);
+      // The icon store skips a fresh entry, so this only refetches one that aged out or was evicted.
+      this.loadFavicon(tab);
       this.notify();
       this.options.onPageLoaded?.(tab.id);
     });
@@ -568,6 +585,7 @@ export class TabManager {
       this.applyVisibility();
       // A new document holds no old selection: the chip mirroring it goes with it (F1).
       this.clearSelectionReport(tab);
+      this.options.onPageCommitted?.(tab.id);
       this.notify();
     });
     view.webContents.on("did-navigate-in-page", (_event, _url, isMainFrame) => {
@@ -1356,6 +1374,11 @@ export class TabManager {
     return () => this.listeners.delete(listener);
   }
 
+  /** Re-pushes the summaries after something outside the tabs changed what they show (the colour scheme). */
+  refresh(): void {
+    this.notify();
+  }
+
   urlForTab(id: string): string {
     const tab = this.tabs.get(id);
     return tab ? this.displayUrl(tab) : "";
@@ -1363,6 +1386,35 @@ export class TabManager {
 
   private displayUrl(tab: Tab): string {
     return tab.navigationError?.url ?? tab.pendingUrl ?? tab.view.webContents?.getURL() ?? "";
+  }
+
+  /** The icon address the shell can render: a page's own data: icon as it is, otherwise the address
+   * the icon store serves the cached bytes from, and null while there are none — the shell then
+   * shows its page glyph instead of a broken image. */
+  private shellFavicon(tab: Tab): string | null {
+    const announced = tab.favicon;
+    if (!announced) return null;
+    if (announced.startsWith("data:")) return announced;
+    return favicons.renderUrl(this.options.partition, announced);
+  }
+
+  /** Fetches the page's icon with this window's session, so a site that only serves it to a
+   * signed-in browser answers; the shell is told once the bytes are there. */
+  private loadFavicon(tab: Tab): void {
+    const url = tab.favicon;
+    const contents = tab.view.webContents;
+    if (!url || url.startsWith("data:") || contents.isDestroyed()) return;
+    if (this.options.faviconAllowed && !this.options.faviconAllowed(contents, url)) return;
+    const before = favicons.renderUrl(this.options.partition, url);
+    const page = contents.getURL();
+    void favicons.resolve({
+      session: session.fromPartition(this.options.partition),
+      scope: this.options.partition,
+      url,
+      ...(isReferablePageUrl(page) ? { referer: page } : {}),
+    }).then((address) => {
+      if (address && address !== before) this.notify();
+    });
   }
 
   private summary(tab: Tab): TabSummary {
@@ -1396,7 +1448,7 @@ export class TabManager {
       canGoForward: history.canGoForward(),
       loading: tab.loading,
       navigationError: tab.navigationError,
-      favicon: page ? INTERNAL_FAVICONS[page] : newTab ? newTabFavicon() : tab.favicon,
+      favicon: page === "task-group" ? taskGroupFavicon() : page ? INTERNAL_FAVICONS[page] : newTab ? newTabFavicon() : this.shellFavicon(tab),
       audible: tab.audible,
       muted: this.mutedSites.has(host),
       pinned: tab.pinned,
@@ -1429,7 +1481,7 @@ const SETTINGS_FAVICON = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="h
 
 const TRANSLATION_FAVICON = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#707984" stroke-width="1.8" stroke-linecap="round"><path d="M3 6h10M8 3v3m3 0c-1 5-4 8-8 10m2-7c1 3 3 5 5 6m3 6 4.5-10 4.5 10m-7-3h5"/></svg>')}`;
 
-const INTERNAL_FAVICONS: Record<InternalPage, string> = {
+const INTERNAL_FAVICONS: Record<Exclude<InternalPage, "task-group">, string> = {
   settings: SETTINGS_FAVICON,
   translation: TRANSLATION_FAVICON,
   "quick-translate": TRANSLATION_FAVICON,
@@ -1437,9 +1489,16 @@ const INTERNAL_FAVICONS: Record<InternalPage, string> = {
   downloads: `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#707984" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-4-4 4 4 4-4M4 16v4h16v-4"/></svg>')}`,
   history: `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#707984" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg>')}`,
   extensions: `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#707984" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4.5a2 2 0 0 1 4 0V6h3.5A1.5 1.5 0 0 1 18 7.5V11h-1.5a2 2 0 0 0 0 4H18v3.5a1.5 1.5 0 0 1-1.5 1.5H13v-1.5a2 2 0 0 0-4 0V20H5.5A1.5 1.5 0 0 1 4 18.5V15h1.5a2 2 0 0 0 0-4H4V7.5A1.5 1.5 0 0 1 5.5 6H9V4.5Z"/></svg>')}`,
-  "task-group": `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" fill="#b28f67"/></svg>')}`,
   projects: `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#707984" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>')}`,
 };
+
+/** The task group home's icon: a plain dot in the theme's accent, the same colour as the task tab's
+ * dot. The main process cannot read a CSS variable, so the two `--accent-ink` values of app.css are
+ * named here and picked by the effective colour scheme. */
+function taskGroupFavicon(): string {
+  const fill = nativeTheme.shouldUseDarkColors ? "#60a5fa" : "#1d4ed8";
+  return `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" fill="${fill}"/></svg>`)}`;
+}
 
 /** The default tab's icon: the brand symbol without a plate, cropped to its ink so it fills the
  * 16px favicon slot (the asset ships with transparent padding around the mark). Built on first use,
