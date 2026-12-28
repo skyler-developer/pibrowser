@@ -278,7 +278,7 @@ export class TabManager {
   releaseTaskTab(id: string): void {
     const tab = this.tabs.get(id);
     if (!tab?.releaseTask) return;
-    if (!tab.view.webContents.isDestroyed()) {
+    if (tab.view.webContents && !tab.view.webContents.isDestroyed()) {
       tab.view.webContents.stop();
       tab.view.webContents.removeListener("destroyed", tab.releaseTask);
     }
@@ -367,7 +367,7 @@ export class TabManager {
   /** Result pages this conversation kept and the user has neither navigated nor closed since. */
   retainedResults(conversation: string): Tab[] {
     // The navigation count catches a user who left the page and came back to the same address.
-    return [...this.tabs.values()].filter((tab) => tab.retainedResult?.conversation === conversation && !tab.view.webContents.isDestroyed() && tab.navigationVersion === tab.retainedResult.navigationVersion && tab.view.webContents.getURL() === tab.retainedResult.url);
+    return [...this.tabs.values()].filter((tab) => tab.retainedResult?.conversation === conversation && tab.view.webContents && !tab.view.webContents.isDestroyed() && tab.navigationVersion === tab.retainedResult.navigationVersion && tab.view.webContents.getURL() === tab.retainedResult.url);
   }
 
   /** Assigns the tab to a task group (its conversation's session file); the strips render one
@@ -575,6 +575,9 @@ export class TabManager {
       if (isMainFrame) this.options.onMainFrameUrlChanged?.(tab.id);
     });
     view.webContents.on("audio-state-changed", ({ audible }) => {
+      // Chromium reports the audio state while tearing a page down too, after its
+      // WebContentsView has dropped the webContents and before "destroyed" removes the tab.
+      if (!view.webContents) return;
       tab.audible = audible;
       this.notify();
     });
@@ -875,7 +878,8 @@ export class TabManager {
    * entry; a page the task owns or a tab lent to a task closes directly. */
   close(id: string): void {
     const tab = this.tabs.get(id);
-    if (!tab) return;
+    // A repeat close (double click, second Cmd-W) can arrive while the page is tearing down.
+    if (!tab?.view.webContents) return;
     if (this.order.length === 1 && this.options.beforeCloseLastTab()) return;
     const url = this.displayUrl(tab);
     if (url && url !== HOME_URL) tab.closeHistory = { url, title: tab.view.webContents.getTitle() };
@@ -890,7 +894,7 @@ export class TabManager {
 
   /** Closes the tab without keeping it for Reopen Closed Tab: the shell reopens it in another window. */
   detach(id: string): void {
-    this.tabs.get(id)?.view.webContents.close();
+    this.tabs.get(id)?.view.webContents?.close();
   }
 
   /** A popup used only to start a download has no document to keep in the strip. */
@@ -1015,7 +1019,8 @@ export class TabManager {
     if (this.mutedSites.has(host)) this.mutedSites.delete(host);
     else this.mutedSites.add(host);
     for (const other of this.tabs.values()) {
-      if (hostOf(this.displayUrl(other)) === host) other.view.webContents.setAudioMuted(this.mutedSites.has(host));
+      const contents = other.view.webContents;
+      if (hostOf(this.displayUrl(other)) === host && contents) contents.setAudioMuted(this.mutedSites.has(host));
     }
     this.notify();
   }
@@ -1097,7 +1102,7 @@ export class TabManager {
   /** Trackpad swipe between pages: fingers moving right go back, left go forward, as in Chrome. */
   swipe(direction: string): void {
     const tab = this.activeTab();
-    const history = tab?.view.webContents.navigationHistory;
+    const history = tab?.view.webContents?.navigationHistory;
     if (direction === "right" || direction === "left") tab?.revokeTaskBorrow?.();
     if (direction === "right") history?.goBack();
     else if (direction === "left") history?.goForward();
@@ -1133,10 +1138,10 @@ export class TabManager {
     this.zoomBy(-0.5);
   }
   zoomReset(): void {
-    const active = this.activeTab();
-    if (!active) return;
-    active.view.webContents.setZoomLevel(0);
-    this.options.onZoomChange(hostOf(active.view.webContents.getURL()), 0);
+    const contents = this.activeTab()?.view.webContents;
+    if (!contents) return;
+    contents.setZoomLevel(0);
+    this.options.onZoomChange(hostOf(contents.getURL()), 0);
     this.notify();
   }
   private zoomBy(delta: number): void {
@@ -1148,9 +1153,11 @@ export class TabManager {
   }
 
   private applyStoredZoom(tab: Tab): void {
-    const host = hostOf(tab.view.webContents.getURL());
+    const contents = tab.view.webContents;
+    if (!contents) return;
+    const host = hostOf(contents.getURL());
     if (!host) return;
-    tab.view.webContents.setZoomLevel(this.options.zoomLevel(host));
+    contents.setZoomLevel(this.options.zoomLevel(host));
   }
 
   /** E2: find in page. Same text again means "next match"; new text starts a fresh search. */
@@ -1213,7 +1220,9 @@ export class TabManager {
     // targets. Internal pages belong to the browser shell, not the Agent either.
     return this.order.filter((id) => {
       const tab = this.tabs.get(id)!;
-      return tab.targetId !== "" && [this.displayUrl(tab), tab.view.webContents.getURL()]
+      const contents = tab.view.webContents;
+      if (!contents || tab.targetId === "") return false;
+      return [this.displayUrl(tab), contents.getURL()]
         .every((url) => !internalPageForUrl(url) && URL.parse(url)?.protocol !== "chrome-extension:");
     }).map((id) => {
       const tab = this.tabs.get(id)!;
@@ -1337,6 +1346,7 @@ export class TabManager {
 
   private onVisitIfLoaded(tab: Tab): void {
     const { webContents } = tab.view;
+    if (!webContents) return;
     if (tab.navigationError || webContents.isLoading() || internalPageForUrl(webContents.getURL())) return;
     this.options.onVisit(webContents.getURL(), webContents.getTitle());
   }
@@ -1352,7 +1362,7 @@ export class TabManager {
   }
 
   private displayUrl(tab: Tab): string {
-    return tab.navigationError?.url ?? tab.pendingUrl ?? tab.view.webContents.getURL();
+    return tab.navigationError?.url ?? tab.pendingUrl ?? tab.view.webContents?.getURL() ?? "";
   }
 
   private summary(tab: Tab): TabSummary {
@@ -1402,7 +1412,9 @@ export class TabManager {
   /** The window title for the active tab, as Chrome shows it: the page title, else its address. */
   activeTitle(): string | null {
     const tab = this.activeTab();
-    if (!tab) return null;
+    // The active tab can be mid-teardown (its page is gone, the TabManager "destroyed"
+    // listener has not run yet): there is no summary to read without a webContents.
+    if (!tab?.view.webContents) return null;
     const { title, url } = this.summary(tab);
     return title || url || "新标签页";
   }
