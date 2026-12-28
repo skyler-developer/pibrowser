@@ -33,7 +33,7 @@ apps/desktop/            Electron shell
     error-page.ts        failed-navigation copy and metadata for the shell-rendered error surface
     agent.ts             AgentProcess: forks the agent utility process and relays MessagePort events
     conversation-claims.ts  one conversation, one window: which window's agent process holds each session file
-    companion.ts         opt-in mobile pairing, device grants, prompt receipts and WebSocket snapshots/deltas
+    companion.ts         opt-in mobile pairing, device grants, prompt receipts and WebSocket snapshots/deltas (ADR 0041)
     task-browser.ts      local-mode target ownership and page-scoped CDP over the agent MessagePort
     task-page-cdp.ts     CDP commands the host rewrites on their way to a task page: an emulated viewport never
                          resizes the native view past its bounds
@@ -178,8 +178,8 @@ apps/desktop/            Electron shell
                          main.cjs is the `verify:cdp` entry, vendor.mjs vendors the files the verify pages load
                          over file:// (`pnpm --filter @pibrowser/desktop vendor`), cleanup-profile.cjs removes a
                          verify profile, and pages/, plugins/ and extension-fixture/ hold the fixtures
-apps/mobile/            Expo and React Native companion for iOS and Android, with a local Expo Web preview
-packages/companion-protocol/  Versioned companion message schemas shared by Electron and Expo, with no platform dependencies
+apps/mobile/            Expo and React Native companion for iOS and Android, with a local Expo Web preview (ADR 0041)
+packages/companion-protocol/  Versioned companion message schemas shared by Electron and Expo, with no platform dependencies (ADR 0041)
 packages/agent-core/     Agent core on the pi SDK. No Electron, no Playwright.
   src/path-utils.ts      Windows/POSIX path containment and safe task-artifact name segments
   src/index.ts           createBrowserAgentSession: pi session with coding-agent defaults off
@@ -588,7 +588,7 @@ Every receipt carries navigation/network/page `issues`, page `outcome` and `reco
 
 ## Permission modes
 
-The mobile connection is off by default. The Electron host listens on IPv4 loopback port 43176, behind Tailscale Serve for private-network HTTPS. Confirming a short-lived QR invitation on the desktop grants Local execution and full saved history to the paired device. This also applies to existing paired device credentials. The mobile composer lists Local first and selects it when opening a chat if the host supports it. Users can switch to Chat and keep that selection for subsequent turns in the current chat. The host verifies the pairing again at admission, cancels the device's running remote Local tasks when pairing is revoked, and includes the requested mode in the deduplication check. After acceptance a phone disconnect leaves the task running in its ordinary desktop window.
+The mobile connection is off by default (ADR 0041). The Electron host listens on IPv4 loopback port 43176, behind Tailscale Serve for private-network HTTPS. Confirming a short-lived QR invitation on the desktop grants Local execution and full saved history to the paired device. This also applies to existing paired device credentials. The mobile composer lists Local first and selects it when opening a chat if the host supports it. Users can switch to Chat and keep that selection for subsequent turns in the current chat. The host verifies the pairing again at admission, cancels the device's running remote Local tasks when pairing is revoked, and includes the requested mode in the deduplication check. After acceptance a phone disconnect leaves the task running in its ordinary desktop window.
 
 Mobile Chat uses the desktop's configured model with an empty tool allowlist. Local in the same conversation uses the scoped browser tool, the platform shell and the built-in file and deliverable tools. The browser tool sees task pages and eligible retained result pages from this conversation. The desktop owns the login or verification handoff. The mobile feed carries bounded answer text, identifiers, outcomes and structured tool counts and attention states; raw tool and browser evidence stays in desktop history. Reconnect restores the selected conversation from the same task records and a live reply snapshot.
 

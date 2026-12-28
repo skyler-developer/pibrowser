@@ -35,7 +35,7 @@
 5. **权限按模式**：默认「本机」（未保存过默认模式的配置，ADR 0034），可用文件工具和 bash，浏览器工具仅能访问任务专用页、显式借入的用户源页，或用户点名后认领的其他标签页，并受站点名单约束；「对话」只读但允许导航。bash 命令不做执行层拦截；登录提交、密码、验证码和支付等浏览器终点交给用户，是模型行为契约，不是硬拦截。会话模式可在任务间隙切换，下一条任务即时以新模式执行；任务运行中锁定，切换同时更新新会话的默认值；已保存的默认模式原样保留；不做逐次确认。现行说明见 [源码地图](ARCHITECTURE.md#permission-modes)，决策沿革见 ADR 0005 / 0006 / 0018 / 0020 / 0030 / 0034（`docs/adr/`）。
 6. **壳与 Agent 解耦**：Agent 核心不依赖 Electron API，通过抽象接口访问浏览器与存储。
 7. **范围边界**：本轮范围以 PRD §3、§5 和已确认变更为准。PRD §10 第 14 项仅记录 M0 Demo 的不做清单，不覆盖后续已采纳的 MVP 能力；要新增未确认的能力，**先向用户确认，不要顺手实现**。
-8. **仓库形态**：monorepo，`apps/desktop` + `packages/*`；新增顶层包前先向用户确认是否需要拆包。
+8. **仓库形态**：monorepo，`apps/desktop` + `apps/mobile`（手机伴侣，ADR 0041）+ `packages/*`；新增顶层包前先向用户确认是否需要拆包。
 9. **Agent 核心复用 pi**：基于 pi 的 `@earendil-works/pi-coding-agent` SDK，Agent 侧插件是 pi 扩展，能力扩展通过 `pi.registerTool` 等注册；自研限于规划器、状态机、浏览器适配、交付物。见 ADR 0002（`docs/adr/0002-reuse-pi-agent.md`）。
 10. **Agent 运行在 utility process**：Playwright 只在 Agent 一侧的 `packages/browser-adapter`，`apps/desktop` 不依赖 Playwright；两侧只通过一条 `MessagePort` 通信。见 ADR 0003（`docs/adr/0003-playwright-cdp-utility-process.md`）。
 
