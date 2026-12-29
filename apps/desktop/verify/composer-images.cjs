@@ -19,13 +19,14 @@ const { app, BrowserWindow, clipboard, desktopCapturer, dialog, ipcMain, Menu, n
 const { removeProfile } = require("./cleanup-profile.cjs");
 const { COMPOSER, composerInstall, composerSet, composerText } = require("./composer.cjs");
 
-async function until(label, predicate, timeout = 15_000) {
+async function until(label, predicate, timeout = 15_000, diagnose = null) {
   const end = Date.now() + timeout;
   while (Date.now() < end) {
     if (await predicate()) return;
     await new Promise((resolve) => setTimeout(resolve, 30));
   }
-  assert.fail(`timed out: ${label}`);
+  const detail = diagnose ? await diagnose() : "";
+  assert.fail(`timed out: ${label}${detail ? ` — ${detail}` : ""}`);
 }
 
 /** Records every chat request and answers a fixed streamed reply. */
@@ -424,7 +425,19 @@ async function main() {
       await referenceKey("ArrowDown");
       assert.equal(await js(() => document.activeElement.dataset.referenceOption), "1");
       await pickReference(1);
-      await until("cancelled native picker restores the editor", () => js((field) => document.activeElement?.matches(field) && !document.querySelector(".session-reference").disabled, field));
+      await until("cancelled native picker restores the editor", () => js((field) => document.activeElement?.matches(field) && !document.querySelector(".session-reference").disabled, field), 15_000, () => js(() => {
+        const active = document.activeElement;
+        const reference = document.querySelector(".session-reference");
+        return JSON.stringify({
+          active: active ? `${active.tagName.toLowerCase()}.${typeof active.className === "string" ? active.className : ""}` : null,
+          activeLabel: active?.getAttribute("aria-label") ?? null,
+          referenceDisabled: reference ? reference.disabled : null,
+          picker: Boolean(document.querySelector(".tab-picker")),
+          hasFocus: document.hasFocus(),
+          visibility: document.visibilityState,
+          panel: (() => { const panel = document.querySelector(".agent-panel"); return panel ? `${panel.className} inert=${panel.inert}` : null; })(),
+        });
+      }));
       assert.deepEqual(await referenceChips(), ["参考 文件.txt"], "cancel leaves the existing draft intact");
       cancelFolder = false;
       await openReference();

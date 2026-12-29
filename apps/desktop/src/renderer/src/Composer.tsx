@@ -746,12 +746,17 @@ function Editor({ props, handleRef }: { props: ComposerProps; handleRef: Ref<Com
     return selection;
   }, []);
 
+  /** Returns focus to the editing surface. Lexical's own `focus()` restores its selection and
+   * leaves focusing the root element to its DOM reconciliation, which does not guarantee the root
+   * keeps focus after a popup (picker, mention list) unmounts; the root element is focused here
+   * first. Scroll options belong to the root element as well. */
+  const focusRoot = useCallback((preventScroll?: boolean) => {
+    editor.getRootElement()?.focus({ preventScroll });
+    editor.focus();
+  }, [editor]);
+
   useImperativeHandle(handleRef, () => ({
-    focus: (options) => {
-      // Lexical's own focus does not take scroll options; the root element does, so it goes first.
-      editor.getRootElement()?.focus({ preventScroll: options?.preventScroll });
-      editor.focus();
-    },
+    focus: (options) => focusRoot(options?.preventScroll),
     // Clearing is the shell's own act (a sent prompt), so it leaves no undo entry that would bring
     // the sent draft back.
     clear: () => {
@@ -797,7 +802,7 @@ function Editor({ props, handleRef }: { props: ComposerProps; handleRef: Ref<Com
         const selection = restoreReferenceSelection();
         if (text) selection.insertText(text);
       });
-      editor.focus();
+      focusRoot(true);
     },
     insertReferences: (references, options) => {
       editor.update(() => {
@@ -807,7 +812,7 @@ function Editor({ props, handleRef }: { props: ComposerProps; handleRef: Ref<Com
         selection.insertNodes(nodes);
         nodes.at(-1)?.selectEnd();
       });
-      editor.focus();
+      focusRoot(true);
     },
     prepareImageInsertion: () => {
       const caret = editorFocused() ? editor.getEditorState().read(() => $getSelection()?.clone() ?? null) : null;
@@ -833,7 +838,7 @@ function Editor({ props, handleRef }: { props: ComposerProps; handleRef: Ref<Com
       }, focused ? undefined : { tag: SKIP_DOM_SELECTION_TAG });
       return true;
     },
-  }), [editor, editorFocused, restoreReferenceSelection, rewrite]);
+  }), [editor, editorFocused, focusRoot, restoreReferenceSelection, rewrite]);
 
   useEffect(() => mergeRegister(
     editor.registerUpdateListener(() => {
