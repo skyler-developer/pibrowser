@@ -5,11 +5,17 @@
     "version": "0.1.0",
     "scheme": "pibrowser-companion",
     "userInterfaceStyle": "automatic",
+    "icon": "./assets/icon.png",
     "ios": {
       "bundleIdentifier": "com.pibrowser.mobile"
     },
     "android": {
       "package": "com.pibrowser.mobile",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "monochromeImage": "./assets/monochrome-icon.png",
+        "backgroundColor": "#FAF7EF"
+      },
       "blockedPermissions": [
         "android.permission.READ_EXTERNAL_STORAGE",
         "android.permission.WRITE_EXTERNAL_STORAGE",
@@ -17,7 +23,19 @@
         "android.permission.VIBRATE"
       ]
     },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
     "plugins": [
+      ["expo-splash-screen", {
+        "image": "./assets/splash-icon.png",
+        "imageWidth": 120,
+        "resizeMode": "contain",
+        "backgroundColor": "#ebf1fe",
+        "dark": {
+          "backgroundColor": "#1d222c"
+        }
+      }],
       ["expo-camera", {
         "cameraPermission": "扫描 PI 浏览器桌面端的配对二维码。 / Scan the PI Browser pairing code.",
         "microphonePermission": false,

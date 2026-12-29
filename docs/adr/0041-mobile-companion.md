@@ -63,3 +63,4 @@
 | 2026-12-28 | 正式化路径决策（用户确认）：手机伴侣单独打包 iOS / Android 安装包，不并入桌面安装包，应用商店另行决策；新增 `pnpm dist:mobile:android`（expo prebuild + assembleRelease，本地 APK，调试密钥签名）与 `pnpm prebuild:mobile:ios`（生成 Xcode 工程，归档签名需完整 Xcode 与 Apple Developer 身份）构建命令，源码地图与命令表同步 |
 | 2026-12-29 | 增加用户自建的加密 WebSocket 中继与 v2 配对链接；保留 Tailscale 模式和既有配对。中继只转发密文，手机改用设备密钥证明身份，待确认的发送请求在恢复连接后查询原回执。 |
 | 2026-12-29 | 中继评审加固：路由满时淘汰最久未发请求的槽位（订阅不淘汰），桌面握手窗口 5 秒、槽位比路由上限多 8 个；邀请码改为常量时间比较；中继入口判断改用真实路径以兼容 Windows 盘符大小写。 |
+| 2026-12-29 | 手机端应用图标与启动图换成产品图标（素材由桌面 `icon.iconset` 派生）：新增 `expo-splash-screen` 让原生启动图保持到首帧，启动与配对等待改用图标转圈 loading，不再使用 RN 默认启动图与 `ActivityIndicator`；系统开启「减少动态效果」时图标静止。 |

@@ -1,17 +1,20 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode, type Ref } from "react";
 import {
-  AccessibilityInfo, ActivityIndicator, Animated, BackHandler, Easing, FlatList, Keyboard, KeyboardAvoidingView, Modal, PanResponder, Platform, Pressable, ScrollView, StatusBar, StyleSheet, Text, TextInput, View, useColorScheme, useWindowDimensions,
+  AccessibilityInfo, Animated, BackHandler, Easing, FlatList, Keyboard, KeyboardAvoidingView, Modal, PanResponder, Platform, Pressable, ScrollView, StatusBar, StyleSheet, Text, TextInput, View, useColorScheme, useWindowDimensions,
   type ListRenderItem,
 } from "react-native";
 import { CameraView, useCameraPermissions } from "expo-camera";
 import { LinearGradient } from "expo-linear-gradient";
+import * as SplashScreen from "expo-splash-screen";
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { MAX_PROMPT, type CompanionActivityKind, type CompanionAttention, type CompanionSummary, type CompanionTurn } from "@pibrowser/companion-protocol";
+import productIcon from "../assets/splash-icon.png";
 import { localPreview } from "./client";
 import { useCompanion } from "./useCompanion";
 
 const chinese = /^(zh|yue)/i.test(Intl.DateTimeFormat().resolvedOptions().locale);
 const t = (zh: string, en: string) => chinese ? zh : en;
+void SplashScreen.preventAutoHideAsync().catch(() => undefined);
 const colors = {
   light: {
     gradient: ["#ebf1fe", "#f6f7fc"] as const, sheet: "#f6f9fe", glass: "rgba(255,255,255,0.72)", inset: "rgba(255,255,255,0.55)",
@@ -56,6 +59,30 @@ function Glyph({ name, color }: { name: GlyphName; color: string }) {
     refresh: () => [box(3, 3, 14, 14, 7), bar(12, 5, 6), bar(15, 2, 5, 90)],
   };
   return <View accessible={false} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" pointerEvents="none" style={styles.glyph}>{marks[name]()}</View>;
+}
+
+function LoadingIcon({ size }: { size: number }) {
+  const [reduceMotion, setReduceMotion] = useState<boolean | null>(null);
+  const [spin] = useState(() => new Animated.Value(0));
+  useEffect(() => {
+    let active = true;
+    void AccessibilityInfo.isReduceMotionEnabled().then((enabled) => { if (active) setReduceMotion(enabled); }).catch(() => { if (active) setReduceMotion(false); });
+    const listener = AccessibilityInfo.addEventListener("reduceMotionChanged", setReduceMotion);
+    return () => { active = false; listener.remove(); };
+  }, []);
+  useEffect(() => {
+    if (reduceMotion !== false) {
+      spin.setValue(0);
+      return;
+    }
+    const loop = Animated.loop(Animated.timing(spin, { toValue: 1, duration: 1200, easing: Easing.linear, useNativeDriver: Platform.OS !== "web" }));
+    loop.start();
+    return () => loop.stop();
+  }, [reduceMotion, spin]);
+  return (
+    <Animated.Image accessible accessibilityLabel={t("正在加载", "Loading")} source={productIcon}
+      style={{ width: size, height: size, transform: [{ rotate: spin.interpolate({ inputRange: [0, 1], outputRange: ["0deg", "360deg"] }) }] }} />
+  );
 }
 
 const notices = {
@@ -353,6 +380,7 @@ function ConversationSearch({ app, palette, close, open }: {
 
 const HISTORY_WIDTH = 320;
 const COMPACT_HEIGHT = 480;
+const BOOT_ICON = 120;
 const DRAWER_EASING = Easing.bezier(0.32, 0.72, 0, 1);
 const isHorizontalDrag = (dx: number, dy: number) => Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(dy) * 1.25;
 const clampProgress = (value: number) => Math.min(1, Math.max(0, value));
@@ -378,6 +406,8 @@ function SafeScreen() {
   const [connectionMenu, setConnectionMenu] = useState(false);
   const [discard, setDiscard] = useState(false);
   const [reduceMotion, setReduceMotion] = useState(false);
+  const [booting, setBooting] = useState(true);
+  const [bootOpacity] = useState(() => new Animated.Value(1));
   const [drawerProgress] = useState(() => new Animated.Value(0));
   const historyTrigger = useRef<ComponentRef<typeof View>>(null);
   const drawerDismiss = useRef<ComponentRef<typeof View>>(null);
@@ -412,6 +442,18 @@ function SafeScreen() {
     const listener = AccessibilityInfo.addEventListener("reduceMotionChanged", setReduceMotion);
     return () => { active = false; listener.remove(); };
   }, []);
+
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => { void SplashScreen.hideAsync().catch(() => undefined); });
+    return () => cancelAnimationFrame(frame);
+  }, []);
+
+  useEffect(() => {
+    if (!app.ready || !booting) return;
+    const fade = Animated.timing(bootOpacity, { toValue: 0, duration: reduceMotion ? 0 : 220, easing: Easing.out(Easing.quad), useNativeDriver: Platform.OS !== "web" });
+    fade.start(({ finished }) => { if (finished) setBooting(false); });
+    return () => fade.stop();
+  }, [app.ready, booting, bootOpacity, reduceMotion]);
 
   const moveDrawer = useCallback((open: boolean) => {
     setDrawerOpen(open);
@@ -598,7 +640,7 @@ function SafeScreen() {
         <KeyboardAvoidingView style={styles.safe} behavior={Platform.OS === "ios" ? "padding" : undefined}>
         <View style={[styles.frame, sidebarFits && styles.wideFrame]}>
           {!app.ready ? (
-            <View style={styles.setup}><ActivityIndicator color={palette.accent} accessibilityLabel={t("正在加载", "Loading")} /></View>
+            null
           ) : !connected ? (
             <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.setup}>
               <View style={[styles.brand, { backgroundColor: palette.glass, borderColor: palette.line }]}><Glyph name="computer" color={palette.accent} /></View>
@@ -607,7 +649,7 @@ function SafeScreen() {
               {app.revoked ? <Button label={t("清除旧配对", "Clear previous pairing")} palette={palette} disabled={app.busy} onPress={() => { resetHistoryView(); void app.forget(); }} /> : app.pairing ? (
                 <View style={styles.stack}>
                   <Body palette={palette}>{app.comparison ? t("核对下方编号，并在电脑确认配对。", "Check the number below and confirm pairing on the computer.") : t("正在连接电脑…", "Connecting to the computer…")}</Body>
-                  {app.comparison ? <Text selectable accessibilityLiveRegion="polite" style={[styles.comparison, { color: palette.ink }]}>{app.comparison}</Text> : <ActivityIndicator color={palette.accent} />}
+                  {app.comparison ? <Text selectable accessibilityLiveRegion="polite" style={[styles.comparison, { color: palette.ink }]}>{app.comparison}</Text> : <LoadingIcon size={36} />}
                   <Button label={t("取消", "Cancel")} palette={palette} onPress={app.cancelPairing} />
                 </View>
               ) : (
@@ -735,6 +777,11 @@ function SafeScreen() {
       ) : null}
       {connected && searchOpen ? <ConversationSearch app={app} palette={palette} close={closeSearch} open={openChat} /> : null}
       {connectionSheet}
+      {booting ? (
+        <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.boot, { backgroundColor: palette.gradient[0], opacity: bootOpacity }]}>
+          <LoadingIcon size={BOOT_ICON} />
+        </Animated.View>
+      ) : null}
     </View>
   );
 }
@@ -745,6 +792,7 @@ export default function App() {
 
 const styles = StyleSheet.create({
   safe: { flex: 1 },
+  boot: { alignItems: "center", justifyContent: "center" },
   frame: { flex: 1, width: "100%", maxWidth: 720, alignSelf: "center" },
   wideFrame: { maxWidth: "100%" },
   workspace: { flex: 1, flexDirection: "row" },
