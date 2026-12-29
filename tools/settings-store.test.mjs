@@ -138,8 +138,9 @@ test("a selection pointing to the retired bare custom provider uses the default"
   assert.throws(() => store.update(settings, { selectedModel }), /不存在/);
 });
 
-test("preparing the deliverables directory is part of saving a settings update", () => {
+test("a new deliverables directory needs an existing folder or the window's picker", () => {
   const { store, dir } = newStore();
+  mkdirSync(join(dir, "original"));
   const before = store.update(store.load(), { workspaceDir: join(dir, "original") });
   const settingsFile = join(dir, "settings.json");
   const saved = readFileSync(settingsFile, "utf8");
@@ -147,10 +148,18 @@ test("preparing the deliverables directory is part of saving a settings update",
   assert.equal(readFileSync(settingsFile, "utf8"), saved);
   assert.deepEqual(store.load(), before);
 
-  const workspaceDir = join(dir, "new", "deliverables");
-  const after = store.update(before, { workspaceDir, defaultMode: "chat" });
-  assert.equal(statSync(workspaceDir).isDirectory(), true);
-  assert.equal(after.workspaceDir, workspaceDir);
+  // A path the renderer merely names is refused: only an existing folder or the one the native
+  // picker returned may become the deliverables directory, so a settings message cannot create
+  // arbitrary directories.
+  const named = join(dir, "new", "deliverables");
+  assert.throws(() => store.update(before, { workspaceDir: named, defaultMode: "chat" }));
+  assert.equal(existsSync(named), false);
+  assert.equal(readFileSync(settingsFile, "utf8"), saved);
+  assert.deepEqual(store.load(), before);
+
+  const after = store.update(before, { workspaceDir: named, defaultMode: "chat" }, undefined, { pickedWorkspaceDir: named });
+  assert.equal(statSync(named).isDirectory(), true);
+  assert.equal(after.workspaceDir, named);
   assert.equal(after.defaultMode, "chat");
   assert.deepEqual(store.load(), after);
 });

@@ -3,7 +3,7 @@
 // secrets.json, one slot per provider id. SettingsStore itself stays Electron-free so node:test
 // can drive it with a fake keychain.
 
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { DEFAULT_AGENT_MODE, LAYOUT, SETTINGS_CHANGED_ELSEWHERE, type AgentMode, type CustomModelConfig, type CustomProviderConfig, type ModelProviderSettings, type SearchEngine, type TabLayout, type ThemePreference } from "../shared/ipc";
@@ -118,6 +118,21 @@ function isAvailableSelection(selection: AppSettings["selectedModel"], providers
 
 function isWorkspaceDir(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0 && value.length <= 1024;
+}
+
+function isExistingDirectory(path: string): boolean {
+  try {
+    return statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+/** What the shell knows about a settings update that the store cannot: a new deliverables folder is
+ * accepted when it already exists, or when it is the folder this window's native picker just
+ * returned. Anything else would let a renderer message create arbitrary directories. */
+export interface SettingsUpdateContext {
+  pickedWorkspaceDir?: string;
 }
 
 /** The shape of an external Agent provider id, or empty for the built-in agent; a hand-edited file
@@ -398,7 +413,7 @@ export class SettingsStore {
   }
 
   /** Prepares a supplied deliverables directory before publishing the new settings to disk or the shell. */
-  update(current: AppSettings, value: unknown, expect?: unknown): AppSettings {
+  update(current: AppSettings, value: unknown, expect?: unknown, context: SettingsUpdateContext = {}): AppSettings {
     // Saves run one at a time, so this check and the write below are one step: a caller that
     // decided from a snapshot it read cannot overwrite a decision another window made since.
     if (expect !== undefined) {
@@ -419,7 +434,12 @@ export class SettingsStore {
     if (update.agentBackend !== undefined && update.agentBackend !== current.agentBackend && update.agentBackendModel === undefined) {
       next.agentBackendModel = DEFAULT_SETTINGS.agentBackendModel;
     }
-    if (update.workspaceDir !== undefined) mkdirSync(update.workspaceDir, { recursive: true });
+    if (update.workspaceDir !== undefined) {
+      if (update.workspaceDir !== current.workspaceDir && update.workspaceDir !== context.pickedWorkspaceDir && !isExistingDirectory(update.workspaceDir)) {
+        throw new Error("交付目录须为已存在的文件夹，或通过「选择目录…」新建。");
+      }
+      mkdirSync(update.workspaceDir, { recursive: true });
+    }
     this.save(next);
     return next;
   }

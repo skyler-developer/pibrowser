@@ -239,6 +239,10 @@ interface Shell {
    * register only this path, so the renderer cannot turn an arbitrary directory into a project cwd
    * (ADR 0016 decision 2: the renderer names projects by id, never by filesystem path). */
   pickedProjectPath?: string;
+  /** The folder this window's native deliverables picker just returned; a settings save may switch
+   * the deliverables directory to it even when it did not exist before. A one-time token: the next
+   * successful save from this window clears it, whether or not that save carried the directory. */
+  pickedWorkspaceDir?: string;
 }
 
 export class ShellApp {
@@ -2967,9 +2971,10 @@ export class ShellApp {
 
     ipcMain.handle(IPC.SETTINGS_OPEN, perWindow((s) => s.tabs.openInternalPage("settings")));
     ipcMain.handle(IPC.SETTINGS_GET, () => this.settingsView());
-    ipcMain.handle(IPC.SETTINGS_SAVE, (_e, next: unknown, expect?: unknown) => this.settingsUpdates.run(async () => {
+    ipcMain.handle(IPC.SETTINGS_SAVE, perWindow((s, next, expect) => this.settingsUpdates.run(async () => {
       const previousMode = this.settings.defaultMode;
-      this.settings = this.settingsStore.update(this.settings, next, expect);
+      this.settings = this.settingsStore.update(this.settings, next, expect, { ...(s.pickedWorkspaceDir !== undefined ? { pickedWorkspaceDir: s.pickedWorkspaceDir } : {}) });
+      s.pickedWorkspaceDir = undefined;
       this.rebuildMenu();
       // A changed default mode applies to every window's new conversations now (the settings page's
       // defaults are for new tasks); a save that leaves it alone keeps each window's composer choice.
@@ -2985,7 +2990,7 @@ export class ShellApp {
       await this.syncExternalAgentCli();
       this.publishSettingsChange();
       await this.refreshAgentSettings();
-    }));
+    })));
     ipcMain.handle(IPC.SETTINGS_SET_THEME, (_e, theme: unknown) => {
       if (!isThemePreference(theme)) throw new Error("Invalid theme preference");
       return this.settingsUpdates.run(async () => {
@@ -3021,10 +3026,13 @@ export class ShellApp {
       await session.fromPartition(MAIN_PARTITION).clearStorageData();
       await session.fromPartition(MAIN_PARTITION).clearCache();
     });
-    ipcMain.handle(IPC.SETTINGS_PICK_DIR, async () => {
+    ipcMain.handle(IPC.SETTINGS_PICK_DIR, perWindow(async (s) => {
+      s.pickedWorkspaceDir = undefined;
       const result = await dialog.showOpenDialog({ properties: ["openDirectory", "createDirectory"] });
-      return result.canceled || !result.filePaths[0] ? null : result.filePaths[0];
-    });
+      if (result.canceled || !result.filePaths[0]) return null;
+      s.pickedWorkspaceDir = result.filePaths[0];
+      return s.pickedWorkspaceDir;
+    }));
     ipcMain.handle(IPC.PROJECTS_LIST, () => this.projectsView());
     ipcMain.handle(IPC.PROJECTS_SELECT, async (_event, id: unknown) => {
       if (id !== null && typeof id !== "string") throw new Error("无效的项目 ID");
