@@ -16,7 +16,7 @@ import { deflateSync } from "node:zlib";
 // agent-core's internal imports use .js specifiers (the tsc build maps them to .ts); plain Node
 // needs this hook, so the import of the session factory stays dynamic.
 register("./ts-resolve.mjs", import.meta.url);
-const { createBrowserAgentSession, createDeliverableTools, LOCAL_PROMPT, CHAT_PROMPT, platformToolModifiers, withPlatformGuidance, withRuntimeInfo } = await import("../packages/agent-core/src/index.ts");
+const { createBrowserAgentSession, createDeliverableTools, LOCAL_PROMPT, CHAT_PROMPT, platformToolModifiers, withAgentDir, withPlatformGuidance, withRuntimeInfo } = await import("../packages/agent-core/src/index.ts");
 
 test("local prompt explains task pages, Playwright canvas guidance and mutation replay", () => {
   assert.doesNotMatch(LOCAL_PROMPT, /(^|\n)NaN(\n|$)|page_keyboard_type|page_scroll/);
@@ -46,7 +46,7 @@ test("local prompt offers task-scoped reusable helpers", () => {
 });
 
 test("local prompt gates capability promotion on showing a draft and user agreement", () => {
-  assert.match(LOCAL_PROMPT, /Persisting a capability/);
+  assert.match(LOCAL_PROMPT, /Saving skills and extensions/);
   assert.match(LOCAL_PROMPT, /When locators cannot reach a target/);
   assert.match(LOCAL_PROMPT, /page\.mouse\.click\(x \/ dpr, y \/ dpr\)/);
   assert.match(LOCAL_PROMPT, /screenshot receipt reports the image size and the current page's devicePixelRatio/);
@@ -54,17 +54,25 @@ test("local prompt gates capability promotion on showing a draft and user agreem
   assert.match(LOCAL_PROMPT, /As a last resort, when Playwright exposes no way to do something, a raw CDP session/);
   assert.match(LOCAL_PROMPT, /context\.newCDPSession\(page\)/);
   assert.match(LOCAL_PROMPT, /do not use it to defeat a setting the user made/);
-  assert.match(LOCAL_PROMPT, /__AGENT_DIR__\/skills\/<name>\/SKILL\.md/);
-  assert.match(LOCAL_PROMPT, /read the skill-creator skill from the skills list first and follow its guide/);
-  assert.match(LOCAL_PROMPT, /__AGENT_DIR__\/extensions\/<name>\/index\.ts/);
-  assert.match(LOCAL_PROMPT, /read the extension-creator skill for the guide/);
-  assert.match(LOCAL_PROMPT, /only applies to the selected project belongs under <cwd>/);
-  assert.match(LOCAL_PROMPT, /Show the complete draft in your reply and write only after the user agrees/);
-  assert.match(LOCAL_PROMPT, /discovered by new local conversations only/);
-  assert.match(LOCAL_PROMPT, /never ~\/\.agents\/skills or ~\/\.pi\/agent/);
-  assert.match(LOCAL_PROMPT, /Files may be written only there, apart from the skill and extension directories named below/);
+  assert.match(LOCAL_PROMPT, /Read the skill-creator or extension-creator guide from the skills list for authoring guidance/);
+  assert.match(LOCAL_PROMPT, /Save to PI 浏览器's own agent directory by default/);
+  assert.match(LOCAL_PROMPT, /To save a capability with the selected project, use <cwd>\/\.agents\/skills/);
+  assert.match(LOCAL_PROMPT, /<cwd>\/\.pi\/extensions\/<name>\/index\.ts/);
+  assert.match(LOCAL_PROMPT, /If the user explicitly asks to save globally, use their requested destination/);
+  assert.match(LOCAL_PROMPT, /For a global save without a specified path, use ~\/\.agents\/skills\/<name>\/SKILL\.md/);
+  assert.match(LOCAL_PROMPT, /global extension .*pi CLI skill .*PI_CODING_AGENT_DIR if set, otherwise ~\/\.pi\/agent/);
+  assert.match(LOCAL_PROMPT, /Show the complete draft and its destination in your reply, then write only after the user agrees/);
+  assert.match(LOCAL_PROMPT, /when a new desktop local conversation starts/);
+  assert.match(LOCAL_PROMPT, /Write task files only under <cwd>/);
   assert.doesNotMatch(LOCAL_PROMPT, /create_skill|create_extension/);
   assert.doesNotMatch(CHAT_PROMPT, /__AGENT_DIR__|SKILL\.md/);
+
+  for (const agentDir of ["/Users/example/Library/Application Support/PI 浏览器/agent", String.raw`C:\Users\example\AppData\Roaming\PI 浏览器\agent`]) {
+    const prompt = withAgentDir(LOCAL_PROMPT, agentDir);
+    assert.ok(prompt.includes(`${agentDir}/skills/<name>/SKILL.md`));
+    assert.ok(prompt.includes(`${agentDir}/extensions/<name>/index.ts`));
+    assert.doesNotMatch(prompt, /__AGENT_DIR__/);
+  }
 });
 
 test("local prompt separates source reading, original-tab actions and lazy task browsing", () => {

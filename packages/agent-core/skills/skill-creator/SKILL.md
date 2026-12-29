@@ -40,7 +40,7 @@ Show the user the complete draft in your reply and write it only after they agre
 
 ### Where skills live and when they load
 
-The system prompt names this app's skills directory. Write the skill to `<skills directory>/<name>/SKILL.md` with the `write` tool (absolute paths are fine; it creates parent directories). To update a skill, tell the user what changes and rewrite the same file.
+Follow the system prompt when choosing the destination. Save `<name>/SKILL.md` there with the `write` tool, which accepts absolute paths and creates parent directories. To update a skill in place, tell the user what changes and rewrite the same file.
 
 Skills are discovered when a **new local conversation starts** — the conversation you are in never sees a newly written skill, and chat mode loads no skills at all. Say so when you save one.
 

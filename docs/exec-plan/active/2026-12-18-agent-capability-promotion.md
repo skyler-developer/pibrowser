@@ -11,7 +11,7 @@
 ## 2. 范围（Scope）
 
 - 做：`packages/agent-core/skills/` 两个内置技能——skill-creator（Anthropic 官方版裁剪适配 + LICENSE.txt 溯源）与 extension-creator（原创，pi 扩展写法指南含最小可运行示例）；`bundled-skills.ts` 安装器（worker 启动装入 agentDir，缺失才装、已装不覆盖）；LOCAL_PROMPT 引导行 + `withAgentDir` 运行时注入；端到端测试（安装幂等/不覆盖、write 工具路径 → 新会话发现）；ADR 0033、PRD §10 第 62 项、ARCHITECTURE、electron-builder asarUnpack 回写。
-- 不做：create_skill / create_extension 工具（初版方案，用户否决——见 ADR 备选）；面板确认卡片（对话确认即门）；跨任务重复检测的宿主统计（提示词启发式先行）；extension 源码校验（pi 加载器隔离坏扩展为 error 条目，不炸会话）；上游评测基建（子代理跑批、benchmark viewer、python 脚本——PIB 无此运行面，换轻量测试环）；对共享 pi CLI 目录与 `~/.agents/skills` 的写入。
+- 不做：create_skill / create_extension 工具（初版方案，用户否决——见 ADR 备选）；面板确认卡片（对话确认即门）；跨任务重复检测的宿主统计（提示词启发式先行）；extension 源码校验（pi 加载器隔离坏扩展为 error 条目，不炸会话）；上游评测基建（子代理跑批、benchmark viewer、python 脚本——PIB 无此运行面，换轻量测试环）。
 
 ## 3. 背景（Context）
 
@@ -24,7 +24,7 @@
 ## 4. 约束（Constraints）
 
 - 持久化一步必须过用户：提示词契约（先在回复中展示完整草稿、用户明确同意后才写）；transcript 留全程审计。
-- 只写应用 agentDir 两个子目录；禁止 `~/.agents/skills` 与 `~/.pi/agent`。
+- 应用 agentDir 的技能和扩展目录为默认保存位置。用户明确要求时可保存到全局目录，规则见 ADR 0033 的修订。
 - 生效时机为**新会话**；工具返回与提示词均明确告知当前会话不受影响。
 - 内置 skill-creator：Apache-2.0 同协议，保留上游 LICENSE.txt 与来源/修改标注（read-frog 事件后的许可纪律）；已装副本永不覆盖（用户改动优先，删除目录可重装）。
 - 对话模式不注册相关指引与发现（ADR 0032 语义自洽）。
@@ -45,7 +45,7 @@
 |---|---|---|
 | 安装 | installBundledSkills 幂等、不覆盖已装副本 | 测试全绿 |
 | 沉淀链路 | 会话 1 用 pi write 写 SKILL.md/扩展 → 会话 2 断言技能列进系统提示、扩展工具注册且执行 | 测试全绿 |
-| 提示词契约 | LOCAL_PROMPT 断言（引导、目录、同意门、时机、禁写范围） | agent-prompt-e2e 全绿 |
+| 提示词契约 | LOCAL_PROMPT 断言（引导、默认目录、全局写入条件、同意门、生效时机） | agent-prompt-e2e 全绿 |
 | 无回归 | `pnpm test`、`pnpm verify:task-browser` | 全绿 |
 
 ## 7. 进展记录

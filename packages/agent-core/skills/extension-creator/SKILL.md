@@ -16,7 +16,7 @@ If guidance alone is enough, write a skill instead. Extensions exist only for ge
 
 ## Where extensions live and when they load
 
-The system prompt names this app's extensions directory. Write the extension to `<extensions directory>/<name>/index.ts` with the `write` tool (absolute paths are fine; it creates parent directories).
+Follow the system prompt when choosing the destination. Save `<name>/index.ts` there with the `write` tool, which accepts absolute paths and creates parent directories.
 
 Extensions load when a **new local conversation starts** — the conversation you are in keeps its current tools, and chat mode loads none. A broken extension does not break the session: it only logs a load error and its tools stay missing; fix the file and it loads in the next conversation. To remove an extension, delete its directory.
 
