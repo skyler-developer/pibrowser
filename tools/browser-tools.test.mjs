@@ -14,6 +14,7 @@ function toolForPage(url, overrides = {}, blockedSites = []) {
     adapter: {
       activeTab: () => ({ id: "tab-1" }),
       pageFor: async () => page,
+      pageForAction: async () => page,
       tabs: () => [],
     },
     refreshTabs: async () => {},

@@ -124,11 +124,21 @@ const server = createServer(async (req, res) => {
       if (turn === 0) return request("browser", { action: "list_tabs" });
       if (turn === 1) {
         const listed = JSON.parse(messages.findLast((message) => message.role === "tool").content);
-        const linkTab = listed.find((tab) => tab.url === `${base}/link-page`);
-        assert.ok(linkTab, "the link fixture tab is listed for the chat tool");
-        return request("browser", { action: "goto", tab: linkTab.id, url: `${base}/link-target` });
+        const gotoTab = listed.find((tab) => tab.url === `${base}/goto-page`);
+        assert.ok(gotoTab, "the goto fixture tab is listed for the chat tool");
+        return request("browser", { action: "goto", tab: gotoTab.id, url: `${base}/link-target` });
       }
       return stream(res, { content: "goto-ok" }, "stop");
+    }
+    if (intent === "chat-wait") {
+      if (turn === 0) return request("browser", { action: "list_tabs" });
+      if (turn === 1) {
+        const listed = JSON.parse(messages.findLast((message) => message.role === "tool").content);
+        const waitTab = listed.find((tab) => tab.url === `${base}/link-page`);
+        assert.ok(waitTab, "the wait fixture tab is listed for the chat tool");
+        return request("browser", { action: "wait_for", tab: waitTab.id, selector: "#marker", state: "visible" });
+      }
+      return stream(res, { content: "wait-ok" }, "stop");
     }
     if (intent === "read-mode") return turn === 0 ? request("browser_js", { action: "read_source" }) : stream(res, { content: "read-ok" }, "stop");
     if (intent === "detached-source") {
@@ -442,7 +452,8 @@ const server = createServer(async (req, res) => {
   if (req.url === "/extra") return res.writeHead(200, headers).end(req.headers.cookie?.includes("demo=present") ? "cookie present" : "missing cookie");
   if (req.url === "/document-with-frame") return res.writeHead(200, headers).end('<iframe src="/nested"></iframe>');
   if (req.url === "/nested") return res.writeHead(200, headers).end("nested content");
-  if (req.url === "/link-page") return res.writeHead(200, headers).end('<!doctype html><title>Link fixture</title><p>link fixture page</p>');
+  if (req.url === "/link-page") return res.writeHead(200, headers).end('<!doctype html><title>Link fixture</title><p id="marker">link fixture page</p>');
+  if (req.url === "/goto-page") return res.writeHead(200, headers).end('<!doctype html><title>Goto fixture</title><p>goto fixture page</p>');
   if (req.url === "/link-target") return res.writeHead(200, headers).end('<!doctype html><title>Link target</title><p id="landed">link target content</p>');
   if (req.url === "/source-oopif") return res.writeHead(200, headers).end(`<!doctype html><title>Source OOPIF</title><iframe src="${oopifBase}/nested"></iframe>`);
   return res.writeHead(200, headers).end(`<!doctype html><title>Task fixture</title><button onclick="count.textContent=Number(count.textContent)+1">Apply</button><button id="open-source-popup" onclick="window.open('/source-popup')">Open popup</button><div id=count>0</div><input id=draft><p>${req.url === "/original" ? "Original-only content" : "Fixture content"}</p>`);
@@ -927,11 +938,12 @@ async function main() {
   const chatTools = requests.find(({ intent }) => intent === "chat-mode").tools;
   assert.deepEqual([...chatTools].sort(), ["browser", "read"].sort());
 
-  // B-076 regression: the debug-port adapter grants focus emulation per agent-resolved tab
-  // (pageFor, gated by the tab registry the shell pushes), never blanket. The agent worker is
-  // connected from the tasks above, so an untouched background tab and a shell-drawn internal
-  // view keep reporting their real focus, the tab the chat tool navigated reports emulated
-  // focus, and a tab the user turns internal releases that emulation with the registry.
+  // B-076 regression: the debug-port adapter grants focus emulation per agent-resolved tab for
+  // actions that wait on rAF-driven actionability (pageForAction, gated by the tab registry the
+  // shell pushes), never blanket, and reading a tab never grants it. The agent worker is connected
+  // from the tasks above, so an untouched background tab, a read-only chat navigation and a
+  // shell-drawn internal view keep reporting their real focus, the tab a chat wait resolved reports
+  // emulated focus, and a tab the user turns internal releases that emulation with the registry.
   const linkTab = await js((url) => window.piBrowser.tabs.create(url), `${base}/link-page`);
   await js((id) => window.piBrowser.tabs.activate(id), original.id);
   await waitFor("link fixture page loaded", () => Boolean(webContents.getAllWebContents().find((contents) => contents.getURL() === `${base}/link-page` && !contents.isLoading())));
@@ -941,10 +953,17 @@ async function main() {
     return view ? await view.executeJavaScript("document.hasFocus()") : undefined;
   };
   assert.equal(await hiddenFocus(linkTab.id), false, "an untouched background tab reports its real focus while the agent is connected");
+  const waitTask = await run("chat-wait", "chat");
+  assert.equal(await outcome(waitTask), "done");
+  assert.equal(await hiddenFocus(linkTab.id), true, "a chat action that waits on the page reports emulated focus");
+  const gotoTab = await js((url) => window.piBrowser.tabs.create(url), `${base}/goto-page`);
+  await js((id) => window.piBrowser.tabs.activate(id), original.id);
+  await waitFor("goto fixture page loaded", () => Boolean(webContents.getAllWebContents().find((contents) => contents.getURL() === `${base}/goto-page` && !contents.isLoading())));
+  assert.equal(await hiddenFocus(gotoTab.id), false, "a new background tab reports its real focus");
   const gotoTask = await run("chat-goto", "chat");
   assert.equal(await outcome(gotoTask), "done");
-  assert.ok((await list()).some((tab) => tab.id === linkTab.id && tab.url === `${base}/link-target`), "the chat tool navigated a background tab");
-  assert.equal(await hiddenFocus(linkTab.id), true, "the tab the chat tool resolved reports emulated focus");
+  assert.ok((await list()).some((tab) => tab.id === gotoTab.id && tab.url === `${base}/link-target`), "the chat tool navigated a background tab");
+  assert.equal(await hiddenFocus(gotoTab.id), false, "a read-only chat navigation leaves the background tab's real focus alone");
   // Window focus is best effort (a background harness process may not get it): emulated focus
   // reports true regardless, so the emulated-tab assertion above and the internal-view assertion
   // below fail together under blanket emulation no matter the real focus state.

@@ -108,7 +108,9 @@ test("a tab leaving the registry releases its emulated focus exactly once", asyn
   adapter.setTabs([tab("focus", "target-focus")], "focus");
   await adapter.reindex();
   await adapter.pageFor("focus");
-  assert.ok(sends.some(({ method, params }) => method === "Emulation.setFocusEmulationEnabled" && params.enabled === true), "resolving a tab grants focus emulation");
+  assert.equal(sends.some(({ method }) => method === "Emulation.setFocusEmulationEnabled"), false, "reading a tab leaves its real focus alone");
+  assert.equal(await adapter.pageForAction("focus"), page, "the action path resolves the same page");
+  assert.ok(sends.some(({ method, params }) => method === "Emulation.setFocusEmulationEnabled" && params.enabled === true), "an action that needs actionability grants focus emulation");
 
   adapter.setTabs([], null);
   await new Promise((resolve) => setImmediate(resolve));
@@ -120,6 +122,6 @@ test("a tab leaving the registry releases its emulated focus exactly once", asyn
   assert.equal(sends.filter(({ params }) => params?.enabled === false).length, 1, "a repeated push does not release twice");
 
   adapter.setTabs([tab("focus", "target-focus")], "focus");
-  await adapter.pageFor("focus");
+  await adapter.pageForAction("focus");
   assert.equal(sends.filter(({ params }) => params?.enabled === true).length, 2, "re-entering the registry grants a fresh session");
 });

@@ -133,9 +133,8 @@ export class BrowserAdapter {
   }
 
   /** Resolves a shell tab to the Playwright page behind it, re-indexing once if it is unknown.
-   * The registry the shell pushes decides which pages exist for the agent, so focus emulation is
-   * granted here, per resolved tab, never blanket: shell-drawn internal views and unlisted tabs
-   * must keep reporting their real focus. */
+   * Reading resolves here: focus emulation is not applied, so a background tab keeps reporting
+   * its real focus while the agent reads it. */
   async pageFor(tabId: string): Promise<Page | null> {
     const tab = this.tabsById.get(tabId);
     if (!tab) return null;
@@ -144,6 +143,18 @@ export class BrowserAdapter {
       await this.reindex();
       page = this.pagesByTargetId.get(tab.targetId) ?? null;
     }
+    return page;
+  }
+
+  /** Resolves a shell tab for an action whose Playwright actionability checks need focus
+   * (background tabs do not run the rAF-driven "stable" check without it). The registry the shell
+   * pushes decides which pages the agent may operate, so focus emulation is granted here, per
+   * resolved tab, never blanket: shell-drawn internal views and unlisted tabs must keep reporting
+   * their real focus. */
+  async pageForAction(tabId: string): Promise<Page | null> {
+    const tab = this.tabsById.get(tabId);
+    if (!tab) return null;
+    const page = await this.pageFor(tabId);
     if (page) await this.keepFocusable(page, tab.targetId).catch(() => {});
     return page;
   }

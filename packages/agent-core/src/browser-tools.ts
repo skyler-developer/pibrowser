@@ -68,12 +68,15 @@ interface ChatBrowserInput extends ToolInput {
   state?: "visible" | "hidden" | "attached" | "detached";
 }
 
-async function resolveTarget(host: BrowserToolsHost, input: ToolInput, signal?: AbortSignal): Promise<Target> {
+/** Resolves the target page and scope. `needsFocus` grants a background tab focus emulation for
+ * the actions whose Playwright actionability checks wait on rAF; reads never need it, and a read
+ * must leave the page reporting its real focus. */
+async function resolveTarget(host: BrowserToolsHost, input: ToolInput, signal: AbortSignal | undefined, needsFocus = false): Promise<Target> {
   const tabId = input.tab ?? host.adapter.activeTab()?.id;
   if (!tabId) throw new Error("no tab available; call list_tabs");
-  const page = await host.adapter.pageFor(tabId);
+  const page = needsFocus ? await host.adapter.pageForAction(tabId) : await host.adapter.pageFor(tabId);
   if (!page) throw new Error(`tab ${tabId} is not reachable`);
-  // pageFor has no signal of its own (it may reindex the browser); do not act on a stopped prompt.
+  // Resolving has no signal of its own (it may reindex the browser); do not act on a stopped prompt.
   throwIfAborted(signal);
   assertAllowedUrl(host, page.url());
   let scope: Page | FrameLocator = page;
@@ -158,7 +161,7 @@ export function createChatBrowserTool(host: BrowserToolsHost): ExtensionFactory 
           }
           case "click_link": {
             const selector = requireSelector(input, "click_link");
-            const target = await resolveTarget(host, input, signal);
+            const target = await resolveTarget(host, input, signal, true);
             const link = locator(target, selector).first();
             const anchor = await link.evaluate((element) => {
               const a = element.closest<HTMLAnchorElement>("a[href]");
@@ -214,7 +217,7 @@ export function createChatBrowserTool(host: BrowserToolsHost): ExtensionFactory 
           }
           case "scroll_into_view": {
             const selector = requireSelector(input, "scroll_into_view");
-            const target = await resolveTarget(host, input, signal);
+            const target = await resolveTarget(host, input, signal, true);
             await locator(target, selector).first().scrollIntoViewIfNeeded({ signal });
             return text(`scrolled ${selector} into view`);
           }
@@ -242,7 +245,7 @@ export function createChatBrowserTool(host: BrowserToolsHost): ExtensionFactory 
           }
           case "wait_for": {
             const selector = requireSelector(input, "wait_for");
-            const target = await resolveTarget(host, input, signal);
+            const target = await resolveTarget(host, input, signal, true);
             await locator(target, selector).first().waitFor({ state: input.state ?? "visible", signal });
             return text(`${selector} is ${input.state ?? "visible"}`);
           }
