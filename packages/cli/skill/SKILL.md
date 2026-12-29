@@ -1,7 +1,7 @@
 ---
 name: pibrowser
 description: Drive PI 浏览器 (a real Chromium browser with the user's logins) from any agent that can run shell commands. Use it when the user asks to browse, read, fill, scrape or automate web pages with their existing sessions — the CLI takes whole Playwright JavaScript programs on stdin and returns JSON receipts.
-version: 0.1.16
+version: 0.1.17
 ---
 
 # PI 浏览器 CLI
@@ -30,12 +30,13 @@ JS
 ```
 
 The first script in a task runs with one blank task page already open (`page` is that page),
-like Tabbit's implicit page. Pass `--claim tab:<id>` (the number `diagnose` prints as `tab-17`)
-to start the task in tabs the user already has open instead: the task claims them before it
-opens anything, so no blank page appears, the first claimed tab is `page`, and a tab it may not
-take fails the command instead of running your script on a blank page. Later scripts keep the
-same `page`, `context` and every global. You do not need to run `diagnose` before starting a
-task. Use it when you need the window's tabs or are picking up after a browser restart; it only
+like Tabbit's implicit page, and it is a real tab in the user's window. Pass `--claim tab:<id>`
+(the number `diagnose` prints as `tab-17`) to start the task in tabs the user already has open
+instead: the task claims them before it opens anything, so no blank page appears, the first
+claimed tab is `page`, and a tab it may not take fails the command instead of running your
+script on a blank page. Later scripts keep the same `page`, `context` and every global. You do
+not need to run `diagnose` before starting a task. Use it when you need the window's tabs or
+are picking up after a browser restart; it only
 reads the registry and creates no task, worker or blank tab.
 
 ## Commands
@@ -71,11 +72,22 @@ reads the registry and creates no task, worker or blank tab.
 2. **One task, one name.** `--task NAME` names one task: its pages, selected `page`, and
    properties on `globalThis` survive between calls. Ordinary `var`/`let`/`const` declarations
    are local to one call (each script runs as an async function body), so keep cross-call
-   values on `globalThis` or re-read the page. Finish it (`finish`) when done to release its
-   thread; its pages and receipts stay (reopening the same name keeps its receipt journal,
-   so old request IDs still replay their old receipts, and its pages show up as claimable tabs
-   for other tasks afterwards). Close pages you opened with `page.close()` before `finish`
-   when you want a clean window, and never claim another claimable tab just to clean it up.
+   values on `globalThis` or re-read the page. Use one name for the whole job and keep using
+   it: a new name is a new task, and a task that starts without `--claim` opens another tab in
+   the user's window. Work that needs more pages belongs in the same task (`context.newPage()`,
+   `claimTab`), not in a second task name. Start the task in a tab the user already has open
+   (`--claim tab:<id>`), so no blank page appears.
+   A task that sits idle for 90 seconds is finished by the browser, and the next call with the
+   same name opens a new blank page unless that call claims a tab. When a step needs a long
+   wait, wait inside one script instead of returning early (a script runs up to 120 s by
+   default, and `--timeout-ms` above that raises the limit up to 200 s); after a long gap,
+   claim the page you were on (`--claim tab:<id>` on the first call back) so the task continues
+   there.
+   Finish it (`finish`) when done to release its thread; its pages and receipts stay (reopening
+   the same name keeps its receipt journal, so old request IDs still replay their old receipts,
+   and its pages show up as claimable tabs for other tasks afterwards). Before `finish`, close
+   every page the task opened with `page.close()`, except a page the user asked to keep;
+   never claim another claimable tab just to clean it up.
    A page that never showed anything — the blank page a task starts with, or a
    `context.newPage()` you never navigated — is closed for you when the task ends; every page
    that ever committed a document stays in the window as the user's own.

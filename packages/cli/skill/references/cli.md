@@ -105,12 +105,12 @@ example after `finish` until `nodejs` reopens that name), is exit 1.
 Ends the task's REPL. Its tabs and receipts stay; its `globalThis` values are gone. After
 finish, the task name is free for a new task, but the new task keeps the name's receipt
 journal, so old request IDs still replay their old receipts. Start new work with new IDs.
-Close the task's own pages with `page.close()` before finishing when a clean window matters;
-a page left open becomes claimable to other tasks, and you should not claim another tab just
-to clean it up. A page that never showed anything — the blank page a task starts with, a page
-whose first navigation never committed, or a `context.newPage()` you never navigated — is closed
-for you when the task ends, because an empty tab is neither claimable nor of any use to the
-user. Every page that ever committed a document stays in the window as the user's own.
+Close the task's own pages with `page.close()` before finishing, except a page the user asked
+to keep; a page left open becomes claimable to other tasks, and you should not claim another
+tab just to clean it up. A page that never showed anything — the blank page a task starts with,
+a page whose first navigation never committed, or a `context.newPage()` you never navigated —
+is closed for you when the task ends, because an empty tab is neither claimable nor of any use
+to the user. Every page that ever committed a document stays in the window as the user's own.
 
 ## Receipt fields
 
