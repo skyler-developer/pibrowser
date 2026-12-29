@@ -177,9 +177,10 @@ apps/desktop/            Electron shell
                          confirmation, a stored block applies without a prompt) and external-url.cjs a URL handed
                          over by another application; tab-close-unload.cjs covers the E7 unload dialog on a user
                          tab close (留在本页 keeps the tab with no history entry, 离开 records it for reopening);
-                         task-panel.cjs checks the sidebar closing behind a task-opened tab
-                         (PRD §10 第 69 项; `TASK_PANEL_LAYOUT=vertical` / `TASK_PANEL_MODEL=real` switch the
-                         layout and drive the agent with the configured model instead of the fixture server);
+                         task-panel.cjs checks that task tabs, a task ending on a task page and claimed tabs
+                         leave the sidebar as the user left it (PRD §10 第 88 项; `TASK_PANEL_LAYOUT=vertical` /
+                         `TASK_PANEL_MODEL=real` switch the layout and drive the agent with the configured
+                         model instead of the fixture server);
                          composer.cjs drives the Lexical composer for the scripts and
                          composer-images.cjs drives pasted images through the real agent to a local fake model;
                          main.cjs is the `verify:cdp` entry, vendor.mjs vendors the files the verify pages load
@@ -562,7 +563,7 @@ Run these commands from the repository root after [setting up the development en
 | `pnpm verify:extensions` | Real Electron check of the bundled/local MV3 extension lifecycle: install, disable/enable restore across process boundaries, one disposable profile; `PI_BROWSER_VERIFY_EXTENSION_DIR` opts into an unpacked third-party smoke, `PI_BROWSER_VERIFY_EXTENSION_DNR=1` adds modifyHeaders |
 | `pnpm verify:extensions:store` | Opt-in network check against the real Chrome Web Store (store markup, versions and remote rules can change; kept separate from the deterministic suite) |
 | `pnpm verify:ui` | Built shell in Electron with a disposable profile and local pages: tab visuals, shell surfaces and the panel (stubs the model catalog and never starts the agent) |
-| `pnpm verify:task-panel` | Built shell in Electron: the Agent sidebar closes while a task-opened tab is in front and returns on the user's own tab (PRD §10 第 69 项, including the manual toggle that pins it); `TASK_PANEL_LAYOUT=vertical` runs it with the vertical rail and `TASK_PANEL_MODEL=real` drives the real configured model instead of the local fixture server |
+| `pnpm verify:task-panel` | Built shell in Electron: the Agent sidebar keeps the user's own open/closed state while task tabs come to the front, while a task ends on a task page and after it ended; only the user's toggle changes it (PRD §10 第 88 项); `TASK_PANEL_LAYOUT=vertical` runs it with the vertical rail and `TASK_PANEL_MODEL=real` drives the real configured model instead of the local fixture server |
 | `pnpm verify:scheduled-tasks` | Built shell in Electron with a disposable profile and a local fake model: create, pause/resume, edit, run now, stop and delete schedules on the `pibrowser://scheduled-tasks` workbench page; a due schedule runs in the background while queuing the next one without taking the foreground tab; run history opens the run's conversation; temporary windows are refused |
 | `pnpm verify:external-url` | Built shell in Electron: a URL another application hands over (`open-url` before the first window exists, then `second-instance`) opens as the active tab of the main window; `mailto:` is ignored |
 | `pnpm verify:tab-close-unload` | Built shell with a disposable profile and a beforeunload-guarded loopback page: a user tab close asks the blocking unload dialog; 留在本页 keeps the tab with no Reopen Closed Tab entry, 离开 closes it and Shift-Cmd-T reopens it |

@@ -251,9 +251,6 @@ export class TaskBrowser {
     for (const target of [...this.targets.values()]) {
       target.removeDestroyedListener();
       this.tabs.clearPopupHooks(target.tabId);
-      // The task is over: a page kept in the rail is the user's own again, so it no longer closes
-      // the sidebar by being in front (PRD §10 第 69 项).
-      this.tabs.setOpenedByTask(target.tabId, false);
       // A page the task opened and never navigated holds nothing the user could want: the
       // implicit page of a task that claimed a tab instead, a page whose first navigation never
       // committed, or a `context.newPage()` a script left behind. Keeping it would leave an empty
@@ -659,10 +656,7 @@ export class TaskBrowser {
       }, "scratch");
       if (throttling !== undefined) contents.setBackgroundThrottling(false);
       // A popup a task page opened is task content: it joins the conversation's group too.
-      if (opener === "task") {
-        this.tabs.setOpenedByTask(popupTabId, true);
-        if (this.conversation) this.tabs.setTaskGroup(popupTabId, this.conversation);
-      }
+      if (opener === "task" && this.conversation) this.tabs.setTaskGroup(popupTabId, this.conversation);
       const releasePolicy = await this.applyPolicy(contents, true);
       // The borrow and the page policy land before anything can throw below: a popup that cannot
       // join must give both back, or it stays marked borrowed with task rules for the session.
@@ -738,7 +732,6 @@ export class TaskBrowser {
     // A claimed tab is the user's again in the strips: detach it from any task group it kept from
     // an earlier task, so another conversation never shows it under that conversation's chip.
     this.tabs.setTaskGroup(tabId, undefined);
-    this.tabs.setOpenedByTask(tabId, false);
     this.claimedTabIds.push(tabId);
     return { targetId: target.id, url: target.contents.getURL() };
   }
@@ -1008,7 +1001,6 @@ export class TaskBrowser {
   private reserveClaim(tabId: string): void {
     if (this.claimedTabIds.includes(tabId)) return;
     this.tabs.setTaskGroup(tabId, undefined);
-    this.tabs.setOpenedByTask(tabId, false);
     this.claimedTabIds.push(tabId);
   }
 
@@ -1018,7 +1010,6 @@ export class TaskBrowser {
     // know its conversation yet, bindConversation stamps those pages once it lands.
     if (this.conversation) this.tabs.setTaskGroup(tab.id, this.conversation);
     if (this.released) {
-      this.tabs.setOpenedByTask(tab.id, false);
       this.tabs.releaseTaskTab(tab.id);
       throw new Error("Task browser has finished");
     }

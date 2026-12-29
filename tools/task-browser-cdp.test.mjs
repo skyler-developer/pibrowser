@@ -149,29 +149,12 @@ test("a target that leaves the task stops forwarding its debugger events and re-
   }
 });
 
-test("finishing a task gives its kept pages back to the user for the sidebar", () => {
-  const opened = [];
-  const tabs = {
-    tab: () => undefined,
-    clearPopupHooks: () => {},
-    setOpenedByTask: (id, value) => opened.push([id, value]),
-    releaseTaskTab: () => {},
-    retainResult: () => {},
-  };
-  const browser = new TaskBrowser(tabs, null, () => [], () => () => {});
-  const contents = { isDestroyed: () => false, isCrashed: () => false, getURL: () => "https://example.com/", getTitle: () => "Example", debugger: { sendCommand: async () => ({}) } };
-  browser.targets.set("T1", { id: "T1", tabId: "tab-1", contents, primary: "P1", removeDestroyedListener() {} });
-  browser.finish();
-  assert.deepEqual(opened, [["tab-1", false]]);
-});
-
 test("a task page that never left its blank document is closed instead of left in the rail", () => {
   const closed = [];
   const released = [];
   const tabs = {
     tab: (id) => ({ taskRole: id === "tab-5" ? "result" : "scratch" }),
     clearPopupHooks: () => {},
-    setOpenedByTask: () => {},
     releaseTaskTab: (id) => released.push(id),
     retainResult: () => {},
     closeTaskPage: (id) => closed.push(id),
@@ -218,7 +201,6 @@ test("--claim reserves the user's tabs before the task's first page exists", asy
     tab: (id) => ({ taskRole: undefined, view: { webContents: { getURL: () => `https://example.com/${id}` } } }),
     taskClaimBlock: (id) => (id === "tab-9" ? "Only regular web pages can be claimed" : undefined),
     setTaskGroup: () => {},
-    setOpenedByTask: () => {},
     activate: (id) => activated.push(id),
   };
   const browser = new TaskBrowser(tabs, null, () => [], () => () => {});
@@ -257,7 +239,6 @@ test("a task whose claims all fail still gets the blank page its first script ex
       : id === "tab-20" ? { id, targetId: "T20", taskRole: "scratch", view: { webContents: page() } } : undefined),
     taskClaimBlock: () => undefined,
     setTaskGroup: () => {},
-    setOpenedByTask: () => {},
     setPopupHooks: () => {},
     clearPopupHooks: () => {},
     activate: () => {},
