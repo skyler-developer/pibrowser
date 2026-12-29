@@ -148,8 +148,8 @@
 
 把两条工作线合并成一个提交推送前，独立 CR（只读子代理）对整份 diff 提了 2 条阻塞与 6 条应修。阻塞（插件入口隐藏的记录与 `VERIFY-SKIPPED` 标记、安装版外部 Agent CLI 默认开启的后果披露）与应修里的交付目录停顿自动保存、设置读失败时静默回落到内置 Agent 已在本次提交内处理；下列各项确认存在、暂不在本次提交内修，记在这里待后续处理：
 
-- 图标抓取只查站点名单（`apps/desktop/src/main/index.ts` 的 `faviconAllowed` 对非任务页直接放行），没有按页面自身的网络策略收窄：任意标签页声明的 http(s)/file 图标地址都会由宿主带着该分区的 cookie 与 Referer 发出，任务页还少了它自己的 scheme 白名单。
-- 书签把图标字节写进 `bookmarks.json`：`selfContained` 只对 `pibrowser-icon:` 地址限 256KB，页面自己声明的 `data:` 图标原样透传、写入时不校验长度，也没有总量上限（`apps/desktop/src/main/favicons.ts`、`apps/desktop/src/main/bookmarks.ts`）；该文件每次启动整读、每次书签变更整写，会无界增长，`favicons.ts` 的 `failures` 表也按（分区, 地址）无上限增长。
+- 图标抓取只查站点名单（`apps/desktop/src/main/index.ts` 的 `faviconAllowed` 对非任务页直接放行），没有按页面自身的网络策略收窄：任意标签页声明的 http(s)/file 图标地址都会由宿主带着该分区的 cookie 与 Referer 发出，任务页还少了它自己的 scheme 白名单。（2026-12-29 已修：`faviconAllowed` 只放行 http(s) 图标地址、任务页仍查站点名单，`FaviconStore.fetch` 同样拒绝非 http(s)，只有与页面同源的图标才带该分区的 cookie 与 Referer。）
+- 书签把图标字节写进 `bookmarks.json`：`selfContained` 只对 `pibrowser-icon:` 地址限 256KB，页面自己声明的 `data:` 图标原样透传、写入时不校验长度，也没有总量上限（`apps/desktop/src/main/favicons.ts`、`apps/desktop/src/main/bookmarks.ts`）；该文件每次启动整读、每次书签变更整写，会无界增长，`favicons.ts` 的 `failures` 表也按（分区, 地址）无上限增长。（2026-12-29 已修：`cleanBookmarkFavicon` 只收 `data:image/` 且 ≤350,000 字符或 ≤8KB 的 http(s) 地址，`fitIcons` 限定图标总量 4 MiB 并先丢最旧条目的图标；`favicons.ts` 的 `failures` 表上限 256 条、按最旧淘汰。）
 - 全局焦点环 CSS 的实际范围超出规范文字：`input:not([type=checkbox], …)` 把 `number` / `date` / `range` / `file` / `color` 也去掉了焦点环，并整条删掉了地址栏 `.input` 的聚焦描边（`apps/desktop/src/renderer/src/app.css`）；规范 v3.38 只承诺文本类 `input` 与 `textarea`。
 - 重新加载按钮的悬停提示被删（`apps/desktop/src/renderer/src/AddressBar.tsx`），右键与长按的三种刷新失去唯一发现入口，文档未记录该移除。
 - 建议项：图标被 LRU 逐出后不会自愈（`packages/plugin-sdk/src/tabs-view.tsx`）；旧图标跨导航残留会触发对上一页站点的再次请求（`apps/desktop/src/main/tabs.ts` 的 `page-favicon-updated`）；`verify/external-agent.cjs` 的两个竞态用例用同窗口 `settings.save` 模拟「另一个窗口」；`ARCHITECTURE.md` 删掉了 `pnpm dist:mobile:android` 的「重复 prebuild 就地更新 / `-clean` 重新生成」说明。

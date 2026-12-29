@@ -6,6 +6,7 @@
 
 import { createHash } from "node:crypto";
 import type { Session } from "electron";
+import { cleanBookmarkFavicon, isActiveSvg } from "./bookmarks";
 
 /** The scheme the shell loads an icon from. It needs no privileged registration: an <img> in the
  * shell's own document loads it through the session's protocol handler, which also keeps the app
@@ -24,6 +25,9 @@ const MAX_AGE_MS = 30 * 60 * 1000;
 /** A URL that did not answer with an image is left alone for this long, so a site that never
  * serves one is not asked again on every page load. */
 const RETRY_AFTER_MS = 5 * 60 * 1000;
+/** Failed addresses remembered for RETRY_AFTER_MS; the oldest goes first, so a long-lived session
+ * cannot grow the table with every address that never answered. */
+const MAX_FAILURES = 256;
 const FETCH_TIMEOUT_MS = 15_000;
 /** A bookmark keeps its icon in its own file, so an icon too big for that is not stored. */
 const MAX_BOOKMARK_BYTES = 256 * 1024;
@@ -52,7 +56,8 @@ export interface FaviconRequest {
   /** The session's partition; two windows can hold different logins for one address. */
   scope: string;
   url: string;
-  /** The page that announced the icon; sent as the Referer, as a browser's own icon request is. */
+  /** The page that announced the icon; it becomes the Referer, and the partition's cookies are
+   * sent, only when the icon is on the same origin as the page. */
   referer?: string;
 }
 
@@ -76,12 +81,13 @@ function imageTypeOf(bytes: Buffer): string | undefined {
     if (brand === "avif" || brand === "avis") return "image/avif";
   }
   // SVG is the only text format a tab icon uses, with or without an XML declaration or a doctype.
-  // Script is refused: the shell shows an icon as an image, and nothing a site puts in its icon
-  // needs to run.
+  // Script, event-handler attributes and foreignObject are refused: the shell shows an icon as an
+  // image today, and a document that never carries script stays harmless if a later consumer loads
+  // it as a document.
   const head = bytes.subarray(0, Math.min(bytes.length, 4096)).toString("utf8").trimStart();
   const markup = head.startsWith("<svg") || /^<\?xml/i.test(head) || /^<!doctype\s+svg/i.test(head);
   if (markup && /<svg[\s>]/i.test(head)) {
-    return /<script[\s>]/i.test(bytes.toString("utf8")) ? undefined : "image/svg+xml";
+    return isActiveSvg(bytes.toString("utf8")) ? undefined : "image/svg+xml";
   }
   return undefined;
 }
@@ -154,13 +160,16 @@ export class FaviconStore {
     const known = cached ? addressOf(key, cached.version) : null;
     if (cached && Date.now() - cached.fetchedAt < MAX_AGE_MS) return Promise.resolve(known);
     const failedAt = this.failures.get(key);
-    if (failedAt !== undefined && Date.now() - failedAt < RETRY_AFTER_MS) return Promise.resolve(known);
+    if (failedAt !== undefined) {
+      if (Date.now() - failedAt < RETRY_AFTER_MS) return Promise.resolve(known);
+      this.failures.delete(key);
+    }
     const running = this.inflight.get(key);
     if (running) return running;
     const attempt = this.fetch(request).then((fetched) => {
       this.inflight.delete(key);
       if (!fetched) {
-        this.failures.set(key, Date.now());
+        this.markFailed(key);
         return known;
       }
       this.failures.delete(key);
@@ -169,7 +178,7 @@ export class FaviconStore {
       return addressOf(key, version);
     }).catch(() => {
       this.inflight.delete(key);
-      this.failures.set(key, Date.now());
+      this.markFailed(key);
       return known;
     });
     this.inflight.set(key, attempt);
@@ -177,13 +186,25 @@ export class FaviconStore {
   }
 
   /** A bookmark's icon has to outlive the tab it came from, so it is kept as a data: URL that
-   * holds the bytes. An address this store never handed out is kept as it is; one whose bytes are
-   * gone, or too big for the bookmarks file, becomes null so the bar falls back on its own. */
+   * holds the bytes. A data: URL the page declared is kept only when the bookmark store would keep
+   * it (an image within the size limit); a web address stays a URL. Anything else, or an address
+   * whose bytes are gone or too big, becomes null so the bar falls back on its own. */
   selfContained(address: string): string | null {
-    if (!address.startsWith(`${FAVICON_SCHEME}:`)) return address;
+    if (!address.startsWith(`${FAVICON_SCHEME}:`)) return cleanBookmarkFavicon(address);
     const entry = this.read(address);
     if (!entry || entry.bytes.length > MAX_BOOKMARK_BYTES) return null;
     return `data:${entry.mime};base64,${entry.bytes.toString("base64")}`;
+  }
+
+  /** Records a failed fetch; the oldest entries go first so the table stays bounded. */
+  private markFailed(key: string): void {
+    this.failures.delete(key);
+    this.failures.set(key, Date.now());
+    while (this.failures.size > MAX_FAILURES) {
+      const oldest = this.failures.keys().next();
+      if (oldest.done) break;
+      this.failures.delete(oldest.value);
+    }
   }
 
   private store(key: string, entry: Entry): void {
@@ -202,12 +223,20 @@ export class FaviconStore {
   }
 
   private async fetch({ session, url, referer }: FaviconRequest): Promise<{ bytes: Buffer; mime: string } | null> {
+    const target = URL.parse(url);
+    // Only web addresses serve an icon: a file:, data: or custom-scheme address named by a page
+    // must not become a request from the main process.
+    if (target?.protocol !== "http:" && target?.protocol !== "https:") return null;
+    // The page's login state and address are for its own icons: a cross-origin icon URL (a CDN, or
+    // a host the page merely names) is fetched without the partition's cookies and without a
+    // Referer, so a page cannot make the main process send them to a host of its choosing.
+    const sameOrigin = referer !== undefined && URL.parse(referer)?.origin === target.origin;
     let response: Response;
     try {
       response = await session.fetch(url, {
-        credentials: "include",
+        credentials: sameOrigin ? "include" : "omit",
         signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-        headers: { Accept: IMAGE_ACCEPT, ...(referer ? { Referer: referer } : {}) },
+        headers: { Accept: IMAGE_ACCEPT, ...(sameOrigin && referer !== undefined ? { Referer: referer } : {}) },
       });
     } catch {
       return null;

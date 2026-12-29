@@ -1096,7 +1096,12 @@ export class ShellApp {
       partition: options.partition,
       // A task page's network policy also decides which icons the shell may fetch for it: the icon
       // request is the host's own, so nothing else would apply the site's blocklist to it.
-      faviconAllowed: (contents, url) => !this.taskPagePolicies.has(contents.id) || !blockedTaskHost(url, this.settings.blockedSites),
+      // Only web addresses serve a tab icon; a task page's icon must also not name a blocked host.
+      faviconAllowed: (contents, url) => {
+        const protocol = URL.parse(url)?.protocol;
+        if (protocol !== "http:" && protocol !== "https:") return false;
+        return !this.taskPagePolicies.has(contents.id) || !blockedTaskHost(url, this.settings.blockedSites);
+      },
       // Tabbit names the group 任务：<conversation title>; without a title the strips fall back.
       taskGroupName: (conversation) => {
         const title = this.tasks.titleForSession(conversation);

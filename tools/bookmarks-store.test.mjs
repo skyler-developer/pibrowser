@@ -127,3 +127,46 @@ test("history merge keeps the newest visits, drops repeats and respects the cap"
   assert.equal(store.merge([{ url: "file:///tmp/x", title: "File", visitedAt: new Date().toISOString() }]), 0);
 });
 
+
+test("bookmark icons are kept only as bounded data images or web addresses", () => {
+  const dir = userData();
+  const store = new BookmarkStore(dir);
+  const dataIcon = `data:image/png;base64,${"A".repeat(120)}`;
+  store.add("Good data", "https://data.example/", dataIcon);
+  store.add("Oversized data", "https://huge.example/", `data:image/png;base64,${"A".repeat(400_000)}`);
+  store.add("Script", "https://script.example/", "javascript:alert(1)");
+  store.add("Remote", "https://remote.example/", "https://cdn.example/icon.png");
+  store.add("Huge URL", "https://long.example/", `https://cdn.example/${"a".repeat(9_000)}`);
+  const harmfulSvg = '<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"></svg>';
+  store.add("Hostile SVG", "https://svg-hostile.example/", `data:image/svg+xml,${encodeURIComponent(harmfulSvg)}`);
+  store.add("Hostile SVG base64", "https://svg-base64.example/", `data:image/svg+xml;base64,${Buffer.from(harmfulSvg).toString("base64")}`);
+  const plainSvg = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg"><rect width="4" height="4"/></svg>')}`;
+  store.add("Plain SVG", "https://svg-good.example/", plainSvg);
+  const entries = store.list();
+  const icon = (title) => entries.find((entry) => entry.title === title).favicon;
+  assert.equal(icon("Good data"), dataIcon);
+  assert.equal(icon("Oversized data"), null);
+  assert.equal(icon("Script"), null);
+  assert.equal(icon("Remote"), "https://cdn.example/icon.png");
+  assert.equal(icon("Huge URL"), null);
+  assert.equal(icon("Hostile SVG"), null, "an SVG data: icon with active content is dropped like a fetched one");
+  assert.equal(icon("Hostile SVG base64"), null);
+  assert.equal(icon("Plain SVG"), plainSvg);
+  // The same cleaning runs when the file is read back, so a hand-edited icon cannot bypass it.
+  const saved = JSON.parse(readFileSync(join(dir, "bookmarks.json"), "utf8"));
+  saved.entries[0].favicon = "javascript:alert(1)";
+  writeFileSync(join(dir, "bookmarks.json"), JSON.stringify(saved));
+  assert.equal(new BookmarkStore(dir).list()[0].favicon, null);
+});
+
+test("bookmark icons share a total budget and the oldest entries lose theirs first", () => {
+  const dir = userData();
+  const store = new BookmarkStore(dir);
+  const icon = `data:image/png;base64,${"A".repeat(320_000 - "data:image/png;base64,".length)}`;
+  for (let index = 0; index < 14; index++) store.add(`Page ${index}`, `https://page-${index}.example/`, icon);
+  const entries = store.list();
+  // The 4 MiB budget holds 13 such icons; the oldest entry's icon is the one dropped.
+  assert.equal(entries[0].favicon, null);
+  assert.equal(entries.slice(1).every((entry) => entry.favicon === icon), true);
+  assert.equal(new BookmarkStore(dir).list().filter((entry) => entry.favicon).length, 13);
+});

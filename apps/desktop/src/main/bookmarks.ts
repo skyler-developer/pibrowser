@@ -5,6 +5,46 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { join } from "node:path";
 import type { BookmarkEntry, BookmarkFolder, BookmarkNode } from "../shared/ipc";
 
+/** Bookmark icons live in bookmarks.json, which is read whole at launch and rewritten on every
+ * change. A page-declared data: icon is kept only when it is an image within the 256 KB the favicon
+ * store allows (as a base64 data: URL), a web address stays a URL of bounded length, and anything
+ * else is dropped. */
+const MAX_FAVICON_CHARS = 350_000;
+const MAX_FAVICON_URL_CHARS = 8 * 1024;
+/** Total icon characters kept across the whole file, so the JSON cannot grow without bound. Icons
+ * beyond it are dropped from the oldest entries first and the bar falls back to its own placeholder. */
+const MAX_TOTAL_FAVICON_CHARS = 4 * 1024 * 1024;
+
+/** SVG markup that can act when a document loads it: script, event-handler attributes, foreignObject
+ * or a javascript: URL. The favicon store applies the same rule to the SVG it fetches. */
+export function isActiveSvg(markup: string): boolean {
+  return /<script[\s>]|<foreignObject[\s>]|\son[a-z]+\s*=|javascript:/i.test(markup);
+}
+
+/** The icon a bookmark file may keep, or null when the value is not one. A data: image must be
+ * within the size limit, and an SVG data: URL may not carry active content. */
+export function cleanBookmarkFavicon(value: unknown): string | null {
+  if (typeof value !== "string" || !value) return null;
+  if (value.startsWith("data:image/")) {
+    if (value.length > MAX_FAVICON_CHARS) return null;
+    if (/^data:image\/svg\+xml(?:[;,]|$)/i.test(value)) {
+      const comma = value.indexOf(",");
+      if (comma < 0) return null;
+      const header = value.slice(0, comma);
+      let markup: string;
+      try {
+        markup = /;base64(?:;|$)/i.test(header) ? Buffer.from(value.slice(comma + 1), "base64").toString("utf8") : decodeURIComponent(value.slice(comma + 1));
+      } catch {
+        return null;
+      }
+      if (isActiveSvg(markup)) return null;
+    }
+    return value;
+  }
+  if (/^https?:\/\//i.test(value)) return value.length <= MAX_FAVICON_URL_CHARS ? value : null;
+  return null;
+}
+
 /** A bookmark tree to add in one go, in display order; `createdAt` is an ISO date or omitted for "now". */
 export type ImportedBookmark =
   | { kind: "bookmark"; title: string; url: string; createdAt?: string }
@@ -52,8 +92,9 @@ export class BookmarkStore {
         const base = { id: entry.id ?? 0, title: entry.title ?? "", createdAt: entry.createdAt ?? new Date().toISOString(), parentId: entry.parentId ?? null };
         return entry.kind === "folder"
           ? [{ kind: "folder", ...base }]
-          : [{ kind: "bookmark", url: entry.url ?? "", favicon: entry.favicon ?? null, ...base }];
+          : [{ kind: "bookmark", url: entry.url ?? "", favicon: cleanBookmarkFavicon(entry.favicon), ...base }];
       });
+      this.fitIcons();
       this.nextId = parsed.nextId ?? Math.max(0, ...this.entries.map((entry) => entry.id)) + 1;
     } catch {
       // A truncated or hand-corrupted file is moved aside like settings.json instead of being
@@ -81,6 +122,17 @@ export class BookmarkStore {
     return this.entries.filter((entry): entry is BookmarkNode => entry.kind === "bookmark");
   }
 
+  /** Keeps the icons inside MAX_TOTAL_FAVICON_CHARS, dropping the oldest entries' icons first. */
+  private fitIcons(): void {
+    let total = 0;
+    for (let index = this.entries.length - 1; index >= 0; index--) {
+      const entry = this.entries[index];
+      if (!entry || entry.kind !== "bookmark" || !entry.favicon) continue;
+      total += entry.favicon.length;
+      if (total > MAX_TOTAL_FAVICON_CHARS) entry.favicon = null;
+    }
+  }
+
   list(): BookmarkEntry[] {
     this.load();
     return this.entries;
@@ -89,14 +141,17 @@ export class BookmarkStore {
   /** Adds a page to the bar; adding the same URL twice, wherever it is, updates the title and icon instead of duplicating. */
   add(title: string, url: string, favicon: string | null = null): void {
     this.load();
+    const icon = cleanBookmarkFavicon(favicon);
     const existing = this.pages().find((entry) => entry.url === url);
     if (existing) {
       existing.title = title;
-      if (favicon) existing.favicon = favicon;
+      if (icon) existing.favicon = icon;
+      this.fitIcons();
       this.persist();
       return;
     }
-    this.entries.push({ kind: "bookmark", id: this.nextId++, title: title || url, url, favicon, createdAt: new Date().toISOString(), parentId: null });
+    this.entries.push({ kind: "bookmark", id: this.nextId++, title: title || url, url, favicon: icon, createdAt: new Date().toISOString(), parentId: null });
+    this.fitIcons();
     this.persist();
   }
 
