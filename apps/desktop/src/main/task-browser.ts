@@ -210,9 +210,10 @@ export class TaskBrowser {
       if (sourceTarget && !sourceTarget.contents.isDestroyed()) return this.inventoryTarget(sourceTarget, true);
       if (!this.source) return undefined;
       const tab = this.tabs.tab(this.source.tabId);
+      const contents = tab?.view.webContents;
       return {
-        url: tab && !tab.view.webContents.isDestroyed() ? tab.view.webContents.getURL() || "about:blank" : this.source.url,
-        title: (tab && !tab.view.webContents.isDestroyed() ? tab.view.webContents.getTitle() : this.source.title).slice(0, 200),
+        url: contents && !contents.isDestroyed() ? contents.getURL() || "about:blank" : this.source.url,
+        title: (contents && !contents.isDestroyed() ? contents.getTitle() : this.source.title).slice(0, 200),
         role: "user-original",
         original: true,
       };
@@ -639,7 +640,7 @@ export class TaskBrowser {
     // connection, task and claimed popups to a task connection — never across (a later source
     // connection must not inherit popups of an earlier task connection's pages).
     if (!active || this.released || (opener === "source") !== (active.scope === "source")) return;
-    if (!tab || !tab.targetId || tab.view.webContents.isDestroyed()) return;
+    if (!tab || !tab.targetId || !tab.view.webContents || tab.view.webContents.isDestroyed()) return;
     if (this.targets.size >= MAX_PAGES) return;
     const contents = tab.view.webContents;
     // A popup of a claimed tab opens in the background like a task page's, so it needs the
@@ -662,14 +663,14 @@ export class TaskBrowser {
         this.tabs.setOpenedByTask(popupTabId, true);
         if (this.conversation) this.tabs.setTaskGroup(popupTabId, this.conversation);
       }
-      const releasePolicy = await this.applyPolicy(tab.view.webContents, true);
+      const releasePolicy = await this.applyPolicy(contents, true);
       // The borrow and the page policy land before anything can throw below: a popup that cannot
       // join must give both back, or it stays marked borrowed with task rules for the session.
       release = () => { releasePolicy(); releaseTab?.(); restoreThrottling(); };
       this.tabs.syncTaskViewport(popupTabId);
       if (revoked) throw new Error("The user took the popup back while it was joining");
-      if (this.connection !== active || this.released || tab.view.webContents.isDestroyed()) throw new Error("The popup changed while attaching");
-      const target = this.trackTarget(tab.targetId, popupTabId, tab.view.webContents, (closed) => this.dropAdopted(closed));
+      if (this.connection !== active || this.released || contents.isDestroyed()) throw new Error("The popup changed while attaching");
+      const target = this.trackTarget(tab.targetId, popupTabId, contents, (closed) => this.dropAdopted(closed));
       const openerTarget = tab.openerId
         ? [...this.targets.values(), ...(active.source ? [active.source] : [])].find((item) => item.tabId === tab.openerId)
         : undefined;
@@ -698,7 +699,8 @@ export class TaskBrowser {
 
   private originalTab() {
     const tab = this.source && this.tabs.tab(this.source.tabId);
-    if (this.released || this.sourceRevoked || !tab || !this.sourcePage || tab.view.webContents.isDestroyed() || tab.navigationVersion !== this.sourcePage.navigationVersion || tab.view.webContents.getURL() !== this.sourcePage.url) {
+    const contents = tab?.view.webContents;
+    if (this.released || this.sourceRevoked || !tab || !contents || !this.sourcePage || contents.isDestroyed() || tab.navigationVersion !== this.sourcePage.navigationVersion || contents.getURL() !== this.sourcePage.url) {
       throw new Error("The original tab is unavailable or has changed; ask the user to retry there");
     }
     return tab;
@@ -745,7 +747,7 @@ export class TaskBrowser {
    * inherit that list, and nothing but the user can close it. */
   private async lendTab(tabId: string, active: Connection): Promise<Target> {
     const tab = this.tabs.tab(tabId);
-    if (!tab?.targetId) throw new Error("The tab is not ready");
+    if (!tab?.targetId || !tab.view.webContents) throw new Error("The tab is not ready");
     const { targetId, view: { webContents: contents } } = tab;
     const blocklist = (details: Electron.HandlerDetails) => !blockedTaskHost(details.url, this.blockedSites());
     // The claimed tab stays where the user left it, so the task drives it in the background. A
@@ -990,7 +992,7 @@ export class TaskBrowser {
           claimed.push({ claim, tabId, url });
         } else {
           this.reserveClaim(tabId);
-          claimed.push({ claim, tabId, url: this.tabs.tab(tabId)?.view.webContents.getURL() ?? "" });
+          claimed.push({ claim, tabId, url: this.tabs.tab(tabId)?.view.webContents?.getURL() ?? "" });
         }
       } catch (error) {
         refused.push({ claim, reason: (error as Error).message });
@@ -1021,7 +1023,7 @@ export class TaskBrowser {
       throw new Error("Task browser has finished");
     }
     const registered = this.tabs.tab(tab.id);
-    if (!registered?.targetId || registered.view.webContents.isDestroyed()) throw new Error("Task page closed during startup");
+    if (!registered?.targetId || !registered.view.webContents || registered.view.webContents.isDestroyed()) throw new Error("Task page closed during startup");
     // Task pages may open any regular web page, and popups they open join the scope too.
     this.tabs.setPopupHooks(tab.id, (popupId) => void this.adoptPopup(popupId, "task"));
     const target = this.trackTarget(registered.targetId, tab.id, registered.view.webContents, (closed) => {

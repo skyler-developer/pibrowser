@@ -241,6 +241,9 @@ export class TabManager {
     const loaded = this.loadUrl(tab, initialUrl);
     // Commit the internal URL before selecting it, so no blank tab is selected in between.
     if (internalPageForUrl(initialUrl)) await loaded;
+    // A tab closed while its first page was loading is gone from the rail: selecting it would point
+    // the rail at nothing, and its summary has no webContents to read.
+    if (!tab.view.webContents) throw new Error("The tab was closed while it opened");
     if (options?.activate !== false) this.activate(tab.id);
     else this.notify();
     return this.summary(tab);
@@ -277,6 +280,7 @@ export class TabManager {
       tab.releaseTask = release;
       contents.once("destroyed", release);
       await this.identify(tab);
+      if (contents.isDestroyed() || !tab.view.webContents) throw new Error("Task page closed during startup");
       if (!tab.targetId) throw new Error("Could not identify the task page");
       this.applyVisibility();
       // The tab is task-operated from here (taskOperating): the strip flash starts with this summary.
@@ -374,8 +378,9 @@ export class TabManager {
   /** Records where a conversation's result page was left when its task ended. */
   retainResult(id: string, conversation: string | undefined): void {
     const tab = this.tabs.get(id);
-    if (!tab || tab.taskRole !== "result" || !conversation || tab.view.webContents.isDestroyed()) return;
-    tab.retainedResult = { conversation, url: tab.view.webContents.getURL(), navigationVersion: tab.navigationVersion };
+    const contents = tab?.view.webContents;
+    if (!tab || tab.taskRole !== "result" || !conversation || !contents || contents.isDestroyed()) return;
+    tab.retainedResult = { conversation, url: contents.getURL(), navigationVersion: tab.navigationVersion };
   }
 
   /** Result pages this conversation kept and the user has neither navigated nor closed since. */
@@ -411,7 +416,8 @@ export class TabManager {
     const segment = url.split("/").pop()?.toLowerCase();
     const existing = this.order.find((id) => {
       const tab = this.tabs.get(id);
-      return tab && !tab.navigationError && !tab.pendingUrl && internalPageForUrl(tab.view.webContents.getURL()) === "task-group" && tab.view.webContents.getURL().split("/").pop()?.toLowerCase() === segment;
+      const contents = tab?.view.webContents;
+      return tab && contents && !tab.navigationError && !tab.pendingUrl && internalPageForUrl(contents.getURL()) === "task-group" && contents.getURL().split("/").pop()?.toLowerCase() === segment;
     });
     const openerId = this.activeId;
     if (existing) {
@@ -441,7 +447,7 @@ export class TabManager {
 
   private lendableTab(id: string): Tab {
     const tab = this.tabs.get(id);
-    if (!tab || tab.releaseTask || tab.borrowedForTask || tab.view.webContents.isDestroyed()) throw new Error("The original tab is unavailable or in use by another task");
+    if (!tab || tab.releaseTask || tab.borrowedForTask || !tab.view.webContents || tab.view.webContents.isDestroyed()) throw new Error("The original tab is unavailable or in use by another task");
     return tab;
   }
 
@@ -472,7 +478,8 @@ export class TabManager {
     if (opening) return (await opening).id;
     const existing = this.order.find((id) => {
       const tab = this.tabs.get(id);
-      return tab && !tab.navigationError && !tab.pendingUrl && internalPageForUrl(tab.view.webContents.getURL()) === page;
+      const contents = tab?.view.webContents;
+      return tab && contents && !tab.navigationError && !tab.pendingUrl && internalPageForUrl(contents.getURL()) === page;
     });
     if (existing) {
       const tab = this.tabs.get(existing);
@@ -496,8 +503,8 @@ export class TabManager {
 
   async navigateTranslation(id: string, section: TranslationSection): Promise<void> {
     const tab = this.tabs.get(id);
-    if (!tab || id !== this.activeId) return;
-    const contents = tab.view.webContents;
+    const contents = tab?.view.webContents;
+    if (!tab || !contents || id !== this.activeId) return;
     const page = internalPageForUrl(contents.getURL());
     if (page !== "translation" && page !== "quick-translate") return;
     const next = translationSectionUrl(section);
@@ -951,13 +958,14 @@ export class TabManager {
    * question. */
   closeTaskPage(id: string): void {
     const tab = this.tabs.get(id);
-    if (!tab || tab.view.webContents.isDestroyed()) return;
+    const contents = tab?.view.webContents;
+    if (!tab || !contents || contents.isDestroyed()) return;
     // The renderer answers beforeunload asynchronously, so the flag cannot lift on close()'s stack;
     // it lifts when the page is gone, or when the task hands the tab back untouched (lend's
     // release). A page whose renderer never settles keeps the flag and the page alive together, so
     // at worst the user's close of that one page skips the question until then.
     tab.taskCloseUnderway = true;
-    tab.view.webContents.once("destroyed", () => { tab.taskCloseUnderway = false; });
+    contents.once("destroyed", () => { tab.taskCloseUnderway = false; });
     this.detach(id);
   }
 
@@ -1114,7 +1122,10 @@ export class TabManager {
     // The task group home's path segment carries the conversation id; keep it intact, unlike the
     // canonical (id-less) form of the other internal pages (B-034).
     const target = page && page !== "task-group" && !translationSectionForUrl(url) ? INTERNAL_PAGES[page].url : url;
-    return tab.view.webContents.loadURL(target).catch(() => { /* Navigation errors are handled by did-fail-load. */ });
+    const contents = tab.view.webContents;
+    // The tab can be closed while its first page is still loading (create awaits it); there is no page left to navigate.
+    if (!contents) return;
+    return contents.loadURL(target).catch(() => { /* Navigation errors are handled by did-fail-load. */ });
   }
 
   /** Trackpad swipe between pages: fingers moving right go back, left go forward, as in Chrome. */
@@ -1133,20 +1144,21 @@ export class TabManager {
   /** Reloads one specific tab (the context menu can act on a background tab). */
   reloadTab(id: string, hard = false): void {
     const tab = this.tabs.get(id);
-    if (!tab) return;
+    const contents = tab?.view.webContents;
+    if (!tab || !contents) return;
     tab.revokeTaskBorrow?.();
-    const page = internalPageForUrl(tab.view.webContents.getURL());
+    const page = internalPageForUrl(contents.getURL());
     // The group home is a plain document, unlike the shell-state pages whose reload is a signal.
-    if (page === "task-group") tab.view.webContents.reload();
+    if (page === "task-group") contents.reload();
     else if (page && !tab.navigationError && !tab.pendingUrl) this.options.onReloadInternalPage(page, id);
-    else if (hard) tab.view.webContents.reloadIgnoringCache();
-    else tab.view.webContents.reload();
+    else if (hard) contents.reloadIgnoringCache();
+    else contents.reload();
   }
   hardReload(): void {
     if (this.activeId) this.reloadTab(this.activeId, true);
   }
   stopLoading(): void {
-    this.activeTab()?.view.webContents.stop();
+    this.activeTab()?.view.webContents?.stop();
   }
   /** Zoom on the active tab; the shell persists per-site levels (E3). */
   zoomIn(): void {
@@ -1192,13 +1204,13 @@ export class TabManager {
   }
 
   stopFind(): void {
-    this.activeTab()?.view.webContents.stopFindInPage("clearSelection");
+    this.activeTab()?.view.webContents?.stopFindInPage("clearSelection");
     this.findText = "";
   }
 
   /** E9: Cmd-P opens the system print panel for the active page. */
   print(): void {
-    this.activeTab()?.view.webContents.print({});
+    this.activeTab()?.view.webContents?.print({});
   }
 
   /** Looks a tab up by its webContents id (permission prompts arrive per webContents). A tab whose
@@ -1217,19 +1229,20 @@ export class TabManager {
   }
   /** Opens the page's own devtools (Chrome's Alt-Cmd-I), detached so it never covers the page. */
   activeDevTools(): void {
-    this.activeTab()?.view.webContents.openDevTools({ mode: "detach" });
+    this.activeTab()?.view.webContents?.openDevTools({ mode: "detach" });
   }
 
   /** Normal / Hard / Empty Cache and Hard Reload (D6). The cache clear is session-wide: Electron
    * has no per-origin cache clear, so this is heavier than Chrome's site-scoped variant. */
   emptyCacheHardReload(): void {
     const active = this.activeTab();
-    if (!active) return;
+    const contents = active?.view.webContents;
+    if (!active || !contents) return;
     if (internalPageForUrl(this.displayUrl(active))) {
       this.reloadTab(active.id);
       return;
     }
-    void active.view.webContents.session.clearCache().then(() => this.reloadTab(active.id, true));
+    void contents.session.clearCache().then(() => this.reloadTab(active.id, true));
   }
 
   /** Tabs as the agent process sees them (with CDP target ids). */
@@ -1257,7 +1270,7 @@ export class TabManager {
     const tab = this.tabs.get(id);
     if (!tab) return "No tab has this id; call tabList() again";
     if (tab.releaseTask || tab.borrowedForTask) return "The tab is in use by another task";
-    if (!tab.targetId || tab.view.webContents.isDestroyed()) return "The tab is not ready";
+    if (!tab.targetId || !tab.view.webContents || tab.view.webContents.isDestroyed()) return "The tab is not ready";
     const url = tab.view.webContents.getURL();
     if (internalPageForUrl(url) || URL.parse(url)?.protocol === "chrome-extension:") return "Browser pages cannot be claimed";
     if (!/^https?:\/\//i.test(url)) return "Only regular web pages can be claimed";
@@ -1340,7 +1353,7 @@ export class TabManager {
     const width = Math.round(bounds.width);
     const height = Math.round(bounds.height);
     const contents = tab.view.webContents;
-    if (width <= 0 || height <= 0 || contents.isDestroyed() || !contents.debugger.isAttached()) return;
+    if (width <= 0 || height <= 0 || !contents || contents.isDestroyed() || !contents.debugger.isAttached()) return;
     const params = taskPageCommand("Emulation.setDeviceMetricsOverride", {
       width,
       height,
@@ -1358,7 +1371,7 @@ export class TabManager {
 
   private clearTaskViewport(tab: Tab): void {
     const contents = tab.view.webContents;
-    if (contents.isDestroyed() || !contents.debugger.isAttached()) return;
+    if (!contents || contents.isDestroyed() || !contents.debugger.isAttached()) return;
     void contents.debugger.sendCommand("Emulation.clearDeviceMetricsOverride").catch(() => {});
   }
 

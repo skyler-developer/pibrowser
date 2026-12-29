@@ -219,7 +219,7 @@ export class TranslateManager {
     // stopped afterwards leaves the same key, and the rule would never be evaluated again.
     if (this.navigating(tabId)) return;
     const wc = tab.view.webContents;
-    if (!this.canTranslate(wc)) return;
+    if (!wc || !this.canTranslate(wc)) return;
     const prefs = this.options.preferences();
     const url = wc.getURL();
     const rule = translationSiteRule(url, prefs);
@@ -283,7 +283,8 @@ export class TranslateManager {
 
   handleShortcut(tabId: string, input: Electron.Input): boolean {
     const tab = this.options.tabs.tab(tabId);
-    if (!tab || !shortcutMatches(input, this.options.preferences().shortcut) || !this.canTranslate(tab.view.webContents)) return false;
+    const contents = tab?.view.webContents;
+    if (!tab || !contents || !shortcutMatches(input, this.options.preferences().shortcut) || !this.canTranslate(contents)) return false;
     // The command is held back while a navigation is pending; the panel says why instead of the key
     // doing nothing at all.
     if (this.navigating(tabId)) { this.openPanel(tabId); return true; }
@@ -297,7 +298,8 @@ export class TranslateManager {
 
   openPanel(tabId: string, anchor?: TranslationAnchor): void {
     const tab = this.options.tabs.tab(tabId);
-    if (!tab || this.options.tabs.activeTabId() !== tabId || tab.view.webContents.isDestroyed()) return;
+    const contents = tab?.view.webContents;
+    if (!tab || !contents || this.options.tabs.activeTabId() !== tabId || contents.isDestroyed()) return;
     const settings = this.settings(tabId);
     this.pageOptions.set(tabId, settings);
     this.dismissSelection();
@@ -305,8 +307,8 @@ export class TranslateManager {
     const panel = this.panel;
     this.options.panelChanged(tabId, false);
     this.publish();
-    if (!this.options.tabs.pageViewPaints(tabId) || !this.canTranslate(tab.view.webContents)) return;
-    void this.sample(tab.view.webContents).then((sample) => {
+    if (!this.options.tabs.pageViewPaints(tabId) || !this.canTranslate(contents)) return;
+    void this.sample(contents).then((sample) => {
       if (this.panel !== panel || !Array.isArray(sample)) return;
       settings.detected = detectTranslationLanguage(sample.filter((line) => typeof line === "string").join(" "));
       this.publish();
@@ -407,8 +409,9 @@ export class TranslateManager {
 
   async start(tabId: string, showPanel = true): Promise<void> {
     const tab = this.options.tabs.tab(tabId);
+    const contents = tab?.view.webContents;
     const previous = this.entries.get(tabId);
-    if (!tab || tab.navigationError || this.navigating(tabId) || !this.canTranslate(tab.view.webContents) || (previous && previous.phase !== "failed")) return;
+    if (!tab || !contents || tab.navigationError || this.navigating(tabId) || !this.canTranslate(contents) || (previous && previous.phase !== "failed")) return;
     if (showPanel && this.panel?.tabId !== tabId) this.openPanel(tabId);
     const settings = this.settings(tabId);
     if (settings.source === settings.target) return;
@@ -419,7 +422,7 @@ export class TranslateManager {
     this.hoverJobs.get(tabId)?.abort();
     this.hoverResults.delete(tabId);
     this.publish();
-    const wc = tab.view.webContents;
+    const wc = contents;
     const signal = entry.controller.signal;
     const current = () => this.entries.get(tabId) === entry && !signal.aborted;
     try {
@@ -517,14 +520,15 @@ export class TranslateManager {
 
   async restore(tabId: string): Promise<void> {
     const tab = this.options.tabs.tab(tabId);
-    if (!tab) return;
+    const contents = tab?.view.webContents;
+    if (!tab || !contents) return;
     this.entries.get(tabId)?.controller.abort();
     this.hoverJobs.get(tabId)?.abort();
     this.hoverResults.delete(tabId);
     this.entries.delete(tabId);
     if (this.options.tabs.activeTabId() === tabId) this.scheduleViewport();
     this.publish();
-    await runPage(tab.view.webContents, "restore").catch(() => undefined);
+    await runPage(contents, "restore").catch(() => undefined);
     this.publish();
   }
 
@@ -560,7 +564,8 @@ export class TranslateManager {
     if (panel && panel.token === token) {
       const { tabId } = panel;
       const tab = this.options.tabs.tab(tabId);
-      if (!tab || this.options.tabs.activeTabId() !== tabId || tab.view.webContents.isDestroyed()) return;
+      const contents = tab?.view.webContents;
+      if (!tab || !contents || this.options.tabs.activeTabId() !== tabId || contents.isDestroyed()) return;
       if (action === "close") this.closePanel(true);
       else if (action === "start" || action === "retry") void this.start(tabId, false);
       else if (action === "cancel") await this.cancel(tabId);
@@ -575,7 +580,7 @@ export class TranslateManager {
       } else if (action === "auto-translate" && typeof value === "boolean") {
         await this.options.savePreferences(() => ({ autoTranslate: value }));
       } else if (action === "site-rule" && isTranslationSiteRule(value)) {
-        await this.setSiteRule(tabId, tab.view.webContents.getURL(), value);
+        await this.setSiteRule(tabId, contents.getURL(), value);
       } else if (action === "display" && isTranslationDisplay(value)) {
         await this.options.savePreferences(() => ({ display: value }));
       } else if (action === "source" && isTranslationSource(value)) {
@@ -652,7 +657,7 @@ export class TranslateManager {
     const tab = this.options.tabs.tab(tabId);
     if (!tab || this.navigating(tabId) || !this.options.tabs.pageViewPaints(tabId)) return;
     const contents = tab.view.webContents;
-    if (!this.selectionAllowed(contents, !manual)) return;
+    if (!contents || !this.selectionAllowed(contents, !manual)) return;
     if (this.panel && !manual) return;
     if (manual) this.closePanel();
     const version = ++this.selectionVersion;
@@ -777,7 +782,7 @@ export class TranslateManager {
     const tab = this.options.tabs.tab(tabId);
     if (!tab || this.navigating(tabId) || !this.options.tabs.pageViewPaints(tabId) || this.entries.has(tabId) || this.hoverJobs.has(tabId)) return;
     const contents = tab.view.webContents;
-    if (!this.options.preferences().hover || !this.canTranslate(contents) || this.selection) return;
+    if (!contents || !this.options.preferences().hover || !this.canTranslate(contents) || this.selection) return;
     const settings = this.settings(tabId);
     if (settings.source === settings.target) return;
     this.pageOptions.set(tabId, settings);

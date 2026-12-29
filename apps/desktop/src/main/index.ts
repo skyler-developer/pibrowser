@@ -727,7 +727,7 @@ export class ShellApp {
       return;
     }
     const tabId = shellRecord.tabs.findByWebContentsId(webContentsId) ?? "";
-    const requestingUrl = details.requestingUrl || shellRecord.tabs.tab(tabId)?.view.webContents.getURL() || "";
+    const requestingUrl = details.requestingUrl || shellRecord.tabs.tab(tabId)?.view.webContents?.getURL() || "";
     let origin = originOf(requestingUrl);
     // A URL whose origin does not parse (data:, about:blank, blob: with a null origin) is not a site a decision
     // can belong to, and Chrome refuses it; a local file shares one key with every other local file.
@@ -1828,8 +1828,9 @@ export class ShellApp {
     const index = typeof details.index === "number" && details.index >= 0 && details.index <= owner.tabs.count() ? details.index : undefined;
     const summary = await owner.tabs.create(details.url || HOME_URL, { atIndex: index, activate: details.active !== false });
     const tab = owner.tabs.tab(summary.id);
-    if (!tab) throw new Error("扩展标签创建失败");
-    return [tab.view.webContents, owner.win];
+    const contents = tab?.view.webContents;
+    if (!tab || !contents) throw new Error("扩展标签创建失败");
+    return [contents, owner.win];
   }
 
   private extensionSelectTab(contents: WebContents, window: BrowserWindow): void {
@@ -1910,7 +1911,7 @@ export class ShellApp {
     const tab = shell.tabs.tab(tabId);
     if (!tab || shell.win.isDestroyed() || !shell.tabs.pageViewPaints(tabId) || tab.pendingUrl) return;
     const wc = tab.view.webContents;
-    if (wc.isDestroyed()) return;
+    if (!wc || wc.isDestroyed()) return;
     const url = wc.getURL();
     const translate = !payload.isEditable && !payload.selectionText.trim() && !payload.linkURL && !(payload.mediaType === "image" && payload.srcURL) && shell.translate?.canTranslate(wc)
       ? shell.translate : undefined;

@@ -277,9 +277,10 @@ export class AgentProcess {
     let effectiveSource = sourceDetached || companionTask ? null : source;
     if (elementReference) {
       const tab = this.options.tabs.tab(elementReference.tabId);
+      const contents = tab?.view.webContents;
       if (!effectiveSource || effectiveSource.tabId !== elementReference.tabId || effectiveSource.url !== elementReference.url
-        || !tab || tab.instanceId !== elementReference.tabInstance || tab.view.webContents.isDestroyed()
-        || tab.view.webContents.getURL() !== elementReference.url) {
+        || !tab || !contents || tab.instanceId !== elementReference.tabInstance || contents.isDestroyed()
+        || contents.getURL() !== elementReference.url) {
         throw new StaleElementReferenceError((references ?? []).flatMap((ref) => ref.type === "element" ? [ref.element.nodeId] : []));
       }
       effectiveSource = { ...effectiveSource, navigationVersion: tab.navigationVersion };
