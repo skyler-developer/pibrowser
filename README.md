@@ -33,7 +33,7 @@ In our evaluations, PI Browser outperformed other browser-use products on severa
 2. 🧩 **Extend the agent with Pi.** In Local mode, use Pi extensions and skills to add tools and capabilities. [Pi SDK](https://github.com/earendil-works/pi)
 3. ⚡ **Coding-first browser automation.** The agent writes and runs code to navigate pages, interact with them, and verify results in a single script.
 4. 🔑 **Local data and bring-your-own-key (BYOK) models.** Browser data stays on your device. Add your own API key to connect directly to your chosen model provider.
-5. 🔌 **Use PI Browser from your existing agent.** On macOS, Codex and Claude Code can use the included skill and the `pibrowser-cli` command-line tool to read pages and work with tabs. [External agent setup](docs/reference/external-agent-cli.md)
+5. 🔌 **Use PI Browser from your existing agent.** On macOS and Windows, Codex and Claude Code can use the included skill and the `pibrowser-cli` command-line tool to read pages and work with tabs. [External agent setup](docs/reference/external-agent-cli.md)
 
 ## 🎬 Local mode demos
 
@@ -65,7 +65,7 @@ PI Browser uses sample metrics from a weekly product report to write and send an
 
 ## Current status
 
-PI Browser is in active development as an MVP. It supports everyday browsing, persistent sign-ins, conversation history, model configuration, and saving results locally. **Chat** mode can read and navigate webpages. **Local** mode can also act on task tabs and work with local files.
+PI Browser is in active development as an MVP. It supports everyday browsing, persistent sign-ins, conversation history, model configuration, and saving results locally. **Chat** mode can read and navigate webpages. **Local** mode can also act on task tabs and work with local files. A separately built iOS/Android companion preview pairs with the desktop app and continues its conversations.
 
 ## Quick start
 
@@ -94,7 +94,7 @@ Open a webpage, switch to **Chat** mode, and ask “Summarize this article in th
 ## 🧭 Roadmap
 
 1. **Build PI Browser on a Chromium fork.** Make it easier to move from an existing browser and keep familiar browsing habits.
-2. **Build a personal agent for mobile.** Carry tasks between phone and desktop, coordinate multi-step work across apps, and automate recurring tasks based on your preferences.
+2. **Extend the mobile companion into a personal agent.** The iOS/Android companion preview already pairs with the desktop app and continues its conversations; the goal is to carry tasks between phone and desktop, coordinate multi-step work across apps, and automate recurring tasks based on your preferences.
 
 ## Development and contributing
 

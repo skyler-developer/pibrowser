@@ -43,12 +43,12 @@ Windows 上 `address` 为 `\\.\pipe\pibrowser-<hex32>`、`transport` 为 `"named
 
 | 命令 | 形态 | 语义 |
 |---|---|---|
-| `ensure-running` | `pibrowser-cli ensure-running [--timeout-ms MS]` | 未运行时通过启动器记录的应用目标启动 PI 浏览器并等待端点（默认 20 s），返回 `{ready, started, browserPid}`；已运行直接返回 `started: false`；开关关闭报 `CLI_CONTROL_PLANE_OFF`，找不到应用根 `CLI_APP_NOT_INSTALLED` |
+| `ensure-running` | `pibrowser-cli ensure-running [--timeout-ms MS]` | 未运行时通过启动器记录的应用目标启动 PI 浏览器并等待端点（默认 20 s；取值 1–200000 的整数），返回 `{ready, started, browserPid}`；已运行直接返回 `started: false`；开关关闭报 `CLI_CONTROL_PLANE_OFF`，找不到应用根 `CLI_APP_NOT_INSTALLED` |
 | `diagnose` | `pibrowser-cli diagnose [--task NAME]` | 直接读取宿主标签清单（id/url/title/是否可认领及原因）与已开任务名；不创建临时任务、REPL worker 或空白页；模型可读 JSON |
-| `nodejs` | `pibrowser-cli nodejs --task NAME --effect read\|mutate [--request-id ID] [--claim tab:ID]... [--timeout-ms MS] < script.js` | stdin 整段 Playwright JS，作为命名任务中的 async 函数体执行；`page`、注入值与 `globalThis` 属性跨调用保留，普通 `var`/`let`/`const` 仅限本次调用；`--effect` 必须显式声明只读或变更（见行为契约），变更必须带 `--request-id`（幂等；按任务名持久保存，跨 `finish` 与同名重建生效） |
+| `nodejs` | `pibrowser-cli nodejs --task NAME --effect read\|mutate [--request-id ID] [--claim tab:ID]... [--timeout-ms MS] < script.js` | stdin 整段 Playwright JS，作为命名任务中的 async 函数体执行；`page`、注入值与 `globalThis` 属性跨调用保留，普通 `var`/`let`/`const` 仅限本次调用；`--effect` 必须显式声明只读或变更（见行为契约），变更必须带 `--request-id`（幂等；按任务名持久保存，跨 `finish` 与同名重建生效）；`--timeout-ms` 取值 1–200000 的整数，默认 20 s 等待回执，大于 120 s 时同时抬高该次调用的执行死线 |
 | `claim` | `pibrowser-cli claim --task NAME --claim tab:ID` | 打开任务（未开时）并认领这些标签页，不跑脚本；返回 `{status, value:"task-opened", claimed:[{tabId,url}], note}`；认领规则与脚本内 `claimTab(tabId)` 同路径 |
 | `resume` | `pibrowser-cli resume --task NAME` | 检查任务存活；不存在报错 |
-| `receipt` | `pibrowser-cli receipt --task NAME --request-id ID [--wait-ms MS]` | 轮询回执 |
+| `receipt` | `pibrowser-cli receipt --task NAME --request-id ID [--wait-ms MS]` | 轮询回执；`--wait-ms` 为 0–200000 的整数，默认 20 s |
 | `finish` | `pibrowser-cli finish --task NAME` | 结束任务；保留标签页与回执 |
 | `skill` | `pibrowser-cli skill install / uninstall` | 安装/卸载 Skill 包到 `~/.agents/skills/pibrowser`（复制 + 整体替换 + `.pibrowser-managed` 托管标记；同名目录若没有该标记则安装与卸载都拒绝，不动用户自建的技能） |
 

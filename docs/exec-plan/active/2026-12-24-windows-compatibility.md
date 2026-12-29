@@ -1,6 +1,6 @@
 # Windows 全仓兼容性审计与修复
 
-> 状态：进行中（2026-12-25 完成全仓平台审计与纯逻辑修复，macOS 侧验证全绿；Windows 实机验收——安装包、Window Controls Overlay、PowerShell、DPAPI、named pipe——待 Windows 环境执行，见「验证记录」）。创建：2026-12-24。
+> 状态：进行中（2026-12-25 完成全仓平台审计与纯逻辑修复，macOS 侧验证全绿；Windows 实机验收——安装包、Window Controls Overlay、PowerShell、DPAPI 与 `viaCli` 场景——待 Windows 环境执行，见「验证记录」；named pipe 与 `.cmd` 启动器已于 2026-12-24 在 Windows 实机通过，见 [外部 Agent CLI 计划](2026-12-15-external-agent-cli.md) §13–14）。创建：2026-12-24。
 
 ## 目标
 
@@ -53,4 +53,4 @@
 
 - Node `24.14.0`、pnpm `12.23.0`：`pnpm test` 501 项，498 通过、3 个 Windows 实机专项跳过；`pnpm test:evaluation` 24 项通过；`pnpm typecheck`、`pnpm lint`、`pnpm build` 全绿；`git diff --check` 通过。
 - macOS 真实 Electron：全量 `verify:ui`、`verify:images`、横条与竖栏 `verify:task-panel`、`verify:external-cli` 和 `verify:chrome-import` 均通过。模型选择器相关断言已更新为检查图标和可访问名称。
-- 未在当前 macOS 环境运行 Windows 安装包、Window Controls Overlay、PowerShell 进程执行、DPAPI 或 named pipe 实机测试。Windows 发布链路仍在 Windows runner 执行 `pnpm dist:win`；本轮纯逻辑已覆盖对应平台分支，实机验收不能由静态结果替代。
+- 未在当前 macOS 环境运行 Windows 安装包、Window Controls Overlay、PowerShell 进程执行、DPAPI 或 `viaCli` 场景实机测试；named pipe 与 `.cmd` 启动器已于 2026-12-24 在 Windows 实机通过（见 [外部 Agent CLI 计划](2026-12-15-external-agent-cli.md) §13–14 与 ADR 0039）。Windows 发布链路仍在 Windows runner 执行 `pnpm dist:win`；本轮纯逻辑已覆盖对应平台分支，实机验收不能由静态结果替代。

@@ -2,7 +2,7 @@
 
 - 状态：实施、两轮 CR 与提交完成；评测用例集复跑延后补跑（2026-12-20 用户拍板先提交，待 cli-ux-shortcuts 评测实例空出后执行）
 - 创建：2026-12-20
-- 依据：[ADR 0036](../adr/0036-shell-native-prompts-agent-visibility.md) + 同日实测感知矩阵
+- 依据：[ADR 0036](../../adr/0036-shell-native-prompts-agent-visibility.md) + 同日实测感知矩阵
 
 ## 目标
 

@@ -14,7 +14,7 @@ pi 的供应商并不都能归约为「一个 API Key」：部分使用 OAuth、
 
 1. **内置目录来自锁定 pi 的离线数据**。`agent-core` 用独立 `ModelRuntime` 的 `getProviders()` / `getModels()` 生成有界 DTO，关闭远程目录和 `~/.pi` 读写。首版只准入声明 API Key、含聊天模型且不需要 OAuth、云环境凭据或额外账号参数的供应商；排除项及原因写在 `model-catalog.ts`，目录随 pi 精确版本升级并重新审计。
 2. **目录与模型发现经现有 MessagePort**。主进程不新增 pi 运行时依赖，渲染进程只接收供应商、模型与 Key 状态。目录查询带请求 ID、缓存和超时；自定义发现只由用户显式触发，限制协议、超时、响应大小和条目数。
-3. **Key 按 providerId 独立加密保存**。`settings.json` 保存默认模型、各供应商最近模型与自定义供应商配置；`secrets.json` 保存按供应商隔离的加密 Key。旧单供应商配置和单 Key 自动迁移。已保存 Key 不回传渲染进程；主进程只把当前选中供应商的 Key 发给 worker。
+3. **Key 按 providerId 独立加密保存**。`settings.json` 保存默认模型、各供应商最近模型与自定义供应商配置；`secrets.json` 保存按供应商隔离的加密 Key。旧单供应商配置和单 Key 自动迁移。（2026-12-20 起 [ADR 0037](0037-no-legacy-data-compatibility.md) 废止旧数据兼容：迁移代码已删除，旧格式按严格读取处理）已保存 Key 不回传渲染进程；主进程只把当前选中供应商的 Key 发给 worker。
 4. **自定义供应商支持 OpenAI Completions 与 Anthropic Messages**。允许添加多个端点和手动维护模型；标准 models endpoint 可主动拉取，失败或不支持时手动模型是正式路径。模型可配置上下文窗口、最大输出与输入模态。OpenAI 使用 Bearer；Anthropic 默认 `x-api-key`，也提供 Bearer 选项。无 Key 的自定义本地端点使用 pi 对本地服务要求的占位凭据，不将该行为扩展到内置供应商。
 5. **自定义模型通过 `ModelRuntime.registerProvider()` 注入**。删除共享 `models.json` 写入；内置与自定义模型都严格按 provider/model ID 解析，未知模型不得静默替换为默认模型。
 6. **设置页管完整目录，composer 管轻量切换**。设置页提供可搜索供应商和模型、能力标签、每供应商 Key 管理及自定义端点模态。面板快捷菜单只列已配置 Key 的内置模型和自定义模型；切换只影响之后发送的 prompt，不中止运行任务。
@@ -36,5 +36,5 @@ pi 的供应商并不都能归约为「一个 API Key」：部分使用 OAuth、
 - 自定义 OpenAI 与 Anthropic 已通过本地假服务的真实 `AgentSession.prompt` 测试，覆盖普通流式回复、工具调用回环、鉴权与无 Key 本地端点；真实付费供应商仍未逐一验证。
 - pi 的 Anthropic Bearer 客户端可能同时发送 `x-api-key`；模型发现客户端在 Bearer 模式只发送 Authorization。对严格拒绝额外 `x-api-key` 的网关仍需后续适配。
 - 模型发现复用已保存 Key 时，主进程要求 providerId、API、Base URL 和鉴权方式与已存配置完全匹配，防止渲染进程把 Key 重定向到其他端点。
-- 跨窗口同时续写同一 session 文件仍缺少全局锁；后续应在主进程增加运行中 sessionFile 注册表或会话文件锁。
+- 跨窗口同时续写同一 session 文件仍缺少全局锁；后续应在主进程增加运行中 sessionFile 注册表或会话文件锁。（2026-12-29 注：已实现，`apps/desktop/src/main/conversation-claims.ts` 的 `ConversationClaims` 把每个 session 文件绑定到唯一窗口，其他窗口的续写被拒绝）
 - 任务日志新增模型元数据，旧任务没有该字段时保留空值并使用界面占位，不做不可靠的反向推断。

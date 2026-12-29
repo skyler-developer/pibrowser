@@ -16,7 +16,7 @@ Tabbit 路线的成立前提是「自有内核 + 信任模型代码 + 资源所�
 1. **本机模式执行范式改为 per-task REPL + 真实 Playwright 对象**：注册单一浏览器执行工具（暂名 `browser_js`，参数：整段 JavaScript、task 标识、request_id；实现期定名），在现有 utility process（`browser-adapter` 宿主，决策第 8 条）内为每个任务维护持久 `node:repl` 上下文，注入真实 `browser/context/page/pages()/usePage()/artifactPath()/assert/expect`——模型代码与 Playwright 同进程直调，无序列化、无工具白名单。
 2. **直接替换，不并存**：本机模式不再注册 15 个 Playwright 镜像工具（`page_*` 系列）；非镜像工具（`list_tabs`、`page_markdown` 等，见 `browser-tools.ts` 分类）在本机模式保留与否由实现期按模型提示策略定。**对话模式完全不变**：11 个只读镜像 + pi `read` 原样保留。（2026-12-20 注：对话模式此后收敛为单一 `browser` 工具与 pi `read`，`page_evaluate` 移除，见 [ADR 0024](0024-chat-single-browser-tool.md)）
 3. **codemode 保留但退出浏览器策略**：工具注册保留（交付物编排等用途），LOCAL_PROMPT 移除「浏览器批量走 codemode」的指引，避免模型在两条路线间摇摆。
-4. **终点动作门降级为提示词行为契约**（Tabbit 同款）：登录提交、密码框、支付/下单、验证码、敏感值——模型行为契约为「报告并保留现场，转交用户完成」，不自行执行；对话确认框不预授权一律拒绝并报告。**bash 破坏性命令门保留**（ADR 0006 中 `bash` 行不变）。该契约是本决策明确接受的风险：提示注入可诱导绕过契约，兜底依赖 requestId 幂等（第 5 条）与全程可观测。
+4. **终点动作门降级为提示词行为契约**（Tabbit 同款）：登录提交、密码框、支付/下单、验证码、敏感值——模型行为契约为「报告并保留现场，转交用户完成」，不自行执行；对话确认框不预授权一律拒绝并报告。**bash 破坏性命令门保留**（ADR 0006 中 `bash` 行不变；2026-12-20 已由 [ADR 0030](0030-remove-bash-destructive-gate.md) 取消，shell 命令不再有执行层拦截）。该契约是本决策明确接受的风险：提示注入可诱导绕过契约，兜底依赖 requestId 幂等（第 5 条）与全程可观测。
 5. **requestId 幂等与回执（必须件）**：变更类调用（保存/提交/下单等外部副作用）必须显式指定 `request_id`，只读调用可自动生成；同 ID 重跑返回原始结果不重执行，改代码必须换 ID；receipt 落盘（会话数据目录，任务结束保留，用于崩溃后查证）；提供 `finish` 释放标签页与任务变量。动机：Agent 对「回执丢失」与「未执行」不可区分，重试会造成重复下单/重复提交。
 6. **站点黑名单迁移至 `context.route()`**：adapter 建立 context 时挂浏览器上下文级请求拦截，取代工具层黑名单（工具层在本机模式已不存在），两种模式都生效。
 7. **执行预算替代 codemode 的沙箱控制**：调用级死线（120s 起步，按实测调整）、90s 空闲销毁任务 worker（变量与页面对象随之销毁，任务状态不保活是接受的代价）、超时/用户 Stop 杀整个 worker；codemode 的 token 预算、单调用 abort、确定性重放在本机模式失效。

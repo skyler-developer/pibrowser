@@ -12,6 +12,9 @@ apps/desktop/            Electron shell
     index.ts             windows, IPC registration, shell layout bounds, page context menu wiring, permission routing
     area-capture.ts     native screen selection window, capture permission, export and cropped image result
     tabs.ts              TabManager: one WebContentsView per tab, rail order, pin/mute, find, zoom, error pages
+    favicons.ts          page icons: fetches a tab's icon in the main process with the tab's own session and
+                         serves it to the shell from memory over `pibrowser-icon://` (handler on the default
+                         session only; 1 MB per icon, 256 entries, 16 MB total)
     menu.ts              application menu (Chrome-aligned) with platform-native menu accelerators
     file-name.ts         portable download/save names, including Windows device-name and trailing-dot handling
     session-file.ts      managed session-path containment with Windows case, drive and UNC semantics
@@ -90,8 +93,8 @@ apps/desktop/            Electron shell
     page-element-script.js  the picker's injected source (raw text): hover outline and bounded element
                          evidence collection in an isolated world
   src/preload/           Sandboxed preload exposing window.piBrowser.{tabs,omnibox,agent,history,browserHistory,
-                         bookmarks,downloads,permissions,auth,settings,projects,scheduledTasks,shell,plugins,
-                         chromeExtensions,chromeImport,translation}; window.piBrowserUiLanguage carries the UI language to the renderer once
+                         bookmarks,downloads,permissions,auth,settings,companion,projects,scheduledTasks,shell,
+                         plugins,chromeExtensions,chromeImport,translation}; window.piBrowserUiLanguage carries the UI language to the renderer once
                          (synchronous `ui:language`); standalone globals (window.piBrowserBrowserMenu, window.piBrowserSiteInfo,
                          window.piBrowserOmniboxPopup, window.piBrowserStatusBubble, window.piBrowserShellTooltip,
                          window.piBrowserTranslateBubble, window.piBrowserPermissionPopup, window.piBrowserAreaCapture) feed
@@ -126,9 +129,11 @@ apps/desktop/            Electron shell
     BookmarksBar.tsx     bookmarks bar and folder menus
     FindBar.tsx          in-page find bar
     HistoryPage.tsx, Downloads.tsx  the Cmd-Y history page, download feedback and the Cmd-Shift-J downloads page
-    SettingsPage.tsx, ModelSettings.tsx, CustomProviderDialog.tsx, ModelCatalogClient.ts,
-    SettingsSelect.tsx, SettingRow.tsx, provider-presets.ts, highlight.ts  settings surfaces, model/provider
-                         configuration, the catalog client, provider presets and the Markdown highlighter
+    SettingsPage.tsx, BackendSettings.tsx, CompanionSettings.tsx, ModelSettings.tsx,
+    CustomProviderDialog.tsx, ModelCatalogClient.ts, SettingsSelect.tsx, SettingRow.tsx,
+    provider-presets.ts, highlight.ts  settings surfaces: the Agent backend row and the mobile connection
+                         section, model/provider configuration, the catalog client, provider presets and the
+                         Markdown highlighter
     PermissionPrompt.tsx, permission-prompt-store.ts, PermissionPromptView.tsx, permission-text.tsx  Chrome's permission prompt:
                          the omnibox chip's state and timers, the request bubble's view and its copy
     AuthPrompt.tsx, ImportPrompt.tsx  HTTP auth and Chrome-import prompts
@@ -157,7 +162,8 @@ apps/desktop/            Electron shell
                        and the new-tab composer (address.ts), the plugin registry list (plugins.ts),
                        the history column layout (history-column.ts), the UI-language helpers
                        (ui-language.ts), the scheduled-task draft, limits and preload API types
-                       (scheduled-tasks.ts), translation preferences and sentence offsets (translation.ts), the shell's
+                       (scheduled-tasks.ts), the mobile connection settings view and API types (companion.ts),
+                       translation preferences and sentence offsets (translation.ts), the shell's
                        blocklist matcher (blocked-host.ts), and the hosted-conversation tab title (session-title.ts,
                        80 code points, no ellipsis; applied by tab id while the new-tab surface is shown,
                        including during its initial blank navigation)
@@ -288,9 +294,9 @@ tools/                   Repository-level tests (`node --test` files for pure mo
 docs/reference/          Tracked desktop UI and interaction guidelines; not part of the build
 evaluation/              Cross-version capability/latency harness and archived evidence runs; methodology in
                          evaluation/methodology.md, drivers in evaluation/harness/ (run-pibrowser.mjs for PI 浏览器,
-                         ledger.mjs for the fixed regression set, lib.mjs shared helpers, panel-probe.mjs and
-                         mitm-capture.py probes); the Tabbit-side driver (run-tabbit.mjs) and wire probe
-                         (wire-probe.mjs) stay local, not distributed
+                         ledger.mjs for the fixed regression set, lib.mjs shared helpers, cli-setup-server.mjs for
+                         the loopback CLI fixture pages, panel-probe.mjs and mitm-capture.py probes); the
+                         Tabbit-side driver (run-tabbit.mjs) and wire probe (wire-probe.mjs) stay local, not distributed
 top-level patches/       pnpm patches: electron-chrome-extensions, electron-chrome-web-store
 ```
 
@@ -325,7 +331,7 @@ Chrome extensions are a separate runtime owned by `chrome-extensions.ts`, `elect
 - **依赖方向**：`desktop` 依赖独立插件包和 SDK，插件依赖公开 SDK 与 React，不反向引用桌面源码。各插件通过 `styles.css` 入口交付样式，使用 SDK 的默认主题与 `--pibrowser-tab-*` 覆盖变量，不依赖宿主的 `app.css`。
 - `pnpm pack` 可分别交付 SDK 和插件的 JS、类型声明及 CSS；仓外消费需要可解析的 SDK、React 和支持包内 CSS 导入的构建工具。PI 浏览器目前只在构建时注册这些可信包，已安装的 PI 浏览器不能通过「安装本地插件」导入它们。编译期集成与第三方命令插件是不同的交付路径。
 - **已安装的第三方命令插件（开发者预览）**：宿主读取本地 `plugin.json` 与一个自包含 JavaScript 入口，复制到用户配置目录，不执行安装脚本；安装后默认停用，启用即授权清单能力，版本与启用状态持久化，命令状态按窗口保存但不跨重启，临时窗口不加载第三方贡献，目录逐条校验现行清单，格式无效的条目跳过并记录警告。`contributes.commands` 声明命令，宿主按 `pluginId` 与命令 ID 路由；经验证的 `ui.menus` 与 `ui.toolbar` 由宿主绘制，不提供第三方 React 挂载。声明 `tabs.read` 后只能读到当前窗口的 `{id, active, pinned}`，不含标题、URL 或网页内容。
-- 第三方插件执行在专用 Worker 的新建 QuickJS/WASM VM 中进行：输入是命令 ID、已验证目标、许可的标签快照和插件自己的窗口状态，`command: null` 是启用探针，输出仅保存为不透明 JSON；每个运行时只允许一个进行中的请求，内存、耗时和数据大小受限，无 Node、DOM、网络、文件、Electron、Agent、凭据或任意 IPC。停用、卸载或运行失败时撤回贡献并终止 Worker。`pnpm verify:plugins` 验收内置分组的横竖替换与停用回退，以及第三方命令、菜单、权限与隔离；`apps/desktop/verify/plugins/tab-inspector` 是第三方命令测试夹具，不是分组插件。
+- 第三方插件执行在专用 Worker 的新建 QuickJS/WASM VM 中进行：输入是命令 ID、已验证目标、许可的标签快照和插件自己的窗口状态，`command: null` 是启用探针，输出仅保存为不透明 JSON；每个运行时只允许一个进行中的请求，内存、耗时和数据大小受限，无 Node、DOM、网络、文件、Electron、Agent、凭据或任意 IPC。停用、卸载或运行失败时撤回贡献并终止 Worker。`pnpm verify:plugins` 验收内置分组的横竖替换与停用回退，以及第三方命令、菜单、权限与隔离；`apps/desktop/verify/plugins/tab-inspector` 是第三方命令测试夹具，不是分组插件。插件设置分组隐藏期间（PRD §10 第 87 项），`verify:plugins` 与 `verify/tab-visual.cjs` 打印 `VERIFY-SKIPPED` 后直接返回，只覆盖跳过标记、不计为绿色验收。
 - 新功能优先验证「只改插件能否改变展示或规则」「撤下插件能否恢复默认且不损伤核心状态」。现有 UI 按需迁移；第三方自写 UI 不在当前能力范围内。
 
 ## Shell UI (Chrome-aligned, Tabbit-shaped agent panel)
@@ -542,7 +548,7 @@ Run these commands from the repository root after [setting up the development en
 | `pnpm verify:pi` | Verifies pi with defaults off against a real model using `DEEPSEEK_API_KEY` ([setup](#development-setup)) |
 | `pnpm verify:project-context` | Keyless check of project rule-file injection (ADR 0031): load order across the ancestor chain, `AGENTS.override.md` > `AGENTS.md` > `CLAUDE.md` precedence, agentDir exclusion, end-to-end `<project_context>` rendering and that pi's own context-file discovery stays off |
 | `pnpm verify:chrome-import` | Built shell with a disposable profile and a synthetic Chrome directory named by `PI_BROWSER_CHROME_USER_DATA_DIR` and a cookie key named by `PI_BROWSER_CHROME_COOKIE_KEY` (never the user's own): the first-launch import offer and its focus trap, the settings section's preview and report, a second import adding nothing, the bookmarks bar's folder, overflow and context menus, and cookies written into the session |
-| `pnpm verify:plugins` | Production Electron checks for Chrome-style bundled tab groups, native menu validation, default-view fallback and sandboxed command plugins |
+| `pnpm verify:plugins` | Production Electron checks for Chrome-style bundled tab groups, native menu validation, default-view fallback and sandboxed command plugins; while the plugin settings group is hidden (PRD §10 item 87) it prints `VERIFY-SKIPPED` and runs nothing |
 | `pnpm verify:page-menu` | Built shell with a disposable profile and a loopback fixture page: real right-clicks open Chrome's page menu variants (page, selection, link, image, text field) in both UI languages, and Save As…, Save Image As…, Copy Image, Copy Link Text, Open Link in New Tab, View Page Source and Inspect do what they say |
 | `pnpm verify:translate` | Built Electron shell with a disposable profile, loopback fixture pages and a streaming model endpoint. Covers native menu and toolbar, mixed-language detection, display and restore, modifier hover, selection and copy, quick translation in both directions, superseded requests and theme/width checks |
 | `pnpm verify:cdp` | Playwright over CDP from a utility process. The task REPL runs in the dedicated task-browser and external-CLI checks. |

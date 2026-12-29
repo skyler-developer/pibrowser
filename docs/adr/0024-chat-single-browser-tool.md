@@ -16,7 +16,7 @@ chat 模式收敛为**单一 `browser` 工具**，其 `action` 参数的枚举�
 
 `list_tabs` / `goto` / `click_link` / `scroll` / `scroll_into_view` / `inner_text` / `read` / `markdown` / `wait_for` / `screenshot`
 
-外加 pi 内建 `read`（网络日志，ADR 0008 不变）。
+外加 pi 内建 `read`（网络日志，ADR 0008 不变；由 `chat-read-guard` 限定只能打开窗口的网络与控制台日志目录）。
 
 边界语义不变：仍只读 + 导航 + 跟链。**`page_evaluate` 不进白名单**——任意 JS 求值不能在"工具集即权限"模型里保留，这是 chat 收敛为单工具时唯一被移除的能力（它此前也是 prompt 级约束，非沙箱）。执行环境也不是本机模式的 Playwright REPL：每个 action 走既有 BrowserAdapter 路径，无回执、无 request_id、无任务专属标签页/认领机制。
 

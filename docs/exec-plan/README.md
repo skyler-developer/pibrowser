@@ -46,13 +46,12 @@ exec-plan/
 
 - [外部 Agent 后端：面板会话连接本机 Codex / Claude Code](active/2026-12-27-external-agent-backend.md)：ADR 0040 已采纳；阶段 A–F 全部落地（`packages/external-agent` 契约与注册表、Codex 适配器、Claude Code 适配器 + 回环 MCP 网关、agent-core 接线、面板与设置页、通用 ACP 适配器 + dsh），阶段 G 进行中：四轮独立 CR 的问题已修完，余项是真实账号回合、Windows 验收与评测复跑。
 - [外部 Agent 接入：CLI 与 Skill 分发](active/2026-12-15-external-agent-cli.md)：ADR 0028 已采纳；A–F 全部落地（协议、控制面、`packages/cli`、任务接线、Skill 包与设置开关），单测 250 全绿、`verify:external-cli` 端到端 PASS、真机外部 Agent 验收 10/10 pass；余项见计划 §12 待办遗留。
-- [Agent 能力沉淀：提示词引导 + 内置 skill-creator / extension-creator](active/2026-12-18-agent-capability-promotion.md)：定稿实现与测试已完成（内置技能、安装器、`LOCAL_PROMPT` 引导与文档回写），待 CR 与真实验收。
-- [旧数据兼容清理与设计债清理](active/2026-12-20-legacy-compat-and-design-debt.md)：第一至三批兼容代码删除与设计债重构、第二次审计清理已完成，验证全绿、两轮 CR 通过；后续批次（超大文件拆分、日志实现合并等）见计划非目标。
+- [Agent 能力沉淀：提示词引导 + 内置 skill-creator / extension-creator](active/2026-12-18-agent-capability-promotion.md)：实现与测试已提交（`239cc9a`，2026-12-18；内置技能、安装器、`LOCAL_PROMPT` 引导与文档回写）；剩真实模型与安装包验收。
 - [壳层原生弹窗对 Agent 可见性](active/2026-12-20-native-prompts-agent-visibility.md)：ADR 0036 实施完成，两轮 CR 与提交完成；评测用例集复跑延后补跑（待评测实例空出）。
 - [界面语言跟随浏览器运行语言](active/2026-12-14-ui-language.md)：阶段 1 完成、阶段 2 基本完成（余 `AgentPanel.tsx` / `agent-entries.ts`），阶段 3（产品插件文案）、4（主进程剩余文案、矩阵与 PRD）待排期。
 - [任务标签页按会话分组（B-034）](active/2026-12-14-task-tab-group.md)：分组与组首页已落地（2026-12-15 任务组由 chip 胶囊改为普通样式的任务标签页），验证进行中。
-- [会话流展示对齐 Tabbit](active/2026-12-12-conversation-stream-tabbit-alignment.md)：ADR 0022 落地推进中；待办表第 1、4 行已完成，剩第 2（回合元信息行）、3（当前页条）行。
-- [Windows 全仓兼容性审计与修复](active/2026-12-24-windows-compatibility.md)：全仓平台审计与纯逻辑修复完成（PowerShell 工具、路径语义、快捷键、CLI 启动器），macOS 侧验证全绿；Windows 实机验收（安装包、WCO、PowerShell、DPAPI、named pipe）待 Windows 环境执行。
+- [会话流展示对齐 Tabbit](active/2026-12-12-conversation-stream-tabbit-alignment.md)：ADR 0022 落地推进中；待办表第 1、2、4 行已完成，剩第 3（当前页条）行。
+- [Windows 全仓兼容性审计与修复](active/2026-12-24-windows-compatibility.md)：全仓平台审计与纯逻辑修复完成（PowerShell 工具、路径语义、快捷键、CLI 启动器）；Windows 实机验收（安装包、WCO、PowerShell、DPAPI）与 `viaCli` 场景待 Windows 环境执行（named pipe 与 `.cmd` 启动器已于 2026-12-24 实机通过，见外部 Agent CLI 计划 §13–14）。
 - [Tabbit 接口调研](active/research/2026-12-07-tabbit-ai-api-research.md)：主要结果已回写，剩余专项以该计划的剩余清单为准。
 
 待验收（`completed/`，页首有剩余验收条件）：
@@ -79,7 +78,7 @@ exec-plan/
 - [Agent 面板 UI](completed/2026-11-29-agent-panel-ui-polish.md)：v2 观感复查、真机回弹观感与真实模型 benchmark 未登记。
 - [标签页接口日志](completed/2026-11-30-network-log.md)：真实模型排查提示词未实跑。
 
-已完成（`completed/`）：[会话中途切换模式](completed/2026-12-15-session-mode-switch.md)（ADR 0020 决策 2 修订：模式可在任务间隙切换并即时作用于下一条任务；2026-12-19 归档）、[任务页关闭免询问与视口改写（任务页 CDP）](completed/2026-12-15-task-page-close-unload.md)（宿主统一改写视口模拟并在任务域内免原生确认关闭；两轮 CR 通过，`verify:task-browser` 与 replay-check 全绿）、[外部 CLI P1/P2 稳定性与效率优化](completed/2026-12-16-cli-p1-p2-optimization.md)（隐藏任务页视口、popup `openerId`、`writeArtifact` 与动态 import、orphan rejection 防护、轻量 `diagnose`；CR 通过）、[源页 CDP 分段诊断与标签清单解队列](completed/2026-12-16-source-cdp-trace-and-inventory.md)（独立宿主清单、分段 trace 与两轮 CR 完成；后续压力复现已定位并修复逻辑连接缺少既有 Runtime execution context 的问题）、[AI 全功能 UI / 交互走查与 Tabbit 对齐](completed/2026-12-09-ai-full-walkthrough.md)、[图片粘贴](completed/2026-12-06-composer-image-paste.md)、[扩展弹窗修复](completed/2026-12-05-extension-popup-invisible.md) 等；[面板 v1 设计](completed/2026-11-29-agent-panel-ui-polish-design.md) 和 [REPL 交接稿](completed/2026-12-07-local-mode-repl-handoff.md) 是历史附件。
+已完成（`completed/`）：[会话中途切换模式](completed/2026-12-15-session-mode-switch.md)（ADR 0020 决策 2 修订：模式可在任务间隙切换并即时作用于下一条任务；2026-12-19 归档）、[任务页关闭免询问与视口改写（任务页 CDP）](completed/2026-12-15-task-page-close-unload.md)（宿主统一改写视口模拟并在任务域内免原生确认关闭；两轮 CR 通过，`verify:task-browser` 与 replay-check 全绿）、[外部 CLI P1/P2 稳定性与效率优化](completed/2026-12-16-cli-p1-p2-optimization.md)（隐藏任务页视口、popup `openerId`、`writeArtifact` 与动态 import、orphan rejection 防护、轻量 `diagnose`；CR 通过）、[源页 CDP 分段诊断与标签清单解队列](completed/2026-12-16-source-cdp-trace-and-inventory.md)（独立宿主清单、分段 trace 与两轮 CR 完成；后续压力复现已定位并修复逻辑连接缺少既有 Runtime execution context 的问题）、[AI 全功能 UI / 交互走查与 Tabbit 对齐](completed/2026-12-09-ai-full-walkthrough.md)、[旧数据兼容清理与设计债清理](completed/2026-12-20-legacy-compat-and-design-debt.md)（三批兼容删除与设计债重构、第二次审计清理完成，验证全绿、两轮 CR 通过；2026-12-29 归档）、[图片粘贴](completed/2026-12-06-composer-image-paste.md)、[扩展弹窗修复](completed/2026-12-05-extension-popup-invisible.md) 等；[面板 v1 设计](completed/2026-11-29-agent-panel-ui-polish-design.md) 和 [REPL 交接稿](completed/2026-12-07-local-mode-repl-handoff.md) 是历史附件。
 
 ## 更新节奏
 
