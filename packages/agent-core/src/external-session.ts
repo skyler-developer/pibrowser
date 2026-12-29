@@ -301,7 +301,13 @@ export function createExternalSessionRunner(deps: ExternalSessionDeps): External
         backendTurnFailure = true;
         throw error;
       }
-      conversation.host.flush("final_answer");
+      try {
+        conversation.host.flush("final_answer");
+      } catch {
+        // The host is gone with its window: the answer cannot be delivered, but the reply and the
+        // resume cursor below are still recorded for the next turn.
+        console.warn("[external-session] could not deliver the final answer: the host is gone");
+      }
       if (outcome.text.trim()) {
         conversation.sessionManager.appendMessage({
           role: "custom",
@@ -319,9 +325,16 @@ export function createExternalSessionRunner(deps: ExternalSessionDeps): External
       else if (outcome.status === "failed") terminal = { kind: "error", id: promptId, message: withSettingsHint(outcome.error ?? "外部 Agent 未能完成这一轮。") };
       else terminal = { kind: "done", id: promptId, text: outcome.text, sessionFile: conversation.sessionFile };
     } catch (error) {
-      conversation?.host.flush("commentary");
       const reason = String((error as Error)?.message ?? error);
+      // Assigned before the flush: the host is closed with the window, its send throws, and the
+      // terminal event read below must name the failure that ended the turn instead of a ReferenceError.
       terminal = { kind: "error", id: promptId, message: error instanceof BackendStartError || backendTurnFailure ? withSettingsHint(reason) : reason };
+      try {
+        conversation?.host.flush("commentary");
+      } catch {
+        // The host is gone: nothing can receive what the turn had already said.
+        console.warn("[external-session] could not flush commentary: the host is gone");
+      }
     } finally {
       const repl = conversation?.repl ?? null;
       if (conversation && repl) {
@@ -337,8 +350,13 @@ export function createExternalSessionRunner(deps: ExternalSessionDeps): External
     if (terminal.kind !== "error" && !announced) terminal.sessionFile = "";
     const endLeaf = conversation ? sessionBoundary(conversation.sessionManager) : null;
     const sessionEndId = announced && endLeaf && endLeaf !== startLeaf ? endLeaf : undefined;
-    deps.emit({ ...terminal, ...(sessionEndId ? { sessionEndId } : {}) }, promptId);
-    if (message.conversation && !conversations.has(message.conversation)) deps.send({ type: "conversations.released", sessionFiles: [message.conversation] });
+    try {
+      deps.emit({ ...terminal, ...(sessionEndId ? { sessionEndId } : {}) }, promptId);
+      if (message.conversation && !conversations.has(message.conversation)) deps.send({ type: "conversations.released", sessionFiles: [message.conversation] });
+    } catch {
+      // The host is gone: the terminal event and the release notice have nowhere to go.
+      console.warn("[external-session] could not deliver the terminal event: the host is gone");
+    }
     if (conversation && conversation.configVersion !== deps.configVersion()) void disposeConversation(conversation, true);
   };
 
