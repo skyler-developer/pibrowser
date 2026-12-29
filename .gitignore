@@ -39,6 +39,8 @@
 !/evaluation/harness/ledger.mjs
 !/evaluation/harness/ledger.test.mjs
 !/evaluation/harness/run-pibrowser.mjs
+# B 线 CLI 用例的本地 setup 页面服务器：只监听回环、自包含、无内部信息（2026-12-29 边界复查通过）
+!/evaluation/harness/cli-setup-server.mjs
 !/evaluation/harness/mitm-capture.py
 # Tabbit 侧边面板（webview target）采样探针：零依赖自包含，无本地工具引用（2026-12-13 边界复查通过）
 !/evaluation/harness/panel-probe.mjs
