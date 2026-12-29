@@ -3,7 +3,7 @@
 // session/resume), used by the external-agent conformance tests. It talks to the adapter's
 // loopback MCP gateway the way a real agent does and records every frame.
 //
-// FAKE_ACP_SCENARIO: tool-call | text-only | permission | error | max-tokens | slow
+// FAKE_ACP_SCENARIO: tool-call | text-only | permission | error | max-tokens | slow | late-tool
 // FAKE_ACP_MODELS: config (default, session config options) | classic (models + set_model)
 // FAKE_ACP_LOG: file that receives one JSON line per frame, with a `dir` of in or out.
 
@@ -127,6 +127,8 @@ async function runTurn(turn) {
   } else if (scenario === "slow") {
     await new Promise((resolve) => { turn.release = resolve; });
     return;
+  } else if (scenario === "late-tool") {
+    turn.text = "late tool";
   } else {
     turn.text = "hello world";
   }
@@ -146,6 +148,13 @@ async function handlePrompt(id, params) {
     // An agent that changes mode on its own once the turn is over and the session is idle.
     if (process.env.FAKE_ACP_MODE_DRIFT_IDLE === "1") {
       setTimeout(() => notify("session/update", { sessionId: turn.sessionId, update: { sessionUpdate: "current_mode_update", currentModeId: "default" } }), 50);
+    }
+    // Tool notices sent after the turn settled: a call that starts late still belongs to the
+    // timeline, while an update for a call that never started must not synthesize one.
+    if (scenario === "late-tool") {
+      setTimeout(() => notify("session/update", { sessionId: turn.sessionId, update: { sessionUpdate: "tool_call", toolCallId: "late-1", title: "late", kind: "other", status: "in_progress", rawInput: {} } }), 30);
+      setTimeout(() => notify("session/update", { sessionId: turn.sessionId, update: { sessionUpdate: "tool_call_update", toolCallId: "late-1", status: "completed", content: [{ type: "content", content: { type: "text", text: "late done" } }] } }), 60);
+      setTimeout(() => notify("session/update", { sessionId: turn.sessionId, update: { sessionUpdate: "tool_call_update", toolCallId: "late-2", status: "completed", content: [{ type: "content", content: { type: "text", text: "never started" } }] } }), 70);
     }
   } catch (error) {
     if (!turn.done) fail(id, -32603, String(error?.message ?? error));

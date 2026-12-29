@@ -44,6 +44,9 @@ const TOOLS_STATUS_ATTEMPTS = 20;
 const TOOLS_STATUS_INTERVAL_MS = 500;
 const TOOL_INPUT_LIMIT = 8_000;
 const TOOL_OUTPUT_LIMIT = 20_000;
+/** Open tool calls kept for matching results; the oldest is dropped first, so a CLI that never
+ * reports a completion cannot grow the map for the life of the session. */
+const MAX_OPEN_TOOL_CALLS = 256;
 const STDERR_LIMIT = 4_000;
 const MAX_IMAGE_BYTES = 12 * 1024 * 1024;
 const IMAGE_TYPES: ReadonlyMap<string, string> = new Map([
@@ -466,7 +469,12 @@ export function createClaudeAdapter(options: ClaudeAdapterOptions = {}): Provide
           // This host's own tools are reported by the gateway, with their real call and result.
           if (name.startsWith(TOOL_PREFIX)) continue;
           const id = asString(block.id) ?? randomUUID();
+          startedTools.delete(id);
           startedTools.set(id, { tool: name, startedAt: Date.now() });
+          if (startedTools.size > MAX_OPEN_TOOL_CALLS) {
+            const oldest = startedTools.keys().next();
+            if (!oldest.done) startedTools.delete(oldest.value);
+          }
           emit({ type: "tool-start", callId: id, tool: name, input: summarise(block.input, TOOL_INPUT_LIMIT) });
         }
       }

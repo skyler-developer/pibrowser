@@ -126,6 +126,23 @@ test("acp adapter: a turn serves a browser tool call through the gateway", async
   assert.match(server.headers[0].value, /^Bearer [a-f0-9]{64}$/u);
 });
 
+test("acp adapter: a tool update after the turn settled never synthesizes a started call", async () => {
+  const { adapter, env } = fakeAdapter("late-tool");
+  const { events, host } = collector();
+  await withEnv(env, () => withSession(adapter, startOptions("read-only"), host, async (session) => {
+    const outcome = await session.prompt({ text: "hello" });
+    assert.equal(outcome.status, "completed");
+    // Wait for the late tool notices to land after the turn settled, then give the last one
+    // (the update for a call that never started) room to be processed.
+    const deadline = Date.now() + 3000;
+    while (!events.some((event) => event.type === "tool-end" && event.callId === "late-1") && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 20));
+    await new Promise((resolve) => setTimeout(resolve, 150));
+  }));
+  const started = events.filter((event) => event.type === "tool-start");
+  assert.deepEqual(started.map((event) => event.callId), ["late-1"], "only the call that really started is reported");
+  assert.deepEqual(events.filter((event) => event.type === "tool-end").map((event) => event.callId), ["late-1"]);
+});
+
 test("acp adapter: chat mode offers only the read-only tools", async () => {
   const { adapter, log, env } = fakeAdapter("text-only");
   const { host } = collector();

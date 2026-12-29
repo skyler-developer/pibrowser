@@ -116,7 +116,8 @@ export function createJsonRpcTransport(input: Readable, output: Writable, option
     try {
       message = JSON.parse(line);
     } catch {
-      fail(new Error("The agent sent a frame that is not JSON."));
+      // A stray line that is not JSON (a warning printed to stdout) is skipped, as in lines.ts: it
+      // cannot be a frame, and one such line must not end the session. The frame-size cap still closes.
       return;
     }
     if (!isRecord(message)) return;

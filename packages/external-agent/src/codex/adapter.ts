@@ -56,6 +56,9 @@ const THREAD_TIMEOUT_MS = 30_000;
 const INTERRUPT_GRACE_MS = 10_000;
 const TOOL_INPUT_LIMIT = 8_000;
 const TOOL_OUTPUT_LIMIT = 20_000;
+/** Open tool calls kept for matching completions; the oldest is dropped first, so a call that never
+ * completes cannot grow the map for the life of the session. */
+const MAX_OPEN_TOOL_CALLS = 256;
 const STDERR_LIMIT = 4_000;
 
 function textOf(result: ToolResult): string | undefined {
@@ -269,7 +272,12 @@ export function createCodexAdapter(options: CodexAdapterOptions = {}): ProviderA
     };
 
     const toolStarted = (item: CodexItem, tool: string, input?: string) => {
+      startedTools.delete(item.id);
       startedTools.set(item.id, Date.now());
+      if (startedTools.size > MAX_OPEN_TOOL_CALLS) {
+        const oldest = startedTools.keys().next();
+        if (!oldest.done) startedTools.delete(oldest.value);
+      }
       emit({ type: "tool-start", callId: item.id, tool, ...(input ? { input } : {}) });
     };
 

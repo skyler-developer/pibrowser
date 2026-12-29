@@ -321,8 +321,12 @@ export function runCommand(command: string, args: readonly string[], options: Ru
       if (killFallback) clearTimeout(killFallback);
       resolve(result);
     };
-    child.stdout?.on("data", (chunk: Buffer) => { if (stdout.length < OUTPUT_CAP) stdout += chunk.toString("utf8"); });
-    child.stderr?.on("data", (chunk: Buffer) => { if (stderr.length < OUTPUT_CAP) stderr += chunk.toString("utf8"); });
+    child.stdout?.setEncoding("utf8");
+    child.stderr?.setEncoding("utf8");
+    // A chunk can split a multi-byte character: decoding per chunk would corrupt it, while the
+    // stream's own decoder keeps the bytes until the character is complete.
+    child.stdout?.on("data", (chunk: string) => { if (stdout.length < OUTPUT_CAP) stdout += chunk; });
+    child.stderr?.on("data", (chunk: string) => { if (stderr.length < OUTPUT_CAP) stderr += chunk; });
     child.on("error", (error) => {
       if (settled) return;
       settled = true;

@@ -72,6 +72,9 @@ const INTERRUPT_GRACE_MS = 10_000;
 const MODE_CONFIRM_MS = 2_000;
 const TOOL_INPUT_LIMIT = 8_000;
 const TOOL_OUTPUT_LIMIT = 20_000;
+/** Tool calls kept for matching updates; the oldest is dropped first, so a call that never
+ * completes cannot grow the map for the life of the session. */
+const MAX_OPEN_TOOL_CALLS = 256;
 const STDERR_LIMIT = 4_000;
 const MAX_IMAGE_BYTES = 12 * 1024 * 1024;
 const IMAGE_TYPES: ReadonlyMap<string, string> = new Map([
@@ -296,17 +299,32 @@ export function createAcpAdapter(descriptor: AcpProviderDescriptor, options: Acp
     let closing = false;
     let modeListener: ((modeId: string) => void) | undefined;
     const toolCalls = new Map<string, { tool: string; startedAt: number }>();
+    /** Calls dropped by the size cap, remembered within the same bound: their completion must not be
+     * mistaken for a call that never announced itself. */
+    const evictedTools = new Set<string>();
+
+    const forgetTool = (id: string) => {
+      evictedTools.delete(id);
+      evictedTools.add(id);
+      if (evictedTools.size > MAX_OPEN_TOOL_CALLS) {
+        const oldest = evictedTools.values().next();
+        if (!oldest.done) evictedTools.delete(oldest.value);
+      }
+    };
 
     const endTool = (id: string, update: Record<string, unknown>) => {
       let entry = toolCalls.get(id);
       if (!entry) {
-        // An update for a call whose start never arrived still belongs in the timeline.
+        // The open calls end with their turn, so a late update after settling names no live call. A
+        // call that never announced itself still belongs in the timeline while a turn runs; one
+        // dropped by the size cap already reported its start and only gets its completion.
+        if (!activeTurn) return;
         const tool = asString(update.title) ?? asString(update.kind) ?? "tool";
+        if (!evictedTools.delete(id)) emit({ type: "tool-start", callId: id, tool, input: summarise(update.rawInput, TOOL_INPUT_LIMIT) });
         entry = { tool, startedAt: Date.now() };
-        toolCalls.set(id, entry);
-        emit({ type: "tool-start", callId: id, tool, input: summarise(update.rawInput, TOOL_INPUT_LIMIT) });
+      } else {
+        toolCalls.delete(id);
       }
-      toolCalls.delete(id);
       const output = toolOutput(update);
       emit({
         type: "tool-end",
@@ -378,7 +396,16 @@ export function createAcpAdapter(descriptor: AcpProviderDescriptor, options: Acp
           const id = asString(update.toolCallId);
           if (!id) break;
           const tool = asString(update.title) ?? asString(update.kind) ?? "tool";
+          evictedTools.delete(id);
+          toolCalls.delete(id);
           toolCalls.set(id, { tool, startedAt: Date.now() });
+          if (toolCalls.size > MAX_OPEN_TOOL_CALLS) {
+            const oldest = toolCalls.keys().next();
+            if (!oldest.done) {
+              toolCalls.delete(oldest.value);
+              forgetTool(oldest.value);
+            }
+          }
           emit({ type: "tool-start", callId: id, tool, input: summarise(update.rawInput, TOOL_INPUT_LIMIT) });
           if (update.status === "completed" || update.status === "failed") endTool(id, update);
           break;
@@ -428,6 +455,9 @@ export function createAcpAdapter(descriptor: AcpProviderDescriptor, options: Acp
       activeTurn = null;
       turnState.signal = undefined;
       if (turn.graceTimer) clearTimeout(turn.graceTimer);
+      // Open calls end with their turn: a late update must not be mistaken for a live call.
+      toolCalls.clear();
+      evictedTools.clear();
       if (turn.thinking) emit({ type: "thinking", text: turn.thinking });
       if (turn.text) emit({ type: "text", text: turn.text });
       const interrupted = turn.interrupted || stopReason === "cancelled";

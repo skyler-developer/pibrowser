@@ -7,6 +7,7 @@ import { mkdtempSync } from "node:fs";
 import { register } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { PassThrough } from "node:stream";
 import { test } from "node:test";
 
 register("./ts-resolve.mjs", import.meta.url);
@@ -64,6 +65,38 @@ test("process: a timed-out command settles even when a grandchild keeps the pipe
   const elapsed = Date.now() - startedAt;
   assert.equal(result.code, null);
   assert.ok(elapsed < 6_000, `settled after ${elapsed} ms, before the grandchild released the pipe`);
+});
+
+test("process: a command's UTF-8 output survives a character split across chunks", async () => {
+  // The lead bytes of 中 and the caret-ending byte leave the child in separate writes, so per-chunk
+  // decoding would turn them into replacement characters.
+  const script = "process.stdout.write(Buffer.from([0xe4, 0xb8])); setTimeout(() => process.stdout.write(Buffer.from([0xad])), 50);";
+  const result = await runCommand(process.execPath, ["-e", script]);
+  assert.equal(result.code, 0);
+  assert.equal(result.stdout, "中");
+});
+
+test("json-rpc transport skips a line that is not JSON instead of ending the session", async () => {
+  const fromPeer = new PassThrough();
+  const toPeer = new PassThrough();
+  let closed = false;
+  const transport = createJsonRpcTransport(fromPeer, toPeer, {
+    onNotification() {},
+    onRequest: async () => ({}),
+    onClose() { closed = true; },
+  });
+  try {
+    const pending = transport.request("initialize", {});
+    fromPeer.write("warning: an agent printed this to stdout\n");
+    fromPeer.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, result: { ok: true } })}\n`);
+    assert.deepEqual(await pending, { ok: true });
+    assert.equal(closed, false);
+    assert.equal(transport.closed, false);
+  } finally {
+    transport.close();
+    fromPeer.destroy();
+    toPeer.destroy();
+  }
 });
 
 test("process: a CLI that cannot be started fails its session instead of this process", async () => {
