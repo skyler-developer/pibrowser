@@ -2014,6 +2014,7 @@ body.panel-dragging { cursor: col-resize; user-select: none; }
 .settings-status-line { margin: 0; color: var(--muted); font-size: 12px; line-height: 18px; overflow-wrap: anywhere; }
 .settings-status-line.error { color: var(--danger); }
 .settings-companion { display: grid; gap: 8px; min-width: 0; }
+.settings-companion-transport { max-width: 240px; }
 .settings-companion-invite { display: flex; align-items: flex-start; flex-wrap: wrap; gap: 16px; }
 .settings-companion-qr { width: 188px; height: 188px; image-rendering: pixelated; border-radius: 6px; }
 .settings-companion-devices { display: grid; gap: 4px; padding: 0; margin: 0; list-style: none; }

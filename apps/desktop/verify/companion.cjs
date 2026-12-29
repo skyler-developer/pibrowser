@@ -15,6 +15,10 @@ app.setPath("userData", profile);
 app.getLocale = () => "en-US";
 const keepOpen = process.env.PI_BROWSER_COMPANION_PREVIEW === "1";
 const expoUrl = process.env.PI_BROWSER_COMPANION_EXPO_URL;
+const useRelay = process.env.PI_BROWSER_VERIFY_COMPANION_RELAY === "1";
+const relayAccessKey = randomBytes(32).toString("hex");
+let relay;
+let relayAddress;
 const endpoint = "http://127.0.0.1:43176";
 const api = endpoint + "/companion/v1";
 const projectHistoryId = "fixture-project-history";
@@ -146,6 +150,10 @@ async function seedDesktopHistory() {
 }
 
 async function main() {
+  if (useRelay) {
+    assert.ok(expoUrl, "The relay UI check requires PI_BROWSER_COMPANION_EXPO_URL");
+    await startRelay(0);
+  }
   await new Promise((resolve, reject) => { model.once("error", reject); model.listen(0, "127.0.0.1", resolve); });
   fixtureAddress = "http://127.0.0.1:" + model.address().port;
   await seedDesktopHistory();
@@ -188,7 +196,27 @@ async function main() {
 
   assert.equal((await settings()).enabled, false);
   await js(() => window.piBrowser.settings.open());
-  await click("Turn on local preview");
+  if (useRelay) {
+    await until("relay settings fields", () => js((address, key) => {
+      const setInput = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+      const endpointInput = document.querySelector("#settings-mobile-endpoint");
+      const keyInput = document.querySelector('[aria-label="Relay access key"]');
+      if (!endpointInput || !keyInput) return false;
+      for (const [input, value] of [[endpointInput, address], [keyInput, key]]) {
+        setInput.call(input, value);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+      return true;
+    }, relayAddress, relayAccessKey));
+    await click("Turn on connection");
+    await until("desktop registered with the relay", async () => (await settings()).relayState === "online");
+    const config = readFileSync(join(profile, "companion.json"), "utf8");
+    assert.equal(config.includes(relayAccessKey), false);
+    const blocked = await fetch(api + "/capabilities").then(() => false, () => true);
+    assert.equal(blocked, true, "relay mode leaves the Tailscale HTTP listener closed");
+  } else {
+    await click("Turn on local preview");
+  }
   await click("Pair a phone");
   await until("QR code", () => js(() => document.querySelector('.settings-companion-qr')?.naturalWidth > 0));
   if (expoUrl) {
@@ -230,6 +258,15 @@ async function main() {
       await click("Confirm pairing");
       await until("connected mobile", () => bodyContains("Computer connected", "电脑已连接"));
       await until("pairing opens the chat directly", () => bodyContains("What would you like to do?", "今天想做什么？"));
+      if (useRelay) {
+        const port = Number(new URL(relayAddress).port);
+        await relay.close();
+        await until("desktop relay offline", async () => (await settings()).relayState === "offline");
+        await until("phone sees relay disconnect", () => bodyContains("Reconnecting", "正在重新连接"));
+        await startRelay(port);
+        await until("desktop automatically re-registers", async () => (await settings()).relayState === "online");
+        await until("phone reconnects without pairing again", () => bodyContains("Computer connected", "电脑已连接"));
+      }
       assert.equal(await drawerFrame(), null);
       await press("Chats", "会话");
       const frame = await until("left drawer reaches its open position", async () => {
@@ -244,8 +281,33 @@ async function main() {
       await until("new chat defaults to Local in the first position", localIsFirstAndSelected);
       await press("Chat", "对话");
       await input(["Message", "消息"], "Hello from Expo preview");
-      await press("Send", "发送");
-      await until("mobile preview receives stream", async () => await bodyContains("Reply from PI Browser.") && await bodyContains("Replying…", "正在回复…"));
+      if (useRelay) {
+        // Suppress the first encrypted app response to the next phone socket. The request
+        // must already have reached the desktop when we cut the relay connection.
+        await mobile(() => {
+          const prototype = WebSocket.prototype;
+          const send = prototype.send;
+          prototype.send = function (frame) {
+            if (typeof frame === "string" && frame.startsWith("H") && this.url.includes("/companion/relay/v1/phone/")) {
+              prototype.send = send;
+              const receive = this.onmessage;
+              let frames = 0;
+              this.onmessage = (event) => {
+                if (++frames === 1) receive.call(this, event);
+                else this.close();
+              };
+            }
+            return send.call(this, frame);
+          };
+        });
+        await press("Send", "发送");
+        await until("the original request is accepted once despite a lost response", () => requests.length === 1);
+        await until("the phone recovers the original receipt and opens the conversation", () => bodyContains("Seen 1 user message(s)."));
+        assert.equal(requests.length, 1);
+      } else {
+        await press("Send", "发送");
+        await until("mobile preview receives stream", async () => await bodyContains("Reply from PI Browser.") && await bodyContains("Replying…", "正在回复…"));
+      }
       await phone.loadURL(expoUrl);
       await press("Chats", "会话");
       await press("Hello from Expo preview");
@@ -325,7 +387,7 @@ async function main() {
       await until("wide sidebar can be expanded again", () => mobile(() => Boolean(document.querySelector('[data-testid="conversation-sidebar"]'))));
       await click("Revoke pairing");
       await until("unpaired phone loses history", () => bodyContains("Clear previous pairing", "清除旧配对"));
-      console.log("PASS Expo Web pairing, compact drawer, search, wide sidebar, project history and pagination, streaming continuation, Local execution, and revocation");
+      console.log("PASS Expo Web pairing, compact drawer, search, wide sidebar, project history and pagination, streaming continuation, Local execution, and revocation" + (useRelay ? " through the encrypted relay" : ""));
     } finally { phone.destroy(); }
     return;
   }
@@ -541,8 +603,19 @@ async function main() {
   console.log("PASS real Electron pairing, streaming continuation of desktop and shared chats, scoped Local tools, receipts, reconnect, and revocation");
 }
 
+async function startRelay(port) {
+  const { createCompanionRelay } = await import("../../../tools/companion-relay.mjs");
+  relay = createCompanionRelay(relayAccessKey);
+  await new Promise((resolve, reject) => {
+    relay.server.once("error", reject);
+    relay.server.listen(port, "127.0.0.1", resolve);
+  });
+  relayAddress = "http://127.0.0.1:" + relay.server.address().port;
+}
+
 void main().then(() => 0, (error) => { console.error(error); return 1; }).then(async (code) => {
   for (const socket of sockets) socket.terminate();
+  await relay?.close();
   model.closeAllConnections();
   model.close();
   try { await removeProfile(profile); }

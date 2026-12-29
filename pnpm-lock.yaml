@@ -206,6 +206,9 @@ importers:
       typescript-eslint:
         specifier: 8.74.0
         version: 8.74.0(eslint@9.39.5(jiti@2.7.0)(supports-color@7.2.0))(supports-color@7.2.0)(typescript@5.9.3)
+      ws:
+        specifier: 8.23.4
+        version: 8.23.4
 
   apps/desktop:
     dependencies:
@@ -348,7 +351,7 @@ importers:
     dependencies:
       '@earendil-works/pi-coding-agent':
         specifier: 1.11.0
-        version: 1.11.0(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1(supports-color@7.2.0))(supports-color@7.2.0)(ws@8.23.0)(zod@4.6.7)
+        version: 1.11.0(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1(supports-color@7.2.0))(supports-color@7.2.0)(ws@8.23.4)(zod@4.6.7)
       '@pibrowser/browser-adapter':
         specifier: workspace:*
         version: link:../browser-adapter
@@ -376,6 +379,15 @@ importers:
 
   packages/companion-protocol:
     dependencies:
+      '@noble/hashes':
+        specifier: 2.5.1
+        version: 2.5.1
+      '@scure/base':
+        specifier: 2.5.1
+        version: 2.5.1
+      tweetnacl:
+        specifier: 1.0.3
+        version: 1.0.3
       zod:
         specifier: 4.6.7
         version: 4.6.7
@@ -1594,6 +1606,10 @@ packages:
     resolution: {integrity: sha512-jCs9ldd7NwzpgXDIf6P3+NrHh9/sD6CQdxHyjQI+h/6rDNo88ypBxxz45UDuZHz9r3tNz7N/VInSVoVdtXEI4A==}
     engines: {node: ^14.21.3 || >=16}
 
+  '@noble/hashes@2.5.1':
+    resolution: {integrity: sha512-mhnBGOEFngMqupzVZ3fN0kiDrb5SMM9mXnG3FE4FlUSR+wRlaUr1P5GGvTc7aaiZfW5ZtDwPMILuy7IyNpIE4g==}
+    engines: {node: '>= 20.19.0'}
+
   '@noxcturnal/noxcturnal-darwin-arm64@0.2.5':
     resolution: {integrity: sha512-teywZsgVvHZkhJ8PMO6yeu/ItjnqQhavwQIe2FzQPmoy9YDjEuVxQBfVpFvpNXVlgzbVPBlQkCPiX52a3DKcAQ==}
     engines: {node: '>=18'}
@@ -1967,6 +1983,9 @@ packages:
 
   '@rolldown/pluginutils@1.1.1':
     resolution: {integrity: sha512-glFIJDvLNDtJhT9qrMFWLPbvS+skxgt4L0K8Ei2YtnhPysAJnsI7nyxSJxKj4ADeKX0OLjC4ntRkwpLOoS3rwA==}
+
+  '@scure/base@2.5.1':
+    resolution: {integrity: sha512-pi38Cjk4fPUzffos11L3gf7w5WQMcY1PUG96T7FNb7OOdUxpvJaKg/SCSU/O8xaDqoJdcfDj1w3bz75wYW6fqQ==}
 
   '@silvia-odwyer/photon-node@0.3.4':
     resolution: {integrity: sha512-bnly4BKB3KDTFxrUIcgCLbaeVVS8lrAkri1pEzskpmxu9MdfGQTy8b8EgcD83ywD3RPMsIulY8xJH5Awa+t9fA==}
@@ -5031,6 +5050,9 @@ packages:
   tslib@2.9.1:
     resolution: {integrity: sha512-a4Ux9VKuIMHsOS7ENbEq6hK2ZGYIT27Rtl0E4eD9KqwxhKiQeMZE/9xb3IdYwWaSOyIBQLExhQgXDTYoiCxnWA==}
 
+  tweetnacl@1.0.3:
+    resolution: {integrity: sha512-6rt+RN7aOi1nGMyC4Xa5DdYiukl2UWCbcJft7YhxReBGQD7OAM8Pbxw6YMo4r2diNEA8FEmu32YOn9rhaiE5yw==}
+
   type-check@0.4.0:
     resolution: {integrity: sha512-XleUoc9uwGXqjWwXaUTZAmzMcFZ5858QA2vvx1Ur5xIcixXIP+8LnFDgRplU30us6teqdlskFfu+ae4K79Ooew==}
     engines: {node: '>= 0.8.0'}
@@ -5290,18 +5312,6 @@ packages:
     peerDependencies:
       bufferutil: ^4.0.1
       utf-8-validate: ^5.0.2
-    peerDependenciesMeta:
-      bufferutil:
-        optional: true
-      utf-8-validate:
-        optional: true
-
-  ws@8.23.0:
-    resolution: {integrity: sha512-wCkmX8QMOrKjgO8HW2WyDbTSGeqkocxgDzS9iR79rEAexty6/2qzilx3Ag8Tqf9ykop3irLKle0MtVn5qjVnoQ==}
-    engines: {node: '>=10.0.0'}
-    peerDependencies:
-      bufferutil: ^4.0.1
-      utf-8-validate: '>=5.0.2'
     peerDependenciesMeta:
       bufferutil:
         optional: true
@@ -6124,9 +6134,9 @@ snapshots:
       '@babel/helper-string-parser': 7.29.20
       '@babel/helper-validator-identifier': 7.29.20
 
-  '@earendil-works/pi-agent-core@1.11.0(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1(supports-color@7.2.0))(supports-color@7.2.0)(undici@8.12.4)(ws@8.23.0)(zod@4.6.7)':
+  '@earendil-works/pi-agent-core@1.11.0(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1(supports-color@7.2.0))(supports-color@7.2.0)(undici@8.12.4)(ws@8.23.4)(zod@4.6.7)':
     dependencies:
-      '@earendil-works/pi-ai': 1.11.0(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1(supports-color@7.2.0))(supports-color@7.2.0)(undici@8.12.4)(ws@8.23.0)(zod@4.6.7)
+      '@earendil-works/pi-ai': 1.11.0(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1(supports-color@7.2.0))(supports-color@7.2.0)(undici@8.12.4)(ws@8.23.4)(zod@4.6.7)
       '@earendil-works/pi-schema': 1.11.0
     transitivePeerDependencies:
       - '@modelcontextprotocol/sdk'
@@ -6141,7 +6151,7 @@ snapshots:
       - ws
       - zod
 
-  '@earendil-works/pi-ai@1.11.0(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1(supports-color@7.2.0))(supports-color@7.2.0)(undici@8.12.4)(ws@8.23.0)(zod@4.6.7)':
+  '@earendil-works/pi-ai@1.11.0(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1(supports-color@7.2.0))(supports-color@7.2.0)(undici@8.12.4)(ws@8.23.4)(zod@4.6.7)':
     dependencies:
       '@anthropic-ai/sdk': 0.129.0(zod@4.6.7)
       '@aws-sdk/client-bedrock-runtime': 3.1127.0
@@ -6152,7 +6162,7 @@ snapshots:
       '@smithy/node-http-handler': 4.12.1
       http-proxy-agent: 9.1.0(supports-color@7.2.0)
       https-proxy-agent: 9.1.0(supports-color@7.2.0)
-      openai: 7.59.0(@aws-sdk/credential-provider-node@3.972.82)(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1(supports-color@7.2.0))(undici@8.12.4)(ws@8.23.0)(zod@4.6.7)
+      openai: 7.59.0(@aws-sdk/credential-provider-node@3.972.82)(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1(supports-color@7.2.0))(undici@8.12.4)(ws@8.23.4)(zod@4.6.7)
       partial-json: 0.1.7
     transitivePeerDependencies:
       - '@modelcontextprotocol/sdk'
@@ -6171,10 +6181,10 @@ snapshots:
     dependencies:
       quickjs-wasi: 3.6.2
 
-  '@earendil-works/pi-coding-agent@1.11.0(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1(supports-color@7.2.0))(supports-color@7.2.0)(ws@8.23.0)(zod@4.6.7)':
+  '@earendil-works/pi-coding-agent@1.11.0(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1(supports-color@7.2.0))(supports-color@7.2.0)(ws@8.23.4)(zod@4.6.7)':
     dependencies:
-      '@earendil-works/pi-agent-core': 1.11.0(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1(supports-color@7.2.0))(supports-color@7.2.0)(undici@8.12.4)(ws@8.23.0)(zod@4.6.7)
-      '@earendil-works/pi-ai': 1.11.0(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1(supports-color@7.2.0))(supports-color@7.2.0)(undici@8.12.4)(ws@8.23.0)(zod@4.6.7)
+      '@earendil-works/pi-agent-core': 1.11.0(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1(supports-color@7.2.0))(supports-color@7.2.0)(undici@8.12.4)(ws@8.23.4)(zod@4.6.7)
+      '@earendil-works/pi-ai': 1.11.0(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1(supports-color@7.2.0))(supports-color@7.2.0)(undici@8.12.4)(ws@8.23.4)(zod@4.6.7)
       '@earendil-works/pi-codemode': 1.11.0
       '@earendil-works/pi-mcp': 1.11.0
       '@earendil-works/pi-schema': 1.11.0
@@ -6404,7 +6414,7 @@ snapshots:
       '@expo/router-server': 58.0.28(@expo/metro-runtime@58.0.19)(expo-constants@58.0.16(expo@58.1.5)(react-native@0.88.2(@babel/core@7.29.13(supports-color@7.2.0))(@types/react@19.3.3)(react@19.3.0)(supports-color@7.2.0))(supports-color@7.2.0)(typescript@5.9.3))(expo-font@58.0.12(expo@58.1.5)(react-native@0.88.2(@babel/core@7.29.13(supports-color@7.2.0))(@types/react@19.3.3)(react@19.3.0)(supports-color@7.2.0))(react@19.3.0))(expo-server@58.1.2)(expo@58.1.5)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(supports-color@7.2.0)
       '@expo/schema-utils': 58.0.3
       '@expo/spawn-async': 1.8.0
-      '@expo/ws-tunnel': 2.1.2(typescript@5.9.3)(ws@8.23.0)
+      '@expo/ws-tunnel': 2.1.2(typescript@5.9.3)(ws@8.23.4)
       '@expo/xcpretty': 4.4.7
       '@react-native/asset-utils': 0.88.2
       '@react-native/dev-middleware': 0.88.2(supports-color@7.2.0)
@@ -6442,7 +6452,7 @@ snapshots:
       tinyglobby: 0.2.17
       toqr: 0.1.1
       wrap-ansi: 7.0.0
-      ws: 8.23.0
+      ws: 8.23.4
     optionalDependencies:
       react-native: 0.88.2(@babel/core@7.29.13(supports-color@7.2.0))(@types/react@19.3.3)(react@19.3.0)(supports-color@7.2.0)
     transitivePeerDependencies:
@@ -6746,11 +6756,11 @@ snapshots:
 
   '@expo/sudo-prompt@9.3.2': {}
 
-  '@expo/ws-tunnel@2.1.2(typescript@5.9.3)(ws@8.23.0)':
+  '@expo/ws-tunnel@2.1.2(typescript@5.9.3)(ws@8.23.4)':
     dependencies:
       2g: 1.0.1(typescript@5.9.3)
       fetch-nodeshim: 0.4.12
-      ws: 8.23.0
+      ws: 8.23.4
     transitivePeerDependencies:
       - typescript
 
@@ -7133,6 +7143,8 @@ snapshots:
 
   '@noble/hashes@1.8.0': {}
 
+  '@noble/hashes@2.5.1': {}
+
   '@noxcturnal/noxcturnal-darwin-arm64@0.2.5':
     optional: true
 
@@ -7388,6 +7400,8 @@ snapshots:
     optional: true
 
   '@rolldown/pluginutils@1.1.1': {}
+
+  '@scure/base@2.5.1': {}
 
   '@silvia-odwyer/photon-node@0.3.4': {}
 
@@ -10224,13 +10238,13 @@ snapshots:
       is-docker: 2.2.1
       is-wsl: 2.2.0
 
-  openai@7.59.0(@aws-sdk/credential-provider-node@3.972.82)(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1(supports-color@7.2.0))(undici@8.12.4)(ws@8.23.0)(zod@4.6.7):
+  openai@7.59.0(@aws-sdk/credential-provider-node@3.972.82)(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1(supports-color@7.2.0))(undici@8.12.4)(ws@8.23.4)(zod@4.6.7):
     optionalDependencies:
       '@aws-sdk/credential-provider-node': 3.972.82
       '@smithy/signature-v4': 5.7.5
       google-auth-library: 10.9.1(supports-color@7.2.0)
       undici: 8.12.4
-      ws: 8.23.0
+      ws: 8.23.4
       zod: 4.6.7
 
   optionator@0.9.4:
@@ -11041,6 +11055,8 @@ snapshots:
 
   tslib@2.9.1: {}
 
+  tweetnacl@1.0.3: {}
+
   type-check@0.4.0:
     dependencies:
       prelude-ls: 1.2.1
@@ -11297,8 +11313,6 @@ snapshots:
   wrappy@1.0.2: {}
 
   ws@7.5.16: {}
-
-  ws@8.23.0: {}
 
   ws@8.23.4: {}
 

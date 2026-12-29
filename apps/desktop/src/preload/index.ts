@@ -183,7 +183,7 @@ const settings: SettingsApi = {
 
 const companion: CompanionSettingsApi = {
   get: () => ipcRenderer.invoke(IPC.COMPANION_GET),
-  enable: (endpoint) => ipcRenderer.invoke(IPC.COMPANION_ENABLE, endpoint),
+  enable: (endpoint, transport, accessKey) => ipcRenderer.invoke(IPC.COMPANION_ENABLE, endpoint, transport, accessKey),
   disable: () => ipcRenderer.invoke(IPC.COMPANION_DISABLE),
   invite: () => ipcRenderer.invoke(IPC.COMPANION_INVITE),
   copyInvitation: () => ipcRenderer.invoke(IPC.COMPANION_COPY_INVITE),

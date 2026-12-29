@@ -299,6 +299,7 @@ export class ShellApp {
     this.companion = new CompanionService({
       userData,
       development: !app.isPackaged,
+      encryption: safeStorageKeyEncryption,
       tasks: this.tasks,
       agentFor: (file) => {
         const holder = file ? this.conversationClaims.owner(file) : undefined;
@@ -2392,7 +2393,7 @@ export class ShellApp {
         return fn(...args);
       };
     ipcMain.handle(IPC.COMPANION_GET, companionSettings(() => this.companion.view()));
-    ipcMain.handle(IPC.COMPANION_ENABLE, companionSettings((endpoint) => this.companion.enable(endpoint)));
+    ipcMain.handle(IPC.COMPANION_ENABLE, companionSettings((endpoint, transport, accessKey) => this.companion.enable(endpoint, transport, accessKey)));
     ipcMain.handle(IPC.COMPANION_DISABLE, companionSettings(() => this.companion.disable()));
     ipcMain.handle(IPC.COMPANION_INVITE, companionSettings(() => this.companion.invite()));
     ipcMain.handle(IPC.COMPANION_COPY_INVITE, companionSettings(() => this.companion.copyInvitation((link) => clipboard.writeText(link))));

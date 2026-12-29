@@ -5,8 +5,15 @@
   "license": "Apache-2.0",
   "type": "module",
   "exports": {
-    ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" }
+    ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
+    "./relay": { "types": "./dist/relay.d.ts", "default": "./dist/relay.js" },
+    "./relay-crypto": { "types": "./dist/relay-crypto.d.ts", "default": "./dist/relay-crypto.js" }
   },
   "scripts": { "build": "tsc -b" },
-  "dependencies": { "zod": "4.6.7" }
+  "dependencies": {
+    "@noble/hashes": "2.5.1",
+    "@scure/base": "2.5.1",
+    "tweetnacl": "1.0.3",
+    "zod": "4.6.7"
+  }
 }

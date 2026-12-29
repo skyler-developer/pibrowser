@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { RELAY_ID, RELAY_SECRET, relayEndpoint, type RelayTarget } from "./relay.js";
 
 export const COMPANION_VERSION = 1;
 export const COMPANION_PORT = 43176;
@@ -57,6 +58,7 @@ export const conversationList = z.array(summary).max(MAX_CONVERSATIONS);
 const projectLabel = z.strictObject({ id: z.string().min(1).max(200), name: z.string().max(256) });
 const historySummary = summary.extend({ project: projectLabel.optional(), starred: z.literal(true).optional(), readOnly: z.literal(true).optional() });
 export const companionHistory = z.strictObject({ fullHistory: z.boolean(), conversations: z.array(historySummary) });
+export const companionHistoryPage = companionHistory.extend({ next: recordId.optional() });
 export type CompanionSummary = z.infer<typeof historySummary>;
 export const historyCursor = z.int().nonnegative();
 export const turnPage = z.strictObject({ turns: z.array(turn).max(MAX_TURNS), olderThan: historyCursor.optional() });
@@ -91,15 +93,32 @@ export function pairingLink(endpoint: string, code: string): string {
   return "pibrowser-companion://pair?v=" + COMPANION_VERSION + "&endpoint=" + encodeURIComponent(endpoint) + "&code=" + code;
 }
 
-export function readPairingLink(input: string, development = false): { endpoint: string; code: string } | null {
+export function relayPairingLink(target: RelayTarget, code: string): string {
+  return "pibrowser-companion://pair?v=2&endpoint=" + encodeURIComponent(target.endpoint) +
+    "&desktop=" + target.desktopId + "&key=" + target.publicKey + "&code=" + code;
+}
+
+export function readPairingLink(input: string, development = false): { endpoint: string; code: string; relay?: RelayTarget } | null {
   if (input.length > 600) return null;
   try {
     const url = new URL(input.trim());
     if (url.protocol !== "pibrowser-companion:" || url.host !== "pair" || url.pathname || url.username || url.password || url.hash) return null;
     const version = url.searchParams.get("v");
-    const endpoint = companionEndpoint(url.searchParams.get("endpoint") ?? "", development);
     const code = pairCode.safeParse(url.searchParams.get("code"));
-    if (version === String(COMPANION_VERSION) && endpoint && code.success) return { endpoint, code: code.data };
+    if (!code.success) return null;
+    const address = url.searchParams.get("endpoint") ?? "";
+    if (version === String(COMPANION_VERSION)) {
+      const endpoint = companionEndpoint(address, development);
+      return endpoint ? { endpoint, code: code.data } : null;
+    }
+    if (version === "2") {
+      const endpoint = relayEndpoint(address, development);
+      const desktopId = url.searchParams.get("desktop") ?? "";
+      const publicKey = url.searchParams.get("key") ?? "";
+      if (endpoint && RELAY_ID.test(desktopId) && RELAY_SECRET.test(publicKey)) {
+        return { endpoint, code: code.data, relay: { endpoint, desktopId, publicKey } };
+      }
+    }
   } catch { /* invalid pairing link */ }
   return null;
 }

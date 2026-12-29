@@ -13,6 +13,7 @@
     "dist:win": "pnpm build && pnpm --filter @pibrowser/desktop dist:win",
     "dev": "tsc -b && pnpm --filter @pibrowser/desktop dev",
     "dev:mobile": "pnpm --filter @pibrowser/companion-protocol build && pnpm --filter @pibrowser/mobile start",
+    "companion:relay": "node tools/companion-relay.mjs",
     "dist:mobile:android": "pnpm --filter @pibrowser/companion-protocol build && pnpm --filter @pibrowser/mobile dist:android",
     "prebuild:mobile:ios": "pnpm --filter @pibrowser/companion-protocol build && pnpm --filter @pibrowser/mobile prebuild:ios",
     "typecheck": "tsc -b && pnpm --filter @pibrowser/desktop typecheck",
@@ -47,6 +48,7 @@
     "eslint": "9.39.5",
     "eslint-plugin-react-hooks": "7.1.1",
     "typescript": "5.9.3",
-    "typescript-eslint": "8.74.0"
+    "typescript-eslint": "8.74.0",
+    "ws": "8.23.4"
   }
 }

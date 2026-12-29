@@ -37,6 +37,7 @@ apps/desktop/            Electron shell
     agent.ts             AgentProcess: forks the agent utility process and relays MessagePort events
     conversation-claims.ts  one conversation, one window: which window's agent process holds each session file
     companion.ts         opt-in mobile pairing, device grants, prompt receipts and WebSocket snapshots/deltas (ADR 0041)
+    companion-relay.ts   outbound relay connection and encrypted per-phone channels; uses the same companion request handlers
     task-browser.ts      local-mode target ownership and page-scoped CDP over the agent MessagePort
     task-page-cdp.ts     CDP commands the host rewrites on their way to a task page: an emulated viewport never
                          resizes the native view past its bounds
@@ -185,7 +186,7 @@ apps/desktop/            Electron shell
                          over file:// (`pnpm --filter @pibrowser/desktop vendor`), cleanup-profile.cjs removes a
                          verify profile, and pages/, plugins/ and extension-fixture/ hold the fixtures
 apps/mobile/            Expo and React Native companion for iOS and Android, packaged as standalone installers per platform, with a local Expo Web preview (ADR 0041)
-packages/companion-protocol/  Versioned companion message schemas shared by Electron and Expo, with no platform dependencies (ADR 0041)
+packages/companion-protocol/  Versioned companion schemas, pairing links and portable relay encryption shared by Electron and Expo (ADR 0041)
 packages/agent-core/     Agent core on the pi SDK. No Electron, no Playwright.
   src/path-utils.ts      Windows/POSIX path containment and safe task-artifact name segments
   src/index.ts           createBrowserAgentSession: pi session with coding-agent defaults off
@@ -542,7 +543,8 @@ Run these commands from the repository root after [setting up the development en
 | `pnpm dist:mobile:android` | Builds the standalone Android APK (`expo prebuild` + `assembleRelease`, JDK 17 and `ANDROID_HOME` required; the APK is debug-key signed — a release keystore is needed for store distribution). Windows: run `gradlew.bat` in `apps/mobile/android` instead. |
 | `pnpm prebuild:mobile:ios` | Generates the iOS Xcode project (`expo prebuild -p ios`); archive and sign from `apps/mobile/ios` in Xcode — full Xcode plus an Apple Developer identity required |
 | `pnpm dev:mobile --web --localhost --port 8081` | Starts the local Expo preview. In an unpackaged desktop build, open Settings → AI and agent → Mobile connection, enable local preview and copy its pairing link. |
-| `pnpm verify:companion` | Real Electron with a disposable profile and a streaming fixture model verifies pairing, shared history continuation, per-device request receipts, streaming, reconnect, stop and revocation; set `PI_BROWSER_COMPANION_EXPO_URL=http://localhost:8081` for the Expo UI test or `PI_BROWSER_COMPANION_PREVIEW=1` for an interactive fixture desktop |
+| `pnpm companion:relay` | Starts a self-hosted phone relay on loopback port 8787, with a TLS reverse proxy and an access key. See [Self-hosted companion relay](#self-hosted-companion-relay). |
+| `pnpm verify:companion` | Real Electron with a disposable profile and a streaming fixture model verifies pairing, history, request receipts, streaming, reconnect, stop and revocation. Start the Expo preview and set `PI_BROWSER_COMPANION_EXPO_URL=http://localhost:8081` for the mobile UI check. Also set `PI_BROWSER_VERIFY_COMPANION_RELAY=1` to test through a disposable relay. `PI_BROWSER_COMPANION_PREVIEW=1` keeps a fixture desktop open for interactive checks. |
 | `pnpm lint` | ESLint over the whole repo, including boundary rules |
 | `pnpm test` | On Windows, compiles the CLI pipe helper's test mode (`apps/desktop/scripts/build-cli-pipe.mjs --test`); then runs the repository tests under `tools/` (`node --test`), including package-boundary checks |
 | `pnpm verify:pi` | Verifies pi with defaults off against a real model using `DEEPSEEK_API_KEY` ([setup](#development-setup)) |
@@ -570,6 +572,24 @@ Run these commands from the repository root after [setting up the development en
 | `pnpm --filter @pibrowser/desktop verify:images` | After `pnpm build`: pasted images in the composer through the real agent process to a local fake model — inline image chips (thumbnail + file name, hover preview, removal), image-only send, the wire request, the user bubble, history replay, the text-only-model guard and the 280/360/560px sidebars (opens a window briefly; `shell-ui.cjs` stubs the catalog and never starts the agent, so real-agent checks go here) |
 | `PI_BROWSER_VERIFY_ELEMENTS=1 pnpm --filter @pibrowser/desktop verify:images` | After `pnpm build`: run the loopback element-picker scenario with native input and a local fake model. Covers caret insertion, keyboard selection, hot replacement, stale references, queued sends and the 280/360/560px sidebars. Set `$env:PI_BROWSER_VERIFY_ELEMENTS = '1'` before running the pnpm command in PowerShell. |
 | `PI_BROWSER_DEBUG_PORT` (embedder contract) | Chromium reads `--remote-debugging-port` once, during browser startup; the app appends the switch inside `main()` after its first `await`, so an in-process harness that imports `out/main/index.js` after awaiting can lose the race and leave the CDP server (and every agent-side browser tool) dead. Harnesses that import the app in-process (shell-ui, chrome-import, composer-images, companion, scheduled-tasks) append both `remote-debugging-port`/`remote-debugging-address` switches themselves during synchronous entry evaluation and hand the port over through `PI_BROWSER_DEBUG_PORT`; the app reuses the pinned port and skips its own append. Setting the variable without appending the switch fails at startup (see `pinnedDebugPort` in `apps/desktop/src/main/index.ts`). |
+
+## Self-hosted companion relay
+
+Use a machine with an HTTPS domain reachable by both desktop and phone. Install Node 24 and the root dependencies with `pnpm install --filter . --frozen-lockfile`. Generate a 32-byte random key with `openssl rand -hex 32`. Configure it as `PI_BROWSER_RELAY_ACCESS_KEY` in the relay process environment and start `pnpm companion:relay`. The listener binds to `127.0.0.1:8787` by default. `PI_BROWSER_RELAY_PORT` changes the local port.
+
+Terminate TLS with a reverse proxy that forwards WebSocket upgrades and the `Authorization` header. For example, in Caddy:
+
+```caddyfile
+relay.example.com {
+    reverse_proxy 127.0.0.1:8787
+}
+```
+
+In the desktop's Settings → AI and agent → Mobile connection, choose Self-hosted relay and enter the HTTPS origin and access key. After the relay connects, choose Pair a phone, scan the QR code in PI Browser's mobile companion and confirm the matching number on the desktop. The key is used for registering desktops. The mobile app uses its paired device key. Tailscale and the relay are configurable connection methods. When changing the connection method or its address, pair the phone again. Rotating the relay access key at the same address retains existing pairings.
+
+Both endpoints make outbound WebSocket connections over TLS. The desktop reconnects and registers again after a relay restart. The relay routes frames in memory by desktop ID and connection, limits payload and buffer sizes and has no chat or model credentials. The companion's end-to-end channel pins the desktop's public key from the QR code, derives separate directional session keys from ephemeral X25519 exchanges, and authenticates frames with NaCl secretbox. The phone proves possession of its saved Ed25519 key on every fresh channel. Desktop pairing, revocation, task admission and request receipts share the existing companion logic. A disconnected phone checks the original receipt after reconnecting. The desktop stays awake with a regular window open.
+
+Threat model: the relay operator and the network are untrusted. The relay sees the route ID and ciphertext only; it cannot read, forge or replay a channel, because the phone pins the desktop key from the QR code and the desktop verifies the phone's signed proof on every fresh channel. Phone sockets are not authenticated at the relay, so treat the route ID as semi-secret: a route carries at most 32 phones, evicts its oldest slot that never sent a request when a new phone arrives, and refuses a phone when every slot is an active subscription. The desktop drops a slot that never sends a request after 5 seconds. Rate-limit WebSocket upgrades at the reverse proxy. Whoever holds the access key can register a desktop for any route ID and replaces a desktop already registered under that ID.
 
 ## Browser tools
 
