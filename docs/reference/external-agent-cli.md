@@ -61,8 +61,9 @@ Windows 上 `address` 为 `\\.\pipe\pibrowser-<hex32>`、`transport` 为 `"named
   "request_id": "open-1",
   "replayed": true,        // 可选；重放已结算回执（同名 id 重试或 receipt 查询）时出现，表示本次没有执行脚本
   "status": "ok | error | uncertain | queued | running",
+  "effect": "read | mutate", // 本次运行声明的读写性质；只读运行的失败只是观察失败，不代表任务改过任何东西（早期 journal 重放的回执可能没有该字段）
   "attention": "error",    // 可选；仅 nodejs/receipt 且 status=ok、issues 含 severity=error 时由 CLI 派生
-  "value": …,              // ok：脚本 return 值，保留 JSON 结构（对象/数组/数字/布尔/null 不转字符串）；序列化后超过 100000 字符时为截断文本
+  "value": …,              // ok：脚本 return 值，保留 JSON 结构（对象/数组/数字/布尔/null 不转字符串）；值内任意位置的二进制数据（Buffer/TypedArray/DataView/ArrayBuffer）、值本身是 TypedArray/ArrayBuffer、或形如 {type:"Buffer", data:[...]} 的对象换成 {type:"Buffer", bytes, note}；单独 return 的 Buffer 必须是 ≤ 2 MB 的 PNG/JPEG 截图（按图片交付），否则该次运行失败，其他二进制数据用 writeArtifact 落盘；序列化后超过 100000 字符时为保留首尾的截断文本
   "message": "…",          // error/uncertain：原因与下一步提示；error 可带 `Element:` 行（失败动作所指控件的状态与 aria-describedby / title 指向的文本）与 `Hint:` 行；变更脚本失败时末行说明本次是否向页面派发过输入
   "issues": [...],          // BrowserIssue（code/pageUrl/operation…）；error 级 issue 可与 status=ok 共存
   "outcome": "…",
@@ -88,7 +89,7 @@ Windows 上 `address` 为 `\\.\pipe\pibrowser-<hex32>`、`transport` 为 `"named
 | `CLI_INVALID_ARGUMENT` | 参数缺失/非法、任务名不存在、request_id 未知、帧超限 |
 | `CLI_TRANSPORT_ERROR` | socket 连接中断、响应不可解析或客户端等待超时（执行结果未知，禁自动重放；先查 receipt / `diagnose`，`diagnose` 也超时再重启浏览器） |
 
-退出码：`0` 成功（含业务 error 回执）；`1` 业务拒绝（INVALID_ARGUMENT 等）；`2` 传输/凭据失败。退出码 0 只表示 CLI 拿到了回执；`attention`/`issues` 与脚本 `value` 共同表示任务是否成功。回执不单设 `nextAction` 字段，下一步提示写在 `message` 里。`value` 直接携带脚本 return 值的 JSON 结构（`return {a: 1}` 得到对象 `value.a`），只有超过 100000 字符的结果回退为截断文本。
+退出码：`0` 成功（含业务 error 回执）；`1` 业务拒绝（INVALID_ARGUMENT 等）；`2` 传输/凭据失败。退出码 0 只表示 CLI 拿到了回执；`attention`/`issues` 与脚本 `value` 共同表示任务是否成功。回执不单设 `nextAction` 字段，下一步提示写在 `message` 里。`value` 直接携带脚本 return 值的 JSON 结构（`return {a: 1}` 得到对象 `value.a`），二进制数据只回报大小（单独 return 的 Buffer 必须是 PNG/JPEG 截图，否则该次运行失败）；只有超过 100000 字符的结果回退为保留首尾的截断文本。
 
 ## 行为契约
 

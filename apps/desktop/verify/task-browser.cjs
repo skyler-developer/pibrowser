@@ -428,6 +428,11 @@ const server = createServer(async (req, res) => {
       return stream(res, { content: "helpers-ok" }, "stop");
     }
     if (intent === "shot-mode") return turn === 0 ? request("browser_js", { effect: "read", request_id: "shot-take", code: "const p = pages()[0] ?? await context.newPage(); usePage(p); await p.goto(" + JSON.stringify(base + "/ordinary") + "); return await p.screenshot();" }) : stream(res, { content: "shot-ok" }, "stop");
+    if (intent === "nested-buffer") return turn === 0 ? request("browser_js", { effect: "read", request_id: "nested-buffer", code: `
+      const p = pages()[0] ?? await context.newPage(); usePage(p); await p.goto(${JSON.stringify(base + "/ordinary")});
+      return { text: "draft", mentions: 5, screenshot: await p.screenshot() };
+    ` }) : stream(res, { content: "nested-buffer-ok" }, "stop");
+    if (intent === "slow-shot") return turn === 0 ? request("browser_js", { effect: "read", request_id: "slow-shot", wait_ms: 60000, code: "const p = pages()[0] ?? await context.newPage(); usePage(p); const started = Date.now(); await p.goto(" + JSON.stringify(base + "/slow-font") + ", { waitUntil: \"commit\" }); await p.bringToFront(); await p.waitForFunction(() => document.fonts.status === \"loading\", null, { polling: 100 }); const shot = await p.screenshot(); return { elapsed: Date.now() - started, bytes: shot.length };" }) : stream(res, { content: "slow-shot-ok" }, "stop");
     if (turn < 2) return request("browser_js", { effect: "mutate", request_id: "apply-once", code: script() });
     if (turn === 2) return request("browser_js", { effect: "read", code: "assert.equal(await firstPage.locator('#count').innerText(), '1'); return 'retained';" });
     if (turn === 3) return request("browser_js", { action: "finish" });
@@ -445,6 +450,10 @@ const server = createServer(async (req, res) => {
   if (path === "/api-abort" || path === "/nav-abort") { req.socket.destroy(); return; }
   if (path === "/missing-image") return res.writeHead(404, headers).end("missing");
   if (path === "/slow-nav") { setTimeout(() => res.writeHead(200, headers).end("slow fixture"), 800); return; }
+  if (path === "/slow-font") return res.writeHead(200, headers).end('<!doctype html><title>Slow font</title><style>@font-face { font-family: "SlowFixture"; src: url("/slow-font.woff2"); } p { font-family: "SlowFixture"; }</style><p>Slow font fixture</p>');
+  // A capture waits for fonts, so a font that answers later than the 10s action default shows the
+  // capture budget is in force on a real page.
+  if (path === "/slow-font.woff2") { setTimeout(() => res.writeHead(200, { "content-type": "font/woff2", "cache-control": "no-store" }).end("fixture font"), 15000); return; }
   if (req.url === "/guarded") return res.writeHead(200, headers).end('<!doctype html><title>Guarded</title><script>window.addEventListener("beforeunload", (event) => { event.preventDefault(); event.returnValue = ""; });</script><p>Guarded fixture</p>');
   if (path === "/unstable") return res.writeHead(200, headers).end("<!doctype html><title>Unstable</title><script>setTimeout(() => alert('fixture dialog'), 0); setTimeout(() => { throw new Error('fixture page error') }, 20)</script>");
   if (req.url === "/task-sw.js") return res.writeHead(200, { ...headers, "content-type": "text/javascript" }).end("self.addEventListener('install', () => self.skipWaiting());");
@@ -598,7 +607,9 @@ async function main() {
   await waitFor("cursor hidden after the turn", async () => !(await readCursor())?.shown);
   await js((id) => window.piBrowser.tabs.activate(id), other.id);
   const blocked = await run("blocked-source", "local");
-  assert.equal(await outcome(blocked), "done-warnings");
+  // The refused run only read: a failed observation stays on its own row and does not downgrade the
+  // task (a mutating run's failure still does, see local-mode below).
+  assert.equal(await outcome(blocked), "done");
   assert.match(readLog(blocked, "browser-receipts.jsonl").find(({ result }) => result)?.result?.message, /localhost.*blocklist/);
   assert.deepEqual((await list()).map(({ id }) => id), originalTabs);
   await js((id) => window.piBrowser.tabs.activate(id), original.id);
@@ -642,6 +653,18 @@ async function main() {
   assert.ok(shot.screenshot.width > 0 && shot.screenshot.height > 0, "the screenshot receipt reports the image size");
   assert.ok(shot.currentPage && shot.currentPage.devicePixelRatio >= 1 && shot.currentPage.viewport.width > 0, "the screenshot receipt reports devicePixelRatio and the viewport");
   assert.match(shot.note, /page\.mouse\.click\(x \/ devicePixelRatio, y \/ devicePixelRatio\)/);
+  const nestedTask = await run("nested-buffer", "local");
+  assert.equal(await outcome(nestedTask), "done");
+  const nested = readLog(nestedTask, "browser-receipts.jsonl").find(({ id, result }) => id === "nested-buffer" && result)?.result;
+  assert.equal(nested.status, "ok", nested.message);
+  assert.equal(nested.value.text, "draft");
+  assert.equal(nested.value.mentions, 5);
+  assert.equal(nested.value.screenshot.type, "Buffer", "a buffer inside the returned value becomes a size marker");
+  assert.ok(nested.value.screenshot.bytes > 100, "the marker reports the real size");
+  assert.match(nested.value.screenshot.note, /return the buffer itself/);
+  const nestedModelResult = String(requests.filter(({ intent }) => intent === "nested-buffer").at(-1).result ?? "");
+  assert.ok(nestedModelResult.length < 5_000, `the model reads a small receipt (${nestedModelResult.length} characters)`);
+  assert.ok(!nestedModelResult.includes('"data"'), "no byte array reaches the model");
   const tabs = await js(() => window.piBrowser.tabs.list());
   assert.equal(tabs.find(({ active }) => active).id, original.id);
   assert.ok(!tabs.some(({ url, id }) => url === `${base}/original` && id !== original.id), "the original URL is not cloned");
@@ -1010,7 +1033,22 @@ async function main() {
   } finally {
     origContents.debugger.sendCommand = sendCommand;
   }
-  console.log("PASS real task browser: scoped source/task tabs, HTTP/API/navigation issues, handoff/review/warning outcomes, async receipts, deadline/Stop recovery, persistent roles, tab inventory, reuse of kept result pages, settling a duplicate onto the original tab, listing and claiming other tabs, idempotency and the single-tool chat toolset");
+  const slowShotTask = await run("slow-shot", "local");
+  // A read run that fails leaves the task done: the receipt is the record of it.
+  assert.equal(await waitFor("terminal slow-shot task", () => readTask(slowShotTask).outcome, 120_000), "done");
+  const slowShotEntry = readLog(slowShotTask, "browser-receipts.jsonl").find(({ id, result }) => id === "slow-shot" && result);
+  assert.equal(slowShotEntry.effect, "read", "the journal keeps what the run declared");
+  const slowShot = slowShotEntry.result;
+  // The font answers after 15s, so the capture must run on the capture budget rather than on the
+  // 10s action default. A window the system stopped painting hangs the capture itself until that
+  // budget, so a failure is pinned by the budget its message names.
+  if (slowShot.status === "ok") {
+    assert.ok(slowShot.value.bytes > 0, "the capture returned an image");
+    assert.ok(slowShot.value.elapsed >= 13000, `the capture waited for the slow font past the 10s action default (${slowShot.value.elapsed}ms)`);
+  } else {
+    assert.match(slowShot.message, /Timeout 30000ms exceeded/, "a capture that fails names the capture budget, not the 10s action default");
+  }
+  console.log("PASS real task browser: scoped source/task tabs, HTTP/API/navigation issues, handoff/review/warning outcomes, async receipts, deadline/Stop recovery, persistent roles, tab inventory, reuse of kept result pages, settling a duplicate onto the original tab, listing and claiming other tabs, idempotency, receipts without nested buffers, the capture budget and the single-tool chat toolset");
 }
 
 main().then(() => 0, (error) => { console.error(error); return 1; }).then(async (code) => {

@@ -22,6 +22,8 @@ import { describeFailedAction, rememberFailedAction, type FailedLocatorAction } 
 import { tabTitle } from "./tab-title.js";
 import { PageIdentity, type WireMessage } from "./page-identity.js";
 import { fetchPageFromBrowser, parsePageFetchOptions } from "./page-fetch.js";
+import { RECEIPT_VALUE_LIMIT, serializeReceiptValue, truncateReceiptText } from "./repl-value.js";
+import { budgetScreenshots } from "./screenshot-budget.js";
 import type { BrowserTrace, TaskBrowserScope } from "./protocol.js";
 
 interface RunMessage {
@@ -372,6 +374,10 @@ async function evaluate({ code, requestId, source: original }: RunMessage): Prom
       }
       for (const held of context.pages()) labelMouse(held);
       context.on("page", labelMouse);
+      // The capture budget belongs to the connection's page prototype, so registering it here covers
+      // the pages a script opens itself, not only the ones that already exist.
+      for (const held of context.pages()) budgetScreenshots(held);
+      context.on("page", budgetScreenshots);
       flushHostEvents();
       // The shell takes kept result pages back while the connection opens, so their addresses are
       // asked for here rather than sent with the run.
@@ -526,12 +532,14 @@ async function evaluate({ code, requestId, source: original }: RunMessage): Prom
     } else if (value === undefined) {
       result = { status: "ok" };
     } else {
-      const serialized = JSON.stringify(value);
+      // A buffer nested in the returned value is replaced by its size: serialized as numbers it
+      // would fill the receipt and the model's context with data no reader can use.
+      const serialized = serializeReceiptValue(value);
       if (serialized === undefined) throw new Error("Return a JSON value, a string, or a screenshot buffer.");
       // Receipts keep JSON structure: objects, arrays, numbers, booleans and null stay JSON values
-      // instead of being encoded into a string; oversized results fall back to truncated text.
-      result = serialized.length > 100_000
-        ? { status: "ok", value: serialized.slice(0, 100_000) + "\n[Output truncated; return only the required fields.]" }
+      // instead of being encoded into a string; oversized results fall back to cut text.
+      result = serialized.length > RECEIPT_VALUE_LIMIT
+        ? { status: "ok", value: truncateReceiptText(serialized) }
         : { status: "ok", value: JSON.parse(serialized) as ReplValue };
     }
   } catch (error) {

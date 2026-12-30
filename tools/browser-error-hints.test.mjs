@@ -82,3 +82,30 @@ test("certificate errors point to the user, not to a retry (ADR 0036)", () => {
   assert.match(browserErrorHint(message), /certificate failed validation/);
   assert.match(withBrowserErrorHint(message), /仍要访问/);
 });
+
+test("a screenshot timeout points at a longer budget or the DOM, not at a repeat", () => {
+  const message = "page.screenshot: Timeout 10000ms exceeded.\nCall log:\n  - taking page screenshot\n  - waiting for fonts to load...\n  - fonts loaded";
+  assert.match(browserErrorHint(message), /longer timeout on the same call/);
+  assert.match(browserErrorHint(message), /page\.screenshot\(\{ timeout: 60000 \}\)/);
+  assert.match(browserErrorHint(message), /verify from the DOM/);
+  assert.match(withBrowserErrorHint(message), /\nHint: The capture ran out of time/);
+  assert.match(browserErrorHint("locator.screenshot: Timeout 10000ms exceeded."), /capture ran out of time/);
+  assert.match(browserErrorHint("locator.click: Timeout 10000ms exceeded.\n  - waiting for locator('#missing')"), /not found or actionable in time/, "a locator timeout keeps its own guidance");
+});
+
+test("the blocked cookie and storage APIs point at the page instead", () => {
+  const message = "browserContext.cookies: Protocol error (Storage.getCookies): CDP command unavailable at the task browser root: Storage.getCookies";
+  assert.match(browserErrorHint(message), /Cookies and storage cannot be read from a task/);
+  assert.match(browserErrorHint(message), /fetchPage/);
+  assert.match(browserErrorHint("context.storageState: Protocol error (Storage.getCookies)"), /Cookies and storage/);
+  assert.equal(browserErrorHint("page.goto: net::ERR_CONNECTION_TIMED_OUT"), undefined, "unrelated errors stay unchanged");
+});
+
+test("the page and scope guards say what to do instead", () => {
+  const usePage = browserErrorHint("usePage expects a Page returned by pages().");
+  assert.match(usePage, /Page object from pages\(\) or context\.newPage\(\)/);
+  assert.match(usePage, /scope: 'source'/);
+  const original = browserErrorHint("This is the original tab; use scope 'source' to work on it");
+  assert.match(original, /scope: 'source'/);
+  assert.doesNotMatch(original, /claim it/, "the refusal comes from claimTab itself, so the hint must not send the model back to it");
+});

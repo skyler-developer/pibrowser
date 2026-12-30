@@ -271,6 +271,53 @@ test("host: tools answer without a task browser and refuse what the mode withhol
   assert.match(unknown.content[0].text, /Unknown tool/);
 });
 
+test("host: a run's receipt event carries the declared effect", async () => {
+  const { context, events } = hostContext();
+  const evidence = {
+    issues: [{ code: "REQUEST_FAILED", severity: "error", pageUrl: "https://example.com/" }],
+    outcome: { url: "https://example.com/", openedPages: [] },
+    recovery: { pageStillResponsive: true, retainedTabIds: ["tab-1"] },
+  };
+  let publish = () => {};
+  const runs = [];
+  const repl = {
+    setReceiptHandler: (handler) => { publish = handler; },
+    run: async (input) => {
+      runs.push(input);
+      // A receipt journaled before the field existed comes back without one.
+      const receipt = { request_id: input.request_id ?? "generated", ...(input.code === "legacy" ? {} : { effect: input.effect }), status: "ok", value: 1, ...evidence };
+      publish(receipt);
+      return receipt;
+    },
+  };
+  const host = createExternalHost({ ...context, repl: () => repl });
+  const call = (args) => host.callTool({ callId: "c", tool: "browser_run", arguments: args });
+
+  const read = await call({ code: "return 1", effect: "read" });
+  assert.equal(read.isError, undefined);
+  assert.equal(JSON.parse(read.content[0].text).effect, "read", "the model reads what the run declared");
+
+  const refused = await call({ code: "return 1", effect: "mutate" });
+  assert.equal(refused.isError, true);
+  assert.match(refused.content[0].text, /unique requestId/);
+  assert.equal(runs.length, 1, "a mutate run without an id never reaches the REPL");
+
+  const mutate = await call({ code: "return 1", effect: "mutate", requestId: "m1" });
+  assert.equal(mutate.isError, undefined);
+  assert.deepEqual({ effect: runs[1].effect, request_id: runs[1].request_id }, { effect: "mutate", request_id: "m1" });
+
+  await call({ code: "legacy", effect: "read" });
+
+  const receiptEvents = events.filter(({ kind }) => kind === "browser-receipt");
+  assert.deepEqual(receiptEvents.map(({ requestId, status, effect }) => ({ requestId, status, ...(effect === undefined ? {} : { effect }) })), [
+    { requestId: "generated", status: "ok", effect: "read" },
+    { requestId: "m1", status: "ok", effect: "mutate" },
+    { requestId: "generated", status: "ok" },
+  ], "every published receipt carries its declared effect");
+  assert.equal("effect" in receiptEvents[2], false, "a receipt journaled before the field existed carries none");
+  assert.deepEqual(receiptEvents[0], { kind: "browser-receipt", requestId: "generated", status: "ok", effect: "read", ...evidence }, "the event forwards the receipt's evidence as well");
+});
+
 test("runner: a chat prompt runs end to end and records the transcript", async () => {
   const { adapter, state } = fakeProvider();
   registerProvider(adapter);

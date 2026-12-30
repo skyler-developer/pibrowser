@@ -121,6 +121,7 @@ const stringList = z.array(z.string());
 const receiptFields = {
   requestId: z.string(),
   status: z.enum([...phaseSchema.options, "ok", "error", "uncertain"]),
+  effect: z.enum(["read", "mutate"]).optional(),
   issues: z.array(issueSchema),
   outcome: z.strictObject({
     url: z.string(),

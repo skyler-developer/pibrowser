@@ -15,6 +15,7 @@ import { CliCallRegistry } from "./cli-calls";
 import { AgentCursor } from "./agent-cursor";
 import { StaleElementReferenceError } from "./prompt-references";
 import { TaskBrowser, type ClaimedTab, type RefusedClaim, type SourceTab } from "./task-browser";
+import { applyReceipt, newTaskProgress, type ReceiptEvent, type TaskProgress } from "./receipt-progress";
 import type { ConversationClaims } from "./conversation-claims";
 import { t } from "./ui-text";
 
@@ -147,7 +148,7 @@ export class AgentProcess {
   private readonly pendingClaims = new Map<number, string>();
   private readonly cancelTimers = new Map<number, NodeJS.Timeout>();
   private readonly taskBrowsers = new Map<number, TaskBrowser>();
-  private readonly taskProgress = new Map<number, { handoff: boolean; companion: boolean; waitingForUser: boolean; review: boolean; warnings: boolean; goalMissed: boolean }>();
+  private readonly taskProgress = new Map<number, TaskProgress>();
   /** Queued follow-up prompts per session file (F5): sent while that file's task was running, they
    * fire when it ends unless the user withdraws them or adds one to the current turn (立即追问). A
    * queue is dropped when its task is cancelled, its session file is released or the app resets. */
@@ -424,7 +425,7 @@ export class AgentProcess {
     if (resume.conversation && claimState === "new") this.pendingClaims.set(promptId, resume.conversation);
     const mode = promptMode ?? this.mode;
     if (mode === "local") {
-      this.taskProgress.set(promptId, { handoff: false, companion: Boolean(companion), waitingForUser: false, review: false, warnings: false, goalMissed: false });
+      this.taskProgress.set(promptId, newTaskProgress(Boolean(companion)));
       this.taskBrowsers.set(promptId, new TaskBrowser(this.options.tabs, source, () => this.options.blockedSites(), (contents) => this.options.ownTaskPage(contents, (host) => {
         if (!this.taskBrowsers.has(promptId)) return;
         const event: AgentEvent = { kind: "blocked", host, callId: "" };
@@ -1062,7 +1063,7 @@ export class AgentProcess {
   private progress(id: number) {
     let progress = this.taskProgress.get(id);
     if (!progress) {
-      progress = { handoff: false, companion: false, waitingForUser: false, review: false, warnings: false, goalMissed: false };
+      progress = newTaskProgress(false);
       this.taskProgress.set(id, progress);
     }
     return progress;
@@ -1100,18 +1101,9 @@ export class AgentProcess {
     }
   }
 
-  private recordReceipt(id: number, event: Extract<AgentEvent, { kind: "browser-receipt" }>): void {
+  private recordReceipt(id: number, event: ReceiptEvent): void {
     this.taskBrowsers.get(id)?.applyReceipt(event);
-    const progress = this.progress(id);
-    if (event.status === "uncertain") progress.review = true;
-    if (event.status === "error") progress.warnings = true;
-    const latestAction = event.issues.findLast(({ code }) => code === "WAITING_FOR_USER" || code === "USER_ACTION");
-    if (latestAction && progress.companion) progress.waitingForUser = latestAction.code === "WAITING_FOR_USER";
-    for (const issue of event.issues) {
-      if (issue.code === "AUTHENTICATION_REQUIRED" || issue.code === "SITE_ACCESS_BLOCKED") progress.handoff = true;
-      else if (issue.code === "TARGET_NOT_READY") progress.review = true;
-      else progress.warnings = true;
-    }
+    applyReceipt(this.progress(id), event);
   }
 
   private pushTabs(): void {

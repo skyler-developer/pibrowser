@@ -1,7 +1,7 @@
 ---
 name: pibrowser
 description: Drive PI 浏览器 (a real Chromium browser with the user's logins) from any agent that can run shell commands. Use it when the user asks to browse, read, fill, scrape or automate web pages with their existing sessions — the CLI takes whole Playwright JavaScript programs on stdin and returns JSON receipts.
-version: 0.1.17
+version: 0.1.18
 ---
 
 # PI 浏览器 CLI
@@ -108,8 +108,12 @@ reads the registry and creates no task, worker or blank tab.
    with `status: "uncertain"` means the outcome is unknown; a transport error means it is unknown;
    both times you inspect the page (`page.url()`, `tabList()`) before repeating anything. Its
    `value` is your script's return value as JSON: `return {count, last}`
-   arrives as an object at `.value.count`, with no `JSON.stringify` needed; results over 100,000
-   serialized characters come back as truncated text.
+   arrives as an object at `.value.count`, with no `JSON.stringify` needed; binary data inside the
+   value (a Buffer, typed array or ArrayBuffer), and a typed array or ArrayBuffer returned on its
+   own, come back as `{type: "Buffer", bytes, note}` instead of their bytes. A `Buffer` returned on
+   its own must be a PNG/JPEG screenshot up to 2 MB — any other top-level `Buffer` fails the run, so
+   save binary data with `writeArtifact`. Results over 100,000 serialized characters come back as
+   text cut to its head and tail.
 6. **Wait for the state you read.** `domcontentloaded` can fire while the content, list or
    counter your script reads is still loading. Before returning data, wait for the element or
    condition you depend on (`locator.waitFor()`, `page.waitForSelector()`, `page.waitForURL()`,

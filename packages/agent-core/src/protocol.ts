@@ -484,7 +484,10 @@ export type AgentEvent =
     /** Process exit code, end events only, for tools that report one (pi's shell tools). */
     exitCode?: number;
   }
-  | ({ kind: "browser-receipt"; requestId: string; status: "queued" | "running" | "ok" | "error" | "uncertain" } & BrowserEvidence)
+  | ({ kind: "browser-receipt"; requestId: string; status: "queued" | "running" | "ok" | "error" | "uncertain";
+    /** What the run declared, when the browser reported it: a failed read run is a failed observation,
+     * which says nothing about what the task changed. Absent on receipts from older journals. */
+    effect?: "read" | "mutate" } & BrowserEvidence)
   /** Diagnostic timing only; persisted with the task and intentionally produces no panel row. */
   | { kind: "browser-trace"; trace: BrowserTrace }
   /** The pages this prompt explicitly referenced, resolved and inlined into the model context

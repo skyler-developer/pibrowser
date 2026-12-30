@@ -22,6 +22,15 @@ export function browserErrorHint(message: string): string | undefined {
   if (shadowed) {
     return `A local variable shadows the injected \`${shadowed[1]}\` helper. Rename the local variable so injected helpers stay available.`;
   }
+  if (/(?:browserContext|context)\.(?:cookies|storageState)\b|\bStorage\.(?:getCookies|getStorageKey|getUsageAndQuota)\b/.test(message)) {
+    return `Cookies and storage cannot be read from a task: the browser root answers only Target commands, so context.cookies() and context.storageState() always fail. Check the signed-in state from the page instead (a visible account name or avatar, or a fetchPage request that only succeeds when signed in).`;
+  }
+  if (/usePage expects a Page returned by pages\(\)/.test(message)) {
+    return `usePage(page) takes a Page object from pages() or context.newPage(); a tab id, a locator or an element is not a page. To work on the tab the user sent the turn from, use scope: 'source' instead.`;
+  }
+  if (/This is the original tab; use scope 'source' to work on it/.test(message)) {
+    return `That is the tab the user sent this turn from, and claimTab cannot lend it. Send this run with scope: 'source' to act on it instead.`;
+  }
   if (/strict mode violation/i.test(message)) {
     return `The locator matched more than one element. Narrow it with a role/text locator or .first(), and inspect the page before retrying a mutation.`;
   }
@@ -33,6 +42,9 @@ export function browserErrorHint(message: string): string | undefined {
   }
   if (/intercepts pointer events/i.test(message)) {
     return `Another element covers the target (an overlay, a cookie banner, a sticky header or a loading mask), which blocks the action. The call log names the covering element: dismiss it or wait for it to go instead of forcing the action.`;
+  }
+  if (/\bscreenshot: Timeout \d+ms exceeded/i.test(message)) {
+    return `The capture ran out of time: a heavy page can take many seconds to render. Pass a longer timeout on the same call (for example await page.screenshot({ timeout: 60000 })) or verify from the DOM instead of repeating the same call.`;
   }
   if (/Timeout \d+ms exceeded/i.test(message) && /waiting for (?:locator|selector)|locator\.(?:click|fill|check|selectOption|waitFor)/i.test(message)) {
     return `The element was not found or actionable in time. Inspect the page first (locator count or visible text), prefer role/text locators, and quote attribute values in CSS selectors.`;

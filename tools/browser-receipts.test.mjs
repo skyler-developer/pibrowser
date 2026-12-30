@@ -23,6 +23,19 @@ function fingerprint(code, effect = "read", scope = "task") {
   return createHash("sha256").update((scope === "source" ? "source\0" : "") + effect + "\0" + code).digest("hex");
 }
 
+/** A worker that answers only when a test posts a message, so a run stays in flight until then. */
+function silentWorker() {
+  const handlers = { message: [], error: [], exit: [] };
+  const worker = {
+    on: (type, handler) => { handlers[type].push(handler); return worker; },
+    once: (type, handler) => { handlers[type].push(handler); return worker; },
+    off: (type, handler) => { handlers[type] = handlers[type].filter((entry) => entry !== handler); return worker; },
+    postMessage: () => {},
+    terminate: async () => { for (const handler of handlers.exit) handler(); },
+  };
+  return { worker, handlers };
+}
+
 test("safeBrowserUrl keeps only origin/path and removes credentials, query and fragment", () => {
   assert.equal(safeBrowserUrl("https://user:password@example.com/a/b?token=secret#private"), "https://example.com/a/b");
   assert.equal(safeBrowserUrl("file:///tmp/result.html?token=secret#private"), "file:///tmp/result.html");
@@ -80,6 +93,93 @@ test("journal reads fail closed on invalid entries without appending new receipt
       assert.equal(readFileSync(file, "utf8"), input);
     }
   } finally {
+    rmSync(taskDir, { recursive: true, force: true });
+  }
+});
+
+test("a receipt carries the effect its run declared, and the journal keeps it for a replay", async () => {
+  const taskDir = mkdtempSync(join(tmpdir(), "pibrowser-receipt-effect-"));
+  const file = join(taskDir, "browser-receipts.jsonl");
+  try {
+    const entries = [
+      { id: "mutating", fingerprint: fingerprint("return 1", "mutate"), at: new Date().toISOString(), phase: "running", effect: "mutate", result: { ...emptyBrowserEvidence(), status: "ok", value: 1 } },
+      { id: "reading", fingerprint: fingerprint("return 2", "read"), at: new Date().toISOString(), phase: "running", effect: "read", result: { ...emptyBrowserEvidence(), status: "ok", value: 2 } },
+      { id: "older", fingerprint: fingerprint("return 3", "read"), at: new Date().toISOString(), phase: "running", result: { ...emptyBrowserEvidence(), status: "ok", value: 3 } },
+    ];
+    writeFileSync(file, entries.map((entry) => JSON.stringify(entry)).join("\n"));
+    const repl = new BrowserRepl({ taskDir, taskTransport });
+    assert.equal((await repl.query({ request_id: "mutating" })).effect, "mutate");
+    assert.equal((await repl.query({ request_id: "reading" })).effect, "read");
+    assert.equal((await repl.query({ request_id: "older" })).effect, undefined, "a journal written before effects were recorded replays without one");
+    const seen = [];
+    repl.setReceiptHandler((receipt) => seen.push([receipt.request_id, receipt.status, receipt.effect]));
+    const queued = await repl.run({ effect: "mutate", request_id: "fresh", code: "return 4", wait_ms: 0 });
+    assert.equal(queued.effect, "mutate", "a queued receipt already says what the run declared");
+    assert.deepEqual(seen[0], ["fresh", "queued", "mutate"]);
+    assert.ok(seen.every(([, , effect]) => effect === "mutate"), "every phase of the run reports it");
+    await repl.finish();
+    assert.equal(JSON.parse(readFileSync(file, "utf8").trim().split("\n").at(-1)).effect, "mutate", "the journal entry records it too");
+  } finally {
+    rmSync(taskDir, { recursive: true, force: true });
+  }
+});
+
+test("a journal entry with an unknown effect fails closed", () => {
+  const taskDir = mkdtempSync(join(tmpdir(), "pibrowser-receipt-effect-invalid-"));
+  const file = join(taskDir, "browser-receipts.jsonl");
+  try {
+    const entry = { id: "stuck", fingerprint: fingerprint("return 1"), at: new Date().toISOString(), phase: "running", effect: "write" };
+    writeFileSync(file, JSON.stringify(entry));
+    assert.throws(() => new BrowserRepl({ taskDir, taskTransport }), /Invalid browser receipt journal/);
+  } finally {
+    rmSync(taskDir, { recursive: true, force: true });
+  }
+});
+
+test("a wait that expires and one that is aborted still report the declared effect", async () => {
+  const taskDir = mkdtempSync(join(tmpdir(), "pibrowser-receipt-wait-"));
+  const { worker } = silentWorker();
+  const repl = new BrowserRepl({ taskDir, taskTransport });
+  repl.startWorker = () => worker;
+  // The wait's own timer is unref'd, so nothing else keeps the loop alive while it runs out.
+  const keepAlive = setInterval(() => {}, 1000);
+  try {
+    const started = Date.now();
+    const expired = await repl.run({ effect: "mutate", request_id: "expired", code: "return 1", wait_ms: 20 });
+    assert.equal(expired.status, "running", "the run was still in flight when the wait ran out");
+    assert.ok(Date.now() - started >= 15, "the wait ran out instead of the run settling");
+    assert.equal(expired.effect, "mutate", "a wait that expires reports what the run declared");
+
+    const controller = new AbortController();
+    const pending = repl.run({ effect: "read", request_id: "aborted", code: "return 2", wait_ms: 10000 }, controller.signal);
+    controller.abort();
+    const aborted = await pending;
+    assert.equal(aborted.status, "queued", "the run still waited behind the first one");
+    assert.equal(aborted.effect, "read", "an aborted wait reports what the run declared");
+    await repl.finish();
+  } finally {
+    clearInterval(keepAlive);
+    rmSync(taskDir, { recursive: true, force: true });
+  }
+});
+
+test("a run that settles while its wait is open reports the declared effect", async () => {
+  const taskDir = mkdtempSync(join(tmpdir(), "pibrowser-receipt-settled-"));
+  const { worker, handlers } = silentWorker();
+  const repl = new BrowserRepl({ taskDir, taskTransport });
+  repl.startWorker = () => worker;
+  const keepAlive = setInterval(() => {}, 1000);
+  try {
+    const pending = repl.run({ effect: "mutate", request_id: "settled", code: "return 1", wait_ms: 10000 });
+    for (let attempt = 0; attempt < 1000 && handlers.message.length === 0; attempt++) await new Promise((resolve) => setTimeout(resolve, 1));
+    assert.ok(handlers.message.length > 0, "the run reached the worker");
+    handlers.message[0]({ type: "result", result: { ...emptyBrowserEvidence(), status: "ok", value: 1 } });
+    const receipt = await pending;
+    assert.equal(receipt.status, "ok");
+    assert.equal(receipt.effect, "mutate", "a receipt that settles while the wait is open carries what the run declared");
+    await repl.finish();
+  } finally {
+    clearInterval(keepAlive);
     rmSync(taskDir, { recursive: true, force: true });
   }
 });

@@ -204,7 +204,7 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
         const readSignal = taskSignal && signal ? AbortSignal.any([taskSignal, signal]) : taskSignal ?? signal;
         return readOriginal(id, readSignal);
       }, (receipt) => {
-        emit({ kind: "browser-receipt", requestId: receipt.request_id, status: receipt.status, issues: receipt.issues, outcome: receipt.outcome, recovery: receipt.recovery });
+        emit({ kind: "browser-receipt", requestId: receipt.request_id, status: receipt.status, ...(receipt.effect ? { effect: receipt.effect } : {}), issues: receipt.issues, outcome: receipt.outcome, recovery: receipt.recovery });
         goalMode.recordBrowserReceipt(receipt);
         // A page that needs the user (login, blocked site) pauses the goal: the model cannot get past it alone.
         if (receipt.issues.some((issue) => issue.code === "AUTHENTICATION_REQUIRED" || issue.code === "SITE_ACCESS_BLOCKED")) goalMode.handoff("A page needs the user to sign in or the site is blocked.");

@@ -40,7 +40,7 @@ function text(value: string, isError = false): ToolResult {
 }
 
 function receiptEvent(receipt: ReplReceipt): AgentEvent {
-  return { kind: "browser-receipt", requestId: receipt.request_id, status: receipt.status, issues: receipt.issues, outcome: receipt.outcome, recovery: receipt.recovery };
+  return { kind: "browser-receipt", requestId: receipt.request_id, status: receipt.status, ...(receipt.effect ? { effect: receipt.effect } : {}), issues: receipt.issues, outcome: receipt.outcome, recovery: receipt.recovery };
 }
 
 /** Reads one tab as text with the same guards the reference resolver uses. */

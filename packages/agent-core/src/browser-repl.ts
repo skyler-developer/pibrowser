@@ -25,7 +25,7 @@ export type ReplResult = BrowserEvidence & (
   | { status: "error" | "uncertain"; message: string }
 );
 
-export type ReplReceipt = BrowserEvidence & { request_id: string; replayed?: true } & (
+export type ReplReceipt = BrowserEvidence & { request_id: string; replayed?: true; /** What the run declared, so a failed observation is not read as a failed action. */ effect?: BrowserRun["effect"] } & (
   | { status: "ok"; value?: ReplValue; image?: { data: string; mimeType: "image/png" | "image/jpeg" } }
   | { status: "error" | "uncertain"; message: string }
   | { status: "queued" | "running" }
@@ -41,6 +41,7 @@ interface JournalEntry {
   fingerprint: string;
   at: string;
   phase: "queued" | "running";
+  effect?: BrowserRun["effect"];
   result?: ReplResult;
 }
 
@@ -79,6 +80,7 @@ export interface BrowserQuery {
 interface ActiveCall {
   id: string;
   phase: "queued" | "running";
+  effect: BrowserRun["effect"];
   evidence: BrowserEvidence;
   result?: ReplResult;
   promise: Promise<ReplResult>;
@@ -135,14 +137,17 @@ function parseJournalEntry(line: string): JournalEntry {
     typeof entry.fingerprint !== "string" || !/^[0-9a-f]{64}$/.test(entry.fingerprint) ||
     typeof entry.at !== "string" || !Number.isFinite(Date.parse(entry.at)) ||
     (entry.phase !== "queued" && entry.phase !== "running") ||
+    (entry.effect !== undefined && entry.effect !== "read" && entry.effect !== "mutate") ||
     (entry.result !== undefined && !isJournalResult(entry.result))) {
     throw new Error("Invalid browser receipt journal");
   }
+  const effect = entry.effect === "read" || entry.effect === "mutate" ? entry.effect : undefined;
   return {
     id: entry.id,
     fingerprint: entry.fingerprint,
     at: entry.at,
     phase: entry.phase,
+    ...(effect === undefined ? {} : { effect }),
     ...(entry.result === undefined ? {} : { result: entry.result }),
   };
 }
@@ -328,15 +333,15 @@ export class BrowserRepl {
       if (previous.fingerprint !== fingerprint) throw new Error("This request_id already names a different script, effect or browser scope; use a new ID for new work.");
       const current = this.active.get(id);
       if (current) return this.wait(current, waitMs, signal);
-      const receipt = { ...(previous.result ?? recoveredTransportResult(previous.phase)), request_id: id, replayed: true as const };
+      const receipt = { ...(previous.result ?? recoveredTransportResult(previous.phase)), request_id: id, replayed: true as const, ...(previous.effect ? { effect: previous.effect } : {}) };
       this.emit(receipt);
       return Promise.resolve(receipt);
     }
     if (this.closed || this.options.signal?.aborted) throw new Error("The browser task has finished or was stopped.");
-    const start: JournalEntry = { id, fingerprint, at: new Date().toISOString(), phase: "queued" };
+    const start: JournalEntry = { id, fingerprint, at: new Date().toISOString(), phase: "queued", effect };
     this.append(start);
     clearTimeout(this.idle);
-    const call = { id, phase: "queued", evidence: emptyBrowserEvidence(), promise: undefined as unknown as Promise<ReplResult> } as ActiveCall;
+    const call = { id, phase: "queued", effect, evidence: emptyBrowserEvidence(), promise: undefined as unknown as Promise<ReplResult> } as ActiveCall;
     this.active.set(id, call);
     call.promise = this.queue.then(() => this.executeCall(call, start, code, effect, scope, deadlineMs));
     this.queue = call.promise.catch(() => {}).finally(() => {
@@ -354,7 +359,7 @@ export class BrowserRepl {
     if (call) return this.wait(call, waitMs, signal);
     const entry = this.journal.get(input.request_id);
     if (!entry) throw new Error("Unknown request_id for this browser task.");
-    const receipt = { ...(entry.result ?? recoveredTransportResult(entry.phase)), request_id: input.request_id, replayed: true as const };
+    const receipt = { ...(entry.result ?? recoveredTransportResult(entry.phase)), request_id: input.request_id, replayed: true as const, ...(entry.effect ? { effect: entry.effect } : {}) };
     this.emit(receipt);
     return Promise.resolve(receipt);
   }
@@ -403,8 +408,8 @@ export class BrowserRepl {
 
   private publish(call: ActiveCall): void {
     this.emit(call.result
-      ? { request_id: call.id, ...call.result }
-      : { request_id: call.id, status: call.phase, ...call.evidence });
+      ? { request_id: call.id, effect: call.effect, ...call.result }
+      : { request_id: call.id, effect: call.effect, status: call.phase, ...call.evidence });
   }
 
   private emit(receipt: ReplReceipt): void {
@@ -425,8 +430,8 @@ export class BrowserRepl {
 
   private async wait(call: ActiveCall, waitMs: number, signal?: AbortSignal): Promise<ReplReceipt> {
     const current = (): ReplReceipt => call.result
-      ? { request_id: call.id, ...call.result }
-      : { request_id: call.id, status: call.phase, ...call.evidence };
+      ? { request_id: call.id, effect: call.effect, ...call.result }
+      : { request_id: call.id, effect: call.effect, status: call.phase, ...call.evidence };
     if (call.result || waitMs === 0 || signal?.aborted) return current();
     return new Promise((resolve) => {
       let settled = false;
@@ -441,7 +446,7 @@ export class BrowserRepl {
       const timer = setTimeout(() => finish(current()), waitMs);
       timer.unref();
       signal?.addEventListener("abort", aborted, { once: true });
-      void call.promise.then((result) => finish({ request_id: call.id, ...result }), () => finish(current()));
+      void call.promise.then((result) => finish({ request_id: call.id, effect: call.effect, ...result }), () => finish(current()));
     });
   }
 

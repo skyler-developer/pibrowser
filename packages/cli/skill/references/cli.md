@@ -122,8 +122,9 @@ to the user. Every page that ever committed a document stays in the window as th
 | `request_id` | The id this receipt belongs to (yours, or generated) |
 | `replayed` | `true` when no script ran for this response: `nodejs` reused a settled request id, or `receipt` returned a stored receipt; absent on fresh runs |
 | `status` | `ok`, `error`, `uncertain`, `queued`, `running`; `ok` means the script finished, not that the task succeeded |
+| `effect` | `read` or `mutate`, what the run declared; a failed `read` receipt means the observation failed, not that anything was changed; absent only on receipts journaled before this field existed |
 | `attention` | `"error"` on a `nodejs`/`receipt` response when `status` is `ok` and `issues` contains an error; absent otherwise |
-| `value` | `ok`: the script's return value as JSON — objects, arrays, numbers, booleans and null keep their JSON types; results over 100,000 serialized characters are truncated text |
+| `value` | `ok`: the script's return value as JSON — objects, arrays, numbers, booleans and null keep their JSON types; binary data inside it (a Buffer, typed array, DataView or ArrayBuffer, at any depth), a typed array or ArrayBuffer as the value itself, and a value shaped like a serialized buffer (`{type: "Buffer", data: [...]}`) become `{type: "Buffer", bytes, note}` instead of their bytes; a `Buffer` returned on its own must be a PNG/JPEG screenshot up to 2 MB (delivered as an image) or the run fails, so hand other binary data over with `writeArtifact`; results over 100,000 serialized characters become text cut to its head and tail, with a note of how much was omitted |
 | `message` | `error`/`uncertain`: what happened and the next action. An `error` may carry an `Element:` line (the control a failed locator action targeted: its state and the text its `aria-describedby` or `title` points to) and a `Hint:` line for known causes; a failed mutation's last line says whether the script sent any input to a page (see recovery) |
 | `issues` | Structured problems (see recovery); an error issue can coexist with `status: "ok"` |
 | `outcome` | Page-level facts: url, opened/closed pages, roles |
