@@ -8,7 +8,7 @@ import type { TabManager } from "./tabs";
 
 type Json = Record<string, unknown>;
 interface Command { id: number; method: string; params?: Json; sessionId?: string; cursor?: { label?: unknown; wholeGesture?: unknown } }
-interface Target { id: string; tabId: string; contents: WebContents; primary: string; removeDestroyedListener(): void; /** Removes the debugger's message listener this target's attachment registered; set only while attached. */ removeDebuggerListener?: () => void; /** CDP target id of the page that opened this popup, while that opener is in scope. */ openerId?: string; /** Set on a user tab the model claimed: it stays the user's and is only lent to the task. */ claimed?: boolean; /** Set on a popup adopted from the user's own tab: it keeps the user's site blocklist on task navigations (ADR 0021). */ inheritsBlocklist?: boolean; /** Source popups must not leak into a later task-scope inventory during connection handoff. */ sourcePopup?: boolean; /** Set once the page committed a document other than its blank start, so a task never closes a page that showed anything. */ navigated?: boolean }
+interface Target { id: string; tabId: string; contents: WebContents; primary: string; removeDestroyedListener(): void; /** Removes the debugger's message listener this target's attachment registered; set only while attached. */ removeDebuggerListener?: () => void; /** CDP target id of the page that opened this popup, while that opener is in scope. */ openerId?: string; /** Set on a user tab the model claimed: the task owns it while the claim holds and may close it (ADR 0021, revised 2026-12-30); the user navigating it takes it back. */ claimed?: boolean; /** Set on a popup adopted from the user's own tab: it keeps the user's site blocklist on task navigations (ADR 0021). */ inheritsBlocklist?: boolean; /** Source popups must not leak into a later task-scope inventory during connection handoff. */ sourcePopup?: boolean; /** Set once the page committed a document other than its blank start, so a task never closes a page that showed anything. */ navigated?: boolean }
 /** A tab outside the task that `list_tabs` offers to claim, or names the reason it cannot be. */
 export interface ClaimableTab { tabId: string; url: string; title: string; claimable: boolean; reason?: string }
 /** One tab a `--claim` brought into the task, as the control plane reports it. */
@@ -385,11 +385,12 @@ export class TaskBrowser {
       if (method === "Page.close") {
         if (active.scope === "source" && session.target === active.source) throw new Error("The user's original tab cannot be closed by the task");
         // Playwright sends Page.close instead of Target.closeTarget when asked to run beforeunload;
-        // that would raise the page's beforeunload dialog, which the agent can only cancel. A claimed
-        // tab still only ever goes back to the user; any other page in task scope (a task page, an
-        // adopted popup, a kept result page) closes the way page.close() closes it, without asking.
-        if (session.target.claimed) this.revokeClaim(session.target.tabId);
-        else this.tabs.closeTaskPage(session.target.tabId);
+        // that would raise the page's beforeunload dialog, which the agent can only cancel. Every
+        // page in task scope closes the way page.close() closes it, without asking: a task page, an
+        // adopted popup, a kept result page, and a claimed tab alike. A claim makes the tab the
+        // task's to close (ADR 0021, revised 2026-12-30); the prompt decides when closing it is
+        // right, and the page's destroyed event gives the claim back to the user afterwards.
+        this.tabs.closeTaskPage(session.target.tabId);
         return {};
       }
       if (method === "Page.bringToFront") return {}; // User focus stays in the shell's control.
@@ -494,16 +495,10 @@ export class TaskBrowser {
         return { targetId: target.id };
       }
       case "Target.closeTarget": {
-        // The task may close its own pages, including popups it adopted in source scope; the
-        // borrowed user page itself stays out of reach.
+        // The task may close its own pages, including popups it adopted in source scope and a tab
+        // it claimed; the borrowed user page itself stays out of reach.
         const target = this.target(active, params.targetId);
         if (target === active.source) throw new Error("The user's original tab cannot be closed by the task");
-        // Playwright waits for a closed page to go away, so refusing with an error would leave the run
-        // hanging. Handing the tab back ends its page the same way; the tab itself stays open.
-        if (target.claimed) {
-          this.revokeClaim(target.tabId);
-          return { success: true };
-        }
         this.tabs.closeTaskPage(target.tabId);
         return { success: true };
       }
@@ -737,7 +732,8 @@ export class TaskBrowser {
   }
 
   /** Lends the tab without reloading it. It keeps the user's site blocklist, the popups it opens
-   * inherit that list, and nothing but the user can close it. */
+   * inherit that list, and the task may close it while the claim holds (ADR 0021, revised
+   * 2026-12-30); a claim the user takes back by navigating is never closed. */
   private async lendTab(tabId: string, active: Connection): Promise<Target> {
     const tab = this.tabs.tab(tabId);
     if (!tab?.targetId || !tab.view.webContents) throw new Error("The tab is not ready");
@@ -1090,8 +1086,8 @@ export class TaskBrowser {
           if (this.connection === active) active.send({ method, sessionId: parent, params: { ...params, sessionId: alias } });
         }).catch(() => {
           if (active.scope === "task" && this.connection === active) {
-            // A claimed tab goes back to the user instead of closing, on this failure path as on the
-            // explicit ones (ADR 0021).
+            // Nothing asked for a close here, so a claimed tab goes back to the user instead of
+            // closing; only the model's own closes (Page.close, Target.closeTarget) close a tab.
             if (target.claimed) this.revokeClaim(target.tabId);
             else this.tabs.closeTaskPage(target.tabId);
           }

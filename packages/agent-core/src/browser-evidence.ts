@@ -155,6 +155,10 @@ export class BrowserReceiptCollector {
   /** Claimed user tabs (ADR 0021): lending and handing them back closes their page object without
    * closing the tab, so receipts never report the user's tab as opened or closed. */
   private readonly claimed = new WeakSet<Page>();
+  /** Claimed tabs the model itself closed. A claim makes the tab the task's to close (ADR 0021,
+   * revised 2026-12-30), so that page's close event is a real close and belongs in the receipt,
+   * while a claim the user took back still closes only the page object. */
+  private readonly closedByModel = new WeakSet<Page>();
   /** Requests whose HTTP error is already an issue; their later body abort is not a second problem. */
   private readonly reportedHttp = new WeakSet<Request>();
 
@@ -180,7 +184,7 @@ export class BrowserReceiptCollector {
     this.deliveredSequence = this.sequence;
     const issues = dedupeIssues(events.flatMap((event) => event.kind === "issue" ? [event.issue] : []));
     const openedPages = unique(events.flatMap((event) => event.kind === "open" && !this.claimed.has(event.page) ? [this.pageUrl(event.page)] : []));
-    const closedPages = unique(events.flatMap((event) => event.kind === "close" && !this.claimed.has(event.page) ? [event.url] : []));
+    const closedPages = unique(events.flatMap((event) => event.kind === "close" && (!this.claimed.has(event.page) || this.closedByModel.has(event.page)) ? [event.url] : []));
     const url = selected && !selected.isClosed() ? safeBrowserUrl(selected.url()) : "";
     const pages = this.context.pages().filter((page) => !page.isClosed());
     return {
@@ -239,6 +243,12 @@ export class BrowserReceiptCollector {
   markClaimed(page: Page): void {
     this.roles.set(page, "user-original");
     this.claimed.add(page);
+  }
+
+  /** The model asked for this claimed tab to be closed, so its close is a closed page in the
+   * receipt rather than the silent hand-back a claim ends with. */
+  markClosing(page: Page): void {
+    this.closedByModel.add(page);
   }
 
   /** Gives each page its starting role once: result for a page an earlier turn of this conversation

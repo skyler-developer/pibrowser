@@ -254,3 +254,42 @@ test("a task whose claims all fail still gets the blank page its first script ex
   assert.deepEqual(browser.claimedTabIds, [], "a claim that could not be lent is dropped");
   assert.ok(sent.some((message) => message.method === "Target.attachedToTarget"), "the new page joins the connection");
 });
+
+test("a claimed tab the model closes is closed, through both close paths", async () => {
+  // The fake never destroys a tab, so the claim bookkeeping a real close triggers (the destroyed
+  // listener → revokeClaim → dropClaimed) is covered by verify:task-browser, not here; both close
+  // paths are asked for once each, which a real host refuses the second time.
+  const closed = [];
+  const tabs = { tab: () => undefined, closeTaskPage: (id) => closed.push(id) };
+  const browser = new TaskBrowser(tabs, null, () => [], () => () => {});
+  const page = () => ({
+    isDestroyed: () => false,
+    isCrashed: () => false,
+    getURL: () => "https://example.com/",
+    getTitle: () => "Example",
+    mainFrame: { framesInSubtree: [] },
+    debugger: { sendCommand: async () => ({}) },
+  });
+  const claimed = { id: "T2", tabId: "tab-2", contents: page(), primary: "P2", removeDestroyedListener() {}, claimed: true };
+  const taskPage = { id: "T3", tabId: "tab-3", contents: page(), primary: "P3", removeDestroyedListener() {} };
+  browser.targets.set("T2", claimed);
+  browser.targets.set("T3", taskPage);
+  browser.sessions.set("P2", { target: claimed });
+  browser.sessions.set("P3", { target: taskPage });
+  const sent = [];
+  const call = async (message) => {
+    await browser.receive(1, "task", message, (reply) => sent.push(reply));
+    return sent.find((entry) => entry.id === message.id);
+  };
+  try {
+    assert.deepEqual((await call({ id: 1, method: "Page.close", sessionId: "P2" })).result, {}, "the beforeunload close path answers like any close");
+    assert.deepEqual((await call({ id: 2, method: "Target.closeTarget", params: { targetId: "T2" } })).result, { success: true });
+    assert.deepEqual(closed, ["tab-2", "tab-2"], "a claimed tab closes the way a task page does");
+    assert.deepEqual((await call({ id: 3, method: "Page.close", sessionId: "P3" })).result, {});
+    assert.deepEqual(closed, ["tab-2", "tab-2", "tab-3"], "a task page still closes");
+    const outside = await call({ id: 4, method: "Target.closeTarget", params: { targetId: "OTHER" } });
+    assert.match(outside.error.message, /Target is not owned by this task/, "a tab the task does not hold stays out of reach");
+  } finally {
+    browser.closeConnection();
+  }
+});

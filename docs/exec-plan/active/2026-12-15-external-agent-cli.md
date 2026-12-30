@@ -21,7 +21,7 @@
 
 ## 4. 约束（Constraints）
 
-- 外部任务不比面板本机任务多任何权限：站点名单、终点动作行为契约、认领页不可关闭全部适用。
+- 外部任务不比面板本机任务多任何权限：站点名单、终点动作行为契约、认领页规则全部适用（认领页可被任务关闭，2026-12-30 随 ADR 0021 决策 3 修订）。
 - 控制面不开放全局 CDP 端口；传输与凭据按 2026-12-15 定稿执行（见下一条）。
 - 2026-12-15 定稿对齐 Tabbit 2.0.50：控制面改为随机 unix socket（`0700` 目录）+ 用户数据目录 `LocalAgent/endpoint.json`（`0600`：地址 / browserPid / generation / token / transport / version，每次启动轮换）；CLI 安装到 `~/.local/bin/pibrowser-cli`；外部任务在面板以任务组呈现（PRD §10 第 47 项），不设任务列表条目。
 - 主进程 thin orchestrator：控制面只做监听、鉴权、转发，业务在 utility process。

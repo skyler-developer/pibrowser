@@ -298,6 +298,35 @@ test("host prompt events become WAITING_FOR_USER / USER_ACTION / NAVIGATION_BLOC
   ]);
 });
 
+test("a claimed tab the model closes is a closed page; a claim the user takes back is not", () => {
+  // Handing a claimed tab back ends its page object without closing the tab, so only a close the
+  // model asked for may read as a closed page (ADR 0021, revised 2026-12-30).
+  const listeners = new Map();
+  const noop = async () => {};
+  const page = (url) => ({
+    url: () => url,
+    isClosed: () => false,
+    on: (event, handler) => { listeners.set(`${url} ${event}`, handler); },
+    goto: noop, reload: noop, goBack: noop, goForward: noop, waitForNavigation: noop, waitForURL: noop,
+  });
+  const claimed = page("http://fixture.local/claimed");
+  const handedBack = page("http://fixture.local/handed-back");
+  const taskPage = page("http://fixture.local/task-page");
+  const context = { pages: () => [claimed, handedBack, taskPage], on: () => {} };
+  const collector = new BrowserReceiptCollector(context, "scratch");
+  collector.markClaimed(claimed);
+  collector.markClaimed(handedBack);
+  const mark = collector.begin(claimed);
+  collector.markClosing(claimed);
+  listeners.get("http://fixture.local/claimed close")();
+  listeners.get("http://fixture.local/handed-back close")();
+  listeners.get("http://fixture.local/task-page close")();
+  const evidence = collector.finish(mark, undefined);
+  assert.deepEqual(evidence.outcome.closedPages, ["http://fixture.local/claimed", "http://fixture.local/task-page"], "the model's claimed close and a task page's close are reported; a claim the user took back is not");
+  assert.deepEqual(evidence.outcome.openedPages, [], "a claimed tab is never reported as opened");
+  assert.deepEqual(evidence.outcome.pageRoles.map((entry) => entry.role), ["user-original", "user-original", "scratch"], "claimed tabs keep the user's role");
+});
+
 test("a permission outcome reads as the user's answer only when the user decided", () => {
   const noopPage = { url: () => "http://fixture.local/form", isClosed: () => false, on: () => {},
     goto: () => {}, reload: () => {}, goBack: () => {}, goForward: () => {}, waitForNavigation: () => {}, waitForURL: () => {} };

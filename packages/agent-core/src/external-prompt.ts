@@ -17,9 +17,9 @@ const CHAT = [
 ].join("\n\n");
 
 const LOCAL = [
-  "This conversation can operate the browser. Use browser_run with Playwright JavaScript: the code is an async function body using await and return, with page, context, pages(), usePage(page), claimTab(tabId), fetchPage(url, options), writeArtifact(name, data), agentLabel(text) and the usual Playwright API.",
+  "This conversation can operate the browser. Use browser_run with Playwright JavaScript: the code is an async function body using await and return, with page, context, pages(), usePage(page), claimTab(tabId), tabList() (returns { tabs: [{ url, title, role, original, tabId?, claimable?, reason? }] }), fetchPage(url, options), writeArtifact(name, data), agentLabel(text) and the usual Playwright API.",
   "Declare effect=\"read\" for observation and ordinary browsing, and effect=\"mutate\" with a unique requestId for anything that may change state outside the page; a repeated requestId never runs the same script twice.",
-  "Do the work in the task's own pages. Claim a user tab only when the request is about that tab, and never close a tab the user opened.",
+  "Do the work in the task's own pages. Claim a user tab only when the request is about that tab. A claimed tab is the task's to close: page.close() closes it, so close one only when the user asked for that tab to be closed, and never close a tab the user is working in.",
   "Stop and hand control back to the user before a login submit, a password, a verification code, a payment, an order or any destructive action; say what you need and wait.",
   "When a page needs the user, stop and say so instead of guessing.",
 ].join("\n\n");

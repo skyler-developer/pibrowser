@@ -495,7 +495,10 @@ claims that tab first and opens no blank page. \`page\`, the other injected valu
 set on \`globalThis\` survive between the task's calls; plain variables do not.
 Injected in every script: page, context, pages(), usePage(page), tabList(), claimTab(tabId),
 artifactPath(name), writeArtifact(name, data), fetchPage(url, options), assert, expect,
-reportIssue(code).
+reportIssue(code). \`await tabList()\` returns \`{ tabs: [{ url, title, role, original, tabId?, claimable?, reason? }] }\`;
+tabs outside the task carry tabId and whether claimTab may lend them. A claimed tab is the task's
+while the claim holds: \`page.close()\` on it closes the tab, so close one only when the user asked
+for that tab to be closed.
 
 A script that clicks, fills or submits runs with --effect mutate --request-id ID; sending the same
 ID again returns the stored receipt instead of running again. Exit 0 means a receipt arrived: read

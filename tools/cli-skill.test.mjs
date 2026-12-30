@@ -82,7 +82,8 @@ test("the shipped skill explains request-id scope, replayed receipts and cleanup
   const skill = readFileSync(join(import.meta.dirname, "../packages/cli/skill/SKILL.md"), "utf8");
   assert.match(skill, /task name's persistent receipt journal/);
   assert.match(skill, /`replayed: true`/);
-  assert.match(skill, /never claim another claimable tab just to clean it up/);
+  assert.match(skill, /a tab the user asked you to close is closed the same way/);
+  assert.match(skill, /never close a tab the user is working in/);
   const cli = readFileSync(join(import.meta.dirname, "../packages/cli/skill/references/cli.md"), "utf8");
   assert.match(cli, /persists across `finish` and reopening the/);
   assert.match(cli, /\| `replayed` \|/);
@@ -143,8 +144,13 @@ test("the shipped skill explains --claim and the blank pages a task end closes",
   assert.match(skill, /--claim tab:<id>/);
   assert.match(skill, /claims them before it\s+opens anything, so no blank page appears/);
   assert.match(skill, /is closed for you when the task ends/);
+  assert.match(skill, /`await tabList\(\)` returns\s+`\{ tabs: \[\.\.\.\] \}` — an object, not an array/);
+  assert.match(skill, /The task's own pages\s+appear too, without `tabId`/);
+  assert.match(skill, /A claimed tab is the\s+task's while the claim holds/);
+  assert.match(skill, /close one only when the user asked for that tab to be closed/);
   const cli = readFileSync(join(import.meta.dirname, "../packages/cli/skill/references/cli.md"), "utf8");
   assert.match(cli, /### `claim --task NAME --claim tab:ID`/);
   assert.match(cli, /claims are taken before the task's\s+implicit page exists/);
   assert.match(cli, /is closed\s+for you when the task ends/);
+  assert.match(cli, /A\s+claimed tab is the task's while the claim holds/);
 });

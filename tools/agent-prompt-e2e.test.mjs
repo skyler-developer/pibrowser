@@ -21,6 +21,9 @@ const { createBrowserAgentSession, createDeliverableTools, LOCAL_PROMPT, CHAT_PR
 test("local prompt explains task pages, Playwright canvas guidance and mutation replay", () => {
   assert.doesNotMatch(LOCAL_PROMPT, /(^|\n)NaN(\n|$)|page_keyboard_type|page_scroll/);
   assert.match(LOCAL_PROMPT, /browser_js/);
+  assert.match(LOCAL_PROMPT, /A claimed tab is the task's while the claim holds/);
+  assert.match(LOCAL_PROMPT, /close it only when the user's request asks for that tab to be closed/);
+  assert.doesNotMatch(LOCAL_PROMPT, /Closing it only hands it back/);
   assert.match(LOCAL_PROMPT, /page\.keyboard/);
   assert.match(LOCAL_PROMPT, /request_id/);
   assert.match(LOCAL_PROMPT, /query_receipt/);

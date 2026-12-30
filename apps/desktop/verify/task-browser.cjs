@@ -43,6 +43,8 @@ let navigated = false;
 let originalId;
 let otherId;
 let claimTargetId;
+let claimCloseId;
+let claimUnloadId;
 let claimNavigated = false;
 /** The original tab's webContents while the cursor-mode turn runs; the overlay states read between its runs. */
 let cursorContents;
@@ -345,13 +347,17 @@ const server = createServer(async (req, res) => {
         return request("browser_js", { effect: "read", request_id: "claim-revoked", code: "return pages().map((open) => open.url()).join(' ');"});
       }
       if (turn === 9) return request("browser_js", { effect: "read", request_id: "claim-close", code: `
-        const claimed = await claimTab(${JSON.stringify(claimTargetId)}); usePage(claimed);
+        const claimed = await claimTab(${JSON.stringify(claimCloseId)}); usePage(claimed);
         await claimed.close();
         return pages().length;
       ` });
       if (turn === 10) return request("browser_js", { effect: "read", request_id: "claim-close-unload", code: `
-        const claimed = await claimTab(${JSON.stringify(claimTargetId)}); usePage(claimed);
+        const claimed = await claimTab(${JSON.stringify(claimUnloadId)}); usePage(claimed);
+        // Playwright returns from this close as soon as Page.close is acknowledged, so the script
+        // waits for the page's own close event before it counts the pages it left behind.
+        const closed = claimed.waitForEvent('close', { timeout: 5000 }).catch(() => {});
         await claimed.close({ runBeforeUnload: true });
+        await closed;
         return pages().length;
       ` });
       return stream(res, { content: "claim-ok" }, "stop");
@@ -524,8 +530,12 @@ async function main() {
   assert.equal(readTask(detached).sourceUrl, undefined);
   const claimChecks = async () => {
     const claimTarget = await js((url) => window.piBrowser.tabs.create(url), `${base}/claim-target`);
+    const closeTarget = await js((url) => window.piBrowser.tabs.create(url), `${base}/claim-close`);
+    const unloadTarget = await js((url) => window.piBrowser.tabs.create(url), `${base}/claim-close-unload`);
   await js((id) => window.piBrowser.tabs.activate(id), original.id);
     claimTargetId = claimTarget.id;
+    claimCloseId = closeTarget.id;
+    claimUnloadId = unloadTarget.id;
     const claim = await run("claim-mode", "local");
     await waitFor("model reached the revoke step", () => requests.filter(({ intent }) => intent === "claim-mode").length >= 9, 40000).catch((error) => {
     console.error("claim-mode receipts", JSON.stringify((() => { try { return readLog(claim, "browser-receipts.jsonl").map(({ id, result }) => [id, result?.status, String(result?.message).slice(0, 400)]); } catch { return "none yet"; } })()));
@@ -565,9 +575,16 @@ async function main() {
     assert.equal(moved?.url, `${base}/user-moved-claim`, "the user's tab stays open where the user navigated it");
     assert.equal(moved.taskRole, undefined, "a tab the user took back carries no task role");
   assert.equal(readLog(claim, "browser-receipts.jsonl").find(({ id, result }) => result && id === "claim-revoked").result.value, `${base}/work`, "a tab the user navigates leaves the task");
-  assert.equal(readLog(claim, "browser-receipts.jsonl").find(({ id, result }) => result && id === "claim-close").result.value, 1, "closing a claimed tab hands it back instead of closing it");
-  assert.equal(readLog(claim, "browser-receipts.jsonl").find(({ id, result }) => result && id === "claim-close-unload").result.value, 1, "closing a claimed tab through beforeunload also hands it back");
-  assert.ok((await list()).some(({ id, url }) => id === claimTarget.id && url === `${base}/user-moved-claim`), "the tab a run tried to close is still open");
+  const claimRevoked = readLog(claim, "browser-receipts.jsonl").find(({ id, result }) => result && id === "claim-revoked").result;
+  assert.deepEqual(claimRevoked.outcome.closedPages, [], "a claim the user took back is not reported as a closed page");
+  const claimClose = readLog(claim, "browser-receipts.jsonl").find(({ id, result }) => result && id === "claim-close").result;
+  const claimCloseUnload = readLog(claim, "browser-receipts.jsonl").find(({ id, result }) => result && id === "claim-close-unload").result;
+  assert.equal(claimClose.value, 1, "closing a claimed tab leaves the task's own page");
+  assert.equal(claimCloseUnload.value, 1, "closing a claimed tab through beforeunload leaves the task's own page");
+  assert.ok(claimClose.outcome.closedPages.includes(`${base}/claim-close`), "the receipt reports the claimed tab the model closed");
+  assert.ok(claimCloseUnload.outcome.closedPages.includes(`${base}/claim-close-unload`), "the beforeunload close path reports it too");
+  await waitFor("the claimed tabs the model closed leave the rail", async () => !(await list()).some(({ id }) => id === closeTarget.id || id === unloadTarget.id));
+  assert.ok((await list()).some(({ id, url }) => id === claimTarget.id && url === `${base}/user-moved-claim`), "the tab the user navigated stays open");
   };
   assert.deepEqual((await list()).map(({ id }) => id), originalTabs);
   await origContents.executeJavaScript("document.querySelector('#draft').value='user typed'; sessionStorage.setItem('draft', 'original session');");
@@ -1048,7 +1065,7 @@ async function main() {
   } else {
     assert.match(slowShot.message, /Timeout 30000ms exceeded/, "a capture that fails names the capture budget, not the 10s action default");
   }
-  console.log("PASS real task browser: scoped source/task tabs, HTTP/API/navigation issues, handoff/review/warning outcomes, async receipts, deadline/Stop recovery, persistent roles, tab inventory, reuse of kept result pages, settling a duplicate onto the original tab, listing and claiming other tabs, idempotency, receipts without nested buffers, the capture budget and the single-tool chat toolset");
+  console.log("PASS real task browser: scoped source/task tabs, HTTP/API/navigation issues, handoff/review/warning outcomes, async receipts, deadline/Stop recovery, persistent roles, tab inventory, reuse of kept result pages, settling a duplicate onto the original tab, listing and claiming other tabs, closing a claimed tab through both close paths, idempotency, receipts without nested buffers, the capture budget and the single-tool chat toolset");
 }
 
 main().then(() => 0, (error) => { console.error(error); return 1; }).then(async (code) => {

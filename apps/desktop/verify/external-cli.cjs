@@ -455,6 +455,19 @@ async function main() {
   assert.equal((await cliCommand(endpoint, { type: "request", command: "finish", id: 63, task: "Claimed" })).value, "task-finished");
   assert.ok((await tabs()).some(({ id }) => id === claimTarget.id), "finishing gives the claimed tab back instead of closing it");
 
+  // 2g. A claimed tab is the task's to close: a script that closes it closes the tab, and the
+  // receipt reports the closed page.
+  const closedClaim = await cliCommand(endpoint, {
+    type: "request", command: "nodejs", id: 66, task: "CloseClaimed", effect: "mutate", requestId: "close-claimed-1",
+    claims: [claimTarget.id.replace("tab-", "tab:")],
+    code: "await page.close(); return pages().length;",
+  });
+  assert.equal(closedClaim.status, "ok", JSON.stringify(closedClaim).slice(0, 400));
+  assert.equal(closedClaim.value, 0, "the claimed tab was the task's only page");
+  assert.ok(closedClaim.outcome.closedPages.includes(`${base}/claimed.html`), "the receipt reports the claimed tab as closed");
+  await waitFor("the closed claimed tab leaves the rail", async () => !(await tabs()).some(({ id }) => id === claimTarget.id));
+  await cliCommand(endpoint, { type: "request", command: "finish", id: 67, task: "CloseClaimed" });
+
   const blankRun = await cliCommand(endpoint, { type: "request", command: "nodejs", id: 64, task: "Blank", effect: "read", code: "return page.url();" });
   assert.equal(blankRun.value, "about:blank", "a task without claims starts on its blank implicit page");
   const blankTab = (await tabs()).find((tab) => !railBefore.includes(tab.id) && tab.id !== claimTarget.id && (tab.url === "" || tab.url === "about:blank"));
@@ -537,7 +550,7 @@ async function main() {
   assert.equal(readFileSync(idleJournal, "utf8"), savedIdleJournal, "reopening the expired name replays the receipt without running the script");
   assert.equal((await cliCommand(endpoint, { type: "request", command: "finish", id: 39, task: idleRun.task })).value, "task-finished");
 
-  console.log("PASS external agent CLI: endpoint.json + token-gated local socket (unix socket or named pipe), diagnose/nodejs(run+mutate+idempotent replay)/resume/receipt/finish, CLI task groups keyed by task name past finish (B-075), hidden viewport, popup opener, artifacts, fetchPage, worker recovery, failed-control Element line, input statement, background request noise, idle expiry releases tabs and keeps receipts");
+  console.log("PASS external agent CLI: endpoint.json + token-gated local socket (unix socket or named pipe), diagnose/nodejs(run+mutate+idempotent replay)/resume/receipt/finish, CLI task groups keyed by task name past finish (B-075), hidden viewport, popup opener, artifacts, fetchPage, worker recovery, failed-control Element line, input statement, background request noise, closing a claimed tab, idle expiry releases tabs and keeps receipts");
 }
 
 main().then(() => 0, (error) => { console.error(error); return 1; }).then(async (code) => {

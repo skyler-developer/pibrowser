@@ -87,16 +87,25 @@ reads the registry and creates no task, worker or blank tab.
    the same name keeps its receipt journal, so old request IDs still replay their old receipts,
    and its pages show up as claimable tabs for other tasks afterwards). Before `finish`, close
    every page the task opened with `page.close()`, except a page the user asked to keep;
-   never claim another claimable tab just to clean it up.
+   a tab the user asked you to close is closed the same way — claim it (`claimTab(tabId)` or
+   `--claim tab:<id>`) and call `page.close()` on it — and never close a tab the user is working in.
    A page that never showed anything — the blank page a task starts with, or a
    `context.newPage()` you never navigated — is closed for you when the task ends; every page
    that ever committed a document stays in the window as the user's own.
-3. **Read `tabList()` before touching other tabs.** Inside a script, `tabList()` lists every
-   tab with whether `claimTab(tabId)` may lend it to you. The task's own pages do not appear in
-   that list — they are yours already. `--claim tab:<id>` on the command line claims tabs before
-   the task's first page exists; claim anything else inside a script with `claimTab(tabId)`.
-   Claimed tabs stay the user's: closing is give-back only, and their navigation by the user
-   takes them back.
+3. **Read `tabList()` before touching other tabs.** Inside a script, `await tabList()` returns
+   `{ tabs: [...] }` — an object, not an array — and lists every tab with whether `claimTab(tabId)`
+   may lend it to you: each entry has `url`, `title`, `role` and `original`, and a tab outside the
+   task adds `tabId`, `claimable` and, when it cannot be claimed, `reason`. The task's own pages
+   appear too, without `tabId` — they are yours already; only a tab outside the task can be
+   claimed. `--claim tab:<id>` on the command line claims tabs before the task's first page exists;
+   claim anything else inside a script with `claimTab(tabId)`.
+
+   A claimed tab is the task's while the claim holds: `page.close()` on it closes the tab, so
+   close one only when the user asked for that tab to be closed, and never a tab the user is
+   working in (a draft, a login, a page they asked you to keep). The user navigating a claimed
+   tab takes it back. Close with plain `page.close()`: with `{ runBeforeUnload: true }` Playwright
+   returns as soon as the close is acknowledged, so the tab can still be in `pages()` and its
+   close may only show up in a later receipt.
 4. **Login, captcha and payment endpoints are the user's.** The contract hands these back —
    see references/recovery.md when a receipt says `AUTHENTICATION_REQUIRED`.
 5. **Read the receipt, not your assumptions.** A receipt with `status: "ok"` only means the
@@ -125,7 +134,7 @@ reads the registry and creates no task, worker or blank tab.
 
 Injected in every script: `page` (the task's implicit page — the first one is open when the
 first script runs, or the first tab `--claim` took), `context`, `pages()`, `usePage(page)`,
-`claimTab(tabId)`, `tabList()`, `artifactPath(name)`, `writeArtifact(name, data, encoding?)`,
+`claimTab(tabId)`, `tabList()` (returns `{ tabs: [...] }`), `artifactPath(name)`, `writeArtifact(name, data, encoding?)`,
 `fetchPage(url, options?)`, `assert`, `expect`, `reportIssue(code)`. `artifactPath(name)` only
 returns a path inside the task's artifact directory; the name may add relative subdirectories
 (for example `"data/books.csv"`, no absolute paths or `..`). `writeArtifact` creates the

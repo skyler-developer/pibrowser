@@ -95,7 +95,9 @@ Claims made inside a script with `claimTab(tabId)` work exactly as before.
 
 Opens the task if needed and claims the named tabs, without running a script. JSON on stdout:
 `{status, value: "task-opened", claimed: [{tabId, url}], note}`; the claimed tabs are in
-`pages()` and the first one is `page`. The same refusals as `--claim` on `nodejs` apply.
+`pages()` and the first one is `page`. The same refusals as `--claim` on `nodejs` apply. A
+claimed tab is the task's while the claim holds: `page.close()` on it closes the tab, so close
+one only when the user asked for that tab to be closed.
 
 ### `receipt --task NAME --request-id ID [--wait-ms MS]`
 
@@ -109,8 +111,10 @@ Ends the task's REPL. Its tabs and receipts stay; its `globalThis` values are go
 finish, the task name is free for a new task, but the new task keeps the name's receipt
 journal, so old request IDs still replay their old receipts. Start new work with new IDs.
 Close the task's own pages with `page.close()` before finishing, except a page the user asked
-to keep; a page left open becomes claimable to other tasks, and you should not claim another
-tab just to clean it up. A page that never showed anything — the blank page a task starts with,
+to keep; a page left open becomes claimable to other tasks. A tab the user asked you to close is
+closed the same way: claim it (`claimTab(tabId)` or `--claim tab:<id>`) and call `page.close()`
+on it — a claimed tab is the task's to close, and closing one the user is working in destroys
+what they have there. A page that never showed anything — the blank page a task starts with,
 a page whose first navigation never committed, or a `context.newPage()` you never navigated —
 is closed for you when the task ends, because an empty tab is neither claimable nor of any use
 to the user. Every page that ever committed a document stays in the window as the user's own.

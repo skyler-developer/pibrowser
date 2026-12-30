@@ -36,7 +36,7 @@ const READ_PAGE: ToolDeclaration = {
 
 const RUN: ToolDeclaration = {
   name: BROWSER_TOOLS.run,
-  description: "Run Playwright JavaScript in this task's scoped browser REPL. The code is an async function body using await and return. Injected: browser, context, page, pages(), usePage(page), claimTab(tabId), artifactPath(name), writeArtifact(name, data), fetchPage(url, options), agentLabel(text), assert, expect, reportIssue(code), setPageRole(role), settleToOriginal(page). Declare effect=mutate for anything that may change state outside the page; mutate runs need a requestId so a retry never runs twice.",
+  description: "Run Playwright JavaScript in this task's scoped browser REPL. The code is an async function body using await and return. Injected: browser, context, page, pages(), usePage(page), claimTab(tabId), tabList() (returns { tabs: [{ url, title, role, original, tabId?, claimable?, reason? }] }; tabs outside this task carry tabId and whether claimTab may lend them), artifactPath(name), writeArtifact(name, data), fetchPage(url, options), agentLabel(text), assert, expect, reportIssue(code), setPageRole(role), settleToOriginal(page). A claimed tab is the task's while the claim holds: page.close() on it closes the tab, so close one only when the user asked for that tab to be closed. Declare effect=mutate for anything that may change state outside the page; mutate runs need a requestId so a retry never runs twice.",
   inputSchema: {
     type: "object",
     properties: {
@@ -55,7 +55,7 @@ const RUN: ToolDeclaration = {
 
 const CLAIM: ToolDeclaration = {
   name: BROWSER_TOOLS.claim,
-  description: "Claim user tabs for this task so the task may read and operate them. A tab belongs to one task at a time; the user navigating a claimed tab returns it.",
+  description: "Claim user tabs for this task so the task may read and operate them. A tab belongs to one task at a time; the user navigating a claimed tab returns it. A claimed tab is the task's to close: page.close() closes it, so close one only when the user asked for that tab to be closed.",
   inputSchema: {
     type: "object",
     properties: { tabIds: { type: "array", items: { type: "string" }, description: "Tab ids from browser_tabs." } },
