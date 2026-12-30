@@ -701,7 +701,7 @@ async function run(port: PortLike, debuggingPort: number, initialSettings: Agent
             const last = conversation.session.messages.findLast((m) => m.role === "assistant");
             const failure = last && last.stopReason === "error" ? last.errorMessage || "model request failed" : null;
             if (cancelled.has(msg.id)) terminal = { kind: "cancelled", id: msg.id, sessionFile: conversation.sessionFile };
-            else if (failure) terminal = { kind: "error", id: msg.id, message: failure };
+            else if (failure) terminal = { kind: "error", id: msg.id, message: failure, provider: true };
             else {
               const goalOutcome = goal?.outcome();
               terminal = { kind: "done", id: msg.id, text: (conversation.session.getLastAssistantText() ?? "").trim(), sessionFile: conversation.sessionFile, ...(goalOutcome ? { goal: goalOutcome } : {}) };

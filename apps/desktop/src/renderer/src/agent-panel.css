@@ -22,6 +22,7 @@
   --agent-toolbar-icon: light-dark(#0000004d, #ffffff4d);
   --agent-toolbar-strong: light-dark(#000000bf, #ffffffbf);
   --agent-placeholder: light-dark(#00000059, #ffffff59);
+  --agent-error-text: light-dark(#00000099, #ffffff99);
   --agent-suggestion-fill: light-dark(#0000000d, #ffffff12);
   --agent-suggestion-text: light-dark(#000000a6, #ffffff99);
   --agent-hover-solid: light-dark(#000000, #ffffff);
@@ -356,7 +357,16 @@
 .entry.agent { align-self: stretch; padding: 0 8px; background: none; font-size: 15px; line-height: 26px; }
 .entry.agent .md > * + * { margin-top: 8px; }
 .entry.agent.process { color: var(--muted); }
-.entry.agent.error, .entry.result.error { color: var(--danger); }
+.entry.result.error { color: var(--danger); }
+/* A failed reply follows Tabbit's error block (live CDP 2026-12-30): a muted 14/20 status line
+   over a 32px 重试 pill, no red text or container. The panel adds role="alert" on the message so
+   screen readers announce the failure (B-079). Tabbit's pill keeps its fill on hover; the focus
+   ring stays visible for keyboard users. */
+.entry.agent.error { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; color: var(--agent-error-text); }
+.agent-error-text { max-width: 100%; margin: 0; color: inherit; font-size: 14px; line-height: 20px; overflow-wrap: anywhere; }
+.agent-retry { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 4px 12px; border: 0; border-radius: 999px; background: light-dark(rgb(0 0 0 / 8%), rgb(255 255 255 / 10%)); color: var(--agent-title); font: inherit; font-size: 14px; font-weight: 500; line-height: 24px; cursor: pointer; }
+.agent-retry:disabled { opacity: .5; cursor: not-allowed; }
+.agent-panel .agent-retry:focus-visible { outline: 2px solid var(--agent-accent); outline-offset: 2px; }
 .entry.mode { align-self: stretch; padding: 0 8px; color: var(--muted); font-size: 12px; line-height: 16px; text-align: left; }
 .entry.result { display: flex; align-items: center; justify-content: flex-start; gap: 7px; padding: 0 8px; color: var(--muted); font-size: 12px; line-height: 16px; font-variant-numeric: tabular-nums; }
 .result-dot { flex: none; width: 5px; height: 5px; border-radius: 50%; background: currentColor; }

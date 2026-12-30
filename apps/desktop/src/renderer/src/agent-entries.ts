@@ -30,6 +30,9 @@ export interface Entry {
   running?: boolean;
   incomplete?: boolean;
   error?: boolean;
+  /** Agent rows: the failure came from the built-in provider's model request, so the panel shows
+   *  its message in the error block; external Agent backends and host failures omit it. */
+  providerError?: true;
   /** For file entries: the path to reveal. */
   path?: string;
   /** Tool entries: raw tool name + arguments for the expanded detail (A3). */
@@ -99,6 +102,18 @@ export function taskResults(entries: readonly Entry[]): Map<number, Entry> {
   return results;
 }
 
+/** Prompts of failed turns, keyed by their error row. An error row keeps pointing at the prompt
+ * that failed even after later turns, so its 重试 action resends that prompt. */
+export function errorPrompts(entries: readonly Entry[]): Map<number, Entry> {
+  const prompts = new Map<number, Entry>();
+  let prompt: Entry | undefined;
+  for (const entry of entries) {
+    if (entry.prompt) prompt = entry;
+    else if (prompt && entry.kind === "agent" && entry.error) prompts.set(entry.key, prompt);
+  }
+  return prompts;
+}
+
 export const MODE_LABEL: Record<AgentMode, string> = { chat: "对话", local: "本机" };
 
 export const OUTCOME_LABEL: Record<TaskOutcome, string> = {
@@ -125,6 +140,78 @@ export const RECEIPT_STATUS_LABEL: Record<BrowserReceiptStatus, string> = {
 
 export const BROWSER_RUNNING_LABEL = "进行中";
 export const TASK_RUNNING_LABEL = "执行中";
+
+/** The server's message inside a provider error body: `message` first (the field Tabbit shows),
+ * then the OpenAI SDK's `error.message` / `error` string. A hint appended on a later line (the
+ * openai-responses usage limits) is ignored. Empty when the body carries none. */
+function providerErrorDetail(body: string): string {
+  for (const candidateText of [body, body.split("\n")[0] ?? ""]) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(candidateText);
+    } catch {
+      continue;
+    }
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) continue;
+    const record = parsed as Record<string, unknown>;
+    const nested = record.error && typeof record.error === "object" && !Array.isArray(record.error)
+      ? (record.error as Record<string, unknown>).message
+      : record.error;
+    for (const candidate of [record.message, nested]) {
+      if (typeof candidate === "string" && candidate.trim()) return candidate.trim();
+    }
+  }
+  return "";
+}
+
+const statusFailure = (status: string) => t(`接口异常：${status}，请重试`, `API error: ${status}, please retry`);
+
+/** The line the panel shows for a failed reply, shaped like Tabbit's error block. A built-in
+ * provider failure (`provider`) shows the provider's own message when its JSON body has one,
+ * otherwise a status line, or a network hint for connection failures. Failures without the
+ * provider mark (external Agent backends, host failures) keep their text unless they carry a
+ * JSON error body (older history rows predate the mark). */
+export function agentErrorText(raw: string, provider = false): string {
+  const text = raw.trim();
+  if (!text) return provider ? t("发生错误，请重试", "Something went wrong. Please try again.") : raw;
+  const statusBody = (status: string, body: string): string | null => {
+    const trimmed = body.trim();
+    const detail = trimmed.startsWith("{") ? providerErrorDetail(trimmed) : "";
+    if (detail) return detail;
+    return provider ? statusFailure(status) : null;
+  };
+  if (text.startsWith("{")) {
+    const detail = providerErrorDetail(text);
+    if (detail) return detail;
+  }
+  // Google's SDK prefixes stream errors with "got status: <status>. <json>".
+  const google = /^got status:\s*(\d{3})\.\s*([\s\S]*)$/iu.exec(text);
+  if (google) {
+    const message = statusBody(google[1] ?? "", google[2] ?? "");
+    if (message !== null) return message;
+  }
+  // pi-ai formats HTTP failures as "<status>: <body>" or "<label> (<status>): <body>".
+  const colon = /^(?:[A-Za-z][A-Za-z0-9 .-]*\((\d{3})\):\s*|(\d{3}):\s*)([\s\S]*)$/u.exec(text);
+  if (colon) {
+    const message = statusBody(colon[1] ?? colon[2] ?? "", colon[3] ?? "");
+    if (message !== null) return message;
+  }
+  // The Anthropic SDK formats its failures as "<status> <text or json body>" with a space.
+  const spaced = (provider ? /^(\d{3})\s+([\s\S]*)$/u : /^(\d{3})\s+(\{[\s\S]*)$/u).exec(text);
+  if (spaced) {
+    const message = statusBody(spaced[1] ?? "", spaced[2] ?? "");
+    if (message !== null) return message;
+  }
+  if (!provider) return text;
+  if (/^(?:Connection error|fetch failed|Request timed out)/iu.test(text)
+    || /\b(?:ECONNREFUSED|ECONNRESET|ENOTFOUND|ETIMEDOUT|EAI_AGAIN)\b/u.test(text)) {
+    return t("网络连接失败，请检查网络设置后重试", "Network connection failed. Check your network and retry.");
+  }
+  if (/^(?:model request failed|Provider returned an error stop reason|Request was aborted|An unknown error occurred)$/iu.test(text)) {
+    return t("发生错误，请重试", "Something went wrong. Please try again.");
+  }
+  return text;
+}
 
 /** Composer status for the running turn. An unconfirmed result is shown on its step row. */
 export function runningStatusLabel(statuses: Iterable<BrowserReceiptStatus>): string {
@@ -526,7 +613,7 @@ export function entriesFor(event: AgentEvent, key: { current: number }, task: Ta
       return event.text.trim() ? [{ key: ++key.current, kind: "thinking", text: event.text, at: Date.now() }] : [];
     case "error":
       return [
-        { key: ++key.current, kind: "agent", text: event.message, error: true, at: Date.now() },
+        { key: ++key.current, kind: "agent", text: event.message, error: true, ...(event.provider ? { providerError: true as const } : {}), at: Date.now() },
         { key: ++key.current, kind: "result", text: outcomeLine(OUTCOME_LABEL.failed, task), error: true },
       ];
     case "browser-receipt": {

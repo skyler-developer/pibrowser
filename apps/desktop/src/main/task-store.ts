@@ -174,7 +174,7 @@ const eventSchema = z.discriminatedUnion("kind", [
     goal: z.strictObject({ ...goal, status: settledGoal }).optional(), sessionEndId: sessionEntryId.optional(),
   }),
   loggedEvent("cancelled", { id: z.number(), sessionFile: z.string(), sessionEndId: sessionEntryId.optional() }),
-  loggedEvent("error", { id: z.number().nullable(), message: z.string(), sessionFile: z.string().optional(), sessionEndId: sessionEntryId.optional() }),
+  loggedEvent("error", { id: z.number().nullable(), message: z.string(), provider: z.literal(true).optional(), sessionFile: z.string().optional(), sessionEndId: sessionEntryId.optional() }),
   loggedEvent("queued", { sessionFile: z.string(), queueId: z.string() }),
   loggedEvent("steered", {
     queueId: z.string(), text: z.string(), images: stringList.optional(), imageNames: stringList.optional(),

@@ -7,7 +7,7 @@ import { resolveInput } from "../../shared/address";
 import { copyText, Markdown } from "./Markdown";
 import { Composer, segmentsHtml, segmentsMarkup, type ComposerHandle, type ComposerImage, type ComposerKeyContext, type ComposerReference, type ComposerValue } from "./Composer";
 import { conversations, type QueuedPrompt } from "./conversations";
-import { BROWSER_RUNNING_LABEL, conversationRows, formatClock, formatDuration, formatTokensExact, isVisibleStep, MODE_LABEL, OUTCOME_LABEL, recentOutput, runLabel, runningStatusLabel, runsOf, STAGE_LABEL, stageStatusLabel, stepKind, TASK_RUNNING_LABEL, taskReplies, taskResults, toolCommand, toolStatusLabel, type ConversationRow, type Entry, type StageRow, type StepKind } from "./agent-entries";
+import { agentErrorText, BROWSER_RUNNING_LABEL, conversationRows, errorPrompts, formatClock, formatDuration, formatTokensExact, isVisibleStep, MODE_LABEL, OUTCOME_LABEL, recentOutput, runLabel, runningStatusLabel, runsOf, STAGE_LABEL, stageStatusLabel, stepKind, TASK_RUNNING_LABEL, taskReplies, taskResults, toolCommand, toolStatusLabel, type ConversationRow, type Entry, type StageRow, type StepKind } from "./agent-entries";
 import { imageOnlyText } from "./image-only-text";
 import { modelAcceptsImages, resolveModelName, useModelCatalog } from "./ModelCatalogClient";
 import { ModelSwitcher, type ModelSelectionView } from "./ModelSwitcher";
@@ -1449,6 +1449,7 @@ export const AgentPanel = forwardRef<
   };
 
   const replyPrompts = useMemo(() => taskReplies(entries), [entries]);
+  const errorTurns = useMemo(() => errorPrompts(entries), [entries]);
   const runningPrompt = active.running ? entries.findLast((entry) => entry.prompt) : undefined;
   // The result row that closes a finished turn shares its reply's footer line with the time
   // (`完成 · 42s ; 今天 17:21`). A turn still running, a search that hides rows and a reply folded
@@ -1469,6 +1470,16 @@ export const AgentPanel = forwardRef<
   const footerResultKeys = useMemo(() => new Set([...footerResults.values()].map((result) => result.key)), [footerResults]);
   const canFork = (prompt?: Entry["prompt"]) => Boolean(active.sessionFile && !active.running && prompt?.taskId && prompt.sessionEndId);
   const canRegenerate = (prompt?: Entry["prompt"]) => canFork(prompt) && prompt?.sessionStartId !== undefined;
+
+  /** The pasted images a turn carries, as composer draft sources and as prompt payloads. */
+  const turnImages = (turn: Entry) => {
+    const draftImages = (turn.images ?? []).map((src, index) => ({ name: turn.imageNames?.[index] ?? `image-${index + 1}`, src }));
+    const images = draftImages.flatMap(({ name, src }): PromptImage[] => {
+      const match = /^data:([^;]+);base64,(.+)$/u.exec(src);
+      return match?.[1] && match[2] ? [{ name, mimeType: match[1], data: match[2] }] : [];
+    });
+    return { draftImages, images };
+  };
 
   /** Forks the conversation after the turn this reply closes; the fork opens as a new conversation. */
   const forkFromReply = async (turn: Entry) => {
@@ -1495,11 +1506,7 @@ export const AgentPanel = forwardRef<
     const sessionFile = active.sessionFile;
     const prompt = turn.prompt;
     if (!sessionFile || !prompt?.taskId || !canRegenerate(prompt) || forkLock.current || actionLock.current) return;
-    const draftImages = (turn.images ?? []).map((src, index) => ({ name: turn.imageNames?.[index] ?? `image-${index + 1}`, src }));
-    const images = draftImages.flatMap(({ name, src }): PromptImage[] => {
-      const match = /^data:([^;]+);base64,(.+)$/u.exec(src);
-      return match?.[1] && match[2] ? [{ name, mimeType: match[1], data: match[2] }] : [];
-    });
+    const { draftImages, images } = turnImages(turn);
     if (!turn.text.trim() && !images.length && !prompt.references?.length) {
       setActionError("无法重新回答：这一轮没有可重发的内容。");
       return;
@@ -1547,6 +1554,58 @@ export const AgentPanel = forwardRef<
       }
     } finally {
       forkLock.current = false;
+    }
+  };
+
+  /** Resends a failed turn's prompt in the same conversation, like Tabbit's error-block 重试: the
+   * old error row stays and the new turn lands below it. */
+  const retryFailedTurn = async (turn: Entry) => {
+    const prompt = turn.prompt;
+    if (!prompt || active.running || actionLock.current || forkLock.current) return;
+    const { draftImages, images } = turnImages(turn);
+    if (!turn.text.trim() && !images.length && !prompt.references?.length) {
+      setActionError(t("无法重试：这一轮没有可重发的内容。", "There is nothing to resend for this turn."));
+      return;
+    }
+    const promptMode = prompt.mode ?? mode;
+    // An external Agent reads its images from a task directory, which only Local mode has.
+    if (backendSelection && promptMode !== "local" && images.length) {
+      setActionError(t("外部 Agent 在对话模式下收不到图片，这一轮无法重试。", "An external agent cannot receive images in Chat mode, so this turn cannot be retried."));
+      return;
+    }
+    actionLock.current = true;
+    setActionError("");
+    const { sessionFile, continued, project } = active;
+    const markup = images.length ? turn.markup : undefined;
+    const conversationId = conversations.beginPrompt(turn.text, draftImages, markup, promptMode, turn.capsuleMarkup, {
+      references: prompt.references, htmlContent: prompt.htmlContent, sourceDetached: prompt.sourceDetached,
+    });
+    atBottomRef.current = true;
+    setAtBottom(true);
+    onPromptSent();
+    try {
+      const taskId = await window.piBrowser.agent.prompt(turn.text, {
+        ...(sessionFile ? { conversation: sessionFile, ...(continued ? { continued: true } : {}) } : {}),
+        projectId: project?.id ?? null,
+        mode: promptMode,
+        ...(backendSelection ? { backend: backendSelection } : {}),
+        images,
+        markup,
+        references: prompt.references,
+        matchReferenceUrls: true,
+        htmlContent: prompt.htmlContent,
+        sourceDetached: prompt.sourceDetached,
+      });
+      if (taskId !== "queued") conversations.attach(conversationId, taskId);
+    } catch (error) {
+      conversations.failPrompt(conversationId);
+      if (mounted.current && conversations.activeId() === conversationId) {
+        setActionError(error instanceof Error && error.message.includes(ELEMENT_REFERENCE_STALE)
+          ? t("原来引用的元素已失效。请回到原网页，重新点选后发送。", "The original element is stale. Return to its page, pick it again, and send a new message.")
+          : t("重试失败，请重试。", "Retry failed. Please try again."));
+      }
+    } finally {
+      actionLock.current = false;
     }
   };
 
@@ -1618,9 +1677,19 @@ export const AgentPanel = forwardRef<
         const canForkTurn = canFork(turn?.prompt);
         const canRegenerateTurn = canRegenerate(turn?.prompt);
         const footerResult = footerResults.get(entry.key);
+        const retryTurn = entry.error ? errorTurns.get(entry.key) : undefined;
         return (
           <div key={entry.key} className={`entry agent ${process ? "process" : ""} ${entry.error ? "error" : ""} ${entry.streaming ? "streaming" : ""}`} aria-busy={entry.streaming || undefined}>
-            <Markdown text={entry.text} />
+            {entry.error ? (
+              <>
+                <p className="agent-error-text" role="alert">{agentErrorText(entry.text, entry.providerError === true)}</p>
+                {retryTurn ? (
+                  <button type="button" className="agent-retry" disabled={running || busy} onClick={() => void retryFailedTurn(retryTurn)}>
+                    {t("重试", "Retry")}
+                  </button>
+                ) : null}
+              </>
+            ) : <Markdown text={entry.text} />}
             {(() => {
               // Citation row (B-018/B-036): the pages this turn explicitly referenced.
               const sources = entry.sources;

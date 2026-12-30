@@ -531,7 +531,10 @@ export type AgentEvent =
   | { kind: "done"; id: number; text: string; sessionFile: string; sessionEndId?: string; completion?: TaskCompletion; goal?: GoalOutcome }
   /** The user stopped this task before it finished. */
   | { kind: "cancelled"; id: number; sessionFile: string; sessionEndId?: string }
-  | { kind: "error"; id: number | null; message: string; sessionEndId?: string }
+  /** The prompt failed. `provider` marks a model request failure from the built-in provider (the
+   *  panel renders its message in the error block); external Agent backends and host failures
+   *  omit it. */
+  | { kind: "error"; id: number | null; message: string; sessionEndId?: string; provider?: true }
   /** Shell-synthetic, never sent by the worker: a prompt queued behind a running task just fired,
    * and this event attaches its new task id to the conversation owning the session file. `queueId`
    * names the queued follow-up that started, so the panel moves it from its queue into the log. */
