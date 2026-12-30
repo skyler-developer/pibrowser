@@ -87,7 +87,7 @@ test("listConversations reports the newest mode and the trajectory of a switched
     store.finish(single.id, "done");
     const plain = store.listConversations().find((conversation) => conversation.id === single.id);
     assert.ok(plain, "the standalone task is summarized");
-    assert.equal(plain.modes, undefined, "a single-mode conversation keeps its tooltip to one label");
+    assert.equal(plain.modes, undefined, "a single-mode conversation carries no mode trajectory");
   } finally {
     rmSync(userData, { recursive: true, force: true });
   }

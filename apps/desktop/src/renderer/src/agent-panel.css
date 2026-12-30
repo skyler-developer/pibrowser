@@ -957,10 +957,6 @@ its icon with no × to show. */
 .history-rename-button.primary:hover { background: color-mix(in srgb, var(--agent-accent) 88%, var(--fg)); }
 .history-rename-button:disabled { opacity: .45; cursor: default; }
 .history-project { flex: 0 1 auto; max-width: 88px; overflow: hidden; color: var(--muted); font-size: 11px; line-height: 16px; text-overflow: ellipsis; white-space: nowrap; }
-/* Mode glyph, same icons and vocabulary as the pills; both modes share the muted colour so it
-   distinguishes by glyph, not by status colour (ui-interaction-guidelines: no colour dots). */
-.history-mode { flex: none; display: inline-flex; align-items: center; color: var(--muted); }
-.history-mode svg { width: 14px; height: 14px; }
 .history-time { flex: none; color: var(--muted); font-size: 12px; line-height: 16px; font-variant-numeric: tabular-nums; }
 
 /* Sidebar 项目 view (B-051): recent project folders with the one used for the next chat marked. */

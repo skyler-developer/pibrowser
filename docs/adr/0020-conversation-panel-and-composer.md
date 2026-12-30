@@ -34,7 +34,7 @@
 ## 后果
 
 - ARCHITECTURE.md 的「Agent panel」「Permission modes」「Pasted images」三节是当前行为的权威描述，本 ADR 只记取舍。
-- 会话模式可切换后，worker 侧「以另一模式重载同一会话文件」成为切换的主路径（2026-12-15 前为 UI 不可达路径）；tools/conversation-mode.test.mjs 覆盖其会话工厂部分（SessionManager.open 换模式重载 + createBrowserAgentSession 续写同一文件），worker 层 open() 的在内存重载沿用同一工厂入口。历史列表以最近一轮的模式区分会话，模式混合的会话在 tooltip 中给出轨迹。
+- 会话模式可切换后，worker 侧「以另一模式重载同一会话文件」成为切换的主路径（2026-12-15 前为 UI 不可达路径）；tools/conversation-mode.test.mjs 覆盖其会话工厂部分（SessionManager.open 换模式重载 + createBrowserAgentSession 续写同一文件），worker 层 open() 的在内存重载沿用同一工厂入口。历史列表以最近一轮的模式区分会话，模式混合的会话在 tooltip 中给出轨迹（2026-12-30 起行内不再显示模式图标、tooltip 只给完整标题，见 PRD §10 第 89 项）。
 - 行内 chip 形态下（2026-12-14 修订前按附件卡片），0017 引入的 `verify:images` 用例按行内 chip 行为覆盖（`@name` 文本形式、移除控件、预览、新标签页与侧栏宽度）。
 - PRD §10 第 33/34/37 项改指本 ADR；第 37 项的行为描述按现行行内 chip 形态维护。
 
@@ -42,5 +42,6 @@
 
 | 日期 | 变更 |
 |---|---|
+| 2026-12-30 | 历史行不再显示模式图标，悬停提示只在标题被截断时显示完整标题（PRD §10 第 89 项）；模式混合的轨迹保留在可访问名称中。 |
 | 2026-12-15 | 决策 2 修订（ExecPlan 2026-12-15-session-mode-switch，用户拍板）：放开「首条任务固定」，会话可在任务间隙切换模式，下一条任务即时生效；历史列表按最近一轮的模式区分并显示轨迹。 |
 | 2026-12-14 | 决策 6（附件卡片）被 B-003 反转：双侧取证确认 Tabbit 为行内 chip 形态，用户拍板对齐；粘贴图片回到编辑器行内原子节点（`ImageChipNode`）。本 ADR 保留历史取舍，现行行为以 ARCHITECTURE「Pasted images」与 PRD §10 第 37 项为准（无新 ADR，依据见 docs/research/ai-feature-clicktest/2026-12-13.md）。 |

@@ -783,20 +783,23 @@ export function HistoryDrawer({ variant, currentPageUrl, closing, width, onResiz
         {liveMatches.length ? (
           <section className="history-group" aria-label={t("进行中", "In progress")}>
             <h2 className="history-group-title">{groupHeader(LIVE_GROUP)}</h2>
-            {variant === "overlay" && collapsedGroups.has(LIVE_GROUP) ? null : liveMatches.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                className={`history-item live ${item.active ? "opening" : ""}`}
-                data-tooltip-overflow={item.title}
-                aria-label={t(`${item.title}，回复中${item.active ? "，当前显示" : ""}`, `${item.title}, replying${item.active ? ", shown" : ""}`)}
-                aria-current={item.active ? "true" : undefined}
-                onClick={() => onSwitchLive(item.id)}
-              >
-                <span className="history-text" data-tooltip-label>{item.title || t("新对话", "New chat")}</span>
-                <span className="history-time">{item.active ? t("当前", "Current") : t("回复中", "Replying")}</span>
-              </button>
-            ))}
+            {variant === "overlay" && collapsedGroups.has(LIVE_GROUP) ? null : liveMatches.map((item) => {
+              const liveTitle = item.title || t("新对话", "New chat");
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  className={`history-item live ${item.active ? "opening" : ""}`}
+                  data-tooltip-overflow={liveTitle}
+                  aria-label={t(`${liveTitle}，回复中${item.active ? "，当前显示" : ""}`, `${liveTitle}, replying${item.active ? ", shown" : ""}`)}
+                  aria-current={item.active ? "true" : undefined}
+                  onClick={() => onSwitchLive(item.id)}
+                >
+                  <span className="history-text" data-tooltip-label>{liveTitle}</span>
+                  <span className="history-time">{item.active ? t("当前", "Current") : t("回复中", "Replying")}</span>
+                </button>
+              );
+            })}
           </section>
         ) : null}
         {variant === "column" && filteredOut ? (
@@ -819,8 +822,9 @@ export function HistoryDrawer({ variant, currentPageUrl, closing, width, onResiz
               const outcome = outcomeLabel(conversation.latestOutcome);
               const time = formatTime(conversation.updatedAt, now);
               const model = conversation.modelName ? `${conversation.providerName ? `${conversation.providerName} · ` : ""}${conversation.modelName}` : "";
-              // The mode glyph reuses the pills' icons and vocabulary; the trajectory lives in the
-              // tooltip and the accessible name, not in extra row text (ui-interaction-guidelines).
+              // The row carries only its title and time: the mode is already layered by the filter
+              // above, and the only tooltip is the full title while it is clipped. The rest of the
+              // trajectory stays in the accessible name, not in extra row text (ui-interaction-guidelines).
               const mode = modeText(conversation);
               const busyRow = openingId === conversation.id || forkingId === conversation.id;
               const pendingText = forkingId === conversation.id ? t("分叉中…", "Forking…") : t("打开中…", "Opening…");
@@ -832,15 +836,14 @@ export function HistoryDrawer({ variant, currentPageUrl, closing, width, onResiz
                   <button
                     type="button"
                     className="history-item-main"
-                    title={t(`${conversation.title}${conversation.projectName ? `\n项目：${conversation.projectName} · ${conversation.projectPath ?? ""}` : ""}${model ? `\n${model}` : ""}\n模式：${mode}\n${outcome} · ${conversation.turnCount} 轮 · ${new Date(conversation.updatedAt).toLocaleString()}`, `${conversation.title}${conversation.projectName ? `\nProject: ${conversation.projectName} · ${conversation.projectPath ?? ""}` : ""}${model ? `\n${model}` : ""}\nMode: ${mode}\n${outcome} · ${conversation.turnCount} turns · ${new Date(conversation.updatedAt).toLocaleString()}`)}
+                    data-tooltip-overflow={conversation.title || undefined}
                     aria-label={t(`${conversation.title}${conversation.projectName ? `，项目 ${conversation.projectName}` : ""}${model ? `，${model}` : ""}，模式 ${mode}，${outcome}，${conversation.turnCount} 轮，${time}`, `${conversation.title}${conversation.projectName ? `, project ${conversation.projectName}` : ""}${model ? `, ${model}` : ""}, mode ${mode}, ${outcome}, ${conversation.turnCount} turns, ${time}`)}
                     aria-disabled={busy || confirmDelete !== null}
                     aria-busy={openingId === conversation.id}
                     onClick={() => void open(conversation.id)}
                   >
-                    <span className="history-text">{conversation.title}</span>
-                    <span className="history-mode" data-mode={conversation.mode} aria-hidden="true"><PanelIcon name={conversation.mode} /></span>
-                    {conversation.projectName ? <span className="history-project" title={conversation.projectPath}>{conversation.projectName}</span> : null}
+                    <span className="history-text" data-tooltip-label>{conversation.title}</span>
+                    {conversation.projectName ? <span className="history-project">{conversation.projectName}</span> : null}
                     <span className="history-time">{busyRow ? pendingText : time}</span>
                   </button>
                   <button

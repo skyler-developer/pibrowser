@@ -726,7 +726,7 @@ export interface ConversationSummary {
   /** Mode of the most recent turn, used to filter history by 对话 / 本机. */
   mode: AgentMode;
   /** Consecutive mode runs of retained turns, oldest first (adjacent repeats collapsed); present
-   * only when the conversation switched modes mid-way, for the row tooltip's trajectory
+   * only when the conversation switched modes mid-way, for the history row's accessible name
    * (e.g. 对话 → 本机); its last entry always matches `mode`. */
   modes?: AgentMode[];
   latestOutcome?: TaskOutcome;

@@ -486,6 +486,11 @@ async function verify() {
     assert.equal(await relatedRows.count(), 1);
     assert.equal(await allRows.count(), 3);
     assert.equal(await history.locator(".history-dot").count(), 0, "Tabbit history rows have no status dots or pseudo-element substitutes");
+    assert.equal(await history.locator(".history-mode").count(), 0, "history rows carry no mode glyph; the filter above layers the mode");
+    const firstRow = allRows.first();
+    const firstTitle = (await firstRow.locator(".history-text").textContent()) ?? "";
+    assert.equal(await firstRow.getAttribute("title"), null, "a history row carries no native title");
+    assert.equal(await firstRow.getAttribute("data-tooltip-overflow"), firstTitle || null, "a history row's only tooltip text is its full title");
     assert.match(await relatedRows.first().getAttribute("aria-label"), /First question/);
     assert.match(await relatedRows.first().getAttribute("aria-label"), /3 轮/);
     assert.equal(await historyRows.count(), 4, "a related conversation also appears in all chats");
