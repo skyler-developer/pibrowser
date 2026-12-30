@@ -1,5 +1,5 @@
 import { getRandomBytesAsync } from "expo-crypto";
-import { createRelayHandshake } from "@pibrowser/companion-protocol/relay-crypto";
+import { createRelayHandshake, relayDevicePublicKey } from "@pibrowser/companion-protocol/relay-crypto";
 import { RELAY_FRAME_LIMIT, RELAY_HEARTBEAT_MS, RELAY_REQUEST_LIMIT, RELAY_TIMEOUT_MS, relaySocketUrl, type RelayRequest, type RelayTarget } from "@pibrowser/companion-protocol/relay";
 
 /** The relay sees the route and encrypted frames. Only the desktop can establish this channel. */
@@ -35,7 +35,7 @@ export function openRelay(target: RelayTarget, seed: string, request: RelayReque
         if (typeof data !== "string" || data.length > RELAY_FRAME_LIMIT) throw new Error("Invalid relay frame");
         if (!channel) {
           channel = handshake.finish(data);
-          const frame = channel.seal({ ...request, signature: channel.signDevice(seed) });
+          const frame = channel.seal({ ...request, deviceKey: relayDevicePublicKey(seed), signature: channel.signDevice(seed) });
           if (frame.length > RELAY_REQUEST_LIMIT) throw new Error("Relay request is too large");
           stream.send(frame);
           return;

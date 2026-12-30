@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AppState, Platform } from "react-native";
 import {
-  MAX_REPLY, MAX_TURNS, REQUEST_LIFETIME_MS, readPairingLink, type CompanionConversation, type CompanionErrorCode, type CompanionMode, type CompanionSummary, type PromptRequest,
+  MAX_REPLY, REQUEST_LIFETIME_MS, readPairingLink, type CompanionConversation, type CompanionErrorCode, type CompanionMode, type CompanionSummary, type PromptRequest,
 } from "@pibrowser/companion-protocol";
 import * as client from "./client";
 import type { Connection } from "./client";
@@ -20,10 +20,7 @@ export function useCompanion() {
   const [comparison, setComparison] = useState("");
   const [busy, setBusy] = useState(false);
   const [online, setOnline] = useState(false);
-  const [capabilities, setCapabilities] = useState<{ localExecution: boolean; details: boolean; history: boolean } | null>(null);
-  const details = capabilities?.details;
-  const supportsHistory = capabilities?.history;
-  const localExecution = capabilities?.localExecution === true;
+  const [historyLoaded, setHistoryLoaded] = useState(false);
   const [foreground, setForeground] = useState(AppState.currentState !== "background");
   const [reload, setReload] = useState(0);
   const [listReload, setListReload] = useState(0);
@@ -32,8 +29,7 @@ export function useCompanion() {
   const [conversation, setConversation] = useState<CompanionConversation | null>(null);
   const [olderLoading, setOlderLoading] = useState(false);
   const [draft, setDraft] = useState("");
-  const [preferredMode, setMode] = useState<CompanionMode>("local");
-  const mode = capabilities?.localExecution === false ? "chat" : preferredMode;
+  const [mode, setMode] = useState<CompanionMode>("local");
   const [pending, setPendingState] = useState<Pending | null>(null);
   const pendingRef = useRef<Pending | null>(null);
   const lock = useRef(false);
@@ -80,12 +76,12 @@ export function useCompanion() {
   }, []);
 
   const finishSend = useCallback(async (result: { conversationId: string }) => {
-    if (selectedId !== result.conversationId) select(result.conversationId, preferredMode);
+    if (selectedId !== result.conversationId) select(result.conversationId, mode);
     else setDraft("");
     setPending(null);
     setListReload((value) => value + 1);
     await client.savePending(null).catch(() => setNotice("storage"));
-  }, [preferredMode, select, selectedId, setPending]);
+  }, [mode, select, selectedId, setPending]);
 
   useEffect(() => {
     if (!connection || revoked || incompatible || !foreground) return;
@@ -94,10 +90,10 @@ export function useCompanion() {
     let delay = 2000;
     const refresh = async () => {
       try {
-        const [history, available] = await Promise.all([client.list(connection), client.capabilities(connection)]);
+        const history = await client.list(connection);
         if (!active) return;
-        setConversations(history.conversations);
-        setCapabilities({ ...available, history: history.history });
+        setConversations(history);
+        setHistoryLoaded(true);
         if (!selectedId) setOnline(true);
         delay = 2000;
         timer = setTimeout(refresh, 12_000);
@@ -115,13 +111,13 @@ export function useCompanion() {
   }, [connection, foreground, incompatible, listReload, markRevoked, reload, revoked, selectedId]);
 
   useEffect(() => {
-    if (!connection || !selectedId || revoked || incompatible || !foreground || details === undefined || supportsHistory === undefined) return;
+    if (!connection || !selectedId || revoked || incompatible || !foreground) return;
     let active = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let close: (() => void) | undefined;
     let delay = 1000;
     const connect = () => {
-      close = client.subscribe(connection, selectedId, { details, history: supportsHistory }, (event) => {
+      close = client.subscribe(connection, selectedId, (event) => {
         if (!active) return;
         if (event.type === "snapshot") {
           if (event.conversation.id !== selectedId) return;
@@ -143,7 +139,7 @@ export function useCompanion() {
             if (current?.id !== selectedId) return current;
             const turns = current.turns.some(({ id }) => id === turn.id)
               ? current.turns.map((item) => item.id === turn.id ? turn : item)
-              : supportsHistory ? [...current.turns, turn] : [...current.turns, turn].slice(-MAX_TURNS);
+              : [...current.turns, turn];
             return { ...current, turns };
           });
           if (turn.status !== "running") setListReload((value) => value + 1);
@@ -153,22 +149,12 @@ export function useCompanion() {
         setOnline(false);
         // A request or a frame the desktop cannot read (a version this app does not speak) will
         // never pass: say so instead of reconnecting for good.
-        if (code === 4426 || code === 4400) { setIncompatible(true); setNotice("incompatible"); return; }
+        if (code === 4426) { setIncompatible(true); setNotice("incompatible"); return; }
         if (code === 4401) { markRevoked(); return; }
         if (code === 4404) {
           setConversations((items) => items.filter(({ id }) => id !== selectedId));
           select(null);
           setNotice("not-found");
-          return;
-        }
-        if (code === 4410) {
-          viewRevision.current++;
-          loadingOlder.current = false;
-          setOlderLoading(false);
-          setConversation(null);
-          setConversations((items) => items.filter((item) => !item.readOnly));
-          setCapabilities(null);
-          setReload((value) => value + 1);
           return;
         }
         if (code === 4411) { setReload((value) => value + 1); return; }
@@ -178,7 +164,7 @@ export function useCompanion() {
     };
     connect();
     return () => { active = false; clearTimeout(timer); close?.(); };
-  }, [connection, details, foreground, incompatible, markRevoked, reload, revoked, select, selectedId, supportsHistory]);
+  }, [connection, foreground, incompatible, markRevoked, reload, revoked, select, selectedId]);
 
   useEffect(() => {
     if (!pairing || !foreground) return;
@@ -193,7 +179,8 @@ export function useCompanion() {
           setComparison(result.comparison);
           timer = setTimeout(finish, 1300);
         } else {
-          const next = { endpoint: pairing.endpoint, token: pairing.token, ...(pairing.relay ? { relay: pairing.relay } : {}) };
+          const { endpoint, desktopId, publicKey, signingSeed } = pairing;
+          const next = { endpoint, desktopId, publicKey, signingSeed };
           try { await client.saveConnection(next); }
           catch { if (active) { setPairing(null); setNotice("storage"); } return; }
           if (!active) return;
@@ -213,7 +200,7 @@ export function useCompanion() {
   }, [foreground, pairing]);
 
   useEffect(() => {
-    if (!connection?.relay || !foreground || !online || !pending || revoked) return;
+    if (!connection || !foreground || !online || !pending || revoked) return;
     let active = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const expires = Number(pending.id.slice(0, 13)) + REQUEST_LIFETIME_MS;
@@ -247,8 +234,8 @@ export function useCompanion() {
     setNotice(null);
     setComparison("");
     try {
-      const token = await client.makeToken();
-      if (sequence === pairingSequence.current) setPairing({ ...parsed, token });
+      const signingSeed = await client.makeSigningSeed();
+      if (sequence === pairingSequence.current) setPairing({ ...parsed, signingSeed });
     } catch { if (sequence === pairingSequence.current) setNotice("storage"); }
   }
 
@@ -274,7 +261,6 @@ export function useCompanion() {
   async function send() {
     if (!connection || revoked || !online || pending || !draft.trim()) return;
     if (selectedId && (conversation?.id !== selectedId || conversation.readOnly)) return;
-    if (mode === "local" && !localExecution) { setNotice("local-disabled"); return; }
     await run(async () => {
       const id = client.makeRequestId();
       const body = { requestId: id, ...(selectedId ? { conversationId: selectedId } : {}), text: draft.trim(), ...(mode === "local" ? { mode } : {}) };
@@ -284,10 +270,9 @@ export function useCompanion() {
       try { await finishSend(await client.send(connection, body)); }
       catch (error) {
         const code = errorCode(error);
-        if (["bad-request", "not-found", "busy", "offline", "expired", "limited", "local-disabled"].some((known) => known === code)) {
+        if (["bad-request", "not-found", "busy", "offline", "expired", "limited"].some((known) => known === code)) {
           await client.savePending(null).catch(() => undefined);
           setPending(null);
-          if (code === "local-disabled") setListReload((value) => value + 1);
           throw error;
         }
         if (code === "unauthorized") throw error;
@@ -305,7 +290,6 @@ export function useCompanion() {
           if (retry && pending.body) {
             try { await finishSend(await client.send(connection, pending.body)); }
             catch (failure) {
-              if (errorCode(failure) === "local-disabled") setListReload((value) => value + 1);
               throw failure instanceof client.CompanionError ? failure : new client.CompanionError("uncertain");
             }
             return;
@@ -365,7 +349,7 @@ export function useCompanion() {
       setIncompatible(false);
       setPending(null);
       setOnline(false);
-      setCapabilities(null);
+      setHistoryLoaded(false);
       setConversations([]);
       select(null);
     });
@@ -374,9 +358,7 @@ export function useCompanion() {
   return {
     ready, connection, revoked, incompatible, notice, busy, online, comparison, pairing: Boolean(pairing),
     conversations, selectedId, conversation, draft, setDraft, pending, mode, setMode,
-    localExecution,
-    supportsHistory: capabilities?.history === true,
-    historyLoaded: capabilities !== null, olderLoading, loadOlder,
+    historyLoaded, olderLoading, loadOlder,
     beginPairing, cancelPairing, select, send, checkPending, forgetPending, stop, forget,
     refreshHistory: () => setListReload((value) => value + 1),
     reconnect: () => { setIncompatible(false); setNotice(null); setReload((value) => value + 1); },

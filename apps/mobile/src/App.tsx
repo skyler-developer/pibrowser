@@ -88,7 +88,6 @@ function LoadingIcon({ size }: { size: number }) {
 const notices = {
   "bad-request": t("检查消息或配对链接后再试。", "Check the message or pairing link and try again."),
   unauthorized: t("电脑上的配对已失效，请重新配对。", "Pairing is no longer active. Pair with the computer again."),
-  "local-disabled": t("当前电脑端无法使用本机模式，请更新电脑上的 PI 浏览器。", "Local mode is unavailable on this host. Update PI Browser on your computer."),
   "invalid-invite": t("配对码已过期或被拒绝，请在电脑上生成新的配对码。", "The code expired or was declined. Create a new one on the computer."),
   "not-found": t("电脑上的这条会话已不可用。", "This conversation is no longer available on the computer."),
   busy: t("电脑正在处理请求，请稍后再试。", "The computer is processing a request. Try again in a moment."),
@@ -235,7 +234,7 @@ function ConversationHistory({ app, palette, scope, setScope, grouped, setGroupe
   const activeLabel = selected?.name ?? allLabel;
   const rows: HistoryRow[] = [];
   const chats = selected?.chats ?? app.conversations;
-  const byProject = app.supportsHistory && grouped && !selected;
+  const byProject = grouped && !selected;
   const loose = byProject ? chats.filter((chat) => !chat.project) : chats;
   const pinned = loose.filter((chat) => chat.starred);
   if (pinned.length) {
@@ -263,7 +262,7 @@ function ConversationHistory({ app, palette, scope, setScope, grouped, setGroupe
           <Glyph name="search" color={palette.faint} />
           <Text numberOfLines={1} style={[styles.copy, styles.rowName, { color: palette.faint }]}>{t("搜索会话", "Search chats")}</Text>
         </Pressable>
-        {app.supportsHistory ? (
+        {app.historyLoaded ? (
           <View style={styles.scopeBar}>
             <Pressable accessibilityRole="button" accessibilityLabel={t("项目范围：", "Project scope: ") + activeLabel} aria-expanded={showProjects} onPress={() => setShowProjects(true)} style={({ pressed }) => [styles.scopePicker, { backgroundColor: pressed ? palette.selection : "transparent" }]}>
               <Glyph name={selected ? "folder" : "chats"} color={palette.muted} />
@@ -732,7 +731,7 @@ function SafeScreen() {
                         <View style={styles.actions}>
                           <Button label={t("查原请求", "Check request")} compact palette={palette} disabled={app.busy} onPress={() => void app.checkPending()} />
                           {app.pending.body ? <Button label={t("重试原请求", "Retry same request")} compact palette={palette} disabled={app.busy} onPress={() => void app.checkPending(true)} /> : null}
-                          {(app.notice === "unchecked" || app.notice === "uncertain" || app.notice === "expired" || app.notice === "local-disabled") && !discard ? <Button label={t("清除待查记录", "Clear pending request")} compact palette={palette} disabled={app.busy} onPress={() => setDiscard(true)} /> : null}
+                          {(app.notice === "unchecked" || app.notice === "uncertain" || app.notice === "expired") && !discard ? <Button label={t("清除待查记录", "Clear pending request")} compact palette={palette} disabled={app.busy} onPress={() => setDiscard(true)} /> : null}
                         </View>
                         {discard ? <>
                           <Body palette={palette}>{t("核对电脑会话后再清除，避免重复发送。", "Check the conversation on the computer before clearing to avoid sending twice.")}</Body>
@@ -743,15 +742,14 @@ function SafeScreen() {
                     {!app.pending ? (
                       <View style={styles.stack}>
                         <View accessibilityRole="radiogroup" accessibilityLabel={t("任务模式", "Task mode")} style={styles.modeRow}>
-                          <Button label={t("本机", "Local")} compact palette={palette} primary={app.mode === "local"} selected={app.mode === "local"} disabled={modeLocked || !app.localExecution} onPress={() => app.setMode("local")} />
+                          <Button label={t("本机", "Local")} compact palette={palette} primary={app.mode === "local"} selected={app.mode === "local"} disabled={modeLocked} onPress={() => app.setMode("local")} />
                           <Button label={t("对话", "Chat")} compact palette={palette} primary={app.mode === "chat"} selected={app.mode === "chat"} disabled={modeLocked} onPress={() => app.setMode("chat")} />
                         </View>
-                        {app.historyLoaded && !app.localExecution ? <Text style={[styles.small, styles.modeHint, { color: palette.faint }]}>{notices["local-disabled"]}</Text> : null}
                       </View>
                     ) : null}
                     <View style={[styles.composer, { backgroundColor: palette.glass, borderColor: palette.line }]}>
                       <TextInput multiline autoCorrect={false} editable={!app.busy && !app.pending} value={app.draft} onChangeText={app.setDraft} maxLength={MAX_PROMPT} accessibilityLabel={t("消息", "Message")} placeholder={t("发给电脑上的 Agent", "Message the agent on your computer")} placeholderTextColor={palette.faint} style={[styles.messageInput, { color: palette.ink }]} />
-                      <Button label={running ? t("停止", "Stop") : app.mode === "local" ? t("在电脑执行", "Run on computer") : t("发送", "Send")} icon={running ? "stop" : "send"} iconOnly sendKey palette={palette} primary disabled={app.busy || !app.online || Boolean(app.pending) || (!running && (!app.draft.trim() || (app.mode === "local" && !app.localExecution)))} onPress={() => { follow.current = true; void (running ? app.stop() : app.send()); }} />
+                      <Button label={running ? t("停止", "Stop") : app.mode === "local" ? t("在电脑执行", "Run on computer") : t("发送", "Send")} icon={running ? "stop" : "send"} iconOnly sendKey palette={palette} primary disabled={app.busy || !app.online || Boolean(app.pending) || (!running && !app.draft.trim())} onPress={() => { follow.current = true; void (running ? app.stop() : app.send()); }} />
                     </View>
                   </View>}
                 {notice ? <View style={styles.notice}><Body palette={palette} danger>{notice}</Body></View> : null}

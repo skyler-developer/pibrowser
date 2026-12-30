@@ -8,7 +8,7 @@ import { createCompanionRelay } from "./companion-relay.mjs";
 
 register("./ts-resolve.mjs", import.meta.url);
 const { createRelayHandshake, keyToHex, relayComparison, relayDevicePublicKey, relayKeyPair } = await import("../packages/companion-protocol/src/relay-crypto.ts");
-const { pairingLink, readPairingLink, relayPairingLink } = await import("../packages/companion-protocol/src/index.ts");
+const { COMPANION_VERSION, pairingLink, readPairingLink } = await import("../packages/companion-protocol/src/index.ts");
 
 const desktopId = "a".repeat(48);
 const identity = relayKeyPair(randomBytes(32));
@@ -16,14 +16,19 @@ const privateKey = keyToHex(identity.secretKey);
 const publicKey = keyToHex(identity.publicKey);
 const target = { desktopId, publicKey, endpoint: "https://relay.example.com" };
 
-test("relay links pin an identity and reject plaintext outside development; Tailscale links remain valid", () => {
+test("pairing links require a relay identity, the current version, and HTTPS in production", () => {
   const code = "b".repeat(48);
-  assert.deepEqual(readPairingLink(relayPairingLink(target, code)), { endpoint: target.endpoint, code, relay: target });
-  const plaintext = relayPairingLink({ ...target, endpoint: "http://127.0.0.1:8787" }, code);
+  const link = pairingLink(target, code);
+  assert.deepEqual(readPairingLink(link), { ...target, code });
+  const plaintext = pairingLink({ ...target, endpoint: "http://127.0.0.1:8787" }, code);
   assert.equal(readPairingLink(plaintext), null);
-  assert.ok(readPairingLink(plaintext, true)?.relay);
-  assert.equal(readPairingLink(relayPairingLink({ ...target, publicKey: "bad-key" }, code)), null);
-  assert.deepEqual(readPairingLink(pairingLink("https://host.example.ts.net", code)), { endpoint: "https://host.example.ts.net", code });
+  assert.equal(readPairingLink(plaintext, true)?.endpoint, "http://127.0.0.1:8787");
+  assert.equal(readPairingLink(pairingLink({ ...target, publicKey: "bad-key" }, code)), null);
+  assert.equal(readPairingLink(link.replace("v=" + COMPANION_VERSION, "v=1")), null);
+  assert.equal(readPairingLink(link.replace("v=" + COMPANION_VERSION, "v=2")), null);
+  const missingKey = new URL(link);
+  missingKey.searchParams.delete("key");
+  assert.equal(readPairingLink(missingKey.href), null);
 });
 
 test("relay encryption authenticates the desktop key and rejects replay, tampering, and cross-session frames", () => {

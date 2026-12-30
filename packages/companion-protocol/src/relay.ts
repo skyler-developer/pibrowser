@@ -22,11 +22,11 @@ export interface RelayTarget {
   publicKey: string;
 }
 
+/** Request payload before the phone adds its device key and handshake signature. */
 export interface RelayRequest {
   kind: "request";
   path: string;
   method: "GET" | "POST";
-  token: string;
   body?: unknown;
 }
 

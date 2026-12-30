@@ -1,5 +1,5 @@
 const assert = require("node:assert/strict");
-const { createHash, randomBytes, randomUUID } = require("node:crypto");
+const { randomBytes, randomUUID } = require("node:crypto");
 const { createServer } = require("node:http");
 const { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } = require("node:fs");
 const { tmpdir } = require("node:os");
@@ -15,12 +15,13 @@ app.setPath("userData", profile);
 app.getLocale = () => "en-US";
 const keepOpen = process.env.PI_BROWSER_COMPANION_PREVIEW === "1";
 const expoUrl = process.env.PI_BROWSER_COMPANION_EXPO_URL;
-const useRelay = process.env.PI_BROWSER_VERIFY_COMPANION_RELAY === "1";
 const relayAccessKey = randomBytes(32).toString("hex");
 let relay;
 let relayAddress;
-const endpoint = "http://127.0.0.1:43176";
-const api = endpoint + "/companion/v1";
+let relayTarget;
+let companionProtocol;
+let relayProtocol;
+let relayCrypto;
 const projectHistoryId = "fixture-project-history";
 const otherProjectHistoryId = "fixture-other-project-history";
 const unassignedHistoryId = "fixture-unassigned-history";
@@ -28,7 +29,6 @@ const temporaryHistoryId = "fixture-temporary-history";
 const externalHistoryId = "fixture-external-history";
 const requests = [];
 const sockets = new Set();
-const legacyDevice = { id: randomUUID(), token: randomBytes(32).toString("hex") };
 let fixtureAddress;
 const model = createServer((req, res) => {
   if (req.url === "/task" || req.url === "/unrelated") {
@@ -86,24 +86,57 @@ async function until(label, action) {
   assert.fail("Timed out: " + label);
 }
 
-async function request(path, body, token) {
-  const res = await fetch(api + path, {
-    method: body === undefined ? "GET" : "POST",
-    headers: { ...(token ? { authorization: "Bearer " + token } : {}), ...(body === undefined ? {} : { "content-type": "application/json" }) },
-    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-  });
-  return { status: res.status, body: await res.json() };
+function newPhone() {
+  const seed = randomBytes(32).toString("hex");
+  return { seed, deviceKey: relayCrypto.relayDevicePublicKey(seed) };
 }
 
-function connect(token, conversationId, details = false, history = false) {
-  const socket = new WebSocket(api.replace("http:", "ws:") + "/events");
-  const events = [];
+function openPeer(path, body, phone, receive) {
+  const { endpoint, desktopId, publicKey } = relayTarget;
+  const handshake = relayCrypto.createRelayHandshake("phone", desktopId, randomBytes, publicKey, endpoint);
+  const socket = new WebSocket(relayProtocol.relaySocketUrl(endpoint, "phone", desktopId));
+  let channel;
   sockets.add(socket);
-  socket.on("error", () => {});
+  socket.on("error", () => socket.terminate());
   socket.once("close", () => sockets.delete(socket));
-  socket.on("message", (raw) => events.push(JSON.parse(raw.toString())));
-  socket.once("open", () => socket.send(JSON.stringify({ version: 1, token, conversationId, ...(details ? { details } : {}), ...(history ? { history } : {}) })));
-  return { socket, events };
+  socket.once("open", () => socket.send(handshake.hello));
+  socket.on("message", (raw) => {
+    if (!channel) {
+      channel = handshake.finish(raw.toString());
+      socket.send(channel.seal({ kind: "request", method: body === undefined ? "GET" : "POST",
+        path: companionProtocol.COMPANION_PATH + path, body, deviceKey: phone.deviceKey, signature: channel.signDevice(phone.seed) }));
+      return;
+    }
+    receive(channel.open(raw.toString()));
+  });
+  return socket;
+}
+
+function request(path, body, phone = newPhone()) {
+  return new Promise((resolve, reject) => {
+    const socket = openPeer(path, body, phone, (message) => {
+      assert.equal(message.kind, "response");
+      resolve({ status: message.status, body: message.body });
+      socket.close();
+    });
+    const timeout = setTimeout(() => socket.terminate(), 12_000);
+    socket.once("close", (code) => {
+      clearTimeout(timeout);
+      reject(new Error("Relay closed before replying to " + path + " (" + code + ")"));
+    });
+  });
+}
+
+function connect(phone, conversationId) {
+  const events = [];
+  let closeCode;
+  const socket = openPeer("/events", { conversationId }, phone, (message) => {
+    if (message.kind === "event") events.push(message.data);
+    else if (message.kind === "close") closeCode = message.code;
+    else assert.equal(message.kind, "heartbeat");
+  });
+  const closed = new Promise((resolve) => socket.once("close", (code) => resolve(closeCode ?? code)));
+  return { socket, events, closed };
 }
 
 function prompt(text, conversationId, mode) {
@@ -150,19 +183,14 @@ async function seedDesktopHistory() {
 }
 
 async function main() {
-  if (useRelay) {
-    assert.ok(expoUrl, "The relay UI check requires PI_BROWSER_COMPANION_EXPO_URL");
-    await startRelay(0);
-  }
+  if (expoUrl) assert.match(expoUrl, /^http:\/\/localhost:\d+$/);
+  [companionProtocol, relayProtocol, relayCrypto] = await Promise.all([
+    import("@pibrowser/companion-protocol"), import("@pibrowser/companion-protocol/relay"), import("@pibrowser/companion-protocol/relay-crypto"),
+  ]);
+  await startRelay(0);
   await new Promise((resolve, reject) => { model.once("error", reject); model.listen(0, "127.0.0.1", resolve); });
   fixtureAddress = "http://127.0.0.1:" + model.address().port;
   await seedDesktopHistory();
-  if (!keepOpen && !expoUrl) {
-    writeFileSync(join(profile, "companion.json"), JSON.stringify({ enabled: false, endpoint, devices: [{
-      id: legacyDevice.id, name: "Previously paired phone", hash: createHash("sha256").update(legacyDevice.token).digest("hex"),
-      localExecution: false, fullHistory: false,
-    }] }));
-  }
   writeFileSync(join(profile, "settings.json"), JSON.stringify({
     workspaceDir: profile, chromeImportPromptDismissed: true,
     selectedModel: { providerId: "custom-companion-fixture", modelId: "companion-fixture" },
@@ -196,31 +224,27 @@ async function main() {
 
   assert.equal((await settings()).enabled, false);
   await js(() => window.piBrowser.settings.open());
-  if (useRelay) {
-    await until("relay settings fields", () => js((address, key) => {
-      const setInput = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
-      const endpointInput = document.querySelector("#settings-mobile-endpoint");
-      const keyInput = document.querySelector('[aria-label="Relay access key"]');
-      if (!endpointInput || !keyInput) return false;
-      for (const [input, value] of [[endpointInput, address], [keyInput, key]]) {
-        setInput.call(input, value);
-        input.dispatchEvent(new Event("input", { bubbles: true }));
-      }
-      return true;
-    }, relayAddress, relayAccessKey));
-    await click("Turn on connection");
-    await until("desktop registered with the relay", async () => (await settings()).relayState === "online");
-    const config = readFileSync(join(profile, "companion.json"), "utf8");
-    assert.equal(config.includes(relayAccessKey), false);
-    const blocked = await fetch(api + "/capabilities").then(() => false, () => true);
-    assert.equal(blocked, true, "relay mode leaves the Tailscale HTTP listener closed");
-  } else {
-    await click("Turn on local preview");
-  }
+  await until("relay settings fields", () => js((address, key) => {
+    const row = document.querySelector('[data-setting-row="settings-mobile-endpoint"]');
+    const endpointInput = row?.querySelector("#settings-mobile-endpoint");
+    const keyInput = row?.querySelector('[aria-label="Relay access key"]');
+    if (!endpointInput || !keyInput || row.querySelector('[role="combobox"], .settings-companion-qr')) return false;
+    const setInput = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+    for (const [input, value] of [[endpointInput, address], [keyInput, key]]) {
+      setInput.call(input, value);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    return true;
+  }, relayAddress, relayAccessKey));
+  await click("Turn on connection");
+  await until("desktop registered with the relay", async () => (await settings()).relayState === "online");
+  const config = readFileSync(join(profile, "companion.json"), "utf8");
+  assert.equal(config.includes(relayAccessKey), false);
   await click("Pair a phone");
   await until("QR code", () => js(() => document.querySelector('.settings-companion-qr')?.naturalWidth > 0));
+  relayTarget = companionProtocol.readPairingLink((await settings()).invitation.link, true);
+  assert.ok(relayTarget);
   if (expoUrl) {
-    assert.equal(expoUrl, "http://localhost:8081");
     const phone = new BrowserWindow({ show: false, width: 410, height: 820, webPreferences: { partition: "mobile-preview-test" } });
     try {
       await phone.loadURL(expoUrl);
@@ -258,15 +282,13 @@ async function main() {
       await click("Confirm pairing");
       await until("connected mobile", () => bodyContains("Computer connected", "电脑已连接"));
       await until("pairing opens the chat directly", () => bodyContains("What would you like to do?", "今天想做什么？"));
-      if (useRelay) {
-        const port = Number(new URL(relayAddress).port);
-        await relay.close();
-        await until("desktop relay offline", async () => (await settings()).relayState === "offline");
-        await until("phone sees relay disconnect", () => bodyContains("Reconnecting", "正在重新连接"));
-        await startRelay(port);
-        await until("desktop automatically re-registers", async () => (await settings()).relayState === "online");
-        await until("phone reconnects without pairing again", () => bodyContains("Computer connected", "电脑已连接"));
-      }
+      const port = Number(new URL(relayAddress).port);
+      await relay.close();
+      await until("desktop relay offline", async () => (await settings()).relayState === "offline");
+      await until("phone sees relay disconnect", () => bodyContains("Reconnecting", "正在重新连接"));
+      await startRelay(port);
+      await until("desktop automatically re-registers", async () => (await settings()).relayState === "online");
+      await until("phone reconnects without pairing again", () => bodyContains("Computer connected", "电脑已连接"));
       assert.equal(await drawerFrame(), null);
       await press("Chats", "会话");
       const frame = await until("left drawer reaches its open position", async () => {
@@ -281,33 +303,28 @@ async function main() {
       await until("new chat defaults to Local in the first position", localIsFirstAndSelected);
       await press("Chat", "对话");
       await input(["Message", "消息"], "Hello from Expo preview");
-      if (useRelay) {
-        // Suppress the first encrypted app response to the next phone socket. The request
-        // must already have reached the desktop when we cut the relay connection.
-        await mobile(() => {
-          const prototype = WebSocket.prototype;
-          const send = prototype.send;
-          prototype.send = function (frame) {
-            if (typeof frame === "string" && frame.startsWith("H") && this.url.includes("/companion/relay/v1/phone/")) {
-              prototype.send = send;
-              const receive = this.onmessage;
-              let frames = 0;
-              this.onmessage = (event) => {
-                if (++frames === 1) receive.call(this, event);
-                else this.close();
-              };
-            }
-            return send.call(this, frame);
-          };
-        });
-        await press("Send", "发送");
-        await until("the original request is accepted once despite a lost response", () => requests.length === 1);
-        await until("the phone recovers the original receipt and opens the conversation", () => bodyContains("Seen 1 user message(s)."));
-        assert.equal(requests.length, 1);
-      } else {
-        await press("Send", "发送");
-        await until("mobile preview receives stream", async () => await bodyContains("Reply from PI Browser.") && await bodyContains("Replying…", "正在回复…"));
-      }
+      // Suppress the first encrypted app response to the next phone socket. The request
+      // must already have reached the desktop when we cut the relay connection.
+      await mobile((relayPath) => {
+        const prototype = WebSocket.prototype;
+        const send = prototype.send;
+        prototype.send = function (frame) {
+          if (typeof frame === "string" && frame.startsWith("H") && this.url.includes(relayPath + "/phone/")) {
+            prototype.send = send;
+            const receive = this.onmessage;
+            let frames = 0;
+            this.onmessage = (event) => {
+              if (++frames === 1) receive.call(this, event);
+              else this.close();
+            };
+          }
+          return send.call(this, frame);
+        };
+      }, relayProtocol.RELAY_PATH);
+      await press("Send", "发送");
+      await until("the original request is accepted once despite a lost response", () => requests.length === 1);
+      await until("the phone recovers the original receipt and opens the conversation", () => bodyContains("Seen 1 user message(s)."));
+      assert.equal(requests.length, 1);
       await phone.loadURL(expoUrl);
       await press("Chats", "会话");
       await press("Hello from Expo preview");
@@ -387,7 +404,7 @@ async function main() {
       await until("wide sidebar can be expanded again", () => mobile(() => Boolean(document.querySelector('[data-testid="conversation-sidebar"]'))));
       await click("Revoke pairing");
       await until("unpaired phone loses history", () => bodyContains("Clear previous pairing", "清除旧配对"));
-      console.log("PASS Expo Web pairing, compact drawer, search, wide sidebar, project history and pagination, streaming continuation, Local execution, and revocation" + (useRelay ? " through the encrypted relay" : ""));
+      console.log("PASS Expo Web pairing, history, reconnect, request recovery, Local execution, and revocation through the encrypted relay");
     } finally { phone.destroy(); }
     return;
   }
@@ -397,36 +414,32 @@ async function main() {
     return;
   }
 
-  assert.equal((await request("/conversations")).status, 401);
   assert.equal((await request("/history")).status, 401);
   assert.equal((await request("/prompts", prompt("unpaired Local", undefined, "local"))).status, 401);
-  assert.deepEqual((await request("/capabilities", undefined, legacyDevice.token)).body, { localExecution: true });
-  assert.equal((await request("/history", undefined, legacyDevice.token)).body.conversations.length, 4);
-  const invalidOrigin = await fetch(api + "/conversations", { headers: { Origin: "https://example.com" } });
-  assert.equal(invalidOrigin.status, 403);
+  assert.equal((await request("/events", { conversationId: projectHistoryId })).status, 401);
   const pairDevice = async (name) => {
     const invite = await until("pairing link", async () => (await settings()).invitation);
-    const code = new URL(invite.link).searchParams.get("code");
-    const token = randomBytes(32).toString("hex");
-    const data = { code, name, token };
-    const pending = await request("/pair", data);
+    const { code, desktopId, publicKey } = companionProtocol.readPairingLink(invite.link, true);
+    const phone = newPhone();
+    const data = { code, name };
+    const pending = await request("/pair", data, phone);
     assert.equal(pending.status, 202);
-    assert.equal((await request("/history", undefined, token)).status, 401);
-    assert.equal((await request("/prompts", prompt("pending Local", undefined, "local"), token)).status, 401);
-    assert.equal((await request("/pair", { ...data, token: randomBytes(32).toString("hex") })).status, 409);
+    assert.equal(pending.body.comparison, relayCrypto.relayComparison(desktopId, publicKey, code, phone.deviceKey));
+    assert.equal((await request("/history", undefined, phone)).status, 401);
+    assert.equal((await request("/prompts", prompt("pending Local", undefined, "local"), phone)).status, 401);
+    assert.equal((await request("/pair", data)).status, 409);
     await until("comparison number shown", () => js((number) => document.querySelector(".settings-companion-invite")?.innerText.includes(number), pending.body.comparison));
     await click("Confirm pairing");
     const paired = await until("approved device", async () => {
-      const result = await request("/pair", data);
+      const result = await request("/pair", data, phone);
       return result.status === 200 && result.body;
     });
-    return { id: paired.id, token };
+    return { ...phone, id: paired.id };
   };
   const first = await pairDevice("First phone");
   await click("Pair a phone");
   const second = await pairDevice("Second phone");
-  const allHistory = (await request("/history", undefined, first.token)).body;
-  assert.equal(allHistory.fullHistory, true);
+  const allHistory = (await request("/history", undefined, first)).body;
   assert.equal(allHistory.conversations.length, 4);
   assert.deepEqual(allHistory.conversations.find(({ id }) => id === projectHistoryId).project, { id: "fixture-research", name: "Research workspace" });
   assert.equal(allHistory.conversations.find(({ id }) => id === unassignedHistoryId).project, undefined);
@@ -434,40 +447,36 @@ async function main() {
   assert.equal(allHistory.conversations.find(({ id }) => id === otherProjectHistoryId).readOnly, true);
   assert.equal(allHistory.conversations.find(({ id }) => id === externalHistoryId).readOnly, true);
   assert.equal(JSON.stringify(allHistory).includes(profile), false);
-  assert.deepEqual((await request("/history", undefined, second.token)).body, allHistory);
-  assert.equal((await request("/history/" + temporaryHistoryId + "/before/1", undefined, first.token)).status, 404);
-  const privateHistory = connect(first.token, temporaryHistoryId, true, true);
-  assert.equal(await new Promise((resolve) => privateHistory.socket.once("close", resolve)), 4404);
+  assert.deepEqual((await request("/history", undefined, second)).body, allHistory);
+  assert.equal((await request("/history/" + temporaryHistoryId + "/before/1", undefined, first)).status, 404);
+  assert.equal((await request("/events", { conversationId: temporaryHistoryId }, first)).status, 404);
   for (const id of [temporaryHistoryId, otherProjectHistoryId, externalHistoryId]) {
-    assert.equal((await request("/prompts", prompt("try to continue unavailable context", id, "local"), first.token)).status, 404);
+    assert.equal((await request("/prompts", prompt("try to continue unavailable context", id, "local"), first)).status, 404);
   }
-  const desktopHistory = connect(first.token, projectHistoryId, true, true);
+  const desktopHistory = connect(first, projectHistoryId);
   const snapshot = await until("desktop history snapshot", () => desktopHistory.events[0]?.conversation);
   assert.equal(snapshot.turns.length, 30);
   assert.equal(snapshot.olderThan, 5);
   assert.equal(snapshot.readOnly, undefined);
   assert.equal(snapshot.turns.at(-1).reply, "Website research answer 34");
-  const earlier = (await request("/history/" + projectHistoryId + "/before/5", undefined, first.token)).body;
+  const earlier = (await request("/history/" + projectHistoryId + "/before/5", undefined, first)).body;
   assert.deepEqual(earlier.turns.map(({ id }) => id), Array.from({ length: 5 }, (_, index) => projectHistoryId + "-turn-" + index));
   assert.equal(earlier.olderThan, undefined);
-  assert.deepEqual((await request("/capabilities", undefined, first.token)).body, { localExecution: true });
-  assert.deepEqual((await request("/capabilities", undefined, second.token)).body, { localExecution: true });
-  assert.deepEqual((await request("/conversations", undefined, first.token)).body, []);
 
-  const projectReader = connect(second.token, projectHistoryId, true, true);
+  const projectReader = connect(second, projectHistoryId);
   await until("second phone opens the same desktop history", () => projectReader.events[0]?.type === "snapshot");
   const before = await js((id) => window.piBrowser.history.get(id), projectHistoryId);
   const continuation = prompt("continue a desktop project from mobile", projectHistoryId);
-  const [continued, sameRequest] = await Promise.all([request("/prompts", continuation, first.token), request("/prompts", continuation, first.token)]);
+  const [continued, sameRequest] = await Promise.all([request("/prompts", continuation, first), request("/prompts", continuation, first)]);
   assert.equal(continued.status, 200);
   assert.equal(continued.body.conversationId, projectHistoryId);
   assert.deepEqual(sameRequest, continued);
   for (const reader of [desktopHistory, projectReader]) {
     await until("desktop history streams on both phones", () => reader.events.some((event) => event.type === "delta" && event.taskId === continued.body.taskId));
   }
-  assert.deepEqual(await request("/prompts", prompt("a racing follow-up from another phone", projectHistoryId), second.token), { status: 409, body: { error: "busy" } });
-  assert.deepEqual((await request("/requests/" + continuation.requestId, undefined, first.token)).body, continued.body);
-  assert.equal((await request("/requests/" + continuation.requestId, undefined, second.token)).status, 404);
+  assert.deepEqual(await request("/prompts", prompt("a racing follow-up from another phone", projectHistoryId), second), { status: 409, body: { error: "busy" } });
+  assert.deepEqual((await request("/requests/" + continuation.requestId, undefined, first)).body, continued.body);
+  assert.equal((await request("/requests/" + continuation.requestId, undefined, second)).status, 404);
   assert.match(requests.at(-1).messages.findLast(({ role }) => role === "assistant").content, /Website research answer 34/);
   assert.equal(requests.at(-1).turns.length, 36);
   assert.deepEqual(requests.at(-1).tools, []);
@@ -485,51 +494,48 @@ async function main() {
 
   const desktopTurn = await js((file, projectId) => window.piBrowser.agent.prompt("keep running on the desktop", { conversation: file, projectId, mode: "chat", sourceDetached: true }), before.sessionFile, before.project.id);
   await until("desktop turn reaches the model", () => requests.at(-1)?.turns.at(-1)?.includes("keep running on the desktop"));
-  assert.deepEqual(await request("/prompts", prompt("wait for the desktop turn", projectHistoryId), first.token), { status: 409, body: { error: "busy" } });
-  const refreshCode = new Promise((resolve) => desktopHistory.socket.once("close", resolve));
+  assert.deepEqual(await request("/prompts", prompt("wait for the desktop turn", projectHistoryId), first), { status: 409, body: { error: "busy" } });
   await js((task) => window.piBrowser.agent.cancel(task), desktopTurn);
   await until("desktop turn stops", async () => (await js((id) => window.piBrowser.history.get(id), projectHistoryId)).turns.at(-1)?.outcome === "cancelled");
-  assert.equal(await refreshCode, 4411);
-  const reconnectedProject = connect(first.token, projectHistoryId, true, true);
+  assert.equal(await desktopHistory.closed, 4411);
+  const reconnectedProject = connect(first, projectHistoryId);
   await until("desktop project reopens after its desktop turn", () => reconnectedProject.events[0]?.conversation);
-  const localProject = await request("/prompts", prompt("mobile local file", projectHistoryId, "local"), legacyDevice.token);
+  const localProject = await request("/prompts", prompt("mobile local file", projectHistoryId, "local"), second);
   assert.equal(localProject.status, 200);
   await until("local turn completes in the original project", () => reconnectedProject.events.some(({ turn }) => turn?.id === localProject.body.taskId && turn.status === "done"));
   assert.equal(readFileSync(join(before.project.path, "mobile-fixture.txt"), "utf8"), "written by the desktop fixture");
   requests.length = 0;
 
   const initial = prompt("hello from mobile");
-  const [a, b] = await Promise.all([request("/prompts", initial, first.token), request("/prompts", initial, first.token)]);
+  const [a, b] = await Promise.all([request("/prompts", initial, first), request("/prompts", initial, first)]);
   assert.equal(a.status, 200);
   assert.deepEqual(b, a);
   const { conversationId, taskId } = a.body;
-  assert.equal((await request("/prompts", { ...initial, text: "different body" }, first.token)).status, 409);
-  assert.deepEqual((await request("/requests/" + initial.requestId, undefined, first.token)).body, a.body);
-  assert.equal((await request("/conversations/" + conversationId, undefined, second.token)).status, 404);
-  assert.equal((await request("/prompts", { ...prompt("invalid"), mode: "invalid" }, first.token)).status, 400);
+  assert.equal((await request("/prompts", { ...initial, text: "different body" }, first)).status, 409);
+  assert.deepEqual((await request("/requests/" + initial.requestId, undefined, first)).body, a.body);
+  assert.equal((await request("/requests/" + initial.requestId, undefined, second)).status, 404);
+  assert.equal((await request("/prompts", { ...prompt("invalid"), mode: "invalid" }, first)).status, 400);
 
-  const stream = connect(first.token, conversationId);
+  const stream = connect(first, conversationId);
   await until("live partial reply", () => stream.events.some((event) => {
     if (event.type === "delta") return event.taskId === taskId && event.text === "Reply from PI Browser.";
     const turn = event.turn ?? event.conversation?.turns.at(-1);
     return turn?.status === "running" && turn.reply === "Reply from PI Browser.";
   }));
   stream.socket.terminate();
-  const final = await until("settled while phone disconnected", async () => {
-    const { body } = await request("/conversations/" + conversationId, undefined, first.token);
-    return body.turns?.[0]?.status === "done" && body;
-  });
-  assert.equal(final.turns[0].reply, "Reply from PI Browser. Seen 1 user message(s).");
+  await until("settled while phone disconnected", async () =>
+    (await js((id) => window.piBrowser.history.get(id), conversationId)).turns[0]?.outcome === "done");
   assert.equal(requests.length, 1);
   assert.deepEqual(requests[0].tools, []);
-  assert.equal(JSON.stringify(final).includes(profile), false);
 
-  const again = connect(first.token, conversationId);
-  await until("snapshot after reconnect", () => again.events[0]?.conversation?.turns?.[0]?.reply === final.turns[0].reply);
+  const again = connect(first, conversationId);
+  const final = await until("snapshot after reconnect", () => again.events[0]?.conversation);
+  assert.equal(final.turns[0].reply, "Reply from PI Browser. Seen 1 user message(s).");
+  assert.equal(JSON.stringify(final).includes(profile), false);
   const history = await js((id) => window.piBrowser.history.get(id), conversationId);
   assert.equal(history.turns[0].id, taskId);
   assert.ok(history.sessionFile);
-  const follow = await request("/prompts", prompt("continue from mobile", conversationId), first.token);
+  const follow = await request("/prompts", prompt("continue from mobile", conversationId), first);
   assert.equal(follow.body.conversationId, conversationId);
   await until("continued mobile reply", () => again.events.some(({ turn }) => turn?.id === follow.body.taskId && turn.status === "done"));
   assert.equal(requests[1].turns.length, 2);
@@ -541,13 +547,13 @@ async function main() {
 
   await js((url) => window.piBrowser.tabs.create(url), fixtureAddress + "/unrelated");
   await until("unrelated desktop page loaded", () => js(async () => (await window.piBrowser.tabs.list()).some((tab) => tab.title === "unrelated desktop page")));
-  const local = connect(first.token, conversationId, true);
+  const local = connect(first, conversationId);
   await until("detailed snapshot", () => local.events[0]?.conversation?.turns[0]?.mode === "chat");
   const localPrompt = prompt("mobile local browser sign-in", conversationId, "local");
-  const [accepted, duplicate] = await Promise.all([request("/prompts", localPrompt, first.token), request("/prompts", localPrompt, first.token)]);
+  const [accepted, duplicate] = await Promise.all([request("/prompts", localPrompt, first), request("/prompts", localPrompt, first)]);
   assert.equal(accepted.status, 200);
   assert.deepEqual(duplicate, accepted);
-  assert.equal((await request("/prompts", { ...localPrompt, mode: "chat" }, first.token)).status, 409);
+  assert.equal((await request("/prompts", { ...localPrompt, mode: "chat" }, first)).status, 409);
   await until("browser tool on mobile", () => local.events.some(({ turn }) => turn?.id === accepted.body.taskId && turn.progress?.active === "browser"));
   await until("desktop sign-in handoff", () => local.events.some(({ turn }) => turn?.id === accepted.body.taskId && turn.status === "needs-handoff" && turn.progress?.attention === "sign-in"));
   const browserResult = await until("browser tool result", () => requests.findLast((entry) => entry.turns.at(-1) === localPrompt.text && entry.toolResult));
@@ -557,50 +563,47 @@ async function main() {
   assert.ok(browserResult.tools.some(({ function: tool }) => tool.name === (process.platform === "win32" ? "powershell" : "bash")));
   assert.equal(JSON.stringify(local.events).includes(fixtureAddress), false);
   assert.equal(JSON.stringify(local.events).includes("AUTHENTICATION_REQUIRED"), false);
-  assert.equal(JSON.stringify(again.events).includes('"progress"'), false);
+  assert.ok(again.events.some(({ turn }) => turn?.id === accepted.body.taskId && turn.progress?.attention === "sign-in"));
   local.socket.terminate();
-  const resumed = connect(first.token, conversationId, true);
+  const resumed = connect(first, conversationId);
   await until("restored handoff summary", () => resumed.events[0]?.conversation?.turns.at(-1)?.progress?.attention === "sign-in");
-  const localFile = await request("/prompts", prompt("mobile local file", conversationId, "local"), first.token);
+  const localFile = await request("/prompts", prompt("mobile local file", conversationId, "local"), first);
   await until("local file completed", () => resumed.events.some(({ turn }) => turn?.id === localFile.body.taskId && turn.status === "done" && turn.progress?.completed === 1));
   assert.ok(existsSync(join(profile, "mobile-fixture.txt")));
-  const plain = await request("/prompts", prompt("plain after local", conversationId), first.token);
+  const plain = await request("/prompts", prompt("plain after local", conversationId), first);
   await until("chat mode after local", () => resumed.events.some(({ turn }) => turn?.id === plain.body.taskId && turn.status === "done" && turn.mode === "chat"));
   assert.deepEqual(requests.at(-1).tools, []);
 
-  assert.deepEqual(await request("/prompts", localPrompt, first.token), accepted);
+  assert.deepEqual(await request("/prompts", localPrompt, first), accepted);
   const deletable = prompt("local turn whose history is removed", undefined, "local");
-  const created = await request("/prompts", deletable, first.token);
+  const created = await request("/prompts", deletable, first);
   assert.equal(created.status, 200);
-  await until("deletable turn finished", async () => (await request("/conversations/" + created.body.conversationId, undefined, first.token)).body.turns?.at(-1)?.status === "done");
+  await until("deletable turn finished", async () =>
+    (await js((id) => window.piBrowser.history.get(id), created.body.conversationId)).turns.at(-1)?.outcome === "done");
   await js((id) => window.piBrowser.history.delete(id), created.body.conversationId);
-  assert.deepEqual(await request("/requests/" + deletable.requestId, undefined, first.token), { status: 409, body: { error: "uncertain" } });
-  assert.deepEqual(await request("/prompts", deletable, first.token), { status: 409, body: { error: "uncertain" } });
+  assert.deepEqual(await request("/requests/" + deletable.requestId, undefined, first), { status: 409, body: { error: "uncertain" } });
+  assert.deepEqual(await request("/prompts", deletable, first), { status: 409, body: { error: "uncertain" } });
 
-  const held = await request("/prompts", prompt("keep running", conversationId), first.token);
+  const held = await request("/prompts", prompt("keep running", conversationId), first);
   await until("running turn", () => again.events.some((event) => event.type === "delta" && event.taskId === held.body.taskId && event.text.length > 0));
-  assert.equal((await request("/conversations/" + conversationId + "/stop", { taskId: held.body.taskId }, first.token)).status, 200);
+  assert.equal((await request("/conversations/" + conversationId + "/stop", { taskId: held.body.taskId }, first)).status, 200);
   await until("stopped turn", () => again.events.some(({ turn }) => turn?.id === held.body.taskId && turn.status === "cancelled"));
-  const shared = connect(second.token, conversationId, true, true);
+  const shared = connect(second, conversationId);
   await until("second phone sees the first phone's chat", () => shared.events[0]?.conversation?.id === conversationId);
   const sharedRequest = prompt("keep running local", conversationId, "local");
-  const localHeld = await request("/prompts", sharedRequest, second.token);
+  const localHeld = await request("/prompts", sharedRequest, second);
   assert.equal(localHeld.status, 200);
   await until("Local turn started by the non-creator", () => shared.events.some(({ taskId }) => taskId === localHeld.body.taskId));
-  assert.deepEqual((await request("/requests/" + sharedRequest.requestId, undefined, second.token)).body, localHeld.body);
-  const closeCodes = [again, reconnectedProject, shared].map(({ socket }) => new Promise((resolve) => socket.once("close", resolve)));
+  assert.deepEqual((await request("/requests/" + sharedRequest.requestId, undefined, second)).body, localHeld.body);
   await js((id) => window.piBrowser.companion.revoke(id), first.id);
   const runningAfterCreatorRevocation = await js((id) => window.piBrowser.history.get(id), conversationId);
   assert.equal(runningAfterCreatorRevocation.runningTaskId, localHeld.body.taskId);
   await js((id) => window.piBrowser.companion.revoke(id), second.id);
-  assert.deepEqual(await Promise.all(closeCodes), [4401, 4401, 4401]);
+  assert.deepEqual(await Promise.all([again.closed, reconnectedProject.closed, shared.closed]), [4401, 4401, 4401]);
   await until("revoking the actual sender cancels the running Local task", async () => (await js((id) => window.piBrowser.history.get(id), conversationId)).turns.at(-1)?.outcome === "cancelled");
-  assert.equal((await request("/conversations", undefined, first.token)).status, 401);
-  assert.equal((await request("/history", undefined, first.token)).status, 401);
-  assert.equal((await request("/prompts", prompt("revoked Local", undefined, "local"), first.token)).status, 401);
-  assert.deepEqual((await request("/conversations", undefined, legacyDevice.token)).body, []);
-  assert.ok((await request("/history", undefined, legacyDevice.token)).body.conversations.some(({ id, readOnly }) => id === conversationId && !readOnly));
-  console.log("PASS real Electron pairing, streaming continuation of desktop and shared chats, scoped Local tools, receipts, reconnect, and revocation");
+  assert.equal((await request("/history", undefined, first)).status, 401);
+  assert.equal((await request("/prompts", prompt("revoked Local", undefined, "local"), first)).status, 401);
+  console.log("PASS encrypted relay pairing, streaming, scoped Local tools, receipts, reconnect, stop, and revocation");
 }
 
 async function startRelay(port) {

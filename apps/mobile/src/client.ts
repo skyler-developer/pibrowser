@@ -2,16 +2,15 @@ import * as Crypto from "expo-crypto";
 import * as SecureStore from "expo-secure-store";
 import { Platform } from "react-native";
 import {
-  COMPANION_PATH, COMPANION_VERSION, companionCapabilities, companionEndpoint, companionHistoryPage, conversationList, deviceToken, errorResponse, pairStatus,
+  COMPANION_PATH, companionHistoryPage, errorResponse, pairStatus,
   promptReceipt, requestId, serverEvent, turnPage, type CompanionErrorCode, type CompanionEvent, type PromptRequest,
 } from "@pibrowser/companion-protocol";
-import { RELAY_ID, RELAY_SECRET, relayEndpoint, type RelayRequest, type RelayTarget } from "@pibrowser/companion-protocol/relay";
+import { RELAY_ID, RELAY_SECRET, relayEndpoint, type RelayTarget } from "@pibrowser/companion-protocol/relay";
 import { relayComparison, relayDevicePublicKey } from "@pibrowser/companion-protocol/relay-crypto";
 import { openRelay } from "./relay";
 
 export const localPreview = __DEV__ && Platform.OS === "web";
-// The credential is a bearer token for Tailscale or a signing seed for the relay.
-export interface Connection { endpoint: string; token: string; relay?: RelayTarget }
+export interface Connection extends RelayTarget { signingSeed: string }
 
 const credentialKey = "pibrowser-companion-connection";
 const pendingKey = "pibrowser-companion-request";
@@ -42,17 +41,12 @@ export async function loadConnection(): Promise<Connection | null> {
     // A stored value that is not JSON is no connection at all; it must not block the app's start.
     return null;
   }
-  const token = deviceToken.safeParse(value?.token);
-  if (!token.success || typeof value?.endpoint !== "string") return null;
-  if (value.relay !== undefined) {
-    const endpoint = relayEndpoint(value.endpoint, localPreview);
-    const relay = value.relay;
-    if (!endpoint || !relay || typeof relay.desktopId !== "string" || typeof relay.publicKey !== "string" ||
-        !RELAY_ID.test(relay.desktopId) || !RELAY_SECRET.test(relay.publicKey)) return null;
-    return { endpoint, token: token.data, relay: { endpoint, desktopId: relay.desktopId, publicKey: relay.publicKey } };
-  }
-  const endpoint = companionEndpoint(value.endpoint, localPreview);
-  return endpoint ? { endpoint, token: token.data } : null;
+  if (!value) return null;
+  const { desktopId, publicKey, signingSeed } = value;
+  const endpoint = typeof value.endpoint === "string" ? relayEndpoint(value.endpoint, localPreview) : null;
+  if (!endpoint || typeof desktopId !== "string" || !RELAY_ID.test(desktopId) || typeof publicKey !== "string" ||
+      !RELAY_SECRET.test(publicKey) || typeof signingSeed !== "string" || !RELAY_SECRET.test(signingSeed)) return null;
+  return { endpoint, desktopId, publicKey, signingSeed };
 }
 
 export async function saveConnection(connection: Connection | null): Promise<void> {
@@ -69,7 +63,7 @@ export async function loadPending(): Promise<string | null> {
 
 export const savePending = (id: string | null) => write(pendingKey, id);
 
-export async function makeToken(): Promise<string> {
+export async function makeSigningSeed(): Promise<string> {
   return Array.from(await Crypto.getRandomBytesAsync(32), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
@@ -87,9 +81,11 @@ function responseBody(status: number, value: unknown): unknown {
   throw new CompanionError(failure.success ? failure.data.error : "failed");
 }
 
-function relayRequest(target: RelayTarget, seed: string, request: RelayRequest): Promise<unknown> {
+function request(connection: Connection, path: string, body?: unknown): Promise<unknown> {
   return new Promise((resolve, reject) => {
-    const close = openRelay(target, seed, request, (value) => {
+    const close = openRelay(connection, connection.signingSeed, {
+      kind: "request", path: COMPANION_PATH + path, method: body === undefined ? "GET" : "POST", body,
+    }, (value) => {
       close();
       if (!value || typeof value !== "object" || !("kind" in value) || value.kind !== "response" ||
           !("status" in value) || typeof value.status !== "number" || !("body" in value)) {
@@ -102,129 +98,64 @@ function relayRequest(target: RelayTarget, seed: string, request: RelayRequest):
   });
 }
 
-async function json(connection: Connection, path: string, body?: unknown, authorize = true): Promise<unknown> {
-  const method = body === undefined ? "GET" : "POST";
-  if (connection.relay) return relayRequest(connection.relay, connection.token, {
-    kind: "request", path: COMPANION_PATH + path, method, token: relayDevicePublicKey(connection.token), body,
-  });
-  const token = authorize ? connection.token : undefined;
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 10_000);
-  try {
-    const response = await fetch(connection.endpoint + COMPANION_PATH + path, {
-      method,
-      headers: {
-        ...(token ? { Authorization: "Bearer " + token } : {}),
-        ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
-      },
-      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-      credentials: "omit", redirect: "error", signal: controller.signal,
-    });
-    const value: unknown = await response.json().catch(() => null);
-    return responseBody(response.status, value);
-  } finally { clearTimeout(timeout); }
-}
-
 export async function pair(connection: Connection, code: string, name: string) {
-  const { relay } = connection;
-  const token = relay ? relayDevicePublicKey(connection.token) : connection.token;
-  const result = pairStatus.parse(await json(connection, "/pair", { code, name, token }, false));
-  if (relay && result.status === "pending" && result.comparison !== relayComparison(relay.desktopId, relay.publicKey, code, token)) {
-    throw new CompanionError("invalid-invite");
+  const result = pairStatus.parse(await request(connection, "/pair", { code, name }));
+  if (result.status === "pending") {
+    const deviceKey = relayDevicePublicKey(connection.signingSeed);
+    if (result.comparison !== relayComparison(connection.desktopId, connection.publicKey, code, deviceKey)) throw new CompanionError("invalid-invite");
   }
   return result;
 }
 
 export async function list(connection: Connection) {
-  try {
-    const history = companionHistoryPage.parse(await json(connection, "/history"));
-    if (!connection.relay || !history.next) return { conversations: history.conversations, history: history.fullHistory };
-    const entries = new Map(history.conversations.map((entry) => [entry.id, entry]));
-    const cursors = new Set<string>();
-    let cursor: string | undefined = history.next;
-    while (cursor) {
-      if (cursors.has(cursor)) throw new CompanionError("busy");
-      cursors.add(cursor);
-      const next = companionHistoryPage.parse(await json(connection, "/history/page/" + cursor));
-      for (const entry of next.conversations) entries.set(entry.id, entry);
-      cursor = next.next;
-    }
-    return { conversations: [...entries.values()], history: history.fullHistory };
-  } catch (error) {
-    if (!(error instanceof CompanionError) || error.code !== "not-found") throw error;
-    const conversations = conversationList.parse(await json(connection, "/conversations"));
-    return { conversations, history: false };
+  const history = companionHistoryPage.parse(await request(connection, "/history"));
+  const entries = new Map(history.conversations.map((entry) => [entry.id, entry]));
+  const cursors = new Set<string>();
+  let cursor = history.next;
+  while (cursor) {
+    if (cursors.has(cursor)) throw new CompanionError("busy");
+    cursors.add(cursor);
+    const next = companionHistoryPage.parse(await request(connection, "/history/page/" + cursor));
+    for (const entry of next.conversations) entries.set(entry.id, entry);
+    cursor = next.next;
   }
+  return [...entries.values()];
 }
 
 export async function olderTurns(connection: Connection, conversationId: string, before: number) {
-  return turnPage.parse(await json(connection, "/history/" + conversationId + "/before/" + before));
-}
-
-export async function capabilities(connection: Connection) {
-  try {
-    const parsed = companionCapabilities.parse(await json(connection, "/capabilities"));
-    return { localExecution: parsed.localExecution, details: true };
-  } catch (error) {
-    if (error instanceof CompanionError && error.code === "not-found") return { localExecution: false, details: false };
-    throw error;
-  }
+  return turnPage.parse(await request(connection, "/history/" + conversationId + "/before/" + before));
 }
 
 export async function send(connection: Connection, body: PromptRequest) {
-  return promptReceipt.parse(await json(connection, "/prompts", body));
+  return promptReceipt.parse(await request(connection, "/prompts", body));
 }
 
 export async function receipt(connection: Connection, id: string) {
-  return promptReceipt.parse(await json(connection, "/requests/" + id));
+  return promptReceipt.parse(await request(connection, "/requests/" + id));
 }
 
 export async function stop(connection: Connection, conversationId: string, taskId: string): Promise<void> {
-  await json(connection, "/conversations/" + conversationId + "/stop", { taskId });
+  await request(connection, "/conversations/" + conversationId + "/stop", { taskId });
 }
 
-export function subscribe(connection: Connection, conversationId: string, options: { details: boolean; history: boolean }, onEvent: (event: CompanionEvent) => void, onClose: (code: number) => void): () => void {
-  const token = connection.relay ? relayDevicePublicKey(connection.token) : connection.token;
-  const body = { version: COMPANION_VERSION, token, conversationId,
-    ...(options.details ? { details: true } : {}), ...(options.history ? { history: true } : {}) };
-  if (connection.relay) {
-    const closeWith = (code: number) => { close(); onClose(code); };
-    const close = openRelay(connection.relay, connection.token, { kind: "request", method: "POST", path: COMPANION_PATH + "/events", token, body }, (value) => {
-      if (!value || typeof value !== "object" || !("kind" in value)) return closeWith(4426);
-      if (value.kind === "heartbeat") return;
-      if (value.kind === "close" && "code" in value && typeof value.code === "number") return closeWith(value.code);
-      if (value.kind === "response" && "status" in value && typeof value.status === "number") {
-        // A busy desktop or a request that failed on its side is worth retrying; a request it will never accept is not.
-        return closeWith(value.status === 429 ? 1013 : value.status >= 500 ? 1011 : 4426);
-      }
-      if (value.kind !== "event" || !("data" in value)) return closeWith(4426);
-      const event = serverEvent.safeParse(value.data);
-      if (!event.success) return closeWith(4426);
-      onEvent(event.data);
-    }, () => onClose(1006));
-    return close;
-  }
-  const url = connection.endpoint.replace(/^http/, "ws") + COMPANION_PATH + "/events";
-  const socket = new WebSocket(url);
-  const timeout = setTimeout(() => socket.close(), 10_000);
-  let incompatible = false;
-  socket.onopen = () => socket.send(JSON.stringify(body));
-  socket.onmessage = ({ data }) => {
-    try {
-      // A frame this app cannot read is a protocol mismatch, not a hiccup: reconnecting would only
-      // repeat it, so the close says so.
-      if (typeof data !== "string") { incompatible = true; socket.close(); return; }
-      const event = serverEvent.parse(JSON.parse(data));
-      if (event.type === "snapshot") clearTimeout(timeout);
-      onEvent(event);
-    } catch { incompatible = true; socket.close(); }
-  };
-  socket.onclose = (event) => { clearTimeout(timeout); onClose(incompatible ? 4426 : event.code); };
-  socket.onerror = () => socket.close();
-  return () => {
-    clearTimeout(timeout);
-    socket.onclose = null;
-    socket.onmessage = null;
-    socket.close();
-  };
+export function subscribe(connection: Connection, conversationId: string, onEvent: (event: CompanionEvent) => void, onClose: (code: number) => void): () => void {
+  const closeWith = (code: number) => { close(); onClose(code); };
+  const close = openRelay(connection, connection.signingSeed, {
+    kind: "request", method: "POST", path: COMPANION_PATH + "/events", body: { conversationId },
+  }, (value) => {
+    if (!value || typeof value !== "object" || !("kind" in value)) return closeWith(4426);
+    if (value.kind === "heartbeat") return;
+    if (value.kind === "close" && "code" in value && typeof value.code === "number") return closeWith(value.code);
+    if (value.kind === "response" && "status" in value && typeof value.status === "number") {
+      const failure = errorResponse.safeParse("body" in value ? value.body : null);
+      if (failure.success && failure.data.error === "not-found") return closeWith(4404);
+      if (failure.success && failure.data.error === "unauthorized") return closeWith(4401);
+      return closeWith(value.status === 429 ? 1013 : value.status >= 500 ? 1011 : 4426);
+    }
+    if (value.kind !== "event" || !("data" in value)) return closeWith(4426);
+    const event = serverEvent.safeParse(value.data);
+    if (!event.success) return closeWith(4426);
+    onEvent(event.data);
+  }, () => onClose(1006));
+  return close;
 }
