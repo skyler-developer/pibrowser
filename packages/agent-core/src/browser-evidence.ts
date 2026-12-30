@@ -472,3 +472,33 @@ function sameIssue(left: BrowserIssue, right: BrowserIssue): boolean {
 function unique(values: string[]): string[] {
   return [...new Set(values.filter(Boolean))].slice(0, 100);
 }
+
+/** Pages behind tabs the model claimed; they stay the user's and never take a task page's role. */
+const claimedPages = new WeakSet<Page>();
+
+/** Whether a page is the tab behind a claim the model already holds. */
+export function isClaimedPage(page: Page): boolean {
+  return claimedPages.has(page);
+}
+
+/** Marks a page as the tab behind a claim. Closing a claimed tab closes it for real (ADR 0021,
+ * revised 2026-12-30), so a close the model asks for is recorded as a closed page; a claim the user
+ * takes back ends the page object without closing the tab and stays out of the receipt. */
+export function markClaimedPage(page: Page, receipts: BrowserReceiptCollector): void {
+  if (claimedPages.has(page)) return;
+  claimedPages.add(page);
+  receipts.markClaimed(page);
+  const close = page.close.bind(page);
+  page.close = (async (options?: Parameters<Page["close"]>[0]) => {
+    // A page object that already ended closes nothing: the model closed it before (already
+    // recorded) or the user took the claim back and the tab stays open — Playwright resolves
+    // close() without an error on an ended page, so the guard has to come before the call.
+    if (page.isClosed()) return;
+    // Recorded only once the close went through. A claim taken back while the close is in
+    // flight still resolves without an error (Playwright swallows the target-closed error) and
+    // is recorded — a narrow accepted race; the receipt may then name a tab the user navigated
+    // away.
+    await close(options);
+    receipts.markClosing(page);
+  }) as Page["close"];
+}

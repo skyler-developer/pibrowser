@@ -11,7 +11,7 @@ import { test } from "node:test";
 
 register("./ts-resolve.mjs", import.meta.url);
 const { BrowserRepl } = await import("../packages/agent-core/src/browser-repl.ts");
-const { BrowserReceiptCollector, emptyBrowserEvidence, safeBrowserText, safeBrowserUrl } = await import("../packages/agent-core/src/browser-evidence.ts");
+const { BrowserReceiptCollector, emptyBrowserEvidence, markClaimedPage, safeBrowserText, safeBrowserUrl } = await import("../packages/agent-core/src/browser-evidence.ts");
 
 const taskTransport = {
   send: () => assert.fail("this test does not start a browser connection"),
@@ -325,6 +325,56 @@ test("a claimed tab the model closes is a closed page; a claim the user takes ba
   assert.deepEqual(evidence.outcome.closedPages, ["http://fixture.local/claimed", "http://fixture.local/task-page"], "the model's claimed close and a task page's close are reported; a claim the user took back is not");
   assert.deepEqual(evidence.outcome.openedPages, [], "a claimed tab is never reported as opened");
   assert.deepEqual(evidence.outcome.pageRoles.map((entry) => entry.role), ["user-original", "user-original", "scratch"], "claimed tabs keep the user's role");
+});
+
+test("a close of an already-ended claimed page object is not a closed page", async () => {
+  // The user took the claim back: the host ends the page object while the tab stays open, and
+  // Playwright resolves close() without an error on an ended page. The wrapper must not turn
+  // that stale reference into a closed page in the receipt (ADR 0021, revised 2026-12-30).
+  const listeners = new Map();
+  const noop = async () => {};
+  let touched = false;
+  const page = {
+    url: () => "http://fixture.local/claimed",
+    isClosed: () => true,
+    close: async () => { touched = true; },
+    on: (event, handler) => { listeners.set(`claimed ${event}`, handler); },
+    goto: noop, reload: noop, goBack: noop, goForward: noop, waitForNavigation: noop, waitForURL: noop,
+  };
+  const context = { pages: () => [page], on: () => {} };
+  const collector = new BrowserReceiptCollector(context, "scratch");
+  markClaimedPage(page, collector);
+  const mark = collector.begin(page);
+  listeners.get("claimed close")();
+  await page.close();
+  assert.equal(touched, false, "an ended page object is not closed again");
+  assert.deepEqual(collector.finish(mark, undefined).outcome.closedPages, [], "the hand-back's close event is not the model's close");
+});
+
+test("the claimed close wrapper records only a close that reached the tab", async () => {
+  const listeners = new Map();
+  const noop = async () => {};
+  const page = (url, closeImpl) => ({
+    url: () => url,
+    isClosed: () => false,
+    close: closeImpl,
+    on: (event, handler) => { listeners.set(`${url} ${event}`, handler); },
+    goto: noop, reload: noop, goBack: noop, goForward: noop, waitForNavigation: noop, waitForURL: noop,
+  });
+  const live = page("http://fixture.local/live", async () => {});
+  const takenBack = page("http://fixture.local/taken-back", async () => { throw new Error("Target closed"); });
+  const context = { pages: () => [live, takenBack], on: () => {} };
+  const collector = new BrowserReceiptCollector(context, "scratch");
+  markClaimedPage(live, collector);
+  markClaimedPage(takenBack, collector);
+  let mark = collector.begin(live);
+  await live.close();
+  listeners.get("http://fixture.local/live close")();
+  assert.deepEqual(collector.finish(mark, undefined).outcome.closedPages, ["http://fixture.local/live"]);
+  mark = collector.begin(takenBack);
+  await assert.rejects(() => takenBack.close());
+  listeners.get("http://fixture.local/taken-back close")();
+  assert.deepEqual(collector.finish(mark, undefined).outcome.closedPages, [], "a close that threw did not reach the tab");
 });
 
 test("a permission outcome reads as the user's answer only when the user decided", () => {

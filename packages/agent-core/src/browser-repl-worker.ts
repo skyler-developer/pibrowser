@@ -13,6 +13,8 @@ import type { ReplResult, ReplValue } from "./browser-repl.js";
 import {
   BrowserReceiptCollector,
   emptyBrowserEvidence,
+  isClaimedPage,
+  markClaimedPage,
   PRINT_BLOCKED_MARKER,
   type BrowserIssueCode,
   type BrowserPageRole,
@@ -145,24 +147,6 @@ const flushHostEvents = (): void => {
   for (const params of pendingHostEvents.splice(0)) emitHostEvent(params);
 };
 let source: { url: string; title: string } | null = null;
-/** Pages behind tabs the model claimed; they stay the user's and never take a task page's role. */
-const claimedPages = new WeakSet<Page>();
-
-/** Marks a page as the tab behind a claim. Closing a claimed tab closes it for real (ADR 0021,
- * revised 2026-12-30), so a close the model asks for is recorded as a closed page; a claim the user
- * takes back ends the page object without closing the tab and stays out of the receipt. */
-function markClaimed(page: Page, receipts: BrowserReceiptCollector): void {
-  if (claimedPages.has(page)) return;
-  claimedPages.add(page);
-  receipts.markClaimed(page);
-  const close = page.close.bind(page);
-  page.close = (async (options?: Parameters<Page["close"]>[0]) => {
-    // Marked only once the close is accepted: a close that throws (the user took the claim back
-    // meanwhile) must not turn that hand-back into a closed page in a later receipt.
-    await close(options);
-    receipts.markClosing(page);
-  }) as Page["close"];
-}
 
 const artifactsDir = join(taskDir, "browser-artifacts");
 const helpersDir = join(taskDir, "browser-helpers");
@@ -347,14 +331,14 @@ async function markHostClaimedPages(open: readonly Page[], receipts: BrowserRece
   for (const [index, candidate] of open.entries()) {
     const targetId = targetIds[index];
     if (targetId !== undefined && claimedTargets.includes(targetId)) {
-      markClaimed(candidate, receipts);
+      markClaimedPage(candidate, receipts);
     } else if (targetId !== undefined) {
       knownTaskAddresses.add(candidate.url());
     }
   }
   for (const candidate of open) {
-    if (claimedPages.has(candidate) || !claimedUrls.includes(candidate.url()) || knownTaskAddresses.has(candidate.url())) continue;
-    markClaimed(candidate, receipts);
+    if (isClaimedPage(candidate) || !claimedUrls.includes(candidate.url()) || knownTaskAddresses.has(candidate.url())) continue;
+    markClaimedPage(candidate, receipts);
   }
 }
 
@@ -426,7 +410,7 @@ async function evaluate({ code, requestId, source: original }: RunMessage): Prom
           if (scope === "source") throw new Error("The original tab is kept anyway; setPageRole applies to task pages only.");
           const target = selected ?? selectedPage();
           if (!target || !pages().includes(target)) throw new Error("setPageRole expects the current page or a Page returned by pages().");
-          if (claimedPages.has(target)) throw new Error("A claimed tab keeps the user's role; setPageRole applies to task pages only.");
+          if (isClaimedPage(target)) throw new Error("A claimed tab keeps the user's role; setPageRole applies to task pages only.");
           receipts.setRole(role, target);
           return target;
         },
@@ -448,7 +432,7 @@ async function evaluate({ code, requestId, source: original }: RunMessage): Prom
             ...await Promise.all(pages().map(async (open): Promise<TabEntry> => ({
               url: open.url() || "about:blank",
               title: (await tabTitle(open)).slice(0, 200),
-              role: claimedPages.has(open) ? "user-original" : receipts.roleOf(open),
+              role: isClaimedPage(open) ? "user-original" : receipts.roleOf(open),
               original: false,
             }))),
             ...tabs.map((tab): TabEntry => ({ tabId: tab.tabId, url: tab.url, title: tab.title.slice(0, 200), role: "user-original", original: false, claimable: tab.claimable, ...(tab.reason ? { reason: tab.reason } : {}) })),
@@ -466,7 +450,7 @@ async function evaluate({ code, requestId, source: original }: RunMessage): Prom
           // drifted, and for a tab this connection already held a single address match.
           const deadline = Date.now() + (held ? 0 : 5000);
           const asked = new WeakSet<Page>();
-          const adopt = (page: Page) => { markClaimed(page, receipts); return page; };
+          const adopt = (page: Page) => { markClaimedPage(page, receipts); return page; };
           for (;;) {
             const open = pages();
             const byIdentity = open.find((candidate) => identity.cachedTargetId(candidate) === targetId);

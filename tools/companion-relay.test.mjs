@@ -8,6 +8,7 @@ import { createCompanionRelay } from "./companion-relay.mjs";
 
 register("./ts-resolve.mjs", import.meta.url);
 const { createRelayHandshake, keyToHex, relayComparison, relayDevicePublicKey, relayKeyPair } = await import("../packages/companion-protocol/src/relay-crypto.ts");
+const { RELAY_BODY_LIMIT, RELAY_FRAME_LIMIT } = await import("../packages/companion-protocol/src/relay.ts");
 const { COMPANION_VERSION, pairingLink, readPairingLink } = await import("../packages/companion-protocol/src/index.ts");
 
 const desktopId = "a".repeat(48);
@@ -62,6 +63,22 @@ test("relay encryption authenticates the desktop key and rejects replay, tamperi
   assert.throws(() => wrongOrigin.receiver.open(wrongOrigin.sender.seal(request)));
   const lowOrder = createRelayHandshake("desktop", desktopId, randomBytes, privateKey, target.endpoint);
   assert.throws(() => lowOrder.finish("H" + "0".repeat(64)));
+});
+
+test("the frame limit admits the largest body seal accepts", () => {
+  const phone = createRelayHandshake("phone", desktopId, randomBytes, publicKey, target.endpoint);
+  const desktop = createRelayHandshake("desktop", desktopId, randomBytes, privateKey, target.endpoint);
+  const sender = phone.finish(desktop.hello);
+  const receiver = desktop.finish(phone.hello);
+  // seal accepts at most RELAY_BODY_LIMIT/2 UTF-16 code units of JSON text; that body's frame is
+  // exactly the limit (ceil(4n/3) is the exact unpadded base64url length), so the largest message
+  // must still open on the other side.
+  const message = { pad: "x".repeat(RELAY_BODY_LIMIT / 2 - 10) };
+  assert.equal(JSON.stringify(message).length, RELAY_BODY_LIMIT / 2);
+  const sealed = sender.seal(message);
+  assert.equal(sealed.length, RELAY_FRAME_LIMIT);
+  assert.deepEqual(receiver.open(sealed), message);
+  assert.throws(() => sender.seal({ pad: "x".repeat(RELAY_BODY_LIMIT / 2 - 9) }));
 });
 
 test("relay only registers authorized desktops, isolates routes, and forwards opaque frames", { timeout: 7000 }, async () => {

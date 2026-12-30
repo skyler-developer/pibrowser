@@ -4,6 +4,8 @@ export const RELAY_ID = /^[0-9a-f]{48}$/;
 export const RELAY_SECRET = /^[0-9a-f]{64}$/;
 export const RELAY_SIGNATURE = /^[0-9a-f]{128}$/;
 export const RELAY_BODY_LIMIT = 4 * 1024 * 1024;
+/** The largest frame seal emits: unpadded base64url of the UTF-16LE body plus secretbox's 16-byte
+ * tag. ceil(4n/3) is the exact unpadded base64 length (ceil(n/3)*4 would be the padded one). */
 export const RELAY_FRAME_LIMIT = Math.ceil((RELAY_BODY_LIMIT + 16) * 4 / 3);
 export const RELAY_REQUEST_LIMIT = 256 * 1024;
 export const RELAY_TIMEOUT_MS = 15_000;
