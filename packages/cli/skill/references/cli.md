@@ -73,8 +73,11 @@ script is rejected. Use a new unique ID for every new action or cleanup round; a
 as `cleanup` crosses rounds and replays an old receipt. A read run
 (`--effect read`) is not idempotent, and a failed one gets no may-have-applied-changes warning; a failed
 mutation's last message line states whether the script sent any input to a page.
-`--timeout-ms` only bounds how long this call waits for the receipt — the script keeps running;
-poll with `receipt`. The CLI itself also has a bounded client wait (server wait plus 15 s grace;
+`--timeout-ms` primarily bounds how long this call waits for the receipt (default 20 s) — when the
+wait expires the script keeps running, so poll with `receipt`. It also affects execution: a
+script runs up to 120 s by default, and a `--timeout-ms` above 120 s raises that call's execution
+deadline, up to the 200 s argument maximum — values at or below 120 s never shorten execution. The
+CLI itself also has a bounded client wait (server wait plus 15 s grace;
 30 s for control commands and 120 s for `finish`): if the browser answers nothing it exits 2 with
 `CLI_TRANSPORT_ERROR` and names the next check instead of hanging forever. The script may still be
 running, so query its receipt or `diagnose` before repeating any mutation.
