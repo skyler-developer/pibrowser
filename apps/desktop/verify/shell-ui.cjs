@@ -5539,7 +5539,9 @@ async function verifyMarkdownBlocks(window, js) {
 
 // The omnibox suggestions dropdown hangs into the page area, so it is drawn in its own native view stacked
 // above the tab view. The shell keeps the rows, the keyboard and the focus; the view only reports
-// pointer intent, and stale reports about replaced rows are dropped.
+// pointer intent, and stale reports about replaced rows are dropped. Hovering a row is a state of the
+// row itself: it highlights the row and shows a visit's remove control without moving the keyboard's
+// row or the field.
 async function verifyOmniboxSuggestions(window, js) {
   const pageUrl = pathToFileURL(join(__dirname, "pages", "tab-a.html")).href;
   await js((url) => window.piBrowser.tabs.create(url), pageUrl);
@@ -5570,8 +5572,9 @@ async function verifyOmniboxSuggestions(window, js) {
   const focusedInput = () => js(() => document.activeElement?.matches(".omnibox input"));
   const shownRows = (view) => view.webContents.executeJavaScript(`[...document.querySelectorAll(".suggest-row")].map((row) => ({
     text: row.querySelector(".suggest-text").textContent, bold: row.querySelector(".suggest-text b")?.textContent ?? null,
-    detail: row.querySelector(".suggest-detail")?.textContent ?? "", on: row.classList.contains("on"), history: row.classList.contains("kind-history"),
-    remove: Boolean(row.querySelector(".suggest-remove")), switchTab: Boolean(row.querySelector(".suggest-switch")),
+    detail: row.querySelector(".suggest-detail")?.textContent ?? "", on: row.classList.contains("on"), hover: row.matches(":hover"),
+    history: row.classList.contains("kind-history"), switchTab: Boolean(row.querySelector(".suggest-switch")),
+    remove: (() => { const control = row.querySelector(".suggest-remove"); return Boolean(control) && getComputedStyle(control).display !== "none"; })(),
   }))`);
   // Row i of the view sits at 4px padding + i * 38px + half a row (the `.suggestions` and `.suggest-row` rules).
   const rowY = (index) => Math.round(4 + index * 38 + 19);
@@ -5592,10 +5595,26 @@ async function verifyOmniboxSuggestions(window, js) {
     assert.fail(`timed out: hovering row ${index}`);
   };
   const activeTabId = () => js(async () => (await window.piBrowser.tabs.list()).find((tab) => tab.active)?.id);
+  // Rows that change under the pointer drop the report that would freeze them, so wait until the
+  // expected rows have been in place for a moment before moving onto one.
+  const settledRows = async (expected) => {
+    let previous = "";
+    let stableSince = 0;
+    await until(`the rows settle as ${expected}`, async () => {
+      const view = suggestionView();
+      if (!view) return false;
+      const texts = (await shownRows(view)).map((row) => row.text).join();
+      if (texts !== previous) { previous = texts; stableSince = Date.now(); return false; }
+      return texts === expected && Date.now() - stableSince >= 400;
+    });
+  };
   const rows = [
     { kind: "history", text: "pibrowser first page", url: "https://first.example/", id: 11 },
     { kind: "history", text: "pibrowser second page", url: "https://second.example/oab", id: 12 },
     { kind: "history", text: "pibrowser open page", url: pageUrl, id: 13 },
+    // Only the later "oa" query matches this visit, so the click-away checks still see a visit that
+    // merely contains the typed text after the removal cases above have taken the other three.
+    { kind: "history", text: "other page", url: "https://other.example/oab", id: 14 },
   ];
   const removed = [];
   ipcMain.removeHandler("omnibox:suggest");
@@ -5626,13 +5645,18 @@ async function verifyOmniboxSuggestions(window, js) {
     assert.equal(bounds.height, 8 + 38 * 5, "the view is as tall as its rows");
     assert(await view.webContents.executeJavaScript('!window.piBrowser && document.querySelector("[role=listbox]").getAttribute("aria-label") === "地址与搜索建议"'),
       "the suggestions view has the listbox and no shell APIs");
-    assert.deepEqual(await shownRows(view), [
-      { text: "pibrowser", bold: null, detail: "", on: false, history: false, remove: false, switchTab: false },
-      { text: "pibrowser first page", bold: "pibrowser", detail: " - first.example", on: true, history: true, remove: true, switchTab: false },
-      { text: "pibrowser second page", bold: "pibrowser", detail: " - second.example/oab", on: false, history: true, remove: false, switchTab: false },
-      { text: "pibrowser open page", bold: "pibrowser", detail: ` - ${pageUrl}`, on: false, history: true, remove: false, switchTab: false },
-      { text: "pibrowser engine suggestion", bold: "pibrowser", detail: " - Microsoft Bing 搜索", on: false, history: false, remove: false, switchTab: false },
-    ], "typed-text row, titled visits with their address (the current tab's own page is not an open tab), the engine suggestion with the engine's name last, the first visit highlighted and the only one with a remove button; the field keeps the typed text because no row starts with it");
+    // The pointer is not part of this snapshot: the remove control follows the highlighted row and
+    // any row the pointer happens to rest on, which is asserted right after.
+    const firstRows = await shownRows(view);
+    assert.deepEqual(firstRows.map(({ remove, hover, ...row }) => row), [
+      { text: "pibrowser", bold: null, detail: "", on: false, history: false, switchTab: false },
+      { text: "pibrowser first page", bold: "pibrowser", detail: " - first.example", on: true, history: true, switchTab: false },
+      { text: "pibrowser second page", bold: "pibrowser", detail: " - second.example/oab", on: false, history: true, switchTab: false },
+      { text: "pibrowser open page", bold: "pibrowser", detail: ` - ${pageUrl}`, on: false, history: true, switchTab: false },
+      { text: "pibrowser engine suggestion", bold: "pibrowser", detail: " - Microsoft Bing 搜索", on: false, history: false, switchTab: false },
+    ], "typed-text row, titled visits with their address (the current tab's own page is not an open tab), the engine suggestion with the engine's name last and the first visit highlighted; the field keeps the typed text because no row starts with it");
+    assert.deepEqual(firstRows.map((row) => row.remove), firstRows.map((row) => row.history && (row.on || row.hover)),
+      "only the highlighted visit and a visit under the pointer show a remove control");
     assert.equal(await js(() => document.querySelector(".omnibox input").value), "pibrowser", "a visit that does not start with the typed text leaves the field alone");
     assert(await view.webContents.executeJavaScript('document.querySelector(".suggest-row.kind-search .suggest-text").textContent === "pibrowser" && Boolean(document.querySelector(".suggest-row.kind-search .suggest-icon svg")) && Boolean(document.querySelector(".suggest-row.kind-history .suggest-icon svg"))'),
       "the typed-text row and visits have their icons");
@@ -5646,17 +5670,32 @@ async function verifyOmniboxSuggestions(window, js) {
       (await shownRows(suggestionView())).map((row) => row.on).join() === "false,false,false,true,false");
     const view2 = suggestionView();
     await hoverRow(view2, 4);
-    await until("hovering the engine suggestion moves the highlight through the shell", async () =>
-      (await shownRows(view2)).map((row) => row.on).join() === "false,false,false,false,true");
+    // Hover is the row's own state, as in Chrome: the keyboard keeps its row and the field keeps the
+    // address of the visit it moved to, so a pointer passing over the list never rewrites the field.
+    await until("hovering the engine suggestion highlights only the row under the pointer", async () => {
+      const rows = await shownRows(view2);
+      return rows.map((row) => row.on).join() === "false,false,false,true,false" &&
+        rows.map((row) => row.hover).join() === "false,false,false,false,true";
+    });
+    assert.equal(await js(() => document.querySelector(".omnibox input").value), pageUrl,
+      "hovering a row leaves the field with the keyboard's row");
     assert(await focusedInput(), "hovering the suggestions keeps keyboard focus in the address bar");
-    await hoverRow(view2, 4);
-    await until("the engine suggestion is highlighted again before the click", async () =>
-      (await shownRows(view2)).map((row) => row.on).join() === "false,false,false,false,true");
+    // The keyboard moves on from its own row, not from the row under the pointer.
+    await key("ArrowDown");
+    await until("ArrowDown moves the highlight to the engine suggestion and the field shows it", async () =>
+      (await shownRows(view2)).map((row) => row.on).join() === "false,false,false,false,true" &&
+      await js(() => document.querySelector(".omnibox input").value === "pibrowser engine suggestion"));
+    // Back on the keyboard's own row, so the click below opens the pointer's row and not it.
+    await key("ArrowUp");
+    await until("ArrowUp returns the highlight to the open page's visit and the field shows its address", async () =>
+      (await shownRows(view2)).map((row) => row.on).join() === "false,false,false,true,false" &&
+      await js((value) => document.querySelector(".omnibox input").value === value, pageUrl));
     const navigated = new Promise((resolve) => page.webContents.once("did-start-navigation", (_event, url) => resolve(url)));
     view2.webContents.sendInputEvent({ type: "mouseDown", button: "left", clickCount: 1, x: 40, y: rowY(4) });
     view2.webContents.sendInputEvent({ type: "mouseUp", button: "left", clickCount: 1, x: 40, y: rowY(4) });
     // The network is not part of this check: the navigation starting is the proof of the click.
-    assert.equal(await navigated, "https://www.google.com/search?q=pibrowser%20engine%20suggestion", "clicking a search suggestion searches for it");
+    assert.equal(await navigated, "https://www.google.com/search?q=pibrowser%20engine%20suggestion",
+      "clicking the search suggestion under the pointer searches for it, not the keyboard's row");
     page.webContents.stop();
     await until("the chosen suggestion closes the suggestions view", async () => !suggestionView()?.getVisible() && !(await focusedInput()));
     // The stopped navigation settles on an error page; its address change would otherwise re-run the
@@ -5675,6 +5714,7 @@ async function verifyOmniboxSuggestions(window, js) {
     assert.notEqual(otherTabId, originalTabId, "the second tab opened");
     // The visit matches the open tab by the tab's own address.
     rows[2].url = await js(async (id) => (await window.piBrowser.tabs.list()).find((tab) => tab.id === id)?.url, otherTabId);
+    const openUrl = rows[2].url;
     await js((id) => window.piBrowser.tabs.activate(id), originalTabId);
     await until("the original tab is active again", async () => (await activeTabId()) === originalTabId && page.getVisible());
     // The pointer rested on the dropdown's earlier position, and a hover freezes the rows; move it onto
@@ -5687,31 +5727,63 @@ async function verifyOmniboxSuggestions(window, js) {
       const reopened = suggestionView();
       return reopened?.getVisible() && await reopened.webContents.executeJavaScript('document.querySelectorAll(".suggest-row").length === 5');
     });
-    // Rows that change under the pointer make the shell drop the hover, so wait until the final rows
-    // have been in place for a moment before moving onto one.
-    let previous = "";
-    let stableSince = 0;
-    await until("the reopened rows settle", async () => {
-      const texts = (await shownRows(suggestionView())).map((row) => row.text).join();
-      if (texts !== previous) { previous = texts; stableSince = Date.now(); return false; }
-      return texts.endsWith("pibrowser open page,pibrowser engine suggestion") && Date.now() - stableSince >= 400;
-    });
+    await settledRows("pibrowser,pibrowser first page,pibrowser second page,pibrowser open page,pibrowser engine suggestion");
     await shownRows(suggestionView());
-    await hoverRow(suggestionView(), 1);
-    await until("hovering the first visit highlights it", async () => (await shownRows(suggestionView()))[1].on === true);
-    await until("the hovered visit shows its remove button", async () => (await shownRows(suggestionView()))[1].remove === true);
-    await suggestionView().webContents.executeJavaScript('document.querySelector(".suggest-row.on .suggest-remove").click()');
+    // A visit under the pointer shows its remove control, while the keyboard's row stays the default
+    // first match and the field keeps the typed text.
+    await hoverRow(suggestionView(), 2);
+    await until("hovering a visit shows its remove control without moving the highlight", async () => {
+      const rows = await shownRows(suggestionView());
+      return rows.map((row) => row.on).join() === "false,true,false,false,false" &&
+        rows.map((row) => row.remove).join() === "false,true,true,false,false" &&
+        rows.map((row) => row.hover).join() === "false,false,true,false,false";
+    });
+    assert.equal(await js(() => document.querySelector(".omnibox input").value), "pibrowser",
+      "hovering a row never fills the field with it");
+    await suggestionView().webContents.executeJavaScript('document.querySelectorAll(".suggest-row")[2].querySelector(".suggest-remove").click()');
     await until("the row's remove button deletes that history entry and row", async () =>
-      (await shownRows(suggestionView())).map((row) => row.text).join() === "pibrowser,pibrowser second page,pibrowser open page,pibrowser engine suggestion");
-    assert.deepEqual(removed, [11], "removal goes through the history store");
+      (await shownRows(suggestionView())).map((row) => row.text).join() === "pibrowser,pibrowser first page,pibrowser open page,pibrowser engine suggestion");
+    assert.deepEqual(removed, [12], "removal goes through the history store");
     // A press in the view moved native focus to it; the shell must hold it again for typing and keys.
     await until("removing a row returns keyboard focus to the address bar", () => js(() => document.hasFocus() && document.activeElement?.matches(".omnibox input")));
     // With the visit gone the first match is highlighted again, while the field keeps the typed text.
     assert(await js(() => document.querySelector(".omnibox input").value === "pibrowser"), "returning focus keeps the typed draft");
-    await shownRows(suggestionView());
-    await hoverRow(suggestionView(), 2);
-    await until("hovering the open page's row highlights it", async () => (await shownRows(suggestionView()))[2].on === true);
-    await suggestionView().webContents.executeJavaScript('document.querySelector(".suggest-row.on .suggest-switch").click()');
+
+    // The keyboard's row below the one the pointer removes moves up with it and keeps the field.
+    await key("ArrowDown");
+    await until("ArrowDown highlights the open page's visit and the field shows its address", async () =>
+      (await shownRows(suggestionView())).map((row) => row.on).join() === "false,false,true,false" &&
+      await js((value) => document.querySelector(".omnibox input").value === value, openUrl));
+    await hoverRow(suggestionView(), 1);
+    await until("hovering the visit above the keyboard's row shows its remove control and leaves the keyboard's row alone", async () => {
+      const rows = await shownRows(suggestionView());
+      return rows.map((row) => row.on).join() === "false,false,true,false" &&
+        rows.map((row) => row.remove).join() === "false,true,true,false" &&
+        rows.map((row) => row.hover).join() === "false,true,false,false";
+    });
+    await suggestionView().webContents.executeJavaScript('document.querySelectorAll(".suggest-row")[1].querySelector(".suggest-remove").click()');
+    await until("removing the visit above the keyboard's row keeps the keyboard on its own row", async () => {
+      const rows = await shownRows(suggestionView());
+      return rows.map((row) => row.text).join() === "pibrowser,pibrowser open page,pibrowser engine suggestion" &&
+        rows.map((row) => row.on).join() === "false,true,false";
+    });
+    assert.equal(await js(() => document.querySelector(".omnibox input").value), openUrl,
+      "the field keeps the keyboard's row when another row is removed");
+    assert.deepEqual(removed, [12, 11], "removal goes through the history store");
+    await until("removing a row returns keyboard focus to the address bar", () => js(() => document.hasFocus() && document.activeElement?.matches(".omnibox input")));
+
+    // The typed-text row takes the keyboard back, so the pointer's row is not the keyboard's row.
+    await key("ArrowUp");
+    await until("ArrowUp highlights the typed-text row and the field shows the typed text", async () =>
+      (await shownRows(suggestionView())).map((row) => row.on).join() === "true,false,false" &&
+      await js(() => document.querySelector(".omnibox input").value === "pibrowser"));
+    await hoverRow(suggestionView(), 1);
+    await until("the open page's row under the pointer offers the switch, the typed-text row stays highlighted", async () => {
+      const rows = await shownRows(suggestionView());
+      return rows[1].switchTab === true && rows.map((row) => row.on).join() === "true,false,false" &&
+        rows.map((row) => row.hover).join() === "false,true,false";
+    });
+    await suggestionView().webContents.executeJavaScript('document.querySelectorAll(".suggest-row")[1].querySelector(".suggest-switch").click()');
     await new Promise((resolve) => setTimeout(resolve, 500));
     await until("the switch button activates the tab that already shows the page and closes the suggestions", async () =>
       (await activeTabId()) === otherTabId && !suggestionView()?.getVisible() && !(await focusedInput()));
@@ -5720,7 +5792,31 @@ async function verifyOmniboxSuggestions(window, js) {
 
     await type("pibrowser");
     await until("typing reopens the suggestions view after the switch", async () => suggestionView()?.getVisible());
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    await settledRows("pibrowser,pibrowser open page,pibrowser engine suggestion");
+    // Removing the keyboard's own row leaves no row to stay on: it falls back to the default match.
+    await key("ArrowUp");
+    await until("ArrowUp highlights the typed-text row", async () =>
+      (await shownRows(suggestionView())).map((row) => row.on).join() === "true,false,false");
+    await key("ArrowDown");
+    await until("ArrowDown highlights the open page's visit and the field shows its address", async () =>
+      (await shownRows(suggestionView())).map((row) => row.on).join() === "false,true,false" &&
+      await js((value) => document.querySelector(".omnibox input").value === value, openUrl));
+    await hoverRow(suggestionView(), 1);
+    await until("hovering the keyboard's own row shows its remove control", async () => {
+      const rows = await shownRows(suggestionView());
+      return rows.map((row) => row.on).join() === "false,true,false" && rows[1].remove === true &&
+        rows.map((row) => row.hover).join() === "false,true,false";
+    });
+    await suggestionView().webContents.executeJavaScript('document.querySelectorAll(".suggest-row")[1].querySelector(".suggest-remove").click()');
+    await until("removing the keyboard's own row falls back to the default match", async () => {
+      const rows = await shownRows(suggestionView());
+      return rows.map((row) => row.text).join() === "pibrowser,pibrowser engine suggestion" &&
+        rows.map((row) => row.on).join() === "false,true";
+    });
+    assert.equal(await js(() => document.querySelector(".omnibox input").value), "pibrowser",
+      "the field goes back to the typed text once the keyboard's row is gone (type() allows no inline completion)");
+    assert.deepEqual(removed, [12, 11, 13], "removal goes through the history store");
+    await until("removing a row returns keyboard focus to the address bar", () => js(() => document.hasFocus() && document.activeElement?.matches(".omnibox input")));
     await key("Escape");
     await until("Escape closes the suggestions and keeps the typed text", async () => !suggestionView()?.getVisible() &&
       await js(() => document.querySelector(".omnibox input").value === "pibrowser"));
@@ -5796,6 +5892,30 @@ async function verifyOmniboxSuggestions(window, js) {
     await js(() => window.dispatchEvent(new Event("blur")));
     await closed("the window losing focus closes the suggestions");
     await js(() => document.querySelector(".omnibox input").blur());
+
+    // Shift+Backspace removes the keyboard's own row, which leaves no row to stay on.
+    await js(() => document.querySelector(".omnibox input").focus());
+    await type("oa");
+    await settledRows("oa,other page,pibrowser engine suggestion");
+    await key("ArrowUp");
+    await until("ArrowUp highlights the typed-text row", async () =>
+      (await shownRows(suggestionView())).map((row) => row.on).join() === "true,false,false");
+    await key("ArrowDown");
+    await until("ArrowDown highlights the visit whose address merely contains the text and the field shows it", async () =>
+      (await shownRows(suggestionView())).map((row) => row.on).join() === "false,true,false" &&
+      await js((value) => document.querySelector(".omnibox input").value === value, "https://other.example/oab"));
+    await js(() => document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Backspace", shiftKey: true, bubbles: true, cancelable: true })));
+    await until("Shift+Backspace removes the keyboard's row and falls back to the default match", async () => {
+      const rows = await shownRows(suggestionView());
+      return rows.map((row) => row.text).join() === "oa,pibrowser engine suggestion" &&
+        rows.map((row) => row.on).join() === "false,true";
+    });
+    assert.equal(await js(() => document.querySelector(".omnibox input").value), "oa",
+      "the field goes back to the typed text once the keyboard's row is gone (type() allows no inline completion)");
+    assert.deepEqual(removed, [12, 11, 13, 14], "removal goes through the history store");
+    await key("Escape");
+    await until("Escape closes the suggestions", async () => !suggestionView()?.getVisible());
+
     // The keyboard follows the navigation, as in Chrome: an internal page and a failed navigation's
     // error page are drawn by the shell, so the keyboard stays with it instead of a hidden view.
     const addressEnter = (text, held) => js(([value, keys]) => {
@@ -5846,7 +5966,7 @@ async function verifyOmniboxSuggestions(window, js) {
         if (tab.url !== url) await window.piBrowser.tabs.close(tab.id);
       }
     }, pageUrl);
-    console.log("PASS: omnibox suggestions render above the page in a native view with Chrome's rows (typed-text search, engine name on the first suggestion, titled visits with their address, switch to an open tab, remove on the highlighted visit); keyboard, hover, click, Escape, chrome click, page focus and window blur");
+    console.log("PASS: omnibox suggestions render above the page in a native view with Chrome's rows (typed-text search, engine name on the first suggestion, titled visits with their address, switch to an open tab, remove on the highlighted or hovered visit); keyboard, hover that never fills the field, click, Escape, chrome click, page focus and window blur");
   } finally {
     ipcMain.removeHandler("omnibox:suggest");
     ipcMain.removeHandler("omnibox:search-suggest");

@@ -263,14 +263,16 @@ export function AddressBar({ active, tabs, showFullUrls, bookmarked, translation
     if (target.trim()) void window.piBrowser.tabs.navigate(target, disposition);
   };
 
-  const removeRow = async (row: Row) => {
+  const removeRow = async (row: Row, index: number) => {
     if (row.kind !== "history" || row.id < 0) return;
     const seq = ++requestSeq.current;
     try {
       await window.piBrowser.omnibox.removeHistory(row.id);
       if (!mounted.current || seq !== requestSeq.current) return;
       setSuggestions((current) => current.filter((existing) => existing.kind !== "history" || existing.id !== row.id));
-      setSelected(null);
+      // The keyboard keeps its row when another one goes: rows under the removed one move up with it,
+      // and only the keyboard's own row falls back to the default match.
+      setSelected((current) => (current === null || current === index ? null : current > index ? current - 1 : current));
     } catch { /* Leave the row available to retry if removal fails. */ }
   };
 
@@ -344,7 +346,7 @@ export function AddressBar({ active, tabs, showFullUrls, bookmarked, translation
     }
     if (event.key === "Backspace" && event.shiftKey && open && current?.kind === "history") {
       event.preventDefault();
-      void removeRow(current);
+      void removeRow(current, chosen);
     }
   };
 
@@ -449,12 +451,15 @@ export function AddressBar({ active, tabs, showFullUrls, bookmarked, translation
     // A report about rows the shell has since replaced must not land on the row now at that index.
     const current = (version: number, index: number) =>
       latest.current.rowsVersion === version ? latest.current.list[index] : undefined;
-    const hover = window.piBrowser.shell.onOmniboxPopupHover((version, index) => {
-      if (latest.current.rowsVersion === version) { ++requestSeq.current; setSelected(index); }
+    // A pointer entering a row only freezes the rows, so a late answer cannot move the row it is about
+    // to click. Hover never selects: the keyboard owns the highlighted row and the field's content,
+    // and the row under the pointer is styled by the suggestions view itself (Chrome's hover state).
+    const hover = window.piBrowser.shell.onOmniboxPopupHover((version) => {
+      if (latest.current.rowsVersion === version) ++requestSeq.current;
     });
     const remove = window.piBrowser.shell.onOmniboxPopupRemove((version, index) => {
       const row = current(version, index);
-      if (row) void latest.current.removeRow(row);
+      if (row) void latest.current.removeRow(row, index);
     });
     const chooseRow = window.piBrowser.shell.onOmniboxPopupChoose((version, index, disposition) => {
       const row = current(version, index);
@@ -688,7 +693,9 @@ export function SiteInfoPanel({ host, secure, onClose }: { host: string; secure:
 
 /** The omnibox suggestions in their own native view (matrix D4), stacked above the page by the main
  * process. It only renders the state the shell sends and reports pointer intent back; keyboard input
- * and focus stay in the shell's address bar. */
+ * and focus stay in the shell's address bar. The row under the pointer is a state of the row itself
+ * (CSS), as in Chrome: hovering highlights it and shows a visit's remove control, but never moves
+ * the keyboard's row and never changes the address field. */
 export function OmniboxSuggestions() {
   const [state, setState] = useState<OmniboxPopupState | null>(null);
   const popup = window.piBrowserOmniboxPopup;
@@ -732,11 +739,13 @@ export function OmniboxSuggestions() {
               {t("切换到这个标签页", "Switch to this tab")}
             </button>
           ) : null}
-          {row.kind === "history" && index === state.selected ? (
+          {row.kind === "history" ? (
             <button
               className="suggest-remove"
               aria-label={t("从历史记录移除", "Remove from history")}
-              title={t("从历史记录移除（Shift+Backspace）", "Remove from history (Shift+Backspace)")}
+              title={index === state.selected
+                ? t("从历史记录移除（Shift+Backspace）", "Remove from history (Shift+Backspace)")
+                : t("从历史记录移除", "Remove from history")}
               tabIndex={-1}
               onMouseDown={(event) => event.preventDefault()}
               onClick={(event) => {
