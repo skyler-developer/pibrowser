@@ -18,8 +18,8 @@
 ## 决策
 
 1. **形态与范围：伴侣预览，桌面是唯一事实源。** 手机是桌面内置 Agent 的远程对话面：Agent、会话、模型与项目配置全部留在桌面；手机只发送文本、接收有界回复与进度、停止任务。桌面须联网、保持唤醒并保留普通窗口——手机本机执行是「让电脑干活」，不是把执行搬到手机。完整手机浏览器仍按 PRD §3.2 排除。
-2. **落点：两个新顶层位置 + 桌面宿主。** `apps/mobile`（私有包 `@pibrowser/mobile`，Expo + React Native，覆盖 iOS / Android，开发期有本地 Expo Web 预览；只依赖 `@pibrowser/companion-protocol` 与 Expo / RN 本身）；`packages/companion-protocol`（版本化消息契约：zod schema、端点校验、配对深链编解码、中继加密；依赖 zod 与 tweetnacl / @noble/hashes / @scure/base 三个纯 JS 包，无平台依赖，不反向依赖 Electron 或桌面模块，包边界由 `tools/boundary-rules.test.mjs` 执行）；桌面宿主在 `apps/desktop/src/main/companion.ts`（Electron main 进程：配对、中继连接、任务提交与事件转发——不经 agent utility process，浏览器执行沿用 ADR 0003 的既有链路）。
-3. **传输与网络边界。** 手机连接默认关闭。桌面和手机分别向用户自建的中继发起出站 WebSocket 连接。桌面限制请求体 96 KB、订阅连接 24 条。用户提供公网 HTTPS 中继地址和桌面注册密钥，手机在扫码时获取连接信息。服务端只在内存里转发密文，并限制连接、帧和缓冲大小：每条路由最多 32 台手机，路由满时淘汰最久未发出请求的槽位，订阅不会被淘汰。模型调用与交付物仍在桌面完成，项目不运营中继。[部署步骤](../../ARCHITECTURE.md#self-hosted-companion-relay)
+2. **落点：两个新顶层位置 + 桌面宿主。** `apps/mobile`（私有包 `@pibrowser/mobile`，Expo + React Native，覆盖 iOS / Android，开发期有本地 Expo Web 预览；只依赖 `@pibrowser/companion-protocol` 与 Expo / RN 本身）；`packages/companion-protocol`（版本化消息契约：zod schema、端点校验、配对深链编解码、中继加密；依赖 zod 与 tweetnacl / @noble/hashes / @scure/base 三个纯 JS 包，无平台依赖，不反向依赖 Electron 或桌面模块，包边界由 `tools/boundary-rules.test.mjs` 执行）；桌面宿主在 `apps/desktop/src/main/companion.ts`（Electron main 进程：配对、设备授权与请求处理、任务提交与事件转发——不经 agent utility process，浏览器执行沿用 ADR 0003 的既有链路）与 `apps/desktop/src/main/companion-relay.ts`（中继出站连接与逐手机加密通道，复用 companion.ts 的请求处理）。
+3. **传输与网络边界。** 手机连接默认关闭。桌面和手机分别向用户自建的中继发起出站 WebSocket 连接。桌面限制请求体 96 KB、订阅连接 24 条。用户提供公网 HTTPS 中继地址和桌面注册密钥，手机在扫码时获取连接信息。服务端只在内存里转发密文，并限制连接、帧和缓冲大小：每条路由最多 32 台手机，路由满时淘汰最久未发出请求的槽位，已发出请求的槽位（在途单次请求或订阅）不会被淘汰。模型调用与交付物仍在桌面完成，项目不运营中继。[部署步骤](../../ARCHITECTURE.md#self-hosted-companion-relay)
 4. **配对与设备信任。** 一次性邀请码为 24 字节随机值，有效期 3 分钟。配对深链附中继地址、桌面路由 ID 与 X25519 公钥。每次连接导出临时双向加密密钥，手机用保存在 SecureStore 的 Ed25519 私钥签名握手记录；桌面根据已确认的手机公钥摘要鉴权。双方根据桌面身份、邀请码和手机公钥计算 6 位比对号，桌面确认后才保存设备（上限 10 台）。设备名单存 `userData/companion.json`，桌面私钥与中继注册密钥经系统凭据存储加密后保存。更换中继地址需要重新配对，同一地址更新注册密钥保留设备名单。设备名拒收控制符与双向文本字符。
 5. **权限模型：配对即授予「本机执行 + 全部已保存历史」，准入时复核。** 授予范围随配对一次确定；每次任务提交（准入）时复核该设备仍在名单中，撤销时断开其全部连接并主动取消其发起的在途本机任务（见已知边界：任务开始后不再逐步复核）。本机模式任务在开始前先落一条**不含 prompt 与结果**的 admission 标记（寿命 15 分钟、上限 2000 条）：进程重启后即使任务历史被删，同一请求也以 `uncertain`（而非 `not-found`）作答，不自动重放——沿用「操作结果不明不重放」的既有契约。
 6. **手机会话只走内置 Agent，只收文本。** 手机 prompt 一律由内置 Agent 回答，`backend` 强制清除；外部后端（ADR 0040）答过的会话在手机上**只读**（转写可看、不能续写）。手机 prompt 不收图片、引用、项目与目标，提示把所需网页与文件写进消息。两种模式：
@@ -65,3 +65,4 @@
 | 2026-12-29 | 中继评审加固：路由满时淘汰最久未发请求的槽位（订阅不淘汰），桌面握手窗口 5 秒、槽位比路由上限多 8 个；邀请码改为常量时间比较；中继入口判断改用真实路径以兼容 Windows 盘符大小写。 |
 | 2026-12-29 | 手机端应用图标与启动图换成产品图标（素材由桌面 `icon.iconset` 派生）：新增 `expo-splash-screen` 让原生启动图保持到首帧，启动与配对等待改用图标转圈 loading，不再使用 RN 默认启动图与 `ActivityIndicator`；系统开启「减少动态效果」时图标静止。 |
 | 2026-12-30 | 手机连接统一使用自建加密中继，删除直连、旧配对链接与能力回退。配对和加密请求统一使用伴侣协议 v3。 |
+| 2026-12-30 | 决策 2 落点补记 `companion-relay.ts`（中继出站连接与逐手机加密通道，复用 companion.ts 的请求处理）；决策 3 槽位淘汰条件对齐实现：已发出请求的槽位（在途单次请求或订阅）均不被淘汰。 |

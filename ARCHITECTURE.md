@@ -171,8 +171,8 @@ apps/desktop/            Electron shell
   verify/                Electron checks; shell-ui.cjs is the broad shell/panel surface check, extensions.cjs the
                          deterministic local MV3 lifecycle check and store-extensions.cjs the opt-in real-store
                          network check kept separate from it; chrome-import.cjs, external-cli.cjs,
-                         scheduled-tasks.cjs, task-browser.cjs, page-menu.cjs, translate.cjs, plugins.cjs,
-                         tab-visual.cjs cover their named surfaces; permission-prompt.cjs covers the E4 chip and
+                         external-agent.cjs, scheduled-tasks.cjs, task-browser.cjs, page-menu.cjs, translate.cjs,
+                         plugins.cjs, tab-visual.cjs, companion.cjs cover their named surfaces; permission-prompt.cjs covers the E4 chip and
                          bubble (no default button, Escape keeps the request, a decision turns the chip into a
                          confirmation, a stored block applies without a prompt) and external-url.cjs a URL handed
                          over by another application; tab-close-unload.cjs covers the E7 unload dialog on a user
@@ -187,7 +187,12 @@ apps/desktop/            Electron shell
                          over file:// (`pnpm --filter @pibrowser/desktop vendor`), cleanup-profile.cjs removes a
                          verify profile, and pages/, plugins/ and extension-fixture/ hold the fixtures
 apps/mobile/            Expo and React Native companion for iOS and Android, packaged as standalone installers per platform, with a local Expo Web preview (ADR 0041)
+  index.ts              the Expo entry (registerRootComponent)
   assets/               product icon, Android adaptive layers, native launch image and web favicon, all derived from the desktop app icon
+  src/                  App.tsx the chat surface (pairing, history drawer and search, loading states),
+                         client.ts the SecureStore pairing credentials, request ids and companion request API,
+                         relay.ts the encrypted relay client channel, useCompanion.ts the connection lifecycle
+                         and reconnect receipt recovery
   src/assets.d.ts       module type for the bundled PNG assets
 packages/companion-protocol/  Versioned companion schemas, pairing links and portable relay encryption shared by Electron and Expo (ADR 0041)
 packages/agent-core/     Agent core on the pi SDK. No Electron, no Playwright.
@@ -591,11 +596,11 @@ relay.example.com {
 }
 ```
 
-In the desktop's Settings → AI and agent → Mobile connection, enter the relay HTTPS origin and access key. After the relay connects, choose Pair a phone, scan the QR code in PI Browser's mobile companion and confirm the matching number on the desktop. The key is used for registering desktops. The mobile app uses its paired device key. Pair the phone again after changing the relay address. Rotating the relay access key at the same address retains existing pairings.
+In the desktop's Settings → AI and agent → Mobile connection, enter the relay HTTPS origin and access key. After the relay connects, choose Pair a phone, scan the QR code in PI Browser's mobile companion and confirm the matching number on the desktop. The key is used for registering desktops. The mobile app uses its paired device key. Turn the connection off before changing the relay address or access key. Pair the phone again after changing the relay address; rotating the access key at the same address retains existing pairings.
 
-Both endpoints make outbound WebSocket connections over TLS. The desktop reconnects and registers again after a relay restart. The relay routes frames in memory by desktop ID and connection, limits payload and buffer sizes and has no chat or model credentials. The companion's end-to-end channel pins the desktop's public key from the QR code, derives separate directional session keys from ephemeral X25519 exchanges, and authenticates frames with NaCl secretbox. The phone proves possession of its saved Ed25519 key on every fresh channel. Desktop pairing, revocation, task admission and request receipts share the existing companion logic. A disconnected phone checks the original receipt after reconnecting. The desktop stays awake with a regular window open.
+Both endpoints make outbound WebSocket connections over TLS. The desktop reconnects and registers again after a relay restart. The relay routes frames in memory by desktop ID and connection, limits payload and buffer sizes and has no chat or model credentials. The companion's end-to-end channel pins the desktop's public key from the QR code, derives separate directional session keys with HKDF-SHA256 over an exchange with the desktop's pinned identity key and both endpoints' ephemeral X25519 keys (bound to the route id and endpoint), and authenticates frames with NaCl secretbox. The phone proves possession of its saved Ed25519 key on every fresh channel. Desktop pairing, revocation, task admission and request receipts share the existing companion logic. A disconnected phone checks the original receipt after reconnecting. The desktop stays awake with a regular window open.
 
-Threat model: the relay operator and the network are untrusted. The relay sees the route ID and ciphertext only; it cannot read, forge or replay a channel, because the phone pins the desktop key from the QR code and the desktop verifies the phone's signed proof on every fresh channel. Phone sockets are not authenticated at the relay, so treat the route ID as semi-secret: a route carries at most 32 phones, evicts its oldest slot that never sent a request when a new phone arrives, and refuses a phone when every slot is an active subscription. The desktop drops a slot that never sends a request after 5 seconds. Rate-limit WebSocket upgrades at the reverse proxy. Whoever holds the access key can register a desktop for any route ID and replaces a desktop already registered under that ID.
+Threat model: the relay operator and the network are untrusted. The relay sees the route ID and ciphertext only; it cannot read, forge or replay a channel, because the phone pins the desktop key from the QR code and the desktop verifies the phone's signed proof on every fresh channel. Phone sockets are not authenticated at the relay, so treat the route ID as semi-secret: a route carries at most 32 phones, evicts its oldest slot that never sent a request when a new phone arrives, and refuses a new phone while every slot has already sent its request (an in-flight one-shot request or an active subscription). The desktop drops a slot that never sends a request after 5 seconds. Rate-limit WebSocket upgrades at the reverse proxy. Whoever holds the access key can register a desktop for any route ID and replaces a desktop already registered under that ID.
 
 ## Browser tools
 
