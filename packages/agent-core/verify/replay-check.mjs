@@ -629,13 +629,13 @@ async function verify() {
     await toolRow.locator(".tool-toggle").press("Space");
     assert.equal(await toolRow.locator(".tool-toggle").getAttribute("aria-expanded"), "true");
     // The node keeps the raw tool name verifiable and shows the call as command / return / exit code.
-    // TooltipLayer borrows the focused toggle's `title` while it is focused and gives it back on
-    // focusout, but a node that is simultaneously hovered is only concealed, not returned. Park the
-    // pointer away from the row first, then blur, so the attribute is back before reading.
+    // The toggle carries no tooltip: the raw tool name is the node's data attribute and its
+    // accessible text.
     await ui.mouse.move(2, 2);
     await toolRow.locator(".tool-toggle").blur();
-    await ui.waitForFunction(() => /list_tabs/.test(document.querySelector(".agent-log .entry.tool .tool-toggle")?.getAttribute("title") ?? ""));
-    assert.match(await toolRow.locator(".tool-toggle").getAttribute("title"), /list_tabs/);
+    assert.equal(await toolRow.getAttribute("data-tool"), "list_tabs");
+    assert.equal(await toolRow.locator(".tool-name").textContent(), "list_tabs");
+    assert.equal(await toolRow.locator(".tool-toggle").getAttribute("title"), null, "the tool toggle carries no tooltip");
     assert.equal(await toolRow.locator(".tool-command").count(), 1);
     assert.match(await toolRow.locator(".tool-output").innerText(), /\S/);
 

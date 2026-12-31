@@ -1857,7 +1857,7 @@ export const AgentPanel = forwardRef<
         const open = nodeOverrides.get(entry.key) ?? Boolean(entry.streaming);
         return (
           <div key={entry.key} className={`entry thinking ${entry.streaming ? "streaming" : ""}`} aria-busy={entry.streaming || undefined}>
-            <button type="button" className="tool-toggle" onClick={() => toggleNode(entry.key, open)} aria-expanded={open} title="思考过程 · 展开/收起">
+            <button type="button" className="tool-toggle" onClick={() => toggleNode(entry.key, open)} aria-expanded={open}>
               <span className="tool-toggle-main">
                 <span className="thinking-title">思考过程</span>
                 {entry.streaming ? <span className="tool-state">思考中…</span> : null}
@@ -1952,10 +1952,11 @@ export const AgentPanel = forwardRef<
     const showFull = !trimmed || fullOutputs.has(entry.key);
     return (
       <div key={entry.key} className={`entry tool node ${entry.error ? "error" : ""} ${entry.running ? "running" : ""}`} data-tool={entry.tool}>
-        <button type="button" className="tool-toggle" onClick={() => toggleNode(entry.key, open)} aria-expanded={open} title={`${entry.tool} · 展开/收起命令内容、返回与退出码`}>
+        <button type="button" className="tool-toggle" onClick={() => toggleNode(entry.key, open)} aria-expanded={open}>
           <span className="tool-toggle-main">
             <PanelIcon name={TOOL_ICON[entry.tool ?? ""] ?? "page"} />
             <span className="tool-title">{entry.text}</span>
+            {entry.tool ? <span className="tool-name">{entry.tool}</span> : null}
             <span className="tool-state">{toolStatusLabel(entry)}</span>
             <span className="tool-time" aria-live="off">{formatDuration(elapsed)}</span>
           </span>
@@ -2005,7 +2006,7 @@ export const AgentPanel = forwardRef<
       <div key={`stage-${stage.key}`} className="tool-stage">
         {stage.showSummary && steps.length ? (
           <>
-            <button type="button" className="tool-toggle tool-stage-head" onClick={() => flip(setStageOverrides, stage.key, open)} aria-expanded={open} title={title}>
+            <button type="button" className="tool-toggle tool-stage-head" onClick={() => flip(setStageOverrides, stage.key, open)} aria-expanded={open}>
               <span className="tool-toggle-main">
                 <PanelIcon name={STAGE_ICON[kinds[0] ?? "other"]} />
                 <span className="tool-title">{title}</span>
