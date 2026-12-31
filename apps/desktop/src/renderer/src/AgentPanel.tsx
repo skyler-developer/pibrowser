@@ -1956,7 +1956,7 @@ export const AgentPanel = forwardRef<
           <span className="tool-toggle-main">
             <PanelIcon name={TOOL_ICON[entry.tool ?? ""] ?? "page"} />
             <span className="tool-title">{entry.text}</span>
-            {entry.tool ? <span className="tool-name">{entry.tool}</span> : null}
+            {entry.tool && entry.text !== entry.tool ? <span className="tool-name">{entry.tool}</span> : null}
             <span className="tool-state">{toolStatusLabel(entry)}</span>
             <span className="tool-time" aria-live="off">{formatDuration(elapsed)}</span>
           </span>
@@ -1987,7 +1987,7 @@ export const AgentPanel = forwardRef<
       const open = runOverrides.get(run.key) ?? (autoOpen && run.entries.some((entry) => entry.running));
       return (
         <div key={run.key} className="tool-run">
-          <button type="button" className="tool-toggle tool-run-head" onClick={() => flip(setRunOverrides, run.key, open)} aria-expanded={open} title="展开/收起同类操作">
+          <button type="button" className="tool-toggle tool-run-head" onClick={() => flip(setRunOverrides, run.key, open)} aria-expanded={open}>
             <span className="tool-toggle-main">
               <PanelIcon name={TOOL_ICON[run.bucket] ?? "page"} />
               <span className="tool-title">{runLabel(run.bucket, run.entries.length)}</span>
@@ -2019,7 +2019,7 @@ export const AgentPanel = forwardRef<
         ) : stage.showSummary ? (
           <div className="tool-block tool-stage-label">
             <PanelIcon name={STAGE_ICON[kinds[0] ?? "other"]} />
-            <span className="tool-title" title={title}>{title}</span>
+            <span className="tool-title">{title}</span>
             {state ? <span className="tool-state">{state}</span> : null}
           </div>
         ) : renderRuns()}

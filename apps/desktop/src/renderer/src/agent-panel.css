@@ -572,10 +572,10 @@
 .tool-toggle { display: inline-flex; align-items: center; gap: 2px; max-width: 100%; min-height: 28px; margin-left: -8px; padding: 0 4px 0 8px; border-radius: 999px; color: var(--muted); font-size: 14px; line-height: 16px; text-align: left; }
 .tool-toggle:hover, .tool-toggle:focus-visible { background: var(--agent-hover); }
 .tool-toggle:focus-visible { outline: 2px solid var(--agent-accent); outline-offset: 1px; }
-.tool-toggle-main { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+.tool-toggle-main { position: relative; display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
 .tool-toggle .panel-icon { flex: none; width: 14px; height: 14px; }
 .tool-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); }
-.tool-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.tool-name { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .tool-state, .tool-time { flex: none; color: var(--muted); }
 .tool-time { font-variant-numeric: tabular-nums; }
 .tool-toggle > .panel-icon { transition: transform 200ms ease-out; }
