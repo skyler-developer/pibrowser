@@ -87,9 +87,17 @@ test("a buffer behind an accessor is read once, and a value that already looks s
 });
 
 test("a deeply nested value serializes as far as JSON.stringify does", () => {
+  // How deep JSON.stringify gets depends on the stack the platform gives the main thread, so the
+  // depth has to stay far below every platform's limit: 5000 fits on macOS and overflows on the
+  // Linux runner.
   let deep = { end: true };
-  for (let i = 0; i < 5000; i++) deep = { next: deep };
+  for (let i = 0; i < 1000; i++) deep = { next: deep };
   assert.equal(serializeReceiptValue(deep), JSON.stringify(deep));
+  // Far past every platform's limit: both throw instead of returning something shorter.
+  let tooDeep = { end: true };
+  for (let i = 0; i < 200_000; i++) tooDeep = { next: tooDeep };
+  assert.throws(() => JSON.stringify(tooDeep), RangeError);
+  assert.throws(() => serializeReceiptValue(tooDeep), RangeError);
 });
 
 test("an oversized value keeps its head and tail and names what was omitted", () => {
