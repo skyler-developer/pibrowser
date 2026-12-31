@@ -293,3 +293,59 @@ test("a claimed tab the model closes is closed, through both close paths", async
     browser.closeConnection();
   }
 });
+
+// A child iframe can die between Target.attachedToTarget and the Service Worker bypass command; the
+// rejection does not say why, so the host resumes the session as a probe before giving the page up.
+async function attachIframe(alive) {
+  const closed = [];
+  const tabs = { tab: () => undefined, closeTaskPage: (id) => closed.push(id) };
+  const browser = new TaskBrowser(tabs, null, () => [], () => () => {});
+  const listeners = new Set();
+  const childCalls = [];
+  const contents = {
+    isDestroyed: () => false,
+    isCrashed: () => false,
+    getURL: () => "https://example.com/",
+    getTitle: () => "Example",
+    debugger: {
+      sendCommand: (method, _params, sessionId) => {
+        if (sessionId === undefined) return Promise.resolve({});
+        childCalls.push(method);
+        if (method === "Network.setBypassServiceWorker") return Promise.reject(new Error("bypass failed"));
+        return alive ? Promise.resolve({}) : Promise.reject(new Error("No target with given id found"));
+      },
+      on: (event, listener) => { if (event === "message") listeners.add(listener); },
+      removeListener: (event, listener) => { if (event === "message") listeners.delete(listener); },
+    },
+  };
+  const sent = [];
+  await browser.receive(1, "task", { id: 1, method: "Target.getTargetInfo" }, (message) => sent.push(message));
+  const target = { id: "T1", tabId: "tab-1", contents, primary: "P1", removeDestroyedListener() {} };
+  browser.targets.set("T1", target);
+  browser.attach(target, browser.connection);
+  for (const listener of listeners) listener({}, "Target.attachedToTarget", { sessionId: "child-1", targetInfo: { type: "iframe" } }, undefined);
+  await new Promise((resolve) => setImmediate(resolve));
+  return { browser, closed, childCalls, sent };
+}
+
+test("an iframe that dies before its Service Worker bypass leaves the task page open", async () => {
+  const { browser, closed, childCalls, sent } = await attachIframe(false);
+  try {
+    assert.deepEqual(childCalls, ["Network.setBypassServiceWorker", "Runtime.runIfWaitingForDebugger"], "the dead session is probed once");
+    assert.deepEqual(closed, [], "a vanished iframe never costs the task page");
+    assert.equal(browser.sessions.size, 1, "the dead child's alias is dropped");
+    assert.equal(sent.some((message) => message.method === "Target.attachedToTarget" && message.params.sessionId !== "P1"), false, "the dead child is never announced to the worker");
+  } finally {
+    browser.closeConnection();
+  }
+});
+
+test("a live iframe whose Service Worker bypass fails still gives the task page up", async () => {
+  const { browser, closed, sent } = await attachIframe(true);
+  try {
+    assert.deepEqual(closed, ["tab-1"], "a live child without the bypass is a policy failure");
+    assert.equal(sent.some((message) => message.method === "Target.attachedToTarget" && message.params.sessionId !== "P1"), false, "the unbypassed child is never announced to the worker");
+  } finally {
+    browser.closeConnection();
+  }
+});

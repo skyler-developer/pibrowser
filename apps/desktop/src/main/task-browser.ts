@@ -1085,13 +1085,20 @@ export class TaskBrowser {
         void debug.sendCommand("Network.setBypassServiceWorker", { bypass: true }, child).then(() => {
           if (this.connection === active) active.send({ method, sessionId: parent, params: { ...params, sessionId: alias } });
         }).catch(() => {
-          if (active.scope === "task" && this.connection === active) {
-            // Nothing asked for a close here, so a claimed tab goes back to the user instead of
-            // closing; only the model's own closes (Page.close, Target.closeTarget) close a tab.
+          // A child iframe that navigated away or unloaded between the attach event and this
+          // command leaves its session gone, and the rejection does not say which failure it was.
+          // Resume the child as a probe: a live child whose bypass failed is a policy failure and
+          // the page gives up as before — a claimed tab goes back to the user instead of closing,
+          // since nothing asked for a close here and only the model's own closes (Page.close,
+          // Target.closeTarget) close a tab — while a dead child was never announced to the worker,
+          // so dropping its alias leaves the page with the task.
+          void debug.sendCommand("Runtime.runIfWaitingForDebugger", {}, child).then(() => {
+            if (active.scope !== "task" || this.connection !== active) return;
             if (target.claimed) this.revokeClaim(target.tabId);
             else this.tabs.closeTaskPage(target.tabId);
-          }
-          else void debug.sendCommand("Runtime.runIfWaitingForDebugger", {}, child).catch(() => {});
+          }).catch(() => {
+            this.sessions.delete(alias);
+          });
         });
         return;
       }
