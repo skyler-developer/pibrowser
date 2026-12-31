@@ -428,9 +428,17 @@ export const AgentPanel = forwardRef<
   useEffect(() => {
     if (!focusSeq || inert || focusedSeq.current === focusSeq) return;
     // Next frame: the history drawer closes in the same commit as replay and can still own focus.
+    const before = document.activeElement;
     const frame = requestAnimationFrame(() => {
-      composerRef.current?.focus();
+      // Marked handled even when focus moved on, so a later re-run cannot steal it back.
       focusedSeq.current = focusSeq;
+      // A frame can land late on a loaded machine, after the column was reopened and a row took
+      // the keyboard (unpinning moves focus with the row): whatever holds it then keeps it. The
+      // composer only steps in when focus stayed where it was, or fell to the page body with the
+      // element that had it.
+      const focused = document.activeElement;
+      if (focused !== before && focused !== document.body) return;
+      composerRef.current?.focus();
     });
     return () => cancelAnimationFrame(frame);
   }, [focusSeq, inert]);
