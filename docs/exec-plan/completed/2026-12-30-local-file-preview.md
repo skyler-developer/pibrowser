@@ -1,6 +1,8 @@
 # 本地文件路径链接与图片预览（对齐 Tabbit 2.2.29）
 
-- 状态：实现与验收完成，随 v0.14.0 提交；Windows 端待验收
+- 状态：待验收（2026-12-31 归档；实现、自动化回归、两轮 CR 与 macOS 真机验收已完成，随 v0.14.0 提交，仅剩下列验收）
+- 剩余验收：Windows 端真机走查——盘符与反斜杠路径的链接化、UNC 拒绝、面板内预览与缩放；前置条件是 Windows 运行环境，且 `tools/local-file-preview.test.mjs` 与 `pnpm verify:local-file-preview` 在该端跑绿
+- 解除条件：Windows 端验收通过并回写到本文件与 ARCHITECTURE.md 验证记录后，状态改为「已完成」
 - 创建：2026-12-30
 - 对应里程碑：MVP 迭代（本地模式交付物呈现）
 
