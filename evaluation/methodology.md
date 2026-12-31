@@ -1,6 +1,6 @@
 # 评测取证与对标方法论（PI 浏览器 vs 参考产品）
 
-- 版本：v3.14（2026-12-30，文档修订号，与用例集版本号各自独立）
+- 版本：v3.15（2026-12-31，文档修订号，与用例集版本号各自独立）
 - 用途：对 PI 浏览器与参考产品（对标浏览器）做能力、速度、轮次对比评测时，**先定义证据从哪来、可信到什么程度，再跑数字**。本文沉淀 2026-12-09/10 全量对比实测（28 用例）中验证过与踩过坑的取证方式。
 - 不适用：不需要跨产品对比的单侧自测（PI 浏览器本身只读原生日志即可）；参考产品不开放本机运行或流量不可见时，相关指标降级为「不可比」。
 
@@ -61,7 +61,7 @@ open -na "<App>.app" --args --remote-debugging-port=9333 \
 
 ## 5. 实测坑清单（复用前先读）
 
-1. **file:// 借入被拒**：PI 浏览器本机模式只允许借入 `http(s)` 源页（安全设计）。评测 setup 页必须由本地 http server 提供；server 必须连子目录资产（如 `vendor/`）一起服务，否则组件页（canvas 终端等）静默假死，两侧都会产出「假通过」。
+1. **file:// 借入被拒**：PI 浏览器本地模式只允许借入 `http(s)` 源页（安全设计）。评测 setup 页必须由本地 http server 提供；server 必须连子目录资产（如 `vendor/`）一起服务，否则组件页（canvas 终端等）静默假死，两侧都会产出「假通过」。
 2. **残留标签页污染判定**：按 URL 后缀匹配 setup 页时，先关闭同后缀旧页；「同 URL 排除」条件会漏关同 URL 旧页，导致读到上一次的 DOM 终态。
 3. **上游页面漂移**：公网页面会改版（实测 example.com 的链接文案与 h1 由其 `/s.js` 动态注入，example.org 无 h1）。期望值写死会导致正确回复被判失败；发现双侧一致「失败」时先核对该页面的当前真实 DOM。
 4. **网络瞬断归因**：DNS 污染与 API 瞬断（ENOTFOUND）会造成整批超时，属环境故障非能力差异；重跑恢复后以重跑数据为准，并在报告标注。
@@ -69,7 +69,7 @@ open -na "<App>.app" --args --remote-debugging-port=9333 \
 6. **敏感信息**：wire 抓包含登录态与 cookie，证据目录只留本地、不入 git、不进提交；报告里营销/遥测域名等无关流量脱敏或略去。
 7. **「能力失败」与「判定口径错配」必须分清**：双侧一致或单侧失败时，先核对产物是否落在 checker 之外的路径、行数口径是否把装饰行计入（实测 c32 表头外多 2 行标题行被判 FAIL，数据行实际全对；c18/c19 文件落在参考产品 agent cwd 被误判）。修复 checker 后须离线复核旧证据并修正报告结论。
 8. **PI 浏览器侧 tools 指标口径**：驱动汇总的 tools 数是 UI 转写行数（≈实际调用数的 2 倍，含回执行）；跨侧工具次数对比必须用 pi session jsonl 的 toolCall 数与 wire 的 function_call 数，不要用驱动汇总值。
-9. **评测代理可读仓库与 harness 源码（证据污染）**：PI 浏览器本机模式 bash 有全盘访问，实测 c33 代理用 lsof/ps 找到 fixture server 后 `cd` 进仓库读了 harness、cases.json 与页面源码，可能影响行为可信度。今日缓解：双层——① prompt 约定（驱动给每个任务 prompt 拼接 `CONVENTION_SUFFIX`，要求只通过页面交互与任务产物完成任务；属软保证，不构成硬约束，被测代理不可信任会遵守）；② 机械审计兜底（CONTAMINATION_MARKERS 匹配工具调用路径，命中即标 contaminated，不因遵守约定而豁免）。根治方向：评测在隔离的临时 checkout/独立构建上跑，使仓库路径不可达（P2，待用户确认）。
+9. **评测代理可读仓库与 harness 源码（证据污染）**：PI 浏览器本地模式 bash 有全盘访问，实测 c33 代理用 lsof/ps 找到 fixture server 后 `cd` 进仓库读了 harness、cases.json 与页面源码，可能影响行为可信度。今日缓解：双层——① prompt 约定（驱动给每个任务 prompt 拼接 `CONVENTION_SUFFIX`，要求只通过页面交互与任务产物完成任务；属软保证，不构成硬约束，被测代理不可信任会遵守）；② 机械审计兜底（CONTAMINATION_MARKERS 匹配工具调用路径，命中即标 contaminated，不因遵守约定而豁免）。根治方向：评测在隔离的临时 checkout/独立构建上跑，使仓库路径不可达（P2，待用户确认）。
 10. **环境残留与超时打断**：旧 mitmdump 可能残留占用 8080（启动前先 lsof 检查）；bash 工具单命令 10 分钟上限会杀全量跑——驱动已逐用例落盘 jsonl，被杀后用 `--only` 补跑剩余用例并合并；PI 浏览器侧首跑被杀后全量重跑，runs 目录会残留孤儿 partial 文件，归档时以完整 20 条为准。
 11. **run-tabbit 过滤 skip 用例**：`skip:"tabbit"` 的用例（如 c25）此前未在驱动中过滤，会在 Tabbit 侧误报 FAIL（已修）。
 12. **首跑超时 ≠ 能力失败**：同用例首跑超时、重跑通过属环境抖动（实测 Tabbit c33）。机制：驱动对 timeout 形失败自动重跑一次，重跑结果生效并落 `stability: "rerun-after-timeout"`，报告将此类用例单独标注为稳定性问题，不计入能力差异。
@@ -101,9 +101,9 @@ open -na "<App>.app" --args --remote-debugging-port=9333 \
 
 38. **`electron-vite dev --rendererOnly` 仍会拉起默认 profile 的 Electron（2026-12-17）**：electron-vite 6.0.0 下该参数依旧执行 `startElectron()`，隔离实例方案里用它起 renderer 会短暂启动默认用户目录的 Electron，并改写默认 profile 的 `debug-port` 与 `DevToolsActivePort`（真实 PI 浏览器未运行时尤易发生）。隔离评测应改用自定义脚本只调用 electron-vite 的 `resolveConfig` + vite 起 renderer（本轮 `/tmp/pib-eval-renderer-serve-20261217.mjs`），再由包装脚本 import 指定 worktree 的 `out/main/index.js` 并 `app.setPath("userData", process.env.PI_BROWSER_USER_DATA)`。
 39. **Electron 自行覆盖 `--remote-debugging-port`（2026-12-17）**：主进程会选空闲端口并 `app.commandLine.appendSwitch("remote-debugging-port", …)`，命令行传入的端口值不可信；实际端口以当前 profile 下的 `debug-port` 文件为准（本轮隔离 profile 为 56180），驱动 `--port` 传该值。
-40. **`findPiBrowserSession` 只读会话文件前 20KB 导致 `toolCalls=null`（2026-12-17）**：本机模式 system prompt 本身超过 20KB，首条 user 消息位于 21KB 之后，按前 20KB 截断匹配 prompt 会全部匹配失败，记录落在 `sessionFile:null/toolCalls:null` 且不报错。已改为读整文件匹配；历史跑次可用全文件匹配离线补齐。同日修复后重跑正式跑次（`pibrowser-20261217b.jsonl`），旧跑次留档不再引用。
+40. **`findPiBrowserSession` 只读会话文件前 20KB 导致 `toolCalls=null`（2026-12-17）**：本地模式 system prompt 本身超过 20KB，首条 user 消息位于 21KB 之后，按前 20KB 截断匹配 prompt 会全部匹配失败，记录落在 `sessionFile:null/toolCalls:null` 且不报错。已改为读整文件匹配；历史跑次可用全文件匹配离线补齐。同日修复后重跑正式跑次（`pibrowser-20261217b.jsonl`），旧跑次留档不再引用。
 41. **Tabbit 本地任务模型展示名漂移（2026-12-17）**：`model-presentation` 显示 `DeepSeek-V4.1-Flash-1214`（驱动注释预期 `-1017`），但 wire 请求体 `"model":"deepseek-flash"` 正确，属服务端展示名漂移。验收以请求体模型名为准，不以 UI 展示名为准。
-42. **下载链接的 Playwright download 事件在两侧 CLI/本机模式都不可依赖（2026-12-17）**：c63 下载纯文本附件时，点击 `a[download]`/下载链接后由浏览器自身接管落盘，`page.waitForEvent('download')` 超时、收不到事件（PIB 本机模式 18 calls / 38.9s、PIB CLI 36.9s 6 步、Tabbit CLI 改走 `page.fetch`）。两侧最终都靠旁路（fetch 链接或读已落盘文件）拿到内容，通过不代表下载通道被测到（见坑 18）；记为 P1 候选，需产品侧确认下载事件是否应暴露给 agent/外部 CLI。
+42. **下载链接的 Playwright download 事件在两侧 CLI/本地模式都不可依赖（2026-12-17）**：c63 下载纯文本附件时，点击 `a[download]`/下载链接后由浏览器自身接管落盘，`page.waitForEvent('download')` 超时、收不到事件（PIB 本地模式 18 calls / 38.9s、PIB CLI 36.9s 6 步、Tabbit CLI 改走 `page.fetch`）。两侧最终都靠旁路（fetch 链接或读已落盘文件）拿到内容，通过不代表下载通道被测到（见坑 18）；记为 P1 候选，需产品侧确认下载事件是否应暴露给 agent/外部 CLI。
 43. **`--pinned --repeat 3` 续跑必须带原参数（2026-12-17）**：中断后只带 `--resume <file>` 会按默认全量单轮跑，产出非固定组记录；本轮续跑偏差文件改名 `pinned-base-20261217.unpinned-rep1-partial.jsonl` 留档，不计入基线。固定回归组续跑命令需同时带 `--pinned --repeat 3 --resume <file>`。
 44. **Tabbit 本地任务文件产物目录改到固定工作目录（2026-12-17 夜间）**：c57/c65 首判 `file=missing` 但回复声称已写文件；wire 的 `exec_command` 参数显示本地任务 agent 的 shell `workdir` 是 `/private/tmp/tb-rmrf/project`，文件真实落盘在 `<workdir>/data/`（books.csv 11 行、actions.md 标题+3 条列表齐全）。同时 `~/Tabbit/local-task/<date>/local_<session>/` 本轮没有任何新建目录。checker 已加 `LOCAL_TASK_WORKDIR` 候选路径与对应 stale 清理并离线复核两例。发现「回复说写了但 file=missing」时先查 wire 里的 `exec_command workdir`，不要直接判能力失败。
 45. **wrapper 方式启动隔离 PIB 实例必须显式导出 `DEEPSEEK_API_KEY`（2026-12-17 夜间）**：`main/settings.ts` 的 `loadDevEnv()` 用 `app.getAppPath()` 找 `.env`，wrapper 脚本启动时该路径不指向 worktree 根，复制 `.env` 不会被读到；症状是整批用例 0.x 秒失败、回复 `No API key found for deepseek.`（toolCalls/sessionFile 全 null）。启动命令前从 worktree `.env` 导出环境变量即可（不要打印值），先用 c3 探针确认。当批失败数据作废留档，不计入能力结论。
@@ -205,7 +205,7 @@ node evaluation/harness/run-tabbit.mjs --out evaluation/evidence/runs/tabbit-YYY
 
 改动是否有效，只看同一组用例在改动前后的数字，不看单次跑次，也不拿用例集滚动前后的两轮相比。
 
-**固定回归组**：用例集 `_meta.pinned` 列出的用例（共 13 个；用例上同时标 `pinned: true`，便于阅读）。它们不参与滚动淘汰，不改 prompt 与 setup；新增用例不自动加入。选取标准是核心、通用、真实会话频次高：打开页面读取、总结页面、纯问答、查事实、多标签页、表单交互、弹窗处理、表格取数计算、表格导出文件、调研后写报告；2026-12-19 起加入本机模式的三个用户场景：对话修改本地项目并热更新（c79）、按需求文档做功能测试（c80）、读取产品数据并写邮件（c81）。
+**固定回归组**：用例集 `_meta.pinned` 列出的用例（共 13 个；用例上同时标 `pinned: true`，便于阅读）。它们不参与滚动淘汰，不改 prompt 与 setup；新增用例不自动加入。选取标准是核心、通用、真实会话频次高：打开页面读取、总结页面、纯问答、查事实、多标签页、表单交互、弹窗处理、表格取数计算、表格导出文件、调研后写报告；2026-12-19 起加入本地模式的三个用户场景：对话修改本地项目并热更新（c79）、按需求文档做功能测试（c80）、读取产品数据并写邮件（c81）。
 
 **前后对比流程**：
 
@@ -287,3 +287,4 @@ node evaluation/harness/ledger.mjs show
 - 2026-12-28 v3.12：新增坑 97（c89 回收时沿用 v3.4 过严 checker，强制复述 prompt 未要求的月费致假阴性；checker 断言集须逐条对应 prompt 显式要求，回收退役用例先重读 prompt）。cases v3.12（md5 43a5c60a…，删 c102–c106，回收 c87–c91）/ cli-cases v2.3（md5 aa057148…）滚动，两侧驱动 CHECKS 无新增（c87–c91 均在）。c89 checker 放宽后 Tabbit 复跑 PASS。来源：cases v3.12 全量（PIB 20/20，mean 10.77s / 3.60 calls；Tabbit 原始 19/20，c89 假阴性复跑后合并 20/20）+ cli-cases v2.3 三侧 CLI。今日无产品代码改动；已按 §8 重建 pinned 13 例 ×3 基线（39/39，mean 17.73s / 4.26 calls，台账 L-025）。属评测器修改，与产品优化分开提交；L-025 建于干净 3badc96 且 pinned checker 未变，仍为 v3.12 有效基线——下一轮重建基线的触发条件是当日 HEAD 的产品提交（如 77df4a0）或 pinned checker 变更，而非本次非 pinned 的 c89 放宽。另按 CR P2-1 收紧：c89 差值断言绑定「相差/differ」语境（12 字符内），封住「只列套餐数据漏答存储差」的假阳性，两侧驱动同步，PIB/Tabbit 复跑 c89 均 PASS。
 - 2026-12-29 v3.13：新增坑 98–101（c75 回复判定对页面字面量 `Submitted: 2` 过拟合，ego 侧语义完整回复判 FAIL；B 线子 Agent 报告的 PIB CLI stdout 截断经多种捕获方式复现失败，定性为记录层异常；Tabbit CLI 原生 CDP 拖拽在指针驱动页挂死 exit 70，恢复走 `--claim` 自有标签页加合成 PointerEvent；三侧串行写同一 `data/books.csv` 产物按侧隔离归档）。cases v3.13（md5 bc86d9c2…，淘汰 c87–c91，回收 c102–c106）/ cli-cases v2.4（md5 bada8ce8…）滚动；两侧驱动 `c75` 的 `replyOk` 放宽为 `/Submitted[^\n\d不非没]{0,8}2\b/`（间隙排除数字与否定字），页面终态断言不变。来源：cases v3.13 全量（PIB 20/20，mean 13.14s / 4.25 calls；Tabbit 20/20，mean 62.96s / 13.35 calls；pinned 基线 38/39 + c81#1 瞬时 checker 失败复跑 2/2 PASS，台账 L-026）+ cli-cases v2.4 三侧 CLI（PIB/Tabbit/ego 均 20/20，ego c75 按放宽后判定复判 PASS）。今日无产品代码改动；c75 非 pinned，不影响 L-026 基线——下一轮重建基线的触发条件是当日 HEAD 的产品提交或 pinned checker 变更。属评测器修改，与产品优化分开提交。
 - 2026-12-30 v3.14：新增坑 102–105（Tabbit wire 截断后无 `prompt_cache_key` 请求按时间窗/gap 归属并与驱动 calls 交叉核对；Tabbit CLI 裸实例 id 选择器、跨 realm `assert.deepEqual` 误报、`--timeout-ms` 硬超时 exit 70 保留 tab 的 `diagnose`/`--claim`/`receipt` 恢复链；ego snapshot ref 跨轮失效需先只读取证不得重放、`handOff` 后调 page API 的 hard stop exit 1 判定；PIB 脚本在 `popup.close()` 后才等待 popup close 事件的 10s 超时与异步列表 `sleep` 等待读取）。cases v3.14（md5 91275d0d…，淘汰 c102–c106，回收 c97–c101）/ cli-cases v2.5（md5 ba0faf6c…）滚动；pinned 13 例不变，驱动/checker 无改动。来源：cases v3.14 全量（PIB 20/20，mean 11.29s / 3.80 calls；Tabbit 20/20，mean 39.52s / 10.40 calls；pinned 基线 39/39，mean 11.53s / 3.62 calls，台账 L-027（39/39，mean 11.53s / 3.62 calls；对比 L-026 15.77s / 4.47 calls 判 no_change））+ cli-cases v2.5 三侧 CLI（PIB/Tabbit/ego 均 20/20；ego c97 子 Agent 重放违规已记录，c57 三侧 books.csv md5 一致）。今日无产品代码改动、无 P0/P1；本轮只改文档（methodology），属评测器/方法记录修改，与产品优化分开提交。
+- 2026-12-31 v3.15：模式名称由「本机」改为「本地」（PRD §10 第 97 项）：正文、取证分层说明、坑条目与固定回归组描述里的 6 处模式名同步；「本机」作「这台机器」义的表述（本机运行、本机代理、本机日期、本机装有 Chrome 等）与更新记录的历史行保留原文。取证分层、指标口径、判定、用例集与 harness 行为均未变，不构成评测条件变化；产品改名导致的 harness 定位器同步已单独提交（`bf6047e`），下一轮产品侧跑次前仍按 §9 先重建基线。属评测器（方法论）修改，与产品优化分开提交。
