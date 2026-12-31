@@ -31,6 +31,7 @@
     "verify:external-agent-dsh": "node packages/external-agent/verify/dsh-acp.mjs",
     "verify:ui": "pnpm build && pnpm --filter @pibrowser/desktop verify:ui",
     "verify:agent-error": "pnpm build && pnpm --filter @pibrowser/desktop verify:agent-error",
+    "verify:local-file-preview": "pnpm build && pnpm --filter @pibrowser/desktop verify:local-file-preview",
     "verify:chrome-import": "pnpm build && pnpm --filter @pibrowser/desktop verify:chrome-import",
     "verify:plugins": "pnpm build && pnpm --filter @pibrowser/desktop verify:plugins",
     "verify:page-menu": "pnpm build && pnpm --filter @pibrowser/desktop verify:page-menu",

@@ -1,6 +1,6 @@
 import { t } from "./ui-text";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
+import { useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { KeyboardEvent as ReactKeyboardEvent, ReactNode, Ref } from "react";
 
 /** One pickable row of a searchable select. Consecutive options sharing a `section` render under
  * that non-interactive group heading (e.g. 已配置 / 常用 / 全部 / 自定义). */
@@ -51,10 +51,23 @@ export interface SearchableFooterAction {
   label: string;
   /** Icon shown before the label (the project dialog's 管理项目 / 创建项目 rows). */
   icon?: ReactNode;
+  /** Leaves the menu open instead of closing it on activation, for an action that runs a flow the
+   * menu must stay visible behind (the project dialog's 创建项目: Tabbit keeps the dialog open
+   * behind the folder picker and the trust confirmation and closes it when the flow ends). */
+  keepOpen?: boolean;
   onSelect: () => void;
 }
 
-export function SearchableSelect({ id, value, options, onChange, onOpen, describedBy, disabled = false, disabledReason, searchable = true, searchPlaceholder, listLabel, emptyText = t("无匹配项", "No matches"), loadingText = t("正在加载…", "Loading…"), status = "ready", onRetry, footerActions, selectedLabel, className, forceUp = false, note, leading, triggerIcon, triggerTooltip = true, highlightOnOpen = true }: {
+/** Imperative escape hatch for a caller that owns a flow the menu stays open behind. */
+export interface SearchableSelectHandle {
+  /** Closes an open menu (a no-op once it is closed) and returns focus to the trigger by default. */
+  close: (restoreFocus?: boolean) => void;
+  /** Focuses the trigger, for a flow that closed the menu while the trigger was still disabled. */
+  focusTrigger: () => void;
+}
+
+export function SearchableSelect({ ref, id, value, options, onChange, onOpen, describedBy, disabled = false, disabledReason, searchable = true, searchPlaceholder, listLabel, emptyText = t("无匹配项", "No matches"), emptyQueryText, loadingText = t("正在加载…", "Loading…"), status = "ready", onRetry, footerActions, selectedLabel, className, forceUp = false, note, alert, pinnedSectionLabel, searchClearable = false, pinned = false, leading, triggerIcon, triggerTooltip = true, highlightOnOpen = true }: {
+  ref?: Ref<SearchableSelectHandle>;
   id: string;
   highlightOnOpen?: boolean;
   value: string;
@@ -72,6 +85,9 @@ export function SearchableSelect({ id, value, options, onChange, onOpen, describ
   /** Accessible name of the option list; the search placeholder names it when searching. */
   listLabel?: string;
   emptyText?: string;
+  /** Shown instead of `emptyText` when a query filtered every option out (Tabbit's two project
+   * empty lines: 暂无最近项目 without a query, 没有找到匹配的项目 with one). */
+  emptyQueryText?: string;
   loadingText?: string;
   /** `loading` disables search and picking; `error` shows a retry instead of the list. */
   status?: "ready" | "loading" | "error";
@@ -86,6 +102,20 @@ export function SearchableSelect({ id, value, options, onChange, onOpen, describ
   forceUp?: boolean;
   /** Muted line pinned next to the footer action, e.g. 用于之后发送的消息. */
   note?: string;
+  /** Failure line under the footer actions, announced as an alert (the project dialog's
+   * 无法选择项目目录). */
+  alert?: string;
+  /** One heading rendered above the option list, outside its scroll box: it stays put while the
+   * list scrolls and still shows when the list is empty or filtered to nothing (Tabbit's project
+   * dialog keeps 最近项目 above its 192px scroll box). Options whose `section` is this text do not
+   * repeat it inside the list. */
+  pinnedSectionLabel?: string;
+  /** Shows a 清空搜索 control at the end of the search pill while the query is non-empty. */
+  searchClearable?: boolean;
+  /** Keeps an open menu from closing by itself: no outside press, focus loss, window blur or
+   * ancestor scroll closes it, and a disabled trigger does not force it shut. The caller closes
+   * it through the imperative handle. */
+  pinned?: boolean;
   /** Icon rendered before the value inside the trigger (the project chip's folder). */
   leading?: ReactNode;
   /** Icon-only trigger content. The value label still names the control and its tooltip. */
@@ -99,8 +129,14 @@ export function SearchableSelect({ id, value, options, onChange, onOpen, describ
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
   const [showActive, setShowActive] = useState(highlightOnOpen);
-  // Close before rendering the disabled control, and keep it closed when re-enabled.
-  if (disabled && open) setOpen(false);
+  // The dismiss listeners below are re-registered on the next effect flush, which is one paint after
+  // the render that pins the menu; reading the flag through a ref keeps the still-attached listeners
+  // from closing a menu that has just been pinned (or un-pinned) in the same commit.
+  const pinnedRef = useRef(pinned);
+  useLayoutEffect(() => { pinnedRef.current = pinned; }, [pinned]);
+  // Close before rendering the disabled control, and keep it closed when re-enabled. A pinned menu
+  // stays open while its trigger is disabled (the project dialog during 创建项目).
+  if (disabled && open && !pinned) setOpen(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -113,6 +149,7 @@ export function SearchableSelect({ id, value, options, onChange, onOpen, describ
   const label = options.find((option) => option.value === value)?.label ?? selectedLabel ?? value;
   const normalizedQuery = searchable ? query.trim().toLocaleLowerCase() : "";
   const filtered = useMemo(() => filterSearchableOptions(options, normalizedQuery), [options, normalizedQuery]);
+  const groups = useMemo(() => groupSearchableOptions(filtered), [filtered]);
 
   // Clamp at the consumption point: options may shrink while the menu is open, without an effect
   // that writes state again after every catalog update.
@@ -134,7 +171,18 @@ export function SearchableSelect({ id, value, options, onChange, onOpen, describ
     if (restoreFocus) triggerRef.current?.focus({ preventScroll: true });
   };
 
+  useImperativeHandle(ref, () => ({
+    close: (restoreFocus = true) => {
+      if (!open) return;
+      setOpen(false);
+      setQuery("");
+      if (restoreFocus) triggerRef.current?.focus({ preventScroll: true });
+    },
+    focusTrigger: () => triggerRef.current?.focus({ preventScroll: true }),
+  }), [open]);
+
   const choose = (option: SearchableOption) => {
+    if (pinned) return;
     if (option.value !== value) onChange(option.value);
     close(true);
   };
@@ -161,6 +209,9 @@ export function SearchableSelect({ id, value, options, onChange, onOpen, describ
    * button's native click activation would otherwise close the menu instead). */
   const onMenuKeyDown = (event: ReactKeyboardEvent<HTMLElement>, spacePicks = false) => {
     if (event.nativeEvent.isComposing) return;
+    // A pinned menu stays visible but inert behind the flow that owns it (the project dialog behind
+    // the native folder picker and the trust confirmation): only that flow closes it.
+    if (pinned) return;
     const key = spacePicks && event.key === " " ? "Enter" : event.key;
     const count = filtered.length + actions.length;
     if (count && ["ArrowDown", "ArrowUp", "Home", "End"].includes(key)) setShowActive(true);
@@ -197,7 +248,7 @@ export function SearchableSelect({ id, value, options, onChange, onOpen, describ
       const action = footerActiveIndex >= 0 ? actions[footerActiveIndex] : undefined;
       if (action) {
         event.preventDefault();
-        close(true);
+        if (!action.keepOpen) close(true);
         action.onSelect();
       } else {
         const option = filtered[activeIndex];
@@ -242,18 +293,21 @@ export function SearchableSelect({ id, value, options, onChange, onOpen, describ
   // reaches this document, so the shell window losing focus closes the menu too; the same pattern
   // as the address bar's zoom panel.
   useEffect(() => {
-    if (!open) return;
+    if (!open || pinned) return;
     const containsTarget = (target: EventTarget | null) => target instanceof Node && Boolean(rootRef.current?.contains(target));
     const onPointerDown = (event: PointerEvent) => {
+      if (pinnedRef.current) return;
       if (!containsTarget(event.target)) setOpen(false);
     };
     // Focus leaving the document altogether (to a native view); focus moving between the trigger
     // and the search field carries a relatedTarget.
     const onFocusOut = (event: FocusEvent) => {
+      if (pinnedRef.current) return;
       if (!event.relatedTarget) setOpen(false);
     };
-    const onBlur = () => setOpen(false);
+    const onBlur = () => { if (!pinnedRef.current) setOpen(false); };
     const onScroll = (event: Event) => {
+      if (pinnedRef.current) return;
       if (containsTarget(event.target)) return;
       // Opening the menu can extend the settings body's scrollable overflow without moving it, and
       // Chromium reports that as a scroll event; only a real position change detaches the menu.
@@ -271,7 +325,7 @@ export function SearchableSelect({ id, value, options, onChange, onOpen, describ
       window.removeEventListener("blur", onBlur);
       window.removeEventListener("scroll", onScroll, true);
     };
-  }, [open]);
+  }, [open, pinned]);
 
   // Keep the active option inside the list's own scroll box; scrollIntoView would also scroll the
   // settings body and close the menu.
@@ -343,7 +397,7 @@ export function SearchableSelect({ id, value, options, onChange, onOpen, describ
           {status === "ready" ? (
             <>
               {searchable ? (
-                <div className="search-pill settings-select-search">
+                <div className={`search-pill settings-select-search${searchClearable && query ? " has-clear" : ""}`}>
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" /><path d="m15.5 15.5 4 4" /></svg>
                   <input
                     ref={searchRef}
@@ -363,12 +417,27 @@ export function SearchableSelect({ id, value, options, onChange, onOpen, describ
                     onChange={(event) => onQueryChange(event.target.value)}
                     onKeyDown={onMenuKeyDown}
                   />
+                  {searchClearable && query ? (
+                    <button
+                      type="button"
+                      className="settings-select-search-clear"
+                      aria-label={t("清空搜索", "Clear search")}
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={() => {
+                        onQueryChange("");
+                        searchRef.current?.focus({ preventScroll: true });
+                      }}
+                    >
+                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
+                    </button>
+                  ) : null}
                 </div>
               ) : null}
+              {pinnedSectionLabel ? <div className="settings-select-group-label above">{pinnedSectionLabel}</div> : null}
               <div className="settings-select-list" id={`${id}-list`} role="listbox" aria-label={searchPlaceholder ?? listLabel ?? t("选项列表", "Options")} ref={listRef}>
-                {filtered.length ? groupSearchableOptions(filtered).map((group, groupIndex) => (
+                {filtered.length ? groups.map((group, groupIndex) => (
                   <div key={group.section ?? `group-${groupIndex}`}>
-                    {group.section ? <div className="settings-select-group-label">{group.section}</div> : null}
+                    {group.section && group.section !== pinnedSectionLabel ? <div className="settings-select-group-label">{group.section}</div> : null}
                     {group.options.map(({ option, index }) => (
                       <button
                         type="button"
@@ -398,7 +467,7 @@ export function SearchableSelect({ id, value, options, onChange, onOpen, describ
                       </button>
                     ))}
                   </div>
-                )) : <p className="settings-select-state">{emptyText}</p>}
+                )) : <p className="settings-select-state" role="status">{normalizedQuery && emptyQueryText ? emptyQueryText : emptyText}</p>}
               </div>
             </>
           ) : (
@@ -417,7 +486,7 @@ export function SearchableSelect({ id, value, options, onChange, onOpen, describ
                   id={`${id}-footer-option-${index}`}
                   className={showActive && footerActiveIndex === index ? " active" : ""}
                   onMouseDown={(event) => event.preventDefault()}
-                  onClick={() => { close(true); action.onSelect(); }}
+                  onClick={() => { if (pinned) return; if (!action.keepOpen) close(true); action.onSelect(); }}
                 >
                   {action.icon ? <span className="settings-select-footer-icon" aria-hidden="true">{action.icon}</span> : null}
                   {action.label}
@@ -425,6 +494,7 @@ export function SearchableSelect({ id, value, options, onChange, onOpen, describ
               ))}
             </div>
           ) : null}
+          {alert ? <p className="settings-select-alert" role="alert">{alert}</p> : null}
         </div>
       ) : null}
     </div>

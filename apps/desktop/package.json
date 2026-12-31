@@ -24,6 +24,7 @@
     "verify:agent-error": "electron verify/agent-error.cjs",
     "verify:chrome-import": "electron verify/chrome-import.cjs",
     "verify:images": "electron verify/composer-images.cjs",
+    "verify:local-file-preview": "electron verify/local-file-preview.cjs",
     "verify:plugins": "electron verify/plugins.cjs",
     "verify:page-menu": "electron verify/page-menu.cjs",
     "verify:translate": "electron verify/translate.cjs",

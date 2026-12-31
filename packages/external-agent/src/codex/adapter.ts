@@ -580,21 +580,21 @@ export function createCodexAdapter(options: CodexAdapterOptions = {}): ProviderA
         // it, and a session that cannot be proven hook-free is refused rather than run.
         const listed = await transport.request("hooks/list", { threadId }, THREAD_TIMEOUT_MS).catch(() => undefined) as { data?: { errors?: unknown[]; warnings?: unknown[]; hooks?: { enabled?: boolean }[] }[] } | undefined;
         const entries = listed && Array.isArray(listed.data) ? listed.data : undefined;
-        if (!entries) throw new Error("Codex 没有回答 hooks/list，无法确认这一会话没有可执行的 hook；对话模式不可用，请改用本机模式或内置 Agent。");
+        if (!entries) throw new Error("Codex 没有回答 hooks/list，无法确认这一会话没有可执行的 hook；对话模式不可用，请改用本地模式或内置 Agent。");
         // An entry whose shape this adapter does not recognise is a list it cannot read, not an
         // empty one.
         const unreadable = entries.some((entry) => !Array.isArray(entry.hooks) || !Array.isArray(entry.errors));
-        if (unreadable) throw new Error("Codex 没有完整列出这一会话的 hook，无法确认没有可执行的 hook；对话模式不可用，请改用本机模式或内置 Agent。");
+        if (unreadable) throw new Error("Codex 没有完整列出这一会话的 hook，无法确认没有可执行的 hook；对话模式不可用，请改用本地模式或内置 Agent。");
         // Nothing short of a list that could be read, in which every hook states that it is off,
         // proves a hook-free session: an entry that reports an error, or a hook that does not say
         // `enabled: false`, counts as one that may still run a command. A warning is not a refusal
         // (a hook configuration that failed to load cannot run), it is reported and the list decides.
         const incomplete = entries.some((entry) => Array.isArray(entry.errors) && entry.errors.length > 0);
-        if (incomplete) throw new Error("Codex 列出这一会话的 hook 时报错，无法确认没有可执行的 hook；对话模式不可用，请改用本机模式或内置 Agent。");
+        if (incomplete) throw new Error("Codex 列出这一会话的 hook 时报错，无法确认没有可执行的 hook；对话模式不可用，请改用本地模式或内置 Agent。");
         const warnings = entries.flatMap((entry) => (Array.isArray(entry.warnings) ? entry.warnings.filter((warning): warning is string => typeof warning === "string") : []));
         if (warnings.length) emit({ type: "log", message: `Codex 列出 hook 时有警告：${clip(warnings[0] ?? "", 200)}` });
         const hooks = entries.flatMap((entry) => (Array.isArray(entry.hooks) ? entry.hooks : [])).filter((hook) => hook?.enabled !== false);
-        if (hooks.length) throw new Error(`Codex 为这一会话加载了 ${hooks.length} 个已启用的 hook（未明确关闭的也算），对话模式不可用；请改用本机模式或内置 Agent。`);
+        if (hooks.length) throw new Error(`Codex 为这一会话加载了 ${hooks.length} 个已启用的 hook（未明确关闭的也算），对话模式不可用；请改用本地模式或内置 Agent。`);
       }
     } catch (error) {
       closing = true;

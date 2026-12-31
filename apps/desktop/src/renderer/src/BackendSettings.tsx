@@ -103,7 +103,7 @@ export function BackendSettings({ visible = true }: {
       if (!mounted.current || id !== probeRequest.current) return;
       probing.current = false;
       setBusy(false);
-      setError(t("检测本机 Agent 失败，请重试。", "Could not check the local agents. Try again."));
+      setError(t("检测本地 Agent 失败，请重试。", "Could not check the local agents. Try again."));
     });
   }, []);
 
@@ -267,7 +267,7 @@ export function BackendSettings({ visible = true }: {
     <SettingRow
       id="settings-agent-backends"
       title={t("Agent 后端", "Agent backends")}
-      description={t("面板会话可以改由本机已装的 Codex、Claude Code 等 Agent CLI 担任大脑：它们自带模型、工具与账号，PI 浏览器只提供浏览器上下文与执行面。在这里选择由谁回答面板里的下一条消息，切换只影响之后发送的消息；用量计入你自己的账号。PI 浏览器不会安装这些 CLI，也不会改写它们的配置。", "A panel conversation can be answered by a local agent CLI such as Codex or Claude Code: it brings its own models, tools and account, while PI Browser only provides browser context and the execution surface. Choose here which agent answers the panel's next message; a change only affects messages you send afterwards, and usage counts against your own account. PI Browser never installs these CLIs or changes their configuration.")}
+      description={t("面板会话可以改由本地已装的 Codex、Claude Code 等 Agent CLI 担任大脑：它们自带模型、工具与账号，PI 浏览器只提供浏览器上下文与执行面。在这里选择由谁回答面板里的下一条消息，切换只影响之后发送的消息；用量计入你自己的账号。PI 浏览器不会安装这些 CLI，也不会改写它们的配置。", "A panel conversation can be answered by a local agent CLI such as Codex or Claude Code: it brings its own models, tools and account, while PI Browser only provides browser context and the execution surface. Choose here which agent answers the panel's next message; a change only affects messages you send afterwards, and usage counts against your own account. PI Browser never installs these CLIs or changes their configuration.")}
       stacked
     >
       <div className="settings-agent-backends" id="settings-agent-backends">
@@ -311,8 +311,8 @@ export function BackendSettings({ visible = true }: {
             </div>
           ))}
         </div>
-        {!backends?.length && !busy && !error ? <p className="settings-status-line">{t("没有检测到本机 Agent CLI。", "No local agent CLI was found.")}</p> : null}
-        {busy ? <p className="settings-status-line" role="status">{t("正在检测本机 Agent…", "Checking local agents…")}</p> : null}
+        {!backends?.length && !busy && !error ? <p className="settings-status-line">{t("没有检测到本地 Agent CLI。", "No local agent CLI was found.")}</p> : null}
+        {busy ? <p className="settings-status-line" role="status">{t("正在检测本地 Agent…", "Checking local agents…")}</p> : null}
         {selected ? <p className="settings-status-line">{t(`用量计入你自己的 ${selected.displayName} 账号。`, `Usage counts against your own ${selected.displayName} account.`)}</p> : null}
         {modelOptions && selection ? (
           <div className="settings-backend-model">

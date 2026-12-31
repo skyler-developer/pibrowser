@@ -8,6 +8,7 @@ import "@pibrowser/plugin-top-tabs/styles.css";
 import "@pibrowser/plugin-vertical-tabs/styles.css";
 import { ScheduledTasksPage } from "../ScheduledTasksPage";
 import { TranslationPage } from "../TranslationPage";
+import { ProjectManagerPage } from "../ProjectManagerPage";
 import { t } from "../ui-text";
 import type { PageContextActionContribution, WorkbenchPageContribution } from "../product-plugin-host/ProductUi";
 import { isDevelopmentPage } from "../../../shared/address";
@@ -28,6 +29,15 @@ export const workbenchPages: readonly WorkbenchPageContribution[] = [{
   icon: "clock",
   open: () => window.piBrowser.scheduledTasks.open(),
   View: (props) => createElement(ScheduledTasksPage, { ...props, api: window.piBrowser.scheduledTasks }),
+}, {
+  // Tabbit's 项目 entry: the left panel stays open beside the project page (its own backdrop and
+  // page-inert state are skipped), and the entry reuses the project page tab that is already open.
+  page: "projects",
+  label: t("项目", "Projects"),
+  icon: "folder",
+  keepNavigationOnOpen: true,
+  open: () => window.piBrowser.projects.openManager(true),
+  View: (props) => createElement(ProjectManagerPage, props),
 }, {
   page: "translation",
   aliases: ["quick-translate"],

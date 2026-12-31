@@ -150,7 +150,7 @@ async function main() {
     await until("the settings page shows the Agent backend row", () => js(() => Boolean(document.querySelector(".settings:not([hidden]) #settings-agent-backends"))));
     // The row probes when it comes on screen; wait for that before choosing, and for it to settle
     // again before leaving, so no request is still in flight when the tab closes.
-    await until("the row has finished probing", () => js(() => !(document.querySelector("#settings-agent-backends")?.textContent ?? "").includes("正在检测本机 Agent")), probeTimeoutMs);
+    await until("the row has finished probing", () => js(() => !(document.querySelector("#settings-agent-backends")?.textContent ?? "").includes("正在检测本地 Agent")), probeTimeoutMs);
     // The probe runs when the row mounts; an unusable backend is listed but cannot be chosen.
     await until(`the backend list offers ${label}`, () => js((value) => {
       const input = document.querySelector(`#settings-agent-backends .settings-backend-option input[value="${value}"]`);
@@ -172,7 +172,7 @@ async function main() {
       await click(`#settings-agent-backend-model-menu .settings-select-option[data-value="${model}"]`);
       await until("the model is saved", () => js((value) => document.querySelector("#settings-agent-backend-model")?.getAttribute("data-value") === value, model));
     }
-    await until("the row is idle again", () => js(() => !(document.querySelector("#settings-agent-backends")?.textContent ?? "").includes("正在检测本机 Agent")));
+    await until("the row is idle again", () => js(() => !(document.querySelector("#settings-agent-backends")?.textContent ?? "").includes("正在检测本地 Agent")));
     await js((tabId) => window.piBrowser.tabs.close(tabId), settingsTab);
     await js((tabId) => window.piBrowser.tabs.activate(tabId), newTab.id);
     await until("the panel is back on the new tab", () => js(() => Boolean(document.querySelector(".agent-panel.new-tab"))));
@@ -210,7 +210,7 @@ async function main() {
   await until("goal mode is pressed", () => js(() => document.querySelector('.agent-panel.new-tab .bar-pill[aria-label="目标模式"]')?.getAttribute("aria-pressed") === "true"));
 
   const probes = () => (existsSync(codexProbes) ? readFileSync(codexProbes, "utf8").split("\n").filter(Boolean).length : 0);
-  const rowIdle = () => js(() => !(document.querySelector("#settings-agent-backends")?.textContent ?? "").includes("正在检测本机 Agent"));
+  const rowIdle = () => js(() => !(document.querySelector("#settings-agent-backends")?.textContent ?? "").includes("正在检测本地 Agent"));
   const storedBackend = () => JSON.parse(readFileSync(join(profile, "settings.json"), "utf8")).agentBackend;
   const backToPanel = async (settingsTab) => {
     await js((tabId) => window.piBrowser.tabs.close(tabId), settingsTab);
@@ -309,8 +309,8 @@ async function main() {
   // settings keep neither the backend nor the model of the CLI that answered.
   await pickBackend("", "PI 浏览器");
   await until("the built-in model switcher is back again", () => js(() => Boolean(document.querySelector("#agent-model-switcher"))));
-  await click('.agent-panel.new-tab .mode-pills button[aria-label="本机"]');
-  await until("local mode is pressed", () => js(() => document.querySelector('.agent-panel.new-tab .mode-pills button[aria-label="本机"]')?.getAttribute("aria-pressed") === "true"));
+  await click('.agent-panel.new-tab .mode-pills button[aria-label="本地"]');
+  await until("local mode is pressed", () => js(() => document.querySelector('.agent-panel.new-tab .mode-pills button[aria-label="本地"]')?.getAttribute("aria-pressed") === "true"));
   await until("the goal switch is back and off", () => js(() => document.querySelector('.agent-panel.new-tab .bar-pill[aria-label="目标模式"]')?.getAttribute("aria-pressed") === "false"));
   const stored = JSON.parse(readFileSync(join(profile, "settings.json"), "utf8"));
   assert.equal(stored.agentBackend, "", "the settings keep the built-in agent");

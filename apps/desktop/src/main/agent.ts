@@ -263,7 +263,7 @@ export class AgentProcess {
     if (companionTask && (project || images?.length || references?.length || goal)) throw new Error(t("手机会话请发送文本，任务所需的网页和文件可写在消息中。", "Send text in mobile chats. Describe the pages and files needed in your message."));
     const promptMode = companionTask ? mode ?? "chat" : mode ?? (hasLocalReferences ? this.mode : undefined);
     if (hasLocalReferences && promptMode !== "local") {
-      throw new Error("请切换到本机模式后发送本地引用。");
+      throw new Error("请切换到本地模式后发送本地引用。");
     }
     // 取消引用 (B-020, Tabbit side-panel alignment): a detached prompt revokes the implicit page
     // grant — no sourcePage metadata in the model-visible prompt and no borrowed source tab for

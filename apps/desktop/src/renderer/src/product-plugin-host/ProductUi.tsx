@@ -37,6 +37,9 @@ export interface WorkspacePageContribution {
   open(): Promise<string>;
   View: ComponentType<WorkbenchPageProps>;
   workspaceNavigation?: true;
+  /** The sidebar entry keeps the navigation column open and undimmed on this page, like Tabbit's
+   * 项目 entry: the left panel stays beside the page instead of closing over it. */
+  keepNavigationOnOpen?: boolean;
 }
 
 export interface StandalonePageContribution {

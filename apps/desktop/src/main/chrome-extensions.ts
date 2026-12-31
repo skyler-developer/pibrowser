@@ -353,14 +353,23 @@ export class ChromeExtensionHost {
   }
 
   private async restore(): Promise<void> {
+    // Register the whole enabled set in one burst, and only then start the workers. Chromium
+    // re-installs the `chrome` API accessors in every already-running extension context whenever the
+    // extension set grows, and each pass fails on the objects electron-chrome-extensions injects into
+    // those contexts ("Failed to create API on Chrome object.", once per running extension per new
+    // one). A service worker starts as soon as its extension is registered, so the registrations have
+    // to stay ahead of the workers' preload, which is what fills those objects in.
+    const registrations: Promise<Electron.Extension | null>[] = [];
     for (const record of this.records.values()) {
       if (!record.enabled) continue;
-      try {
-        await this.startWorker(await this.loadRecord(record));
-      } catch (error) {
+      registrations.push(this.loadRecord(record).catch((error) => {
         this.records.set(record.id, { ...record, error: friendlyError(error) });
         console.error(`[extensions] failed to restore ${record.id}:`, error);
-      }
+        return null;
+      }));
+    }
+    for (const extension of await Promise.all(registrations)) {
+      if (extension) await this.startWorker(extension);
     }
     this.publishChange();
   }
@@ -608,7 +617,7 @@ const PERMISSION_LABELS: Record<string, string> = {
   activeTab: "临时访问当前标签页",
   tabs: "读取所有标签页的网址和标题",
   cookies: "读取和修改网站 Cookie",
-  storage: "在本机保存扩展数据",
+  storage: "在本地保存扩展数据",
   unlimitedStorage: "不受限制地使用本地存储",
   contextMenus: "添加快捷菜单",
   scripting: "向网站注入脚本",
@@ -622,7 +631,7 @@ const PERMISSION_LABELS: Record<string, string> = {
   notifications: "显示系统通知",
   clipboardRead: "读取剪贴板",
   clipboardWrite: "写入剪贴板",
-  nativeMessaging: "与本机应用通信",
+  nativeMessaging: "与本地应用通信",
   debugger: "使用浏览器调试接口",
   "<all_urls>": "访问所有网站的数据",
 };

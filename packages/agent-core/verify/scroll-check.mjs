@@ -58,7 +58,14 @@ const list = await ui.evaluate(() => window.piBrowser.history.list());
 for (const candidate of candidates) {
   await ui.getByRole("button", { name: "历史会话", exact: true }).click();
   await ui.waitForSelector(".history-item", { timeout: 5000 });
-  await ui.locator(".history-item").nth(list.findIndex((conversation) => conversation.id === candidate.id)).click();
+  // A project conversation sits inside its own (folded) project row, so the row is found by title
+  // and its project opened first; the rendered order no longer matches the history list order.
+  const summary = list.find((conversation) => conversation.id === candidate.id);
+  const row = ui.locator(".history-item-main").filter({ hasText: summary?.title ?? "" }).first();
+  if (!(await row.count()) && summary?.projectName) {
+    await ui.locator(".history-project-toggle").filter({ hasText: summary.projectName }).first().click();
+  }
+  await row.click();
   await ui.waitForTimeout(900);
   const overflows = await ui.evaluate(() => {
     const node = document.querySelector(".agent-log");

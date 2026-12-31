@@ -30,7 +30,7 @@ type SearchItem = { title: string; detail: string; keywords: string } & (
 const SECTIONS: Array<{ id: Section; label: string; description: string; icon: string }> = [
   { id: "ai", label: t("AI 与 Agent", "AI and agent"), description: t("配置模型、API Key 和 Agent 的默认行为。", "Configure models, API keys and the agent's defaults."), icon: "sparkles" },
   { id: "appearance", label: t("外观与行为", "Appearance and behavior"), description: t("调整浏览器外观、标签布局和搜索方式。", "Adjust the browser's appearance, tab layout and search."), icon: "appearance" },
-  { id: "privacy", label: t("隐私与安全", "Privacy and security"), description: t("管理 Agent 的网站访问范围和本机浏览数据。", "Manage which sites the agent may use and this computer's browsing data."), icon: "shield" },
+  { id: "privacy", label: t("隐私与安全", "Privacy and security"), description: t("管理 Agent 的网站访问范围和本地浏览数据。", "Manage which sites the agent may use and this computer's browsing data."), icon: "shield" },
   { id: "import", label: t("从 Chrome 导入", "Import from Chrome"), description: t("把 Chrome 的书签、历史记录、扩展和登录状态带到 PI 浏览器。", "Bring Chrome's bookmarks, history, extensions and logins to PI Browser."), icon: "import" },
   { id: "shortcuts", label: t("快捷键与手势", "Shortcuts and gestures"), description: t("查找浏览器和 Agent 面板的键盘快捷键。", "Look up the keyboard shortcuts of the browser and the agent panel."), icon: "keyboard" },
   { id: "plugins", label: t("插件", "Plugins"), description: t("管理内置功能开关与本地开发者插件。", "Manage built-in feature switches and local developer plugins."), icon: "puzzle" },
@@ -60,8 +60,8 @@ const SEARCH_ITEMS: SearchItem[] = [
   { target: "settings-model", section: "ai", title: t("模型", "Model"), detail: t("搜索并选择对话使用的模型", "Search for and choose the model used for chats"), keywords: "model 模型 上下文 推理 图像 搜索" },
   { target: "settings-api-key", section: "ai", title: "API Key", detail: t("按供应商加密保存密钥", "Keys are encrypted and saved per provider"), keywords: "key 密钥 钥匙串 api token 密码" },
   { target: "settings-custom-providers", section: "ai", title: t("自定义供应商", "Custom providers"), detail: t("添加 OpenAI / Anthropic 兼容端点", "Add an OpenAI / Anthropic compatible endpoint"), keywords: "custom baseUrl base url 端点 endpoint openai anthropic 兼容 自定义 添加 删除 编辑" },
-  { target: "settings-default-mode", section: "ai", title: t("Agent 默认模式", "Default agent mode"), detail: t("本机或对话（只读）模式", "Local or chat (read-only) mode"), keywords: "agent mode 对话 本机 权限" },
-  { target: "settings-agent-backends", section: "ai", title: t("Agent 后端", "Agent backends"), detail: t("连接本机的 Codex、Claude Code 等 Agent CLI", "Connect local agent CLIs such as Codex and Claude Code"), keywords: "agent backend 后端 codex claude code cli 外部 连接" },
+  { target: "settings-default-mode", section: "ai", title: t("Agent 默认模式", "Default agent mode"), detail: t("本地或对话（只读）模式", "Local or chat (read-only) mode"), keywords: "agent mode 对话 本地 本机 权限" },
+  { target: "settings-agent-backends", section: "ai", title: t("Agent 后端", "Agent backends"), detail: t("连接本地的 Codex、Claude Code 等 Agent CLI", "Connect local agent CLIs such as Codex and Claude Code"), keywords: "agent backend 后端 codex claude code cli 外部 连接" },
   { target: "settings-workspace", section: "ai", title: t("交付目录", "Deliverables folder"), detail: t("选择任务产物的保存位置", "Choose where task deliverables are saved"), keywords: "workspace 文件夹 路径 下载 交付" },
   { target: "settings-mobile-endpoint", section: "ai", title: t("手机连接", "Mobile connection"), detail: t("配对手机并管理已授权的设备", "Pair a phone and manage authorized devices"), keywords: "phone mobile relay 移动端 手机 配对 远程 中继" },
   { target: "settings-theme", section: "appearance", title: t("主题", "Theme"), detail: t("跟随系统、浅色或深色", "System, light or dark"), keywords: "theme dark light 深色 浅色 外观" },
@@ -404,7 +404,7 @@ export function SettingsPage({ tabId, visible, temporary, productPluginOptions, 
     setThemeStatus(t("正在保存主题…", "Saving theme…"));
     try {
       await window.piBrowser.settings.setTheme(theme);
-      if (request === themeRequest.current) setThemeStatus(t("主题已保存到本机。", "Theme saved on this computer."));
+      if (request === themeRequest.current) setThemeStatus(t("主题已保存到本地。", "Theme saved on this computer."));
     } catch {
       if (request === themeRequest.current) setThemeStatus(t("主题切换失败，请重新选择。", "The theme could not be changed. Choose it again."));
     } finally {
@@ -583,13 +583,13 @@ export function SettingsPage({ tabId, visible, temporary, productPluginOptions, 
 
                 <section className="settings-group" aria-labelledby="settings-agent-group">
                   <div className="settings-group-heading"><h4 id="settings-agent-group">Agent</h4><p>{t("这些默认值用于新任务，不会改变正在运行的任务。", "These defaults apply to new tasks; running tasks are not changed.")}</p></div>
-                  <SettingRow id="settings-default-mode" title={t("默认模式", "Default mode")} description={t("对话模式只读；本机模式可操作本机文件与浏览器，登录、支付等终点动作按行为契约交给你处理。", "Chat mode is read-only; local mode can act on local files and the browser and hands sign-in, payment and similar end actions back to you.")}>
+                  <SettingRow id="settings-default-mode" title={t("默认模式", "Default mode")} description={t("对话模式只读；本地模式可操作本地文件与浏览器，登录、支付等终点动作按行为契约交给你处理。", "Chat mode is read-only; local mode can act on local files and the browser and hands sign-in, payment and similar end actions back to you.")}>
                     <SettingsSelect
                       id="settings-default-mode"
                       describedBy="settings-default-mode-description"
                       value={draft.defaultMode}
                       options={[
-                        { value: "local", label: t("本机", "Local"), description: t("可操作本机文件与浏览器，登录、支付等终点动作交给你处理", "Can use local files and the browser; sign-in and payment are left to you") },
+                        { value: "local", label: t("本地", "Local"), description: t("可操作本地文件与浏览器，登录、支付等终点动作交给你处理", "Can use local files and the browser; sign-in and payment are left to you") },
                         { value: "chat", label: t("对话（只读）", "Chat (read-only)"), description: t("问答与搜索，只读浏览网页", "Questions and search; browses pages read-only") },
                       ]}
                       onChange={(defaultMode) => updateDraft({ defaultMode }, true)}
@@ -604,7 +604,7 @@ export function SettingsPage({ tabId, visible, temporary, productPluginOptions, 
                   </SettingRow>
                   {!temporary ? <CompanionSettings /> : null}
                   <BackendSettings visible={visible} />
-                  <SettingRow id="settings-external-cli" title={t("外部 Agent 命令行（pibrowser-cli）", "External agent CLI (pibrowser-cli)")} description={t("允许本机其他 Agent（Codex、Claude Code 等）通过命令行复用本浏览器的登录态执行网页任务，权限与面板本机任务相同。开启后会把 pibrowser-cli 启动器安装到 ~/.local/bin（Windows 为 %USERPROFILE%\\.local\\bin\\pibrowser-cli.cmd）；给外部 Agent 安装使用说明需运行一次 pibrowser-cli skill install。", "Lets other agents on this computer (Codex, Claude Code, …) drive this browser's logins over the CLI, with the same permissions as panel local tasks. Turning this on installs the pibrowser-cli launcher in ~/.local/bin (%USERPROFILE%\\.local\\bin\\pibrowser-cli.cmd on Windows); run pibrowser-cli skill install once to give those agents the usage skill.")} stacked>
+                  <SettingRow id="settings-external-cli" title={t("外部 Agent 命令行（pibrowser-cli）", "External agent CLI (pibrowser-cli)")} description={t("允许本地其他 Agent（Codex、Claude Code 等）通过命令行复用本浏览器的登录态执行网页任务，权限与面板本地任务相同。开启后会把 pibrowser-cli 启动器安装到 ~/.local/bin（Windows 为 %USERPROFILE%\\.local\\bin\\pibrowser-cli.cmd）；给外部 Agent 安装使用说明需运行一次 pibrowser-cli skill install。", "Lets other agents on this computer (Codex, Claude Code, …) drive this browser's logins over the CLI, with the same permissions as panel local tasks. Turning this on installs the pibrowser-cli launcher in ~/.local/bin (%USERPROFILE%\\.local\\bin\\pibrowser-cli.cmd on Windows); run pibrowser-cli skill install once to give those agents the usage skill.")} stacked>
                     <div className="settings-cli-row">
                       <SettingToggle id="settings-external-cli" checked={draft.externalAgentCli} onChange={(externalAgentCli) => updateDraft({ externalAgentCli }, true)} />
                       <div className="settings-cli-install">
@@ -614,7 +614,7 @@ export function SettingsPage({ tabId, visible, temporary, productPluginOptions, 
                         {view.externalAgentCliInstall.installed ? (
                           <p className="settings-status-line">{t("验证：", "Verify: ")}<code>{view.externalAgentCliInstall.verifyCommand}</code></p>
                         ) : null}
-                        <p className="settings-status-line">{t("安装版默认开启：开启期间本机会常驻一个只监听本机的控制面（unix socket / 命名管道，每次启动轮换令牌），同一用户下的其他进程可凭令牌驱动浏览器；关闭开关只停控制面，启动器保留。", "On by default in installed builds: while it is on, a local-only control plane keeps running (unix socket / named pipe, token rotated at every start), so other processes of the same user can drive the browser with that token; turning it off stops the control plane and keeps the launcher.")}</p>
+                        <p className="settings-status-line">{t("安装版默认开启：开启期间会在本地常驻一个只监听本地的控制面（unix socket / 命名管道，每次启动轮换令牌），同一用户下的其他进程可凭令牌驱动浏览器；关闭开关只停控制面，启动器保留。", "On by default in installed builds: while it is on, a local-only control plane keeps running (unix socket / named pipe, token rotated at every start), so other processes of the same user can drive the browser with that token; turning it off stops the control plane and keeps the launcher.")}</p>
                       </div>
                     </div>
                   </SettingRow>
@@ -626,7 +626,7 @@ export function SettingsPage({ tabId, visible, temporary, productPluginOptions, 
               <>
                 <section className="settings-group" aria-labelledby="settings-appearance-group">
                   <div className="settings-group-heading"><h4 id="settings-appearance-group">{t("外观", "Appearance")}</h4></div>
-                  <SettingRow id="settings-theme" title={t("主题", "Theme")} description={t("主题选择会立即生效，并保存到本机。", "The theme takes effect at once and is saved on this computer.")}>
+                  <SettingRow id="settings-theme" title={t("主题", "Theme")} description={t("主题选择会立即生效，并保存到本地。", "The theme takes effect at once and is saved on this computer.")}>
                     <SettingsSelect
                       id="settings-theme"
                       describedBy="settings-theme-description"
@@ -681,7 +681,7 @@ export function SettingsPage({ tabId, visible, temporary, productPluginOptions, 
             {view && draft && section === "privacy" ? (
               <>
                 <section className="settings-group" aria-labelledby="settings-privacy-ai-group">
-                  <div className="settings-group-heading"><h4 id="settings-privacy-ai-group">{t("AI 不可访问的网站", "Sites the AI cannot access")}</h4><p>{t("名单在对话和本机模式下都会生效。", "The list applies in both chat and local mode.")}</p></div>
+                  <div className="settings-group-heading"><h4 id="settings-privacy-ai-group">{t("AI 不可访问的网站", "Sites the AI cannot access")}</h4><p>{t("名单在对话和本地模式下都会生效。", "The list applies in both chat and local mode.")}</p></div>
                   <SettingRow id="settings-blocked-sites" title={t("域名名单", "Domain list")} description={t("每行一个域名，包含其子域名。Agent 不会打开或读取这些网站。", "One domain per line, subdomains included. The agent will not open or read these sites.")} stacked>
                     <textarea id="settings-blocked-sites" className="settings-textarea" aria-describedby="settings-blocked-sites-description" value={blockedText} onChange={(event) => {
                       const text = event.target.value;

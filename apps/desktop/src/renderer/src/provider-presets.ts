@@ -123,14 +123,14 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
   },
   {
     id: "ollama",
-    name: t("Ollama（本机）", "Ollama (local)"),
+    name: t("Ollama（本地）", "Ollama (local)"),
     api: "openai-completions",
     baseUrl: "http://127.0.0.1:11434/v1",
     models: ["qwen3:8b", "llama3.1:8b"],
   },
   {
     id: "lmstudio",
-    name: t("LM Studio（本机）", "LM Studio (local)"),
+    name: t("LM Studio（本地）", "LM Studio (local)"),
     api: "openai-completions",
     baseUrl: "http://127.0.0.1:1234/v1",
     models: [],

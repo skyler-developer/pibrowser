@@ -379,7 +379,13 @@ async function main() {
     await startFreshConversation();
     await js(() => document.querySelector('.agent-head button[aria-label="展开历史会话"]').click());
     const historyTitle = "这张图是什么颜色？";
-    await until("the history column lists the stored conversation", () => js((title) => [...document.querySelectorAll(".history-column .history-item:not(.live)")].some((row) => row.textContent.includes(title)), historyTitle));
+    // A project conversation sits inside its own (folded) project row, so a folded project opens
+    // before the row can be found.
+    await until("the history column lists the stored conversation", async () => {
+      if (await js((title) => [...document.querySelectorAll(".history-column .history-item:not(.live)")].some((row) => row.textContent.includes(title)), historyTitle)) return true;
+      await js(() => [...document.querySelectorAll(".history-column .history-project-toggle")].find((toggle) => toggle.getAttribute("aria-expanded") === "false")?.click());
+      return false;
+    });
     await js((title) => [...document.querySelectorAll(".history-column .history-item:not(.live)")].find((row) => row.textContent.includes(title)).querySelector(".history-item-main").click(), historyTitle);
     await until("the replayed conversation shows both images", () => js(() => document.querySelectorAll(".entry.user .composer-chip").length === 2 && !document.querySelector(".history-column")));
     assert.deepEqual(await bubbleImages(), [[320, 200], [320, 200]], "replayed images come from the task directory at full size");
@@ -735,7 +741,7 @@ async function verifyElementReferences({ js, window, model, waitReplied }) {
   const mode = (value) => js((mode) => document.querySelector('.mode-pills [aria-label="' + mode + '"]').click(), value);
   await mode("对话");
   await until("chat mode has no point-and-pick", async () => !await present());
-  await mode("本机");
+  await mode("本地");
   await until("local mode restores the entry", present);
   const togglePage = () => js(() => document.querySelector(".agent-page-link").click());
   await togglePage();

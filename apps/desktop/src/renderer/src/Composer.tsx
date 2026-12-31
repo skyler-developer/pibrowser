@@ -26,6 +26,8 @@ import { PanelIcon, type PanelIconName } from "./PanelIcon";
 /** Most selected text one quote chip carries; longer selections are cut and marked. */
 const MAX_QUOTE_CHARS = 2000;
 
+const PLACEHOLDER_CYCLE_MS = 3000;
+
 /** An image pasted into the composer. The data URL is both the preview and what the prompt sends. */
 export interface ComposerImage {
   id: number;
@@ -108,6 +110,7 @@ export interface ComposerKeyContext {
 
 export interface ComposerProps {
   placeholder: string;
+  placeholderCycle?: readonly string[];
   ariaKeyshortcuts: string;
   onChange(value: ComposerValue): void;
   onPasteFilePaths(paths: readonly string[]): void;
@@ -703,6 +706,12 @@ function $canStartReference(): boolean {
 function Editor({ props, handleRef }: { props: ComposerProps; handleRef: Ref<ComposerHandle> }) {
   const [editor] = useLexicalComposerContext();
   const [empty, setEmpty] = useState(true);
+  const cycle = props.placeholderCycle;
+  const cycleKey = cycle ? cycle.join("\n") : "";
+  const cycleLength = cycle?.length ?? 0;
+  const [cycleStep, setCycleStep] = useState({ key: cycleKey, index: 0 });
+  const cycleIndex = cycleStep.key === cycleKey ? cycleStep.index : 0;
+  const [hidden, setHidden] = useState(() => document.hidden);
   const lastReported = useRef<ComposerValue>({ text: "", images: [], hasReferences: false });
   const referenceCaret = useRef<ReturnType<typeof $getSelection>>(null);
   // Commands are registered once; the callbacks are read through a ref so they stay current.
@@ -710,6 +719,18 @@ function Editor({ props, handleRef }: { props: ComposerProps; handleRef: Ref<Com
   useEffect(() => {
     propsRef.current = props;
   });
+
+  useEffect(() => {
+    const onVisibility = () => setHidden(document.hidden);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, []);
+
+  useEffect(() => {
+    if (cycleLength < 2 || !empty || hidden) return;
+    const timer = window.setTimeout(() => setCycleStep((step) => ({ key: cycleKey, index: (step.key === cycleKey ? step.index : 0) + 1 })), PLACEHOLDER_CYCLE_MS);
+    return () => window.clearTimeout(timer);
+  }, [cycleKey, cycleLength, cycleIndex, empty, hidden]);
 
   /** Reports the draft (typed text + inline image chips) to the panel; the editor's update listener
    * is the only trigger, so text and images can never stale against each other. */
@@ -916,8 +937,24 @@ function Editor({ props, handleRef }: { props: ComposerProps; handleRef: Ref<Com
         ErrorBoundary={ComposerErrorBoundary}
       />
       <HistoryPlugin />
-      {empty && <span className="composer-placeholder" aria-hidden="true">{props.placeholder}</span>}
+      {empty && (cycle && cycleLength > 1
+        ? <PlaceholderCycle key={cycleKey} texts={cycle} index={cycleIndex} />
+        : <span className="composer-placeholder" aria-hidden="true">{props.placeholder}</span>)}
     </>
+  );
+}
+
+function PlaceholderCycle({ texts, index }: { texts: readonly string[]; index: number }) {
+  const [firstIndex] = useState(index);
+  const count = texts.length;
+  return (
+    <span className="composer-placeholder composer-placeholder-cycle" aria-hidden="true">
+      {[0, 1].map((slot) => {
+        const current = slot === index % 2;
+        if (!current && index === firstIndex) return null;
+        return <span key={slot} className={current ? "in" : "out"}>{texts[(current ? index : index - 1 + count) % count]}</span>;
+      })}
+    </span>
   );
 }
 

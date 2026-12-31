@@ -715,7 +715,7 @@ function SafeScreen() {
                     renderItem={({ item }) => (
                       <View style={styles.turn}>
                         <Text selectable style={[styles.user, { backgroundColor: palette.bubble, color: palette.ink }]}>{item.prompt}</Text>
-                        {item.mode === "local" ? <Text style={[styles.small, styles.turnMode, { color: palette.faint }]}>{t("本机模式", "Local mode")}</Text> : null}
+                        {item.mode === "local" ? <Text style={[styles.small, styles.turnMode, { color: palette.faint }]}>{t("本地模式", "Local mode")}</Text> : null}
                         {item.reply ? <Text selectable style={[styles.reply, { color: palette.ink }]}>{item.reply}</Text> : null}
                         {item.progress?.completed ? <Text style={[styles.small, { color: palette.muted }]}>{t("已执行 " + item.progress.completed + " 次工具调用", item.progress.completed + " completed tool calls")}</Text> : null}
                         {item.progress?.attention && item.status !== "cancelled" ? <View style={[styles.attention, { borderColor: palette.line, backgroundColor: palette.inset }]}><Text accessibilityLiveRegion="polite" style={[styles.small, { color: palette.muted }]}>{attentionText[item.progress.attention]}</Text></View> : null}
@@ -742,7 +742,7 @@ function SafeScreen() {
                     {!app.pending ? (
                       <View style={styles.stack}>
                         <View accessibilityRole="radiogroup" accessibilityLabel={t("任务模式", "Task mode")} style={styles.modeRow}>
-                          <Button label={t("本机", "Local")} compact palette={palette} primary={app.mode === "local"} selected={app.mode === "local"} disabled={modeLocked} onPress={() => app.setMode("local")} />
+                          <Button label={t("本地", "Local")} compact palette={palette} primary={app.mode === "local"} selected={app.mode === "local"} disabled={modeLocked} onPress={() => app.setMode("local")} />
                           <Button label={t("对话", "Chat")} compact palette={palette} primary={app.mode === "chat"} selected={app.mode === "chat"} disabled={modeLocked} onPress={() => app.setMode("chat")} />
                         </View>
                       </View>

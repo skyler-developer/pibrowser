@@ -109,9 +109,9 @@ export const ICON_PATH = {
 export type PanelIconName = keyof typeof ICON_PATH;
 
 /** One stroke icon; `stop` and `pin-filled` are the only filled ones. */
-export function PanelIcon({ name, children }: { name: PanelIconName | "stop" | "pin-filled"; children?: ReactNode }) {
+export function PanelIcon({ name, children, className }: { name: PanelIconName | "stop" | "pin-filled"; children?: ReactNode; className?: string }) {
   return (
-    <svg className="panel-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <svg className={className ? `panel-icon ${className}` : "panel-icon"} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       {name === "stop" ? <rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none" />
         : name === "pin-filled" ? <><path d={ICON_PATH.pin[0]} /><path d={ICON_PATH.pin[1]} fill="currentColor" /></>
         : ICON_PATH[name].map((d) => <path key={d} d={d} />)}

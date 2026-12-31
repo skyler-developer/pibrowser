@@ -456,15 +456,21 @@ export class TabManager {
     return release;
   }
 
-  /** Browser commands reuse their page tab; typing an address still navigates normally. */
-  async openInternalPage(page: InternalPage): Promise<string> {
-    const opening = this.openingInternalPages.get(page);
+  /** Browser commands reuse their page tab; typing an address still navigates normally. A caller
+   * that mirrors a link opened in a new tab (the project dialog's 管理项目) passes `reuse: false`
+   * and always gets a new foreground tab right after the tab it was opened from, like Tabbit's
+   * `target="_blank"` link (live CDP 2026-12-30: the 我的项目 tab lands at opener index + 1). */
+  async openInternalPage(page: InternalPage, options: { reuse?: boolean } = {}): Promise<string> {
+    const reuse = options.reuse !== false;
+    const opening = reuse ? this.openingInternalPages.get(page) : undefined;
     if (opening) return (await opening).id;
-    const existing = this.order.find((id) => {
-      const tab = this.tabs.get(id);
-      const contents = tab?.view.webContents;
-      return tab && contents && !tab.navigationError && !tab.pendingUrl && internalPageForUrl(contents.getURL()) === page;
-    });
+    const existing = reuse
+      ? this.order.find((id) => {
+        const tab = this.tabs.get(id);
+        const contents = tab?.view.webContents;
+        return tab && contents && !tab.navigationError && !tab.pendingUrl && internalPageForUrl(contents.getURL()) === page;
+      })
+      : undefined;
     if (existing) {
       const tab = this.tabs.get(existing);
       if (tab && this.activeId && this.activeId !== existing) tab.openerId = this.activeId;
@@ -472,8 +478,14 @@ export class TabManager {
       return existing;
     }
     const openerId = this.activeId;
-    const creation = this.create(page === "quick-translate" ? translationSectionUrl("quick") : INTERNAL_PAGES[page].url, { activate: false });
-    this.openingInternalPages.set(page, creation);
+    const openerIndex = reuse || !openerId ? -1 : this.order.indexOf(openerId);
+    const creation = this.create(page === "quick-translate" ? translationSectionUrl("quick") : INTERNAL_PAGES[page].url, {
+      activate: false,
+      atIndex: openerIndex >= 0 ? openerIndex + 1 : undefined,
+    });
+    // Only a reusing caller shares the in-flight map. A `reuse: false` tab is always a new one, so it
+    // must neither overwrite the entry a reusing caller is waiting on nor delete it on its way out.
+    if (reuse) this.openingInternalPages.set(page, creation);
     try {
       const { id } = await creation;
       const tab = this.tabs.get(id);
@@ -481,7 +493,7 @@ export class TabManager {
       if (tab) this.activate(id);
       return id;
     } finally {
-      this.openingInternalPages.delete(page);
+      if (this.openingInternalPages.get(page) === creation) this.openingInternalPages.delete(page);
     }
   }
 

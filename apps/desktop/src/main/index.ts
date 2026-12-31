@@ -62,6 +62,7 @@ import { resolveDiscoverRequest } from "./discovery-request";
 import { DownloadManager } from "./downloads";
 import { HistoryStore } from "./history-store";
 import { safeFileName } from "./file-name";
+import { previewLocalImage } from "./local-file-preview";
 import { replayFileName, replayHtml } from "./replay-export-file";
 import { safeStorageKeyEncryption } from "./keychain";
 import { SettingsStore, isThemePreference, loadDevEnv, resolveAgentProvider, type AppSettings } from "./settings";
@@ -2254,12 +2255,16 @@ export class ShellApp {
   private projectsView(): ProjectsView {
     const snapshot = this.projects.view();
     const counts = new Map<string, number>();
+    const lastTaskAt = new Map<string, string>();
     for (const conversation of this.tasks.listConversations()) {
-      if (conversation.projectId && conversation.mode === "local") counts.set(conversation.projectId, (counts.get(conversation.projectId) ?? 0) + 1);
+      if (!conversation.projectId || conversation.mode !== "local") continue;
+      counts.set(conversation.projectId, (counts.get(conversation.projectId) ?? 0) + 1);
+      const seen = lastTaskAt.get(conversation.projectId);
+      if (!seen || conversation.updatedAt.localeCompare(seen) > 0) lastTaskAt.set(conversation.projectId, conversation.updatedAt);
     }
     return {
       selectedProjectId: snapshot.selectedProjectId,
-      projects: snapshot.projects.map((project) => ({ ...project, localTaskCount: counts.get(project.id) ?? 0 })),
+      projects: snapshot.projects.map((project) => ({ ...project, localTaskCount: counts.get(project.id) ?? 0, lastTaskAt: lastTaskAt.get(project.id) ?? null })),
     };
   }
 
@@ -2903,6 +2908,12 @@ export class ShellApp {
       if (!allowed) throw new Error("refusing to reveal a path outside the deliverables or project directories");
       shell.showItemInFolder(allowed);
     }));
+    // The preview reads one image behind the same roots as reveal, and answers with a reason
+    // instead of throwing, so the panel can say why a file has no preview.
+    ipcMain.handle(IPC.AGENT_PREVIEW_FILE, perWindow((_s, requested) => {
+      const roots = [this.settings.workspaceDir, ...this.projects.directories()];
+      return previewLocalImage(requested, roots);
+    }));
 
     // The handler result crosses IPC, so only plain data may be returned (never the shell record).
     ipcMain.handle(IPC.SHELL_NEW_TEMP_WINDOW, async () => {
@@ -3045,7 +3056,7 @@ export class ShellApp {
       await this.projects.remove(id);
       return this.publishProjects();
     });
-    ipcMain.handle(IPC.PROJECTS_OPEN_MANAGER, perWindow((s) => s.tabs.openInternalPage("projects")));
+    ipcMain.handle(IPC.PROJECTS_OPEN_MANAGER, perWindow((s, reuse: unknown) => s.tabs.openInternalPage("projects", { reuse: reuse === true })));
   }
 
   private publishSettingsChange(): void {
@@ -3378,6 +3389,9 @@ function parseProductMenuItems(input: unknown): ProductMenuItem[] {
 async function main(): Promise<void> {
   // Two instances on one profile would fight over the partition's databases (logins, storage).
   if (!app.requestSingleInstanceLock()) {
+    // The installed app and a dev run share one profile, so this is easy to hit and otherwise looks
+    // like the run hanging right after "starting electron app...". Say why the process is leaving.
+    console.warn(`[main] another ${APP_NAME} instance already uses ${app.getPath("userData")}; quit it first. This start exits.`);
     app.quit();
     return;
   }

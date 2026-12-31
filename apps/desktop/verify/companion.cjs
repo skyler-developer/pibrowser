@@ -271,7 +271,7 @@ async function main() {
       });
       const localIsFirstAndSelected = () => mobile(() => {
         const [first, second] = document.querySelectorAll('[role="radiogroup"][aria-label="Task mode"] [role="radio"], [role="radiogroup"][aria-label="任务模式"] [role="radio"]');
-        return ["Local", "本机"].includes(first?.getAttribute("aria-label")) && first.getAttribute("aria-checked") === "true"
+        return ["Local", "本地"].includes(first?.getAttribute("aria-label")) && first.getAttribute("aria-checked") === "true"
           && ["Chat", "对话"].includes(second?.getAttribute("aria-label")) && second.getAttribute("aria-checked") === "false";
       });
       const invite = (await settings()).invitation.link;

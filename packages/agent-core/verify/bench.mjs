@@ -238,10 +238,10 @@ const TASKS = {
   },
 };
 
-const localMode = ui.getByRole("button", { name: "本机", exact: true });
+const localMode = ui.getByRole("button", { name: "本地", exact: true });
 if ((await localMode.getAttribute("aria-pressed")) !== "true") {
   await localMode.click();
-  await ui.waitForFunction(() => document.querySelector('.mode-pills button[aria-label="本机"]')?.getAttribute("aria-pressed") === "true");
+  await ui.waitForFunction(() => document.querySelector('.mode-pills button[aria-label="本地"]')?.getAttribute("aria-pressed") === "true");
 }
 
 const names = Object.keys(TASKS).filter((n) => !only || only.includes(n));

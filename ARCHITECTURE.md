@@ -17,6 +17,9 @@ apps/desktop/            Electron shell
                          session only; 1 MB per icon, 256 entries, 16 MB total)
     menu.ts              application menu (Chrome-aligned) with platform-native menu accelerators
     file-name.ts         portable download/save names, including Windows device-name and trailing-dot handling
+    local-file-preview.ts  reads one image for the panel's preview: the same roots as the reveal action
+                         (`allowedRevealPath`), a regular file only, images by content, at most 16 MiB,
+                         answered as a data URL or a reason — the renderer never gets a `file://` URL
     session-file.ts      managed session-path containment with Windows case, drive and UNC semantics
     plugin-host.ts       installed plugin catalog, namespaced commands and opaque per-window state
     plugin-contract.ts  validates manifests, inputs and outputs; plugin-worker.ts embeds QuickJS/WASM
@@ -109,23 +112,32 @@ apps/desktop/            Electron shell
     conversations.ts     ConversationStore (ADR 0020): one snapshot per conversation, pure reducer over task events; routes task-less queued-dropped events by session file
     agent-entries.ts     builds entries from live and recorded events and projects each turn's execution timeline for the panel and export
     markdown-parse.ts    the Markdown block and inline parser Markdown.tsx renders from; a pure module so the replay export can render a reply the same way without React
+    LocalFilePreview.tsx  the panel's own modal preview of a local image a local-mode reply linked to:
+                         data URL from the main process, whole-image fit with zoom steps, reveal, and one
+                         note per failure reason
     replay-export.ts     renders one ConversationDetail as a self-contained HTML replay (same entries as the panel replay; every text escaped, only http(s)/mailto addresses as links, prompt images as data URLs, a CSP that admits no script or external resource); the history row's 导出回放 hands the result to shell.saveReplay
-    HistoryDrawer.tsx    history: current-page/all groups in the sidebar, search/filter/continuation, the new-tab history column and the row menu (pin, rename, fork, export replay, delete)
+    HistoryDrawer.tsx    history: current-page/all groups in the sidebar, search/filter/continuation, the new-tab history column and the row menu (pin, rename, fork, export replay, delete); the column's 本地 list groups conversations by project (项目 group, PRD §10 第 92 项)
     ModelSwitcher.tsx    icon-only composer model quick switcher (A12); the regenerate-with-another-model entry lives in AgentPanel
     AreaCaptureView.tsx  full-display selector and annotations in an isolated renderer; returns only the accepted crop
     Composer.tsx         the composer: Lexical plain-text editor; pasted images become inline atomic chips in the text flow (ImageChipNode, the same mechanism as the reference/quote chips); selected-text quote chips cap the Lexical wrapper and chip at 160px, keep the full quote in the DOM/tooltip and reveal Remove on hover/focus; reports the draft
     TaskGroupPage.tsx    internal task-group home (`pibrowser://task-group/<id>`): member cards with close and activate, bookmark-all and a new-tab entry
     PanelIcon.tsx        the panel's stroke icons
-    ProjectPicker.tsx    project chip and search dialog over the 24 recent projects, with 管理项目 / 创建项目
-                         actions and no unbind row (the chip's × and the sidebar's 不关联项目 clear the default);
-                         locked once the conversation's first prompt is sent (PRD §10 第 36 项);
+    ProjectPicker.tsx    the input card's top-row project picker: a 24px pill (选择项目 or the project name),
+                         inline recent-project chips while none is bound, and a search menu with 管理项目
+                         (a new tab right after the current one; the menu closes) / 创建项目 (the menu stays
+                         open behind the folder picker and the trust confirmation and closes when the flow
+                         ends) and no unbind row (the pill's × clears the selection);
+                         locked once the conversation's first prompt is sent (PRD §10 第 36、95 项);
                          ConversationStore fixes the project per conversation
-    ProjectManagerPage.tsx internal 我的项目 page (`pibrowser://projects`): card grid with local task counts,
-                         search, seven-way sort, pinned section, open / new local task, remove with confirmation
+    ProjectManagerPage.tsx workbench 我的项目 page (`pibrowser://projects`), opened beside the history column
+                         from the sidebar's 项目 entry or in a new tab from the picker's 管理项目: card grid with
+                         local task counts, search, seven-way persisted sort (default by latest task activity),
+                         pinned section, open / new local task, remove with confirmation
     ProjectTrustDialog.tsx 信任此文件夹吗？ modal shared by every project-creation entry
     project-creation.ts  the shared folder picker -> trust dialog -> register-and-select flow behind those entries
-    ProjectList.tsx      project rows shared by the new-tab history column and project views
-    SearchableSelect.tsx accessible searchable dropdown shared by project and model pickers
+    SearchableSelect.tsx accessible searchable dropdown shared by project and model pickers; optional
+                         pinnedSectionLabel (a heading above the scroll box), searchClearable (清空搜索),
+                         keepOpen footer actions and pinned (a menu only its caller closes)
     AddressBar.tsx       omnibox input, suggestions and keyboard model
     BookmarksBar.tsx     bookmarks bar and folder menus
     FindBar.tsx          in-page find bar
@@ -433,24 +445,28 @@ closes the reference picker from either the toolbar or editor and returns focus 
 new-tab page header carries only the sidebar toggle, and the sidebar lists hold 新对话 and search;
 the right panel adds 新对话 at the left of its actions only while a conversation exists (Tabbit
 2.1.39). The session surface itself has no page header (guidelines §4.3) — its only control is the
-top-left 展开侧边栏 toggle, and 新对话 / 搜索对话 sit inside the collapsible sidebar's own header. The composer also has a project chip (ADR 0016): it opens a search dialog over the 24 recent projects
-with 管理项目 (`pibrowser://projects`) and 创建项目 (native folder picker, then the trust confirmation)
-footers, and offers no unbind row — the chip's × clears the default instead. The renderer names a
+top-left 展开侧边栏 toggle, and 新对话 / 搜索对话 sit inside the collapsible sidebar's own header. The composer card's top row is the project picker (ADR 0016, PRD §10 第 95 项): a pill that opens a search
+menu over the 24 recent projects with 管理项目 (a new `pibrowser://projects` tab right after the current
+one; the menu closes) and 创建项目 (native folder picker, then the trust confirmation; the menu stays open
+behind both and closes when the flow ends) footers, offers no unbind row — the pill's × clears
+the selection — and shows the most recent projects inline while none is bound. The renderer names a
 project by id, or by the canonical folder the native picker just returned for its window; main refuses
 any other path as a project directory (ADR 0016 decision 2). Empty drafts change in
 place; the first prompt fixes the conversation's project, so the picker and × disable (PRD §10 第 36
 项) and changing projects means starting a new conversation while running work continues in the
 background. At 280px the
-model/token row wraps below instead of overflowing; the project strip keeps its own row above the
-input card. The sidebar
+model/token row wraps below instead of overflowing; the project strip keeps its own row at the top of
+the input card. The sidebar
 history popover has collapsible 与当前页面相关对话 / 全部对话 groups. `TaskMeta.sourceUrl` records
 the HTTP(S) source page of each prompt; a conversation is related when any retained turn matches the
 current URL ignoring its hash, and related rows also appear under all chats. Detached and legacy turns
 have no source URL and stay in all chats. Search, mode filters and row actions apply to both groups.
 The new-tab sidebar starts collapsed. Its top-level navigation offers 对话, 定时任务 and 项目
 (temporary windows omit 定时任务); 对话 keeps only
-the 对话/本机 mode filter and groups pinned chats above 最近, while 项目 lists recent projects (one row
-selects a project) and ends with 不关联项目 when one is selected, 管理项目 and 创建项目. Rows carry only
+the 对话/本地 mode filter and groups pinned chats above 最近; under 本地 it also groups conversations by
+project (项目 group, PRD §10 第 92 项). 项目 is a workspace-page entry that opens (or focuses) the
+我的项目 page while the history column stays open, so the sidebar no longer keeps a project list of
+its own (PRD §10 第 94 项). Rows carry only
 title and relative time; no colored outcome dots
 (Tabbit 2.0.50 DOM). On the new-tab surface the drawer is a left column behind the single
 top-left 展开侧边栏 control (the composer stays usable beside it); its edge drags between 240 and 480px (capped at 45% of
@@ -661,6 +677,8 @@ The mobile app carries the product icon. `assets/icon.png` is the opaque full-bl
 | `.md`, `.html`, anything else | pi's built-in `write` | selected project directory, else working directory = deliverables directory |
 
 Every produced file is reported as a `file` event and shown as a card with "在 Finder 中显示"; the shell only reveals paths inside the deliverables directory or a registered project directory.
+
+A markdown link in an assistant reply whose target names a file on this machine (`file://` with an empty or `localhost` host, a POSIX absolute path or a Windows drive path, with an optional `:line[:column]` suffix; `..`, control characters and UNC shares are refused) renders as a file link in the panel, but only in a reply of a turn that ran in local mode. Clicking it opens `apps/desktop/src/renderer/src/LocalFilePreview.tsx`, which asks the main process for the bytes: `apps/desktop/src/main/local-file-preview.ts` resolves the path through `allowedRevealPath` against the same roots as `AGENT_REVEAL` (deliverables directory and registered project directories), reads it only when its first bytes announce an image (PNG, JPEG, GIF, WebP, BMP or SVG, at most 16 MiB) and answers with a data URL or a reason. The renderer never sees `file://`, and neither the preview nor the path enters the model context or a replay export (the export writes the link's label as text).
 
 `LOCAL_PROMPT` limits when files are produced: answering, explaining, summarising and diagnosing happen in the reply; a file is created only when the user asks for one (a named file type or a deliverable to keep), then under one sub-folder named after the task. Notes, logs and intermediate results stay in the conversation.
 

@@ -172,7 +172,7 @@ async function verify() {
     };
     const composer = ui.getByRole("textbox", { name: "输入任务", exact: true });
     const modeGroup = ui.getByRole("group", { name: "权限模式", exact: true });
-    const modeButton = (value) => ui.getByRole("button", { name: value === "local" ? "本机" : "对话", exact: true });
+    const modeButton = (value) => ui.getByRole("button", { name: value === "local" ? "本地" : "对话", exact: true });
     const selectMode = async (value) => {
       await modeButton(value).click();
       await ui.waitForFunction((value) => document.querySelector(".mode-pills")?.getAttribute("data-mode") === value, value);
@@ -342,7 +342,7 @@ async function verify() {
     await ui.keyboard.press("Shift+Tab");
     assert.equal(await modeButton("local").evaluate((button) => button === document.activeElement), true);
     await modeButton("local").press("Enter");
-    await ui.waitForFunction(() => document.querySelector('.mode-pills button[aria-label="本机"]')?.getAttribute("aria-pressed") === "true");
+    await ui.waitForFunction(() => document.querySelector('.mode-pills button[aria-label="本地"]')?.getAttribute("aria-pressed") === "true");
     assert.equal(await composer.evaluate((editor) => editor === document.activeElement), true, "mode selection returns focus to the composer");
     await ui.emulateMedia({ colorScheme: "dark" });
     await capture("03-mode-pills-dark-360");
@@ -476,7 +476,7 @@ async function verify() {
     const history = ui.locator(".history-overlay");
     const historyFilters = history.getByRole("group", { name: "按模式筛选历史会话", exact: true });
     // The overlay opens on the default local filter; the fixture chats below ran in chat mode.
-    assert.equal(await historyFilters.getByRole("button", { name: "本机", exact: true }).getAttribute("aria-pressed"), "true");
+    assert.equal(await historyFilters.getByRole("button", { name: "本地", exact: true }).getAttribute("aria-pressed"), "true");
     await historyFilters.getByRole("button", { name: "对话", exact: true }).click();
     const relatedHistory = history.getByRole("region", { name: "与当前页面相关对话", exact: true });
     const allHistory = history.getByRole("region", { name: "全部对话", exact: true });
@@ -516,7 +516,7 @@ async function verify() {
     await ui.emulateMedia({ colorScheme: null });
 
     const historySearch = history.getByRole("textbox", { name: "搜索项目或会话", exact: true });
-    await historyFilters.getByRole("button", { name: "本机", exact: true }).click();
+    await historyFilters.getByRole("button", { name: "本地", exact: true }).click();
     assert.equal(await history.getByText("暂无历史", { exact: true }).count(), 2);
     assert.equal(await historyRows.count(), 0);
     await historyFilters.getByRole("button", { name: "对话", exact: true }).click();
@@ -647,6 +647,15 @@ async function verify() {
     assert.equal((await list())[0].id, conversation.id);
 
     const regenerateRequests = requests.length;
+    // The tooltip names only the action, never the model. The layer borrows the title while it
+    // shows, so the text is read from the tooltip it renders.
+    await ui.locator(".entry.agent:not(.error) .model-trigger").last().hover();
+    await ui.waitForFunction(() => (document.querySelector("#pi-browser-tooltip")?.textContent ?? "").trim().length > 0);
+    assert.equal(
+      await ui.evaluate(() => (document.querySelector("#pi-browser-tooltip")?.textContent ?? "").trim()),
+      "重新或换模型回答",
+      "the model control's tooltip names only the action, never the model",
+    );
     // The regen menu closes on Tab the way it does on Esc, returning focus to its trigger.
     await ui.locator(".entry.agent:not(.error) .model-trigger").last().click();
     await ui.locator(".regen-menu").press("Tab");

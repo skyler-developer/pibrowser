@@ -1,7 +1,9 @@
 import { t } from "./ui-text";
-// The 我的项目 manager page (pibrowser://projects): Tabbit 2.1.39.0's project manager — header with
-// 创建项目, 全部项目 tab with count, expanding search over project names and folders, sort menu,
-// pinned/unpinned card grid, per-card 打开项目 / 新建本地任务 / 项目操作 (打开文件夹, 置顶, 移除项目).
+// The 我的项目 manager page (pibrowser://projects): Tabbit 2.2.29.0's project manager — header with
+// 创建项目, 全部项目 tab with count, expanding search over project names and folders, sort menu
+// (persisted), pinned/unpinned card grid, per-card 打开项目 / 新建本地任务 / 项目操作 (打开文件夹,
+// 置顶, 移除项目). It is a workbench page: the sidebar's 项目 entry opens it beside the navigation
+// column, which stays open and undimmed, and the page offers the column's toggle when it is closed.
 // Capability differences: no 已归档任务 entry (PIB has no task archive), and opening a project
 // opens a local task tab instead of Tabbit's project home page. Menus are anchored inside the page
 // (panel layers never position against the viewport; tools/panel-layer-gate.test.mjs).
@@ -11,8 +13,26 @@ import type { ProjectSummary, ProjectsView } from "../../shared/ipc";
 import { PanelIcon } from "./PanelIcon";
 import { conversations } from "./conversations";
 import { requestProjectCreation } from "./project-creation";
+import type { WorkbenchPageProps } from "./product-plugin-host/ProductUi";
 
 type SortMode = "default" | "modified-asc" | "modified-desc" | "added-desc" | "added-asc" | "name-asc" | "name-desc";
+
+/** Tabbit keeps the chosen sort across visits (its `tabbit-local-agent-project-sort`); so does PIB. */
+const SORT_STORAGE_KEY = "pibrowser-project-sort";
+const SORT_MODES: ReadonlyArray<SortMode> = ["default", "modified-asc", "modified-desc", "added-desc", "added-asc", "name-asc", "name-desc"];
+
+function savedSort(): SortMode {
+  try {
+    const saved = window.localStorage.getItem(SORT_STORAGE_KEY);
+    return SORT_MODES.includes(saved as SortMode) ? saved as SortMode : "default";
+  } catch {
+    return "default";
+  }
+}
+
+function saveSort(mode: SortMode): void {
+  try { window.localStorage.setItem(SORT_STORAGE_KEY, mode); } catch { /* storage unavailable: the sort lasts for this visit */ }
+}
 
 interface CardMenuState {
   id: string;
@@ -34,8 +54,18 @@ function sortOptions(): Array<{ mode: SortMode; label: string }> {
 }
 
 function sortProjects(projects: ReadonlyArray<ProjectSummary>, mode: SortMode): ProjectSummary[] {
-  if (mode === "default") return [...projects];
   const byName = (a: ProjectSummary, b: ProjectSummary) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" });
+  // 默认排序 is Tabbit's recency: projects with local tasks first, most recently active first; the
+  // ones without a task follow in the order they were last opened.
+  const defaultOrder = (a: ProjectSummary, b: ProjectSummary) => {
+    const at = a.lastTaskAt ? Date.parse(a.lastTaskAt) || 0 : null;
+    const bt = b.lastTaskAt ? Date.parse(b.lastTaskAt) || 0 : null;
+    if (at !== null && bt !== null) return bt - at || byName(a, b);
+    if (at !== null) return -1;
+    if (bt !== null) return 1;
+    return (Date.parse(b.lastOpenedAt) || 0) - (Date.parse(a.lastOpenedAt) || 0) || byName(a, b);
+  };
+  if (mode === "default") return [...projects].sort(defaultOrder);
   return [...projects].sort((a, b) => {
     switch (mode) {
       case "modified-asc": return a.lastOpenedAt.localeCompare(b.lastOpenedAt) || byName(a, b);
@@ -76,7 +106,7 @@ function trapTab(container: HTMLElement | null, event: ReactKeyboardEvent<HTMLEl
   }
 }
 
-export function ProjectManagerPage() {
+export function ProjectManagerPage({ navigationOpen, navigationWidth, onOpenNavigation }: WorkbenchPageProps) {
   const [view, setView] = useState<ProjectsView | null>(null);
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
   const [error, setError] = useState("");
@@ -85,7 +115,7 @@ export function ProjectManagerPage() {
   const [reloadSeq, setReloadSeq] = useState(0);
   const [query, setQuery] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
-  const [sortMode, setSortMode] = useState<SortMode>("default");
+  const [sortMode, setSortMode] = useState<SortMode>(savedSort);
   const [sortMenu, setSortMenu] = useState<{ focusFirst: boolean } | null>(null);
   const [cardMenu, setCardMenu] = useState<CardMenuState | null>(null);
   const [removing, setRemoving] = useState<ProjectSummary | null>(null);
@@ -447,9 +477,11 @@ export function ProjectManagerPage() {
 
   return (
     <main className="project-manager-page" role="main">
-      <div className="project-manager-scroll" ref={scrollRef}>
+      <div className="project-manager-scroll" ref={scrollRef} style={navigationOpen ? { marginLeft: `min(${navigationWidth}px, 45%)` } : undefined}>
         <p className="project-manager-live" role="status" aria-atomic="true">{statusText}</p>
         <div className="project-manager-content">
+          {!navigationOpen && onOpenNavigation ? <button type="button" className="project-icon-button sidebar-toggle" aria-label={t("展开侧边栏", "Expand sidebar")}
+            title={t("展开侧边栏", "Expand sidebar")} aria-expanded={false} onClick={(event) => onOpenNavigation(event.currentTarget)}><PanelIcon name="panelLeft" /></button> : null}
           <header className="project-manager-head">
             <h1 ref={headingRef} tabIndex={-1}>{t("我的项目", "My projects")}</h1>
             <button
@@ -464,7 +496,7 @@ export function ProjectManagerPage() {
             </button>
           </header>
           <div className="project-manager-toolbar">
-            <div className="project-tabs" role="tablist" aria-label={t("项目视图", "Project views")}>
+            <div className="project-tabs" role="tablist" aria-label={t("我的项目分类", "My project categories")}>
               <button type="button" role="tab" aria-selected="true" className="project-tab">
                 <PanelIcon name="folder" />
                 <span>{t("全部项目", "All projects")}</span>
@@ -542,6 +574,7 @@ export function ProjectManagerPage() {
                       className="project-menu-item"
                       onClick={() => {
                         setSortMode(option.mode);
+                        saveSort(option.mode);
                         closeSortMenu(true);
                       }}
                     >

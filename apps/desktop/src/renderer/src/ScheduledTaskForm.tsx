@@ -228,7 +228,7 @@ export function ScheduledTaskForm({ task, onClose, onSave }: {
             <textarea id={id + "-prompt"} className="schedule-field" required maxLength={SCHEDULE_PROMPT_LIMIT} placeholder={t("请输入任务详情", "Describe what to do")}
               value={prompt} onChange={(event) => setPrompt(event.target.value)} aria-describedby={id + "-hint"} />
             <div className="schedule-counter">{prompt.length} / {SCHEDULE_PROMPT_LIMIT}</div>
-            <p id={id + "-hint"} className="schedule-help">{t("定时任务以本机模式运行。同一时间有多个任务时，将依次执行。", "Tasks run in local mode. Tasks due at the same time run one at a time.")}</p>
+            <p id={id + "-hint"} className="schedule-help">{t("定时任务以本地模式运行。同一时间有多个任务时，将依次执行。", "Tasks run in local mode. Tasks due at the same time run one at a time.")}</p>
             <label id={id + "-cadence-label"} htmlFor={id + "-cadence"}>{t("执行时间", "Run time")}</label>
             <div className="schedule-form-row">
               <SettingsSelect id={id + "-cadence"} labelled value={cadence} options={frequencyOptions} onChange={setCadence} />

@@ -17,7 +17,7 @@ export interface ReplayExport {
 /** One tool output longer than this is cut with a marker, so a flooding command cannot swamp the file. */
 const OUTPUT_MAX = 60_000;
 
-const MODE: Record<AgentMode, string> = { chat: t("对话", "Chat"), local: t("本机", "Local") };
+const MODE: Record<AgentMode, string> = { chat: t("对话", "Chat"), local: t("本地", "Local") };
 const OUTCOME: Record<TaskOutcome, string> = {
   done: t("完成", "Done"),
   "done-warnings": t("完成但有警告", "Done with warnings"),
@@ -47,6 +47,8 @@ export function inlineHtml(text: string): string {
       case "text": return escapeHtml(token.text);
       case "code": return `<code>${escapeHtml(token.text)}</code>`;
       case "link": return linkHtml(token.href, token.label);
+      // A local file stays its label: the export never links to or embeds a path on this machine.
+      case "file": return escapeHtml(token.label);
       case "strong": return `<strong>${inlineHtml(token.text)}</strong>`;
       case "em": return `<em>${inlineHtml(token.text)}</em>`;
       case "del": return `<del>${inlineHtml(token.text)}</del>`;

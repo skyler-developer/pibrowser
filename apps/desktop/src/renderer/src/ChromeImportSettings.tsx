@@ -128,7 +128,7 @@ export function ChromeImportSettings({ lastImport }: { lastImport: { profileName
     <section className="settings-group" aria-labelledby="settings-import-heading">
       <div className="settings-group-heading">
         <h4 id="settings-import-heading">{t("从 Chrome 导入", "Import from Chrome")}</h4>
-        <p>{t("读取本机 Chrome 的书签、历史记录、扩展和登录状态，不会修改 Chrome 的数据。密码不在导入范围内。", "Reads this computer's Chrome bookmarks, history, extensions and logins without changing Chrome's data. Passwords are not imported.")}</p>
+        <p>{t("读取本地 Chrome 的书签、历史记录、扩展和登录状态，不会修改 Chrome 的数据。密码不在导入范围内。", "Reads this computer's Chrome bookmarks, history, extensions and logins without changing Chrome's data. Passwords are not imported.")}</p>
       </div>
       <SettingRow id="settings-chrome-import-profile" title={t("Chrome 配置文件", "Chrome profile")} description={t("Chrome 中每个配置文件的书签、历史和扩展各自独立。", "Each Chrome profile keeps its own bookmarks, history and extensions.")}>
         <SettingsSelect
@@ -170,7 +170,7 @@ export function ChromeImportSettings({ lastImport }: { lastImport: { profileName
               <summary>{t(`查看扩展（${installable.length + skipped.length}）`, `View extensions (${installable.length + skipped.length})`)}</summary>
               <ul>
                 {installable.map((extension) => (
-                  <li key={extension.id}><strong>{extension.name}</strong><span>{extension.source === "store" ? t("从 Chrome 应用商店重新安装", "Reinstall from the Chrome Web Store") : t("从本机目录复制安装", "Copy from a local folder")}</span></li>
+                  <li key={extension.id}><strong>{extension.name}</strong><span>{extension.source === "store" ? t("从 Chrome 应用商店重新安装", "Reinstall from the Chrome Web Store") : t("从本地目录复制安装", "Copy from a local folder")}</span></li>
                 ))}
                 {skipped.map((extension) => (
                   <li key={extension.id} className="skipped"><strong>{extension.name}</strong><span>{t("不导入：", "Not imported: ")}{SKIP_REASON[extension.reason]}</span></li>

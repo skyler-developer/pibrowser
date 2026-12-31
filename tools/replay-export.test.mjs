@@ -61,6 +61,13 @@ test("only web addresses become links", () => {
   assert.match(html, /<ul class="sources"><li>Bad source<\/li><\/ul>/);
 });
 
+test("a local file link stays its label: the export never carries a path on this machine", () => {
+  assert.equal(inlineHtml("[report.png](</Users/me/Pictures/report.png>)"), "report.png");
+  assert.equal(inlineHtml("[a](/tmp/a.png:12)"), "a");
+  assert.equal(inlineHtml("![alt](/tmp/a.png)"), "!alt");
+  assert.equal(inlineHtml("saved at /tmp/a.png"), "saved at /tmp/a.png");
+});
+
 test("renders the panel's Markdown blocks to HTML", () => {
   const html = markdownHtml("# Title\n\n- one\n- [x] two\n\n```js\n<b>()\n```\n\n> q\n\n---");
   assert.match(html, /<h1>Title<\/h1>/);

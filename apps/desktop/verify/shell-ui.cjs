@@ -112,6 +112,14 @@ async function launchShell(profile) {
   return { window, js };
 }
 
+/** Puts the shell window back in front: a focus-dependent step cannot pass while another app owns the keyboard. */
+async function focusShell(window, js) {
+  app.focus({ steal: true });
+  window.focus();
+  window.webContents.focus();
+  await until("shell window focused", async () => window.isFocused() && await js(() => document.hasFocus())).catch(() => undefined);
+}
+
 async function main() {
   const profile = await mkdtemp(join(tmpdir(), "pibrowser-shell-ui-"));
   const sourceTheme = nativeTheme.themeSource;
@@ -1541,6 +1549,8 @@ async function verifyModelSwitcher(window, js, settingsFile) {
   await until("the footer shows the model the task announced, not the default", async () =>
     (await footer()).includes("任务模型 model-1") && (await switcher()).label === "Alpha Model");
   assert(await js(() => document.querySelectorAll(".agent-log .entry").length === 3), "the model event renders no entry of its own");
+  // The tooltip names only the action; the model stays in the accessible name checked above.
+  assert.doesNotMatch(await js(() => document.querySelector(".message-footer .model-trigger")?.getAttribute("title") ?? ""), /AI 生成/, "the model control's tooltip never carries the model attribution");
 
   // The real chain flushes deltas before the message, so a streamed reply must still carry its time.
   ipcMain.removeHandler("agent:prompt");
@@ -1607,6 +1617,8 @@ async function verifyModelSwitcher(window, js, settingsFile) {
     if (attachedHere) hoverDebugger.attach("1.3");
     const point = await switcherCenter();
     const hoverUntilShown = (label) => until(label, async () => {
+      // Another app may have taken the keyboard while this ran; the tooltip only shows for the key window.
+      if (!window.isFocused()) { app.focus({ steal: true }); window.focus(); }
       await moveTo(point);
       return await tooltipText() === reason;
     });
@@ -2010,12 +2022,27 @@ async function verifyProjectSelection(window, js, profile) {
     await until("the shell owns keyboard focus before project selection", async () =>
       window.isFocused() && await js(() => document.hasFocus()));
     // The project strip renders in local mode only (Tabbit gates it the same way, B-013): switch
-    // into 本机 for this section and restore the global mode at the end.
-    await click('.agent-panel.new-tab .mode-pills button[aria-label="本机"]');
+    // into 本地 for this section and restore the global mode at the end.
+    await click('.agent-panel.new-tab .mode-pills button[aria-label="本地"]');
     await until("local mode reveals the project strip", () => js((trigger) => {
       const button = document.querySelector(trigger);
       return Boolean(button && button.offsetParent !== null);
     }, trigger));
+    assert(await js(() => {
+      const card = document.querySelector(".agent-panel.new-tab .agent-input");
+      const row = card?.querySelector(":scope > .composer-project-row");
+      const chip = row?.querySelector(".project-chip");
+      const button = row?.querySelector(".project-switcher .settings-select-trigger");
+      if (!card || !row || !chip || !button) return false;
+      const cardRect = card.getBoundingClientRect();
+      const rowRect = row.getBoundingClientRect();
+      const buttonRect = button.getBoundingClientRect();
+      // Tabbit 2.2.29.0's task bar (live CDP 2026-12-30): a 36px row bleeding to the card's edges,
+      // the 24px pill 6px from the card edge, and no 本地 label (that belongs to its task composer).
+      return !row.querySelector(".composer-project-env") && Math.round(buttonRect.height) === 24 &&
+        Math.round(rowRect.height) === 36 && Math.round(buttonRect.left - cardRect.left) === 6 &&
+        Math.round(rowRect.left - cardRect.left) === 0;
+    }), "the project strip is the input card's 36px top row with the pill 6px from the card edge and no environment label");
 
     await until("project picker initializes before submit", () => js((trigger) => {
       const button = document.querySelector(trigger);
@@ -2051,11 +2078,19 @@ async function verifyProjectSelection(window, js, profile) {
     await until("Escape returns focus to the project trigger", () => js((trigger) => document.activeElement === document.querySelector(trigger) && !document.querySelector(".project-switcher .settings-select-menu"), trigger));
 
     let cancelCalls = 0;
-    dialog.showOpenDialog = async () => { cancelCalls += 1; return { canceled: true, filePaths: [] }; };
+    let menuOpenWhilePicking = null;
+    dialog.showOpenDialog = async () => {
+      cancelCalls += 1;
+      // Tabbit keeps the dialog open behind the native folder picker and closes it when the flow ends.
+      menuOpenWhilePicking = await js(() => Boolean(document.querySelector(".project-switcher .settings-select-menu")));
+      return { canceled: true, filePaths: [] };
+    };
     await click(trigger);
     await js(() => [...document.querySelectorAll(".project-switcher .settings-select-menu button")].find((button) => button.textContent.trim() === "创建项目")?.click());
     await until("native folder cancellation settles without a trust dialog or selection", () => cancelCalls === 1 && js((trigger) =>
-      !document.querySelector(trigger)?.disabled && !document.querySelector(".project-modal"), trigger));
+      !document.querySelector(trigger)?.disabled && !document.querySelector(".project-modal") &&
+      !document.querySelector(".project-switcher .settings-select-menu"), trigger));
+    assert.equal(menuOpenWhilePicking, true, "创建项目 keeps the dialog open while the native folder picker is up");
     assert.equal(await js(async () => (await window.piBrowser.projects.list()).selectedProjectId), null);
 
     // B-056 follow-up (Tabbit 2.1.39.0): 创建项目 picks a folder, then asks 信任此文件夹吗？ before
@@ -2069,7 +2104,8 @@ async function verifyProjectSelection(window, js, profile) {
       await until("picked folder asks for trust before the project is registered", () => js((canonical) => {
         const modal = document.querySelector(".project-modal");
         return Boolean(modal?.getAttribute("role") === "dialog" && modal.textContent.includes("信任此文件夹吗？") &&
-          modal.querySelector(".project-modal-path")?.textContent === canonical && document.activeElement === modal.querySelector(".project-modal-cancel"));
+          modal.querySelector(".project-modal-path")?.textContent === canonical && document.activeElement === modal.querySelector(".project-modal-cancel") &&
+          document.querySelector(".project-switcher .settings-select-menu"));
       }, canonical));
       return js(() => {
         const modal = document.querySelector(".project-modal");
@@ -2095,6 +2131,7 @@ async function verifyProjectSelection(window, js, profile) {
     await click(".project-modal-cancel");
     await until("cancelling the trust modal keeps the project unregistered and focuses the trigger", () => js((trigger) =>
       !document.querySelector(".project-modal") && !document.querySelector(trigger)?.disabled &&
+      !document.querySelector(".project-switcher .settings-select-menu") &&
       document.activeElement === document.querySelector(trigger), trigger));
     assert.equal(await js(async () => (await window.piBrowser.projects.list()).selectedProjectId), null);
     await click(trigger);
@@ -2108,7 +2145,8 @@ async function verifyProjectSelection(window, js, profile) {
       const saved = await readFile(projectsFile, "utf8").then((raw) => JSON.parse(raw), () => null);
       if (!saved) return false;
       return saved.selectedProjectId === saved.projects[0]?.id && saved.projects[0]?.path === canonical &&
-        await js((trigger) => document.querySelector(trigger)?.textContent === "selected-project" && !document.querySelector(".project-modal"), trigger);
+        await js((trigger) => document.querySelector(trigger)?.textContent === "selected-project" && !document.querySelector(".project-modal") &&
+          !document.querySelector(".project-switcher .settings-select-menu"), trigger);
     });
 
     // projects.pick() refocuses the composer one frame later; when the verify window is not the
@@ -2148,7 +2186,15 @@ async function verifyProjectSelection(window, js, profile) {
         rowColor: label.color,
         footers: footers.map((button) => ({ label: button.textContent.trim(), rect: rect(button), icon: Boolean(button.querySelector(".settings-select-footer-icon .panel-icon")) })),
         footerGap: getComputedStyle(menu.querySelector(".settings-select-footer")).rowGap,
+        footerRowGapPx: (() => {
+          const [first, second] = footers.map((button) => button.getBoundingClientRect());
+          return Math.round((second.top - first.bottom) * 10) / 10;
+        })(),
         footerDivider: getComputedStyle(menu.querySelector(".settings-select-footer"), "::before").height,
+        menuHeight: menu.getBoundingClientRect().height,
+        headingOutsideList: Boolean(menu.querySelector(":scope > .settings-select-group-label")) &&
+          !menu.querySelector(".settings-select-list .settings-select-group-label"),
+        headingText: menu.querySelector(":scope > .settings-select-group-label")?.textContent.trim() ?? null,
         idleRowHighlighted: row.classList.contains("active"),
         unbindRow: Boolean(menu.querySelector('[data-value="__no_project__"]')),
       };
@@ -2167,7 +2213,14 @@ async function verifyProjectSelection(window, js, profile) {
     assert.equal(dialogGeometry.footerColor, dialogGeometry.rowColor, `the footer action uses the row text color, not the accent: ${JSON.stringify(dialogGeometry)}`);
     assert.deepEqual(dialogGeometry.footers.map((entry) => entry.label), ["管理项目", "创建项目"], `the dialog footer offers Tabbit's two rows: ${JSON.stringify(dialogGeometry)}`);
     assert(dialogGeometry.footers.every((entry) => entry.icon && entry.rect[0] === 296 && entry.rect[1] === 32), `both footer rows keep the 296x32 row shape with icons: ${JSON.stringify(dialogGeometry)}`);
-    assert.equal(dialogGeometry.footerGap, "6px", `the two footer rows sit 6px apart like Tabbit's dialog: ${JSON.stringify(dialogGeometry)}`);
+    assert.equal(dialogGeometry.footerGap, "6px", `the two footer rows sit 6px apart like Tabbit's dialog (row margin 2px + menu gap 4px): ${JSON.stringify(dialogGeometry)}`);
+    assert.equal(dialogGeometry.footerRowGapPx, 6, `the two footer rows measure 6px apart: ${JSON.stringify(dialogGeometry)}`);
+    assert.equal(dialogGeometry.headingOutsideList, true, `最近项目 sits above the scroll box, not inside it: ${JSON.stringify(dialogGeometry)}`);
+    assert.equal(dialogGeometry.headingText, "最近项目", `the pinned heading reads 最近项目: ${JSON.stringify(dialogGeometry)}`);
+    // Tabbit 2.2.29.0 measures 256.5px with three project rows and 188.5px with one (live CDP
+    // 2026-12-30): 4px padding, 28px pill, 24px heading, 32px rows 2px apart, a 0.5px divider 6px
+    // from its neighbours and two 32px footer rows 6px apart.
+    assert.ok(Math.abs(dialogGeometry.menuHeight - 188.5) <= 1, `the dialog keeps Tabbit's 188.5px height with one project: ${JSON.stringify(dialogGeometry)}`);
     assert.equal(dialogGeometry.unbindRow, false, `the dialog offers no unbind row (Tabbit clears through the chip ×): ${JSON.stringify(dialogGeometry)}`);
     nativeTheme.themeSource = "light";
     await until("project picker light screenshot", () => js(() => matchMedia("(prefers-color-scheme: light)").matches));
@@ -2180,6 +2233,53 @@ async function verifyProjectSelection(window, js, profile) {
     await settle();
     await writeWindowCapture(join(tmpdir(), "pibrowser-project-picker-dark.png"), window);
     nativeTheme.themeSource = originalTheme;
+    // Tabbit 2.2.29.0 (live CDP 2026-12-30): a query that matches nothing keeps 最近项目 above a 36px
+    // centred 没有找到匹配的项目 row (role=status) and grows a 清空搜索 control at the pill's end.
+    const typeQuery = (text) => js((selector, text) => {
+      const input = document.querySelector(selector);
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+      setter.call(input, text);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    }, projectSearch, text);
+    await typeQuery("zzz-no-match");
+    await until("a query that matches nothing keeps the heading, the footer and the empty row", () => js((selector) => {
+      const menu = document.querySelector(".project-switcher .settings-select-menu");
+      const state = menu?.querySelector(".settings-select-state");
+      const heading = menu?.querySelector(":scope > .settings-select-group-label");
+      const clear = menu?.querySelector(".settings-select-search-clear");
+      return Boolean(menu && state && heading && clear && menu.querySelector(".settings-select-footer") &&
+        state.getAttribute("role") === "status" && state.textContent.trim() === "没有找到匹配的项目" &&
+        !menu.querySelector(".settings-select-option") && document.activeElement === document.querySelector(selector));
+    }, projectSearch));
+    const emptyGeometry = await js(() => {
+      const menu = document.querySelector(".project-switcher .settings-select-menu");
+      const state = menu.querySelector(".settings-select-state");
+      const heading = menu.querySelector(":scope > .settings-select-group-label");
+      const clear = menu.querySelector(".settings-select-search-clear");
+      const pill = menu.querySelector(".settings-select-search");
+      const rect = (n) => { const r = n.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height)]; };
+      return {
+        menuHeight: menu.getBoundingClientRect().height,
+        state: rect(state), stateAlign: getComputedStyle(state).textAlign,
+        stateColor: getComputedStyle(state).color, headingColor: getComputedStyle(heading).color,
+        clear: rect(clear), clearAria: clear.getAttribute("aria-label"),
+        pillPadding: getComputedStyle(pill).padding,
+      };
+    });
+    assert.deepEqual(emptyGeometry.state, [296, 36], `the empty row keeps Tabbit's 36px line: ${JSON.stringify(emptyGeometry)}`);
+    assert.equal(emptyGeometry.stateAlign, "center", `the empty row is centred: ${JSON.stringify(emptyGeometry)}`);
+    assert.equal(emptyGeometry.stateColor, emptyGeometry.headingColor, `the empty row uses the heading's tertiary colour: ${JSON.stringify(emptyGeometry)}`);
+    assert.deepEqual(emptyGeometry.clear, [24, 24], `清空搜索 keeps Tabbit's 24x24 control: ${JSON.stringify(emptyGeometry)}`);
+    assert.equal(emptyGeometry.clearAria, "清空搜索", `the clear control is named 清空搜索: ${JSON.stringify(emptyGeometry)}`);
+    assert.equal(emptyGeometry.pillPadding, "0px 2px 0px 10px", `the pill gives the clear control its 2px end padding: ${JSON.stringify(emptyGeometry)}`);
+    assert.ok(Math.abs(emptyGeometry.menuHeight - 192.5) <= 1, `the dialog keeps Tabbit's 192.5px height with the empty row: ${JSON.stringify(emptyGeometry)}`);
+    await click(".project-switcher .settings-select-search-clear");
+    await until("清空搜索 clears the query and hands focus back to the search field", () => js((selector) => {
+      const menu = document.querySelector(".project-switcher .settings-select-menu");
+      const input = document.querySelector(selector);
+      return Boolean(menu && input && input.value === "" && document.activeElement === input &&
+        !menu.querySelector(".settings-select-search-clear") && menu.querySelectorAll('.settings-select-option[role="option"]').length === 1);
+    }, projectSearch));
     await key("Escape");
     await until("Escape closes the project menu after the screenshots", () => js((trigger) =>
       document.activeElement === document.querySelector(trigger) && !document.querySelector(".project-switcher .settings-select-menu"), trigger));
@@ -2202,7 +2302,7 @@ async function verifyProjectSelection(window, js, profile) {
     const saved = JSON.parse(await readFile(projectsFile, "utf8"));
     await until("the project chip shows its clear control", () => js(() => {
       const btn = document.querySelector(".composer-project-clear");
-      return Boolean(btn && !btn.disabled && btn.getAttribute("aria-label")?.startsWith("取消关联项目"));
+      return Boolean(btn && !btn.disabled && btn.getAttribute("aria-label") === "清除选择");
     }));
     // Park the physical pointer away from the composer: a leftover OS cursor over the chip makes
     // :hover match and would race the hover-gate assertion below.
@@ -2243,10 +2343,15 @@ async function verifyProjectSelection(window, js, profile) {
     await until("keyboard activation of the clear × unbinds the project and focuses the composer", () => js((trigger) =>
       document.querySelector(trigger)?.textContent === "选择项目" && document.activeElement?.classList.contains("composer-editor") === true &&
       Boolean(document.querySelector(".agent-panel.new-tab.empty")), trigger));
+    await until("unbinding offers the recent project as an inline chip", () => js(() => {
+      const chip = document.querySelector(".composer-project-row .project-candidate");
+      return Boolean(chip && chip.textContent.trim() === "selected-project" && getComputedStyle(chip).display !== "none");
+    }));
 
     await click(trigger);
     await js((id) => document.querySelector(`.project-switcher [role="option"][data-value="${CSS.escape(id)}"]`)?.click(), saved.projects[0].id);
     await until("rebinding from the menu restores the chip", () => js((trigger) => document.querySelector(trigger)?.textContent === "selected-project", trigger));
+    await until("binding a project removes the inline chips", () => js(() => !document.querySelector(".composer-project-row .project-candidate")));
 
     await js(composerSet, ".agent-panel.new-tab " + COMPOSER, "读取当前项目");
     await until("project task send enables", () => js(() => !document.querySelector(".agent-panel.new-tab button.send")?.disabled));
@@ -2304,9 +2409,18 @@ async function verifyProjectSelection(window, js, profile) {
         // An empty draft keeps its history toggle among the head actions; a shown chat uses the
         // corner button, so the loop opens the column through whichever control the state exposes.
         await click(".agent-panel.new-tab .sidebar-toggle, .agent-panel.new-tab .agent-head .nav[aria-label='展开历史会话']");
-        await until("the history column lists the saved chat", () => js((title) =>
-          [...document.querySelectorAll(".history-column .history-item-main")].some((button) => button.textContent.includes(title)), row.title));
-        await js((title) => [...document.querySelectorAll(".history-column .history-item-main")].find((button) => button.textContent.includes(title))?.click(), row.title);
+        // A project conversation lives inside its own (folded) project row, so the column opens
+        // that project before the row can be chosen.
+        await until("the history column lists the saved chat under its project", async () => {
+          const listed = await js((title) =>
+            [...document.querySelectorAll(".history-column .history-project-rows .history-text")].some((node) => node.textContent.includes(title)), row.title);
+          if (listed) return true;
+          await js((project) =>
+            [...document.querySelectorAll(".history-column .history-project-toggle")].find((toggle) => toggle.textContent.trim() === project)?.click(), historyProject.name);
+          return false;
+        });
+        await js((title) =>
+          [...document.querySelectorAll(".history-column .history-project-rows .history-text")].find((node) => node.textContent.includes(title))?.closest("button")?.click(), row.title);
         await until("a chat opened from the history column replays with its project locked", () => js(({ reply, project }) => {
           const button = document.querySelector(".agent-panel.new-tab .project-switcher .settings-select-trigger");
           return Boolean(document.querySelector(".agent-log")?.textContent.includes(reply) &&
@@ -2331,14 +2445,24 @@ async function verifyProjectSelection(window, js, profile) {
     await until("the history column collapses behind the fresh chat", () => js(() => !document.querySelector(".history-column")));
 
     // ---- 管理项目 / 创建项目 (Tabbit 2.1.39.0 project manager) ----
-    const tabsBefore = await js(async () => (await window.piBrowser.tabs.list()).map((tab) => tab.id));
+    // A trailing tab makes the placement observable: Tabbit's link lands the new tab right after
+    // its opener, not at the end of the strip (live CDP 2026-12-30).
     const originTabId = await js(async () => (await window.piBrowser.tabs.list()).find((tab) => tab.active)?.id);
+    const trailingTab = await js(() => window.piBrowser.tabs.create());
+    await js((id) => window.piBrowser.tabs.activate(id), originTabId);
+    await until("the origin tab is the active new-tab surface again", () => js(() => Boolean(document.querySelector(".agent-panel.new-tab.empty"))));
+    const tabsBefore = await js(async () => (await window.piBrowser.tabs.list()).map((tab) => tab.id));
     await click(trigger);
     await js(() => [...document.querySelectorAll(".project-switcher .settings-select-menu button")].find((button) => button.textContent.trim() === "管理项目")?.click());
     await until("管理项目 opens the 我的项目 page in a new tab", () => js(() => document.querySelector(".project-manager-head h1")?.textContent === "我的项目"));
     const managerTab = await js(async () => (await window.piBrowser.tabs.list()).find((tab) => tab.active));
     assert.equal(managerTab.internalPage, "projects", "管理项目 opens the projects internal page");
     assert.equal(managerTab.title, "我的项目", "the projects tab carries the 我的项目 title");
+    // Tabbit's `target="_blank"` link lands the new tab right after its opener (live CDP 2026-12-30).
+    assert.equal(await js(async (originId) => {
+      const list = await window.piBrowser.tabs.list();
+      return list.findIndex((tab) => tab.active) - list.findIndex((tab) => tab.id === originId);
+    }, originTabId), 1, "管理项目 opens the 我的项目 tab right after the tab it was opened from");
     const managerGeometry = await js(() => {
       const heading = document.querySelector(".project-manager-head h1");
       const create = document.querySelector(".project-manager-create");
@@ -2449,6 +2573,7 @@ async function verifyProjectSelection(window, js, profile) {
     }));
     await until("the sort choice returns focus to the sort trigger", () => js(() =>
       document.activeElement === document.querySelector(".project-sort-trigger")));
+    assert.equal(await js(() => window.localStorage.getItem("pibrowser-project-sort")), "name-asc", "the sort choice is persisted for the next visit");
     await click(".project-sort-trigger");
     await until("the sort menu remembers the active choice", () => js(() =>
       document.querySelector('.project-sort-menu [role="menuitemradio"][aria-checked="true"]')?.textContent.trim() === "名称首字母正序"));
@@ -2550,13 +2675,17 @@ async function verifyProjectSelection(window, js, profile) {
       const panel = document.querySelector(".agent-panel.new-tab.empty.local");
       const activeMode = document.querySelector('.agent-panel.new-tab .mode-pills button[aria-pressed="true"]');
       const projectTrigger = document.querySelector(".agent-panel.new-tab .project-switcher .settings-select-trigger");
-      return Boolean(panel && activeMode?.getAttribute("aria-label") === "本机" && projectTrigger?.textContent === "selected-project" &&
-        document.querySelector('[data-project-card]') === null);
+      // The manager stays mounted with its tab (a workbench page is retained, hidden); what matters
+      // is that its cards are no longer the visible surface.
+      const card = document.querySelector('[data-project-card]');
+      return Boolean(panel && activeMode?.getAttribute("aria-label") === "本地" && projectTrigger?.textContent === "selected-project" &&
+        (!card || Boolean(card.closest("[hidden]"))));
     }));
     assert.equal(await js(() => window.piBrowser.agent.mode()), "chat", "新建本地任务 binds the draft's sticky mode without changing the window default mode");
     const tabsAfter = await js(async () => (await window.piBrowser.tabs.list()).map((tab) => tab.id));
     assert.equal(tabsAfter.length, tabsBefore.length + 2, "管理项目 and 新建本地任务 each opened one tab");
     for (const id of tabsAfter.filter((id) => !tabsBefore.includes(id))) await js((id) => window.piBrowser.tabs.close(id), id);
+    await js((id) => window.piBrowser.tabs.close(id), trailingTab.id);
     await js((id) => window.piBrowser.tabs.activate(id), originTabId);
     await until("closing the manager tabs returns to the original new-tab surface", () => js(() => Boolean(document.querySelector(".agent-panel.new-tab.empty"))));
     // Closing the extra tabs must not leave the shell webContents unfocused for the sections below.
@@ -2568,6 +2697,103 @@ async function verifyProjectSelection(window, js, profile) {
     }
     window.webContents.focus();
     await until("the shell keeps keyboard focus after closing the manager tabs", () => js(() => document.hasFocus()));
+    // ---- The right-hand AI panel on an ordinary tab (the user's 右侧 AI 面板 case) ----
+    const sidebarTabsBefore = await js(async () => (await window.piBrowser.tabs.list()).map((tab) => tab.id));
+    // Tabbit's panel behaves the same on the default tab and on an ordinary tab, so the sidebar
+    // picker has to match the new-tab surface: the same 36px row flush with the card, the same
+    // dialog clamped to the panel width minus Tabbit's 24px, 管理项目 opening a new foreground tab
+    // right after the opener and closing the menu, 创建项目 keeping the menu open behind the native
+    // folder picker and closing it when the flow ends.
+    const panelVisibleBefore = await js(async () => (await window.piBrowser.shell.layout()).panelVisible);
+    const panelTab = await js(() => window.piBrowser.tabs.create("data:text/html,<title>面板项目条</title><p>page</p>"));
+    await js(async () => { if (!(await window.piBrowser.shell.layout()).panelVisible) await window.piBrowser.shell.togglePanel(false); });
+    await until("the right AI panel is visible on the ordinary tab", () => js(() =>
+      !document.getElementById("agent-sidebar").hidden && Boolean(document.querySelector(".agent-panel:not(.new-tab) .agent-input"))));
+    await click('.agent-panel:not(.new-tab) .mode-pills button[aria-label="本地"]');
+    const sidebarTrigger = ".agent-panel:not(.new-tab) .project-switcher .settings-select-trigger";
+    await until("local mode reveals the sidebar project strip", () => js((trigger) => {
+      const button = document.querySelector(trigger);
+      return Boolean(button && button.offsetParent !== null && !button.disabled);
+    }, sidebarTrigger));
+    assert(await js((trigger) => {
+      const card = document.querySelector(".agent-panel:not(.new-tab) .agent-input");
+      const row = card?.querySelector(":scope > .composer-project-row");
+      const button = row?.querySelector(".project-switcher .settings-select-trigger");
+      if (!card || !row || !button) return false;
+      const cardRect = card.getBoundingClientRect();
+      const rowRect = row.getBoundingClientRect();
+      const buttonRect = button.getBoundingClientRect();
+      return !row.querySelector(".composer-project-env") && Math.round(buttonRect.height) === 24 &&
+        Math.round(rowRect.height) === 36 && Math.round(rowRect.left - cardRect.left) === 0 &&
+        Math.round(rowRect.top - cardRect.top) === 0 && Math.round(buttonRect.left - cardRect.left) === 6;
+    }, sidebarTrigger), "the sidebar project strip is the card's 36px top row, flush with its edges, with the pill 6px from the card edge");
+    await click(sidebarTrigger);
+    await until("the sidebar project dialog opens with focus in the 搜索项目 pill", () => js((trigger) => {
+      const menu = document.querySelector(".agent-panel:not(.new-tab) .project-switcher .settings-select-menu");
+      return Boolean(menu && document.activeElement === menu.querySelector(".settings-select-search input"));
+    }, sidebarTrigger));
+    const sidebarGeometry = await js(() => {
+      const menu = document.querySelector(".agent-panel:not(.new-tab) .project-switcher .settings-select-menu");
+      const panel = document.querySelector(".sidebar");
+      const row = menu.querySelector('.settings-select-option[role="option"]');
+      const footers = [...menu.querySelectorAll(".settings-select-footer button")];
+      const menuRect = menu.getBoundingClientRect();
+      const panelRect = panel.getBoundingClientRect();
+      return {
+        panelContentWidth: panel.clientWidth,
+        menu: [Math.round(menuRect.width), Math.round(menuRect.height)],
+        radius: getComputedStyle(menu).borderRadius,
+        row: [Math.round(row.getBoundingClientRect().width), Math.round(row.getBoundingClientRect().height)],
+        headingOutsideList: Boolean(menu.querySelector(":scope > .settings-select-group-label")) && !menu.querySelector(".settings-select-list .settings-select-group-label"),
+        footerRowGapPx: Math.round((footers[1].getBoundingClientRect().top - footers[0].getBoundingClientRect().bottom) * 10) / 10,
+        insidePanel: menuRect.left >= panelRect.left - 0.5 && menuRect.right <= panelRect.right + 0.5,
+      };
+    });
+    assert.equal(sidebarGeometry.radius, "28px", `the sidebar dialog keeps Tabbit's 28px radius: ${JSON.stringify(sidebarGeometry)}`);
+    assert.equal(sidebarGeometry.headingOutsideList, true, `最近项目 sits above the sidebar scroll box: ${JSON.stringify(sidebarGeometry)}`);
+    assert.equal(sidebarGeometry.footerRowGapPx, 6, `the sidebar footer rows sit 6px apart: ${JSON.stringify(sidebarGeometry)}`);
+    assert.equal(sidebarGeometry.menu[0], Math.min(304, sidebarGeometry.panelContentWidth - 24), `the sidebar dialog clamps to the panel width minus Tabbit's 24px: ${JSON.stringify(sidebarGeometry)}`);
+    assert.deepEqual(sidebarGeometry.row, [sidebarGeometry.menu[0] - 8, 32], `sidebar rows keep Tabbit's single-line shape: ${JSON.stringify(sidebarGeometry)}`);
+    assert(sidebarGeometry.insidePanel, `the sidebar dialog stays inside the panel: ${JSON.stringify(sidebarGeometry)}`);
+    // 管理项目: a new foreground tab right after the opener, and the menu closes.
+    const sidebarOrigin = await js(async () => (await window.piBrowser.tabs.list()).find((tab) => tab.active)?.id);
+    await js(() => [...document.querySelectorAll(".agent-panel:not(.new-tab) .project-switcher .settings-select-menu button")].find((button) => button.textContent.trim() === "管理项目")?.click());
+    await until("管理项目 opens the 我的项目 page from the sidebar", () => js(() => document.querySelector(".project-manager-head h1")?.textContent === "我的项目"));
+    assert.equal(await js(async (originId) => {
+      const list = await window.piBrowser.tabs.list();
+      return list.findIndex((tab) => tab.active) - list.findIndex((tab) => tab.id === originId);
+    }, sidebarOrigin), 1, "the sidebar's 管理项目 opens its tab right after the tab it was opened from");
+    await js(async () => {
+      const tab = (await window.piBrowser.tabs.list()).find((entry) => entry.internalPage === "projects");
+      if (tab) await window.piBrowser.tabs.close(tab.id);
+    });
+    await js((id) => window.piBrowser.tabs.activate(id), sidebarOrigin);
+    await until("the ordinary tab is active again with its project menu closed", () => js((trigger) =>
+      Boolean(document.querySelector(trigger)) && !document.querySelector(".agent-panel:not(.new-tab) .project-switcher .settings-select-menu"), sidebarTrigger));
+    // 创建项目: the menu stays open behind the native picker and closes when the flow ends.
+    let sidebarMenuWhilePicking = null;
+    dialog.showOpenDialog = async () => {
+      sidebarMenuWhilePicking = await js(() => Boolean(document.querySelector(".agent-panel:not(.new-tab) .project-switcher .settings-select-menu")));
+      return { canceled: true, filePaths: [] };
+    };
+    await click(sidebarTrigger);
+    await js(() => [...document.querySelectorAll(".agent-panel:not(.new-tab) .project-switcher .settings-select-menu button")].find((button) => button.textContent.trim() === "创建项目")?.click());
+    await until("the sidebar's 创建项目 settles after a cancelled picker", () => js((trigger) =>
+      !document.querySelector(trigger)?.disabled && !document.querySelector(".project-modal") &&
+      !document.querySelector(".agent-panel:not(.new-tab) .project-switcher .settings-select-menu"), sidebarTrigger));
+    assert.equal(sidebarMenuWhilePicking, true, "创建项目 keeps the sidebar dialog open while the native folder picker is up");
+    // Leave the shell exactly as this section found it: the same tabs, the same panel state and the
+    // keyboard focus back on the shell (later sections assert focus-sensitive behaviour).
+    await js((id) => window.piBrowser.tabs.close(id), panelTab.id);
+    await js(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    const sidebarTabsAfter = await js(async () => (await window.piBrowser.tabs.list()).map((tab) => tab.id));
+    for (const id of sidebarTabsAfter.filter((id) => !sidebarTabsBefore.includes(id))) await js((id) => window.piBrowser.tabs.close(id), id);
+    await js((id) => window.piBrowser.tabs.activate(id), originTabId);
+    if (await js(async () => (await window.piBrowser.shell.layout()).panelVisible) !== panelVisibleBefore) await js(() => window.piBrowser.shell.togglePanel(false));
+    await until("closing the panel tab returns to the original new-tab surface", () => js(() => Boolean(document.querySelector(".agent-panel.new-tab.empty"))));
+    await js(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    window.webContents.focus();
+    await until("the shell keeps keyboard focus after the sidebar project checks", () => js(() => document.hasFocus()));
   } finally {
     dialog.showOpenDialog = originalShowOpenDialog;
     nativeTheme.themeSource = originalTheme;
@@ -2596,10 +2822,14 @@ async function verifyNewTabWindow(window, js) {
     const input = panel.querySelector(".agent-input");
     const bar = panel.querySelector(".agent-bar");
     const trigger = panel.querySelector(".model-switcher .settings-select-trigger");
+    // Local mode adds the project strip as the card's top row (Tabbit 2.2.29.0): 32px over the
+    // 120px editor + toolbar body the chat-mode card shows.
+    const strip = panel.querySelector(".composer-project-row");
     const rect = input.getBoundingClientRect();
     const style = getComputedStyle(input);
     return {
       size: [Math.round(rect.width), Math.round(rect.height)],
+      strip: strip && getComputedStyle(strip).display !== "none" ? Math.round(strip.getBoundingClientRect().height) : 0,
       radius: style.borderRadius,
       border: style.borderTopWidth,
       background: style.backgroundColor,
@@ -2609,7 +2839,8 @@ async function verifyNewTabWindow(window, js) {
       trigger: Math.round(trigger.getBoundingClientRect().height),
     };
   });
-  assert.deepEqual(emptyCard.size, [824, 120], `empty new-tab card keeps Tabbit's 824x120 geometry: ${JSON.stringify(emptyCard)}`);
+  assert.deepEqual(emptyCard.size, [824, 120 + emptyCard.strip], `empty new-tab card keeps Tabbit's 824x120 geometry under the project strip: ${JSON.stringify(emptyCard)}`);
+  assert.ok(emptyCard.strip === 0 || emptyCard.strip === 36, `the project strip adds Tabbit's 36px task bar when local mode shows it: ${JSON.stringify(emptyCard)}`);
   assert.equal(emptyCard.radius, "20px", `empty new-tab card keeps Tabbit 2.2.28.0's 20px radius: ${JSON.stringify(emptyCard)}`);
   assert.equal(emptyCard.border, "0px", `empty new-tab card drops the 1px border: ${JSON.stringify(emptyCard)}`);
   assert.equal(emptyCard.background, "rgba(89, 89, 89, 0.35)", `dark glass fill matches Tabbit: ${JSON.stringify(emptyCard)}`);
@@ -2629,13 +2860,82 @@ async function verifyNewTabWindow(window, js) {
       activeMode.color === "rgba(255, 255, 255, 0.75)" && activeMode.background === "rgba(0, 0, 0, 0)" &&
       idleMode.color === "rgba(255, 255, 255, 0.45)" && model.color === "rgba(255, 255, 255, 0.6)";
   }), "the new-tab composer toolbar follows Tabbit's neutral control colors");
+  const rolling = await js(() => {
+    const wrapper = document.querySelector(".agent-panel.new-tab.empty .composer-placeholder-cycle");
+    const layer = wrapper?.querySelector(":scope > .in");
+    if (!wrapper || !layer) return null;
+    const style = getComputedStyle(wrapper);
+    return {
+      text: layer.textContent,
+      ariaHidden: wrapper.getAttribute("aria-hidden"),
+      pointerEvents: style.pointerEvents,
+      userSelect: style.userSelect,
+      overflow: style.overflow,
+      display: style.display,
+      motion: !matchMedia("(prefers-reduced-motion: reduce)").matches,
+    };
+  });
+  assert.ok(rolling, "the empty new-tab placeholder rolls through its texts instead of showing one fixed line");
+  assert.deepEqual([rolling.ariaHidden, rolling.pointerEvents, rolling.userSelect, rolling.overflow, rolling.display], ["true", "none", "none", "hidden", "grid"],
+    `the rolling placeholder stays decorative, unselectable and clipped to one line: ${JSON.stringify(rolling)}`);
+  // The roll only advances while the window is visible, so an occluded window is a skip rather than
+  // a red run; a visible window that never rolls is a real failure.
+  const outcome = await js((first) => new Promise((resolve) => {
+    const deadline = Date.now() + 6000;
+    const poll = () => {
+      if (document.visibilityState !== "visible") return resolve("hidden");
+      const layer = document.querySelector(".agent-panel.new-tab.empty .composer-placeholder-cycle > .in");
+      if (layer && layer.textContent !== first) return resolve("rolled");
+      if (Date.now() > deadline) return resolve("timeout");
+      setTimeout(poll, 30);
+    };
+    poll();
+  }), rolling.text);
+  if (outcome === "rolled") {
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    const rolled = await js(() => [...document.querySelectorAll(".agent-panel.new-tab.empty .composer-placeholder-cycle > span")].map((layer) => {
+      const style = getComputedStyle(layer);
+      return {
+        cls: layer.className,
+        text: layer.textContent,
+        animation: style.animationName,
+        opacity: style.opacity,
+        translateY: style.transform === "none" ? 0 : new DOMMatrixReadOnly(style.transform).m42,
+        height: Math.round(layer.getBoundingClientRect().height),
+      };
+    }));
+    const incoming = rolled.find((layer) => layer.cls === "in");
+    const outgoing = rolled.find((layer) => layer.cls === "out");
+    assert.ok(incoming && outgoing, `the roll keeps the outgoing line beside the incoming one: ${JSON.stringify(rolled)}`);
+    assert.notEqual(incoming.text, rolling.text, "the visible placeholder text changed on its own");
+    assert.equal(outgoing.text, rolling.text, "the line that leaves is the one that was showing");
+    assert.equal(incoming.opacity, "1", `the incoming line ends fully visible: ${JSON.stringify(incoming)}`);
+    assert.equal(outgoing.opacity, "0", `the outgoing line ends invisible: ${JSON.stringify(outgoing)}`);
+    if (rolling.motion) {
+      assert.deepEqual([incoming.animation, outgoing.animation], ["placeholder-roll-in", "placeholder-roll-out"],
+        `each line runs its half of the roll: ${JSON.stringify(rolled)}`);
+      assert.equal(incoming.translateY, 0, `the incoming line settles in place: ${JSON.stringify(incoming)}`);
+      assert.equal(outgoing.translateY, -outgoing.height, `the outgoing line rests one line above: ${JSON.stringify(outgoing)}`);
+    } else {
+      assert.deepEqual([incoming.animation, outgoing.animation], ["none", "none"],
+        `reduced motion swaps the text without animating: ${JSON.stringify(rolled)}`);
+      assert.deepEqual([incoming.translateY, outgoing.translateY], [0, 0], `reduced motion moves nothing: ${JSON.stringify(rolled)}`);
+    }
+    console.log("PASS: the empty new-tab placeholder rolls to its next text, the outgoing line leaving upward");
+  } else if (outcome === "hidden") {
+    console.log("SKIP: the placeholder roll needs a visible window; its structural contract still holds");
+  } else {
+    assert.fail(`the placeholder did not roll to its next text within 6s while visible: ${JSON.stringify(rolling)}`);
+  }
   await writeWindowCapture(join(tmpdir(), "pibrowser-new-tab-window-dark.png"), window);
   window.setContentSize(640, 600);
   await until("narrow new-tab composer stays within the window", () => js(() => {
     const composer = document.querySelector(".agent-panel.new-tab.empty .agent-input");
+    const strip = composer.querySelector(".composer-project-row");
+    const stripHeight = strip && getComputedStyle(strip).display !== "none" ? Math.round(strip.getBoundingClientRect().height) : 0;
     const rect = composer.getBoundingClientRect();
     return rect.left >= 0 && rect.right <= innerWidth && composer.scrollWidth <= composer.clientWidth &&
-      Math.round(rect.height) === 120 && document.documentElement.scrollWidth === innerWidth;
+      Math.round(rect.height) === 120 + stripHeight && document.documentElement.scrollWidth === innerWidth;
   }));
   await writeWindowCapture(join(tmpdir(), "pibrowser-new-tab-window-narrow-dark.png"), window);
   console.log("PASS: new tab full-window and narrow layouts keep one composer without overflow");
@@ -4065,16 +4365,25 @@ async function verifyShellUi(window, js) {
     const nav = [...document.querySelectorAll(".history-nav .history-nav-item")].map((button) => button.textContent.trim());
     const filters = [...document.querySelectorAll(".history-tabs .history-tab")].map((button) => [button.textContent.trim(), button.getAttribute("aria-pressed")]);
     return JSON.stringify(nav) === JSON.stringify(["对话", "定时任务", "项目"]) &&
-      JSON.stringify(filters) === JSON.stringify([["本机", "true"], ["对话", "false"]]);
-  }), "the history column puts 对话/定时任务/项目 on top, keeps only 本机/对话 filters and opens on 本机");
+      JSON.stringify(filters) === JSON.stringify([["本地", "true"], ["对话", "false"]]);
+  }), "the history column puts 对话/定时任务/项目 on top, keeps only 本地/对话 filters and opens on 本地");
   await click(".history-nav-item:last-child");
-  await until("the projects view opens with its folder action", () => js(() =>
+  await until("项目 opens the project page beside the still-open column", () => js(() =>
     document.querySelector(".history-nav-item:last-child")?.getAttribute("aria-current") === "page" &&
-    Boolean(document.querySelector(".project-view .project-action")) && !document.querySelector(".history-filters")));
+    document.querySelector(".project-manager-head h1")?.textContent === "我的项目" &&
+    Boolean(document.querySelector(".history-column .history-filters")) &&
+    !document.querySelector(".workspace-navigation-backdrop") && !document.querySelector(".project-manager-page .sidebar-toggle")));
   await click(".history-nav-item:nth-child(1)");
-  await until("the chats view returns with its mode filters", () => js(() =>
-    document.querySelector(".history-nav-item:nth-child(1)")?.getAttribute("aria-current") === "page" &&
-    Boolean(document.querySelector(".history-filters")) && !document.querySelector(".project-view")));
+  await until("对话 returns to the workspace with the column still open", async () => {
+    const active = await js(async () => (await window.piBrowser.tabs.list()).find((tab) => tab.active));
+    return active?.internalPage === undefined && await js(() =>
+      document.querySelector(".history-nav-item:nth-child(1)")?.getAttribute("aria-current") === "page" &&
+      Boolean(document.querySelector(".history-column .history-filters")));
+  });
+  await js(async () => {
+    const projects = (await window.piBrowser.tabs.list()).find((tab) => tab.internalPage === "projects");
+    if (projects) await window.piBrowser.tabs.close(projects.id);
+  });
   const columnWidth = () => js(() => document.querySelector(".history-column").getBoundingClientRect().width);
   const keyOn = (selector, key) => js((selector, key) => document.querySelector(selector).dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })), selector, key);
   // Tabbit keeps search behind a trigger that swaps the field in place; one Esc closes the form
@@ -4086,6 +4395,7 @@ async function verifyShellUi(window, js) {
       trigger.getAttribute("aria-expanded") === "false" && Boolean(trigger.getAttribute("aria-controls"));
   }), "the column keeps search behind an in-place trigger, Tabbit form");
   const searchFieldId = await js(() => document.querySelector('.history-column button[aria-label="搜索项目或会话"]').getAttribute("aria-controls"));
+  await focusShell(window, js);
   await click('.history-column button[aria-label="搜索项目或会话"]');
   await until("opening the trigger swaps in the search field with focus", () => focused('.history-column input[aria-label="搜索项目或会话"]'));
   assert(await js((fieldId) => {
@@ -4099,6 +4409,7 @@ async function verifyShellUi(window, js) {
     Boolean(document.querySelector('.history-column button[aria-label="搜索项目或会话"]')) &&
     !document.querySelector(".history-column .history-search")));
   assert(await focused('.history-column button[aria-label="搜索项目或会话"]'), "collapsing search returns focus to its trigger");
+  await focusShell(window, js);
   await click('.history-column button[aria-label="搜索项目或会话"]');
   await until("search field ready again", () => focused('.history-column input[aria-label="搜索项目或会话"]'));
   await setInput('.history-column input[aria-label="搜索项目或会话"]', "zzz-no-match");
@@ -4138,7 +4449,7 @@ async function verifyShellUi(window, js) {
   } finally { gripDebugger.detach(); }
   await until("dragging the edge follows the pointer", async () => await columnWidth() === 360);
   await until("the column width persists in settings", async () => JSON.parse(await readFile(join(app.getPath("userData"), "settings.json"), "utf8")).historyColumnWidth === 360);
-  // The column opens on the 本机 filter (the profile default), so the row-menu fixture is a local chat.
+  // The column opens on the 本地 filter (the profile default), so the row-menu fixture is a local chat.
   const historyFixture = [{ id: "shell-menu-row", title: "侧栏菜单测试", updatedAt: new Date().toISOString(), turnCount: 1, mode: "local", latestOutcome: "done", starred: false, sessionFile: join(tmpdir(), "shell-menu-row.jsonl") }];
   window.webContents.ipc.handle("history:list", () => historyFixture);
   window.webContents.ipc.handle("history:rename", () => ({}));
@@ -4179,6 +4490,10 @@ async function verifyShellUi(window, js) {
         items.every((e) => Math.round(e.getBoundingClientRect().height) === 32 && getComputedStyle(e).fontSize === "13px" && Math.round(e.querySelector("svg").getBoundingClientRect().width) === 14) &&
         danger.color === (dark ? "rgb(252, 165, 165)" : "rgb(185, 28, 28)") && sepOk && document.activeElement === items[0];
     }), "the row menu matches Tabbit's glass panel, item geometry, hairline separator, destructive red and keyboard focus");
+    assert(await js(() => {
+      const items = [...document.querySelectorAll(".history-row-menu .history-menu-item")];
+      return items.length === 5 && !items[2].hasAttribute("title");
+    }), "the fork item carries no hover tooltip");
     await js(() => document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
     await until("Escape closes the row menu and returns focus to its trigger", () => js(() => !document.querySelector(".history-row-menu") && document.activeElement?.classList.contains("history-more")));
 
@@ -4317,6 +4632,274 @@ async function verifyShellUi(window, js) {
     window.webContents.ipc.removeHandler("history:list");
     window.webContents.ipc.removeHandler("history:rename");
     window.webContents.ipc.removeHandler("history:delete");
+  }
+
+  // The 项目 group (Tabbit 2.2.29.0's 本地 history, live CDP 2026-12-30): registered projects as
+  // rows that open into their own conversations, above the conversations that belong to no project.
+  const projectPath = (name) => join(tmpdir(), `pibrowser-shell-${name}`);
+  const projectView = {
+    selectedProjectId: null,
+    projects: [
+      { id: "p-alpha", name: "alpha-project", path: projectPath("alpha"), lastOpenedAt: "2026-12-30T00:00:00.000Z", addedAt: "2026-12-01T00:00:00.000Z", pinned: false, localTaskCount: 23 },
+      { id: "p-beta", name: "beta-project", path: projectPath("beta"), lastOpenedAt: "2026-12-29T00:00:00.000Z", addedAt: "2026-12-01T00:00:00.000Z", pinned: false, localTaskCount: 1 },
+      { id: "p-gamma", name: "gamma-project", path: projectPath("gamma"), lastOpenedAt: "2026-12-28T00:00:00.000Z", addedAt: "2026-12-01T00:00:00.000Z", pinned: false, localTaskCount: 0 },
+    ],
+  };
+  const projectRow = (id, title, minutesAgo, extra = {}) => ({
+    id, title, updatedAt: new Date(Date.now() - minutesAgo * 60_000).toISOString(), turnCount: 1, mode: "local",
+    latestOutcome: "done", starred: false, sessionFile: join(tmpdir(), `${id}.jsonl`), ...extra,
+  });
+  const alpha = { projectId: "p-alpha", projectName: "alpha-project", projectPath: projectPath("alpha") };
+  const beta = { projectId: "p-beta", projectName: "beta-project", projectPath: projectPath("beta") };
+  // A project whose registry record was removed: its conversations still remember it.
+  const gone = { projectId: "p-gone", projectName: "已移除项目", projectPath: projectPath("gone") };
+  const projectHistory = [
+    projectRow("proj-beta-1", "beta 最新会话", 1, beta),
+    projectRow("proj-alpha-1", "alpha 会话 01", 2, alpha),
+    ...Array.from({ length: 21 }, (_, index) => projectRow(`proj-alpha-${index + 2}`, `alpha 会话 ${String(index + 2).padStart(2, "0")}`, 3 + index, alpha)),
+    projectRow("proj-gone-1", "已移除项目的会话", 30, gone),
+    projectRow("plain-1", "无项目会话 1", 60),
+    projectRow("plain-2", "无项目会话 2", 120),
+    projectRow("pinned-alpha", "alpha 置顶会话", 180, { ...alpha, starred: true }),
+    projectRow("chat-alpha", "对话模式会话", 240, { ...alpha, mode: "chat" }),
+  ];
+  const projectRowByKey = (key) => `.history-column .history-project-group[data-project-key="${key}"]`;
+  // A stateful copy, so a pin survives the column remounting the way the real store does.
+  const projectHistoryState = projectHistory.map((row) => ({ ...row }));
+  window.webContents.ipc.handle("projects:list", () => projectView);
+  window.webContents.ipc.handle("history:list", () => projectHistoryState);
+  window.webContents.ipc.handle("history:set-starred", (_event, id, starred) => {
+    const row = projectHistoryState.find((item) => item.id === id);
+    if (row) row.starred = Boolean(starred);
+  });
+  window.webContents.ipc.handle("history:get", (_event, id) => {
+    const row = projectHistoryState.find((item) => item.id === id);
+    if (!row) return null;
+    return {
+      id: row.id, title: row.title, sessionFile: row.sessionFile, mode: row.mode, turns: [],
+      project: row.projectId ? { id: row.projectId, name: row.projectName, path: row.projectPath } : null,
+    };
+  });
+  try {
+    window.webContents.send("projects:changed", projectView);
+    await click('.history-head button[aria-label="刷新列表"]');
+    await until("the 项目 group lists projects with conversations first", () => js(() =>
+      [...document.querySelectorAll(".history-column .history-projects .history-project-name")].map((name) => name.textContent).join(",") === "beta-project,alpha-project,已移除项目,gamma-project"));
+    assert(await js(() => {
+      const section = document.querySelector(".history-column .history-projects");
+      const heading = section.querySelector(".history-projects-heading");
+      const rows = [...section.querySelectorAll(".history-project-row")];
+      const recent = document.querySelector('.history-column section[aria-label="最近"] .history-item');
+      const S = getComputedStyle;
+      return heading.textContent.trim() === "项目" && heading.getAttribute("aria-expanded") === "true" &&
+        rows.every((row) =>
+          Math.abs(row.getBoundingClientRect().width - recent.getBoundingClientRect().width) <= 1 &&
+          row.querySelector(".history-project-toggle").getAttribute("aria-expanded") === "false" &&
+          row.querySelectorAll(".history-project-toggle .panel-icon").length === 2 &&
+          Math.round(row.getBoundingClientRect().height) === 32 &&
+          Math.round(row.querySelector(".history-project-folder").getBoundingClientRect().width) === 16 &&
+          Math.round(row.querySelector(".history-project-chevron").getBoundingClientRect().width) === 14 &&
+          S(row.querySelector(".history-project-name")).fontSize === "13px") &&
+        Boolean(section.querySelector('.history-projects-add[aria-label="创建项目"]'));
+    }), "project rows start collapsed with Tabbit's 32px row, 14px chevron, 16px folder and 13px name");
+    assert(await js((goneSelector) => {
+      const rows = [...document.querySelectorAll(".history-column .history-project-row")];
+      return rows.every((row) => row.matches(":hover") || !row.querySelector(".history-project-new") || getComputedStyle(row.querySelector(".history-project-new")).opacity === "0") &&
+        document.querySelector(`${goneSelector} .history-project-new`) === null &&
+        document.querySelectorAll(".history-column .history-project-new").length === 3;
+    }, projectRowByKey("p-gone")), "the new-chat action waits for hover, and a project the registry no longer knows offers none");
+    await focusShell(window, js);
+    await until("keyboard focus reveals the hover-gated new-chat, create and heading chevron controls", () => js(() => {
+      const S = getComputedStyle;
+      const add = [...document.querySelectorAll(".history-column .history-project-new")].find((button) => !button.closest(".history-project-row")?.matches(":hover"));
+      if (!add) return true;
+      const create = document.querySelector(".history-column .history-projects-add");
+      const heading = document.querySelector(".history-column .history-projects-heading");
+      add.focus({ focusVisible: true });
+      if (S(add).opacity !== "1") return false;
+      create.focus({ focusVisible: true });
+      if (S(create).opacity !== "1") return false;
+      heading.focus({ focusVisible: true });
+      return S(heading.querySelector(".panel-icon")).opacity === "1";
+    }));
+    await until("blurring hides those controls again", () => js(() => {
+      document.activeElement?.blur();
+      const S = getComputedStyle;
+      return [...document.querySelectorAll(".history-column .history-project-row")].every((row) => row.matches(":hover") || !row.querySelector(".history-project-new") || S(row.querySelector(".history-project-new")).opacity === "0") &&
+        S(document.querySelector(".history-column .history-projects-add")).opacity === "0" &&
+        S(document.querySelector(".history-column .history-projects-heading > .panel-icon")).opacity === "0";
+    }));
+    assert(await js(() => {
+      const texts = (label) => [...document.querySelectorAll(`.history-column section[aria-label="${label}"] .history-text`)].map((node) => node.textContent);
+      return JSON.stringify(texts("最近")) === JSON.stringify(["无项目会话 1", "无项目会话 2"]) &&
+        JSON.stringify(texts("置顶")) === JSON.stringify(["alpha 置顶会话"]);
+    }), "最近 keeps only the conversations without a project and 置顶 keeps the pinned one");
+    await click(`${projectRowByKey("p-alpha")} .history-project-toggle`);
+    await until("a project opens with five rows and a 展开更多 stepper", () => js((selector) => {
+      const row = document.querySelector(selector);
+      const nested = row?.querySelectorAll(".history-project-rows .history-item");
+      return row?.querySelector(".history-project-toggle").getAttribute("aria-expanded") === "true" && nested.length === 5 &&
+        row.querySelector(".history-project-more")?.textContent.trim() === "展开更多（5 / 23）" &&
+        getComputedStyle(row.querySelector(".history-project-new")).opacity === "1";
+    }, projectRowByKey("p-alpha")));
+    await until("the chevron finished turning down", () => js((selector) => {
+      const chevron = document.querySelector(`${selector} .history-project-chevron`);
+      return chevron !== null && getComputedStyle(chevron).transform === "matrix(0, 1, -1, 0, 0, 0)";
+    }, projectRowByKey("p-alpha")));
+    assert(await js((selector) => {
+      const row = document.querySelector(selector);
+      const nested = row.querySelector(".history-project-rows .history-item");
+      const recent = document.querySelector('.history-column section[aria-label="最近"] .history-item');
+      return Math.round(nested.getBoundingClientRect().left - recent.getBoundingClientRect().left) === 24 &&
+        nested.querySelector(".history-project") === null && nested.querySelector(".history-text").textContent === "alpha 会话 01" &&
+        row.querySelector(".history-project-rows").id === row.querySelector(".history-project-toggle").getAttribute("aria-controls");
+    }, projectRowByKey("p-alpha")), "nested rows sit 24px in, leave the project name to the heading, start with the newest conversation and are wired by aria-controls");
+    await click(`${projectRowByKey("p-alpha")} .history-project-more`);
+    await until("展开更多 adds ten rows", () => js((selector) => {
+      const row = document.querySelector(selector);
+      return row?.querySelectorAll(".history-project-rows .history-item").length === 15 &&
+        row.querySelector(".history-project-more")?.textContent.trim() === "展开更多（15 / 23）";
+    }, projectRowByKey("p-alpha")));
+    await click(`${projectRowByKey("p-alpha")} .history-project-more`);
+    await until("a second press shows the rest without a stepper", () => js((selector) => {
+      const row = document.querySelector(selector);
+      return row?.querySelectorAll(".history-project-rows .history-item").length === 23 && !row.querySelector(".history-project-more");
+    }, projectRowByKey("p-alpha")));
+    await click(`${projectRowByKey("p-alpha")} .history-project-toggle`);
+    await until("the project collapses again", () => js((selector) => {
+      const row = document.querySelector(selector);
+      return row?.querySelector(".history-project-toggle").getAttribute("aria-expanded") === "false" && !row.querySelector(".history-project-rows");
+    }, projectRowByKey("p-alpha")));
+    await click(`${projectRowByKey("p-gamma")} .history-project-toggle`);
+    await until("a project without conversations says 暂无任务", () => js((selector) => {
+      const empty = document.querySelector(`${selector} .history-project-empty`);
+      return empty?.textContent === "暂无任务" && empty.getAttribute("role") === "status" && !document.querySelector(`${selector} .history-project-more`);
+    }, projectRowByKey("p-gamma")));
+    await click(`${projectRowByKey("p-beta")} .history-project-toggle`);
+    await until("projects fold independently, not as an accordion", () => js(() =>
+      [...document.querySelectorAll(".history-column .history-project-toggle[aria-expanded='true']")].map((toggle) => toggle.textContent.trim()).join(",") === "beta-project,gamma-project"));
+    await click('.history-column button[aria-label="搜索项目或会话"]');
+    await until("search field ready for the project search", () => focused('.history-column input[aria-label="搜索项目或会话"]'));
+    await setInput('.history-column input[aria-label="搜索项目或会话"]', "beta");
+    await until("a project-name search keeps that project with all its rows", () => js(() => {
+      const rows = [...document.querySelectorAll(".history-column .history-project-group")];
+      const first = rows[0];
+      return rows.length === 1 && first.dataset.projectKey === "p-beta" &&
+        first.querySelector(".history-project-toggle").disabled && first.querySelector(".history-project-toggle").getAttribute("aria-expanded") === "true" &&
+        first.querySelectorAll(".history-project-rows .history-item").length === 1 &&
+        document.querySelector(".history-column .history-projects-heading").disabled && !document.querySelector(".history-column .history-project-more");
+    }));
+    await setInput('.history-column input[aria-label="搜索项目或会话"]', "zzz-no-match");
+    await until("an unmatched search shows Tabbit's empty state", () => js(() =>
+      document.querySelector(".history-column .history-projects-empty")?.textContent === "未找到匹配的聊天记录"));
+    await keyOn('.history-column input[aria-label="搜索项目或会话"]', "Escape");
+    await until("Esc closes the search and restores the groups", () => js(() =>
+      !document.querySelector(".history-column .history-search") && document.querySelectorAll(".history-column .history-project-group").length === 4));
+    await click(".history-column .history-tab:nth-child(2)");
+    await until("the 对话 filter drops the 项目 group", () => js(() =>
+      !document.querySelector(".history-column .history-projects") &&
+      [...document.querySelectorAll('.history-column section[aria-label="最近"] .history-text')].map((node) => node.textContent).join(",") === "对话模式会话"));
+    await click(".history-column .history-tab:nth-child(1)");
+    await until("the 本地 filter brings the 项目 group back", () => js(() => Boolean(document.querySelector(".history-column .history-projects"))));
+    await click(".history-column .history-projects-heading");
+    await until("the 项目 heading folds the whole group", () => js(() => {
+      const heading = document.querySelector(".history-column .history-projects-heading");
+      const body = document.querySelector(".history-column .history-projects-body");
+      return heading.getAttribute("aria-expanded") === "false" && body.hidden && body.id === heading.getAttribute("aria-controls");
+    }));
+    await click(".history-column .history-projects-heading");
+    await until("the 项目 heading unfolds it again", () => js(() =>
+      document.querySelector(".history-column .history-projects-heading").getAttribute("aria-expanded") === "true" &&
+      !document.querySelector(".history-column .history-projects-body").hidden));
+    // Unpinning a project conversation moves it back into a folded project: the project opens with
+    // enough rows to keep the moved row in view, and keyboard focus follows it.
+    await click(`${projectRowByKey("p-alpha")} .history-project-toggle`);
+    await until("alpha is open for the pin round trip", () => js((selector) =>
+      document.querySelectorAll(`${selector} .history-project-rows .history-item`).length === 23, projectRowByKey("p-alpha")));
+    await js((selector) => document.querySelectorAll(`${selector} .history-project-rows .history-item .history-more`)[7].click(), projectRowByKey("p-alpha"));
+    await until("the row menu opens from the project row", () => js(() => Boolean(document.querySelector(".history-row-menu"))));
+    await js(() => [...document.querySelectorAll(".history-row-menu .history-menu-item")].find((item) => item.textContent.trim() === "置顶")?.click());
+    await until("pinning moves the row to 置顶 and keeps keyboard focus on it", () => js(() =>
+      document.querySelector('.history-column section[aria-label="置顶"] [data-more-for="proj-alpha-8"]') === document.activeElement));
+    // A pinned conversation has a row in 置顶 and one in its project; an action started from the
+    // project copy hands focus back to that copy.
+    await js((selector) => document.querySelector(`${selector} [data-more-for="proj-alpha-8"]`).click(), projectRowByKey("p-alpha"));
+    await until("the project copy opens the same row menu", () => js(() => Boolean(document.querySelector(".history-row-menu"))));
+    await keyOn(".history-row-menu", "Escape");
+    await until("closing it returns focus to the project copy", () => js((selector) =>
+      document.querySelector(`${selector} [data-more-for="proj-alpha-8"]`) === document.activeElement, projectRowByKey("p-alpha")));
+    // A fresh column folds every project and shows five rows again.
+    await js(() => document.querySelector('.agent-head button[aria-label="收起历史会话"]').click());
+    await until("the column closes after the pin", () => js(() => !document.querySelector(".history-column")));
+    await click('.agent-head button[aria-label="展开历史会话"]');
+    await until("the fresh column folds alpha again", () => js((selector) => {
+      const toggle = document.querySelector(`${selector} .history-project-toggle`);
+      return toggle !== null && document.querySelector(`${selector} .history-project-rows`) === null && !toggle.hasAttribute("aria-controls");
+    }, projectRowByKey("p-alpha")));
+    await js(() => document.querySelector('.history-column section[aria-label="置顶"] [data-more-for="proj-alpha-8"]').click());
+    await until("the 置顶 row menu opens", () => js(() => Boolean(document.querySelector(".history-row-menu"))));
+    await js(() => [...document.querySelectorAll(".history-row-menu .history-menu-item")].find((item) => item.textContent.trim() === "取消置顶")?.click());
+    await until("unpinning reopens the project with the row in view and focused", () => js((selector) =>
+      document.querySelector(selector)?.querySelector(".history-project-toggle").getAttribute("aria-expanded") === "true" &&
+      document.querySelector(`${selector} [data-more-for="proj-alpha-8"]`) === document.activeElement &&
+      document.querySelector(`${selector} .history-project-more`)?.textContent.trim() === "展开更多（8 / 23）", projectRowByKey("p-alpha")));
+    await click(`${projectRowByKey("p-alpha")} .history-project-toggle`);
+    // Opening a project conversation from the list leaves its project open in the sidebar; a new
+    // chat closes it again.
+    await click('.history-column button[aria-label="搜索项目或会话"]');
+    await until("search field ready for the project conversation", () => focused('.history-column input[aria-label="搜索项目或会话"]'));
+    await setInput('.history-column input[aria-label="搜索项目或会话"]', "alpha 会话 01");
+    await until("the search finds the project conversation", () => js((selector) =>
+      document.querySelectorAll(`${selector} .history-project-rows .history-item`).length === 1, projectRowByKey("p-alpha")));
+    await click(`${projectRowByKey("p-alpha")} .history-project-rows .history-item-main`);
+    await until("opening the conversation closes the column", () => js(() => !document.querySelector(".history-column")));
+    await click('.agent-head button[aria-label="展开历史会话"]');
+    await until("the project holding the open conversation starts expanded", () => js((selector) => {
+      const row = document.querySelector(selector);
+      return row?.querySelector(".history-project-toggle").getAttribute("aria-expanded") === "true" &&
+        row.querySelector(".history-project-rows .history-text")?.textContent === "alpha 会话 01";
+    }, projectRowByKey("p-alpha")));
+    await click('.history-head button[aria-label="新对话"]');
+    await until("a new chat closes the column", () => js(() => !document.querySelector(".history-column")));
+    await click('.agent-head button[aria-label="展开历史会话"]');
+    await until("every project starts collapsed again", () => js(() =>
+      document.querySelectorAll(".history-column .history-project-toggle[aria-expanded='true']").length === 0));
+    // No conversations at all, with projects registered: the local list shows the projects, and
+    // the 对话 filter keeps its own empty state instead of going blank.
+    window.webContents.ipc.removeHandler("history:list");
+    window.webContents.ipc.handle("history:list", () => []);
+    await click('.history-head button[aria-label="刷新列表"]');
+    await until("the local list keeps the projects without conversations", () => js(() =>
+      [...document.querySelectorAll(".history-column .history-projects .history-project-name")].map((name) => name.textContent).join(",") === "alpha-project,beta-project,gamma-project" &&
+      !document.querySelector(".history-column .history-empty")));
+    await click(".history-column .history-tab:nth-child(2)");
+    await until("the 对话 filter still explains that there are no chats", () => js(() =>
+      document.querySelector(".history-column .history-empty")?.textContent.includes("还没有历史会话")));
+    window.webContents.ipc.removeHandler("history:list");
+    window.webContents.ipc.handle("history:list", () => projectHistoryState);
+    await click(".history-column .history-tab:nth-child(1)");
+    // A failed registry read keeps the conversations' own groups and offers a retry in place.
+    await js(() => document.querySelector('.agent-head button[aria-label="收起历史会话"]').click());
+    await until("the column closes for the registry failure test", () => js(() => !document.querySelector(".history-column")));
+    window.webContents.ipc.removeHandler("projects:list");
+    window.webContents.ipc.handle("projects:list", () => { throw new Error("项目注册表读取失败（验证注入）"); });
+    await click('.agent-head button[aria-label="展开历史会话"]');
+    await until("a failed registry read shows its reason and a retry", () => js(() =>
+      document.querySelector(".history-column .history-projects-error .history-error")?.getAttribute("role") === "alert" &&
+      document.querySelector(".history-column .history-projects-error .chip")?.textContent.trim() === "重试" &&
+      document.querySelectorAll(".history-column .history-project-group").length === 3 &&
+      !document.querySelector(".history-column .history-projects-empty")));
+    window.webContents.ipc.removeHandler("projects:list");
+    window.webContents.ipc.handle("projects:list", () => projectView);
+    await click(".history-column .history-projects-error .chip");
+    await until("retrying reads the registry and clears the error", () => js(() =>
+      !document.querySelector(".history-column .history-projects-error") &&
+      document.querySelectorAll(".history-column .history-project-group").length === 4));
+  } finally {
+    window.webContents.ipc.removeHandler("projects:list");
+    window.webContents.ipc.removeHandler("history:list");
+    window.webContents.ipc.removeHandler("history:set-starred");
+    window.webContents.ipc.removeHandler("history:get");
   }
   await js(() => document.querySelector('.agent-head button[aria-label="收起历史会话"]').click());
   await until("history column closes and returns focus to the toggle", () => js(() => !document.querySelector(".history-column") &&
@@ -4479,15 +5062,21 @@ async function verifyShellUi(window, js) {
   try {
     await page.webContents.loadURL("https://site.example/");
     await until("web page shows a site information button", () => js((selector) => Boolean(document.querySelector(selector)), site));
-    // Page-attachment chip (Tabbit side-panel form): lives inside the input card top with a 6px
-    // inset — favicon-or-glyph plus the title only; the URL text is gone and stays in the tooltip.
+    // Page-attachment chip (Tabbit side-panel form): lives inside the input card with a 6px inset —
+    // favicon-or-glyph plus the title only; the URL text is gone and stays in the tooltip. The project
+    // strip is the card's first row in local mode, so the chip follows it there and only takes the
+    // card's top edge in chat mode.
     await until("the page-attachment chip sits inside the input card, 6px from the edges", () => js(() => {
       const card = document.querySelector(".agent-panel .agent-input");
       const chip = card?.querySelector(":scope > .agent-page");
       if (!chip) return false;
       const c = card.getBoundingClientRect();
       const r = chip.getBoundingClientRect();
-      return Math.round(r.top - c.top) === 6 && Math.round(r.left - c.left) === 6 && Math.round(c.right - r.right) === 6 &&
+      const strip = card.querySelector(":scope > .composer-project-row");
+      const shown = Boolean(strip) && getComputedStyle(strip).display !== "none";
+      const above = shown ? Math.round(r.top - strip.getBoundingClientRect().bottom) : Math.round(r.top - c.top);
+      return (shown ? above >= 0 && above <= 8 : above === 6) &&
+        Math.round(r.left - c.left) === 6 && Math.round(c.right - r.right) === 6 &&
         Math.round(r.height) === 28 && getComputedStyle(chip).fontSize === "13px" &&
         getComputedStyle(chip.querySelector(".agent-page-title")).fontSize === "12px" &&
         getComputedStyle(chip.querySelector(".agent-page-title")).fontWeight === "500" &&
@@ -4921,7 +5510,7 @@ async function verifyParallelConversations(window, js, until) {
   let seq = 0;
   ipcMain.removeHandler("agent:prompt");
   ipcMain.handle("agent:prompt", () => Promise.resolve(`synthetic-${++seq}`));
-  // The project-picker section left the window in chat mode; the history column opens on the 本机
+  // The project-picker section left the window in chat mode; the history column opens on the 本地
   // filter (the profile default), so the conversations submitted here must run in local mode to be listed.
   await js(() => window.piBrowser.agent.setMode("local"));
   // A fresh blank tab guarantees the full-page panel (and its event subscription) is mounted.

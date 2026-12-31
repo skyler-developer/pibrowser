@@ -101,6 +101,7 @@ const agent: AgentApi = {
   onState: (listener) => on<AgentState>(IPC.AGENT_STATE_CHANGED, listener),
   onMode: (listener) => on<AgentMode>(IPC.AGENT_MODE_CHANGED, listener),
   reveal: (path) => ipcRenderer.invoke(IPC.AGENT_REVEAL, path),
+  previewFile: (path) => ipcRenderer.invoke(IPC.AGENT_PREVIEW_FILE, path),
 };
 
 const history: HistoryApi = {
@@ -199,7 +200,7 @@ const projects: ProjectsApi = {
   select: (id) => ipcRenderer.invoke(IPC.PROJECTS_SELECT, id),
   setPinned: (id, pinned) => ipcRenderer.invoke(IPC.PROJECTS_PIN, id, pinned),
   remove: (id) => ipcRenderer.invoke(IPC.PROJECTS_REMOVE, id),
-  openManager: () => ipcRenderer.invoke(IPC.PROJECTS_OPEN_MANAGER),
+  openManager: (reuse?: boolean) => ipcRenderer.invoke(IPC.PROJECTS_OPEN_MANAGER, reuse),
   onChanged: (listener) => on(IPC.PROJECTS_CHANGED, listener),
   onReload: (listener) => on(IPC.PROJECTS_RELOAD, listener),
 };

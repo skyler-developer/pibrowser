@@ -5,6 +5,7 @@ import { t } from "./ui-text";
 import { CAPTURE_SHORTCUT, IS_MAC } from "./platform";
 import { resolveInput } from "../../shared/address";
 import { copyText, Markdown } from "./Markdown";
+import { LocalFilePreview } from "./LocalFilePreview";
 import { Composer, segmentsHtml, segmentsMarkup, type ComposerHandle, type ComposerImage, type ComposerKeyContext, type ComposerReference, type ComposerValue } from "./Composer";
 import { conversations, type QueuedPrompt } from "./conversations";
 import { agentErrorText, BROWSER_RUNNING_LABEL, conversationRows, errorPrompts, formatClock, formatDuration, formatTokensExact, isVisibleStep, MODE_LABEL, OUTCOME_LABEL, recentOutput, runLabel, runningStatusLabel, runsOf, STAGE_LABEL, stageStatusLabel, stepKind, TASK_RUNNING_LABEL, taskReplies, taskResults, toolCommand, toolStatusLabel, type ConversationRow, type Entry, type StageRow, type StepKind } from "./agent-entries";
@@ -30,6 +31,26 @@ const SEARCH_SUGGEST_DELAY_MS = 250;
 /** How long the chat-mode "still generating" hint stays in the status row (Tabbit's transient toast). */
 const BUSY_HINT_MS = 3_000;
 const BUSY_HINT_TEXT = "正在生成中，请稍后尝试";
+const NEW_TAB_PLACEHOLDER: Record<AgentMode, string> = {
+  local: t("描述要处理的网页或本地任务", "Describe the web page or local task to handle"),
+  chat: t("与选中的模型对话", "Chat with the selected model"),
+};
+const NEW_TAB_PLACEHOLDERS: Record<AgentMode, readonly string[]> = {
+  local: [
+    NEW_TAB_PLACEHOLDER.local,
+    t("总结打开的网页，整理成一份报告", "Summarize the open pages into a report"),
+    t("打开几个网页，对比后整理成表格", "Open a few pages, compare them and build a table"),
+    t("把本地文件夹的资料汇总成 HTML", "Turn the files in a local folder into one HTML page"),
+    t("输入 @ 引用网页、标签页或文件", "Type @ to reference pages, tabs or files"),
+  ],
+  chat: [
+    NEW_TAB_PLACEHOLDER.chat,
+    t("输入 @ 引用网页或标签页", "Type @ to reference a page or tab"),
+    t("打开一个网址，读完再总结", "Open a page, read it, then summarize"),
+    t("对比两个标签页的内容", "Compare what two tabs say"),
+    t("输入关键词，搜索或直接对话", "Type keywords to search, or just chat"),
+  ],
+};
 const staleElementText = () => t("无法确认引用的元素。请移除失效引用，再重新点选。", "Couldn't verify the referenced element. Remove the stale reference and pick it again.");
 const detachedElementText = () => t("请恢复当前页引用，或移除元素引用后再发送。", "Restore the current page reference or remove the element references before sending.");
 
@@ -174,6 +195,22 @@ export const AgentPanel = forwardRef<
   const [stopPending, setStopPending] = useState(false);
   const [status, setStatus] = useState("");
   const [actionError, setActionError] = useState("");
+  /** The local file whose preview is open, and the file link that opened it, so closing the
+   *  preview hands focus back to that link. */
+  const [localPreviewPath, setLocalPreviewPath] = useState<string | null>(null);
+  const localPreviewTrigger = useRef<HTMLElement | null>(null);
+  const openLocalFile = useCallback((path: string, trigger: HTMLElement) => {
+    localPreviewTrigger.current = trigger;
+    setLocalPreviewPath(path);
+  }, []);
+  const closeLocalFile = useCallback(() => {
+    setLocalPreviewPath(null);
+    const trigger = localPreviewTrigger.current;
+    if (trigger?.isConnected) { trigger.focus({ preventScroll: true }); return; }
+    // The link is gone with its reply (the conversation moved on): the composer is the nearest
+    // logical place, so focus does not fall back to the document body.
+    composerRef.current?.focus({ preventScroll: true });
+  }, []);
   const busyHintTimer = useRef<number | null>(null);
   const [pageDetached, setPageDetached] = useState(false);
   const [pageAction, setPageAction] = useState<{ id: string; scope: string; status: string } | null>(null);
@@ -370,7 +407,9 @@ export const AgentPanel = forwardRef<
     };
   }, [tabPicker]);
   useEffect(() => {
-    if (inert) setTabPicker(null);
+    // An inert panel cannot be clicked: the pickers and the preview go with it instead of staying on
+    // top of the overlay that made the panel inert.
+    if (inert) { setTabPicker(null); setLocalPreviewPath(null); }
   }, [inert]);
   const searchPosition = useRef({ top: 0, atBottom: true });
   const restoreSearchPosition = useRef(false);
@@ -421,6 +460,9 @@ export const AgentPanel = forwardRef<
     setRunOverrides(new Map());
     setGroupOverrides(new Map());
     setCopiedKey(null);
+    // The preview belongs to the conversation on screen, as the expanded table dialog belongs to its
+    // message row: another conversation coming on screen closes it.
+    setLocalPreviewPath(null);
     setSearchOpen(false);
     setPageDetached(false);
     setQuery("");
@@ -1029,7 +1071,7 @@ export const AgentPanel = forwardRef<
     // An external Agent reads its images from a task directory, which only Local mode has: in Chat
     // mode they would be dropped without the user noticing.
     if (backendSelection && promptMode !== "local" && attachments.length) {
-      setActionError(t("外部 Agent 在对话模式下收不到图片，请切换到本机模式或移除图片后再发送。输入已保留。", "An external agent cannot receive images in Chat mode. Switch to Local mode or remove the images to send. Your input was kept."));
+      setActionError(t("外部 Agent 在对话模式下收不到图片，请切换到本地模式或移除图片后再发送。输入已保留。", "An external agent cannot receive images in Chat mode. Switch to Local mode or remove the images to send. Your input was kept."));
       return;
     }
     const { markup, references, htmlContent } = draftContext(snapshot);
@@ -1043,7 +1085,7 @@ export const AgentPanel = forwardRef<
       return;
     }
     if (promptMode !== "local" && (hasElement || references.some((reference) => "path" in reference))) {
-      setActionError(t("请切换到本机模式后发送本地引用。", "Switch to Local mode to send local references."));
+      setActionError(t("请切换到本地模式后发送本地引用。", "Switch to Local mode to send local references."));
       return;
     }
     if (pageDetached && hasElement) { setActionError(detachedElementText()); return; }
@@ -1450,6 +1492,18 @@ export const AgentPanel = forwardRef<
 
   const replyPrompts = useMemo(() => taskReplies(entries), [entries]);
   const errorTurns = useMemo(() => errorPrompts(entries), [entries]);
+  // Agent rows of turns that ran in local mode: only those turn a local-file link into a preview
+  // button, as in Tabbit, where file links exist in local-task messages only. A turn whose mode is
+  // not recorded yet (its metadata has not arrived) follows the conversation's current mode.
+  const localAgentKeys = useMemo(() => {
+    const keys = new Set<number>();
+    let turnMode: AgentMode | undefined;
+    for (const entry of entries) {
+      if (entry.prompt) turnMode = entry.prompt.mode;
+      else if (entry.kind === "agent" && (turnMode ?? active.mode ?? mode) === "local") keys.add(entry.key);
+    }
+    return keys;
+  }, [entries, active.mode, mode]);
   const runningPrompt = active.running ? entries.findLast((entry) => entry.prompt) : undefined;
   // The result row that closes a finished turn shares its reply's footer line with the time
   // (`完成 · 42s ; 今天 17:21`). A turn still running, a search that hides rows and a reply folded
@@ -1689,7 +1743,7 @@ export const AgentPanel = forwardRef<
                   </button>
                 ) : null}
               </>
-            ) : <Markdown text={entry.text} />}
+            ) : <Markdown text={entry.text} onOpenLocalFile={localAgentKeys.has(entry.key) ? openLocalFile : undefined} />}
             {(() => {
               // Citation row (B-018/B-036): the pages this turn explicitly referenced.
               const sources = entry.sources;
@@ -1719,16 +1773,16 @@ export const AgentPanel = forwardRef<
                 <button className="message-action" title={copiedKey === entry.key ? "已复制" : ""} aria-label={copiedKey === entry.key ? "已复制" : "复制回答"} onClick={() => void copyAnswer(entry)}>
                   <PanelIcon name={copiedKey === entry.key ? "check" : "copy"} />
                 </button>
-                {/* The model lives in this control: its name is the tooltip, and the menu behind it
-                    regenerates with the current model or another one. A conversation that cannot be
-                    forked yet still names its model, so the control stays and stays focusable; it only
-                    says it cannot regenerate. */}
+                {/* The model lives in this control's accessible name and in the menu behind it, which
+                    regenerates with the current model or another one; the tooltip names only the
+                    action. A conversation that cannot be forked yet still names its model, so the
+                    control stays and stays focusable; its tooltip only says it cannot regenerate. */}
                 <button
                   className={`message-action model-trigger ${regenMenuKey === entry.key ? "on" : ""}`}
                   aria-haspopup={canRegenerateTurn ? "menu" : undefined}
                   aria-expanded={canRegenerateTurn ? regenMenuKey === entry.key : undefined}
                   aria-disabled={!canRegenerateTurn}
-                  title={canRegenerateTurn ? `由 ${model} AI 生成 · ${backendSelection ? "重新回答" : "重新回答或换模型"}` : `由 ${model} AI 生成 · 会话保存后才能重新回答`}
+                  title={canRegenerateTurn ? (backendSelection ? "重新回答" : "重新或换模型回答") : "会话保存后才能重新回答"}
                   aria-label={canRegenerateTurn ? `重新回答（当前模型：${model}）` : `当前模型：${model}（会话保存后才能重新回答）`}
                   onClick={(event) => {
                     if (!canRegenerateTurn) return;
@@ -1745,7 +1799,7 @@ export const AgentPanel = forwardRef<
                   <PanelIcon name="down" />
                 </button>
                 {canForkTurn ? (
-                  <button className="message-action" title="从此回复后分叉新会话（保留这轮及之前的对话，之后独立继续）" aria-label={`从回复「${entry.text.slice(0, 30)}」后分叉新会话`} onClick={() => void forkFromReply(turn)}>
+                  <button className="message-action" title="分叉新会话" aria-label={`从回复「${entry.text.slice(0, 30)}」后分叉新会话`} onClick={() => void forkFromReply(turn)}>
                     <PanelIcon name="fork" />
                   </button>
                 ) : null}
@@ -1977,7 +2031,7 @@ export const AgentPanel = forwardRef<
       {variant === "newTab" && !newTabEmpty && !historyOpen ? (
         // The session surface has no page header: one control in the corner reveals the sidebar,
         // and the conversation's own actions live inside it.
-        <button className="sidebar-toggle" title="展开侧边栏" aria-label="展开侧边栏" aria-expanded={historyOpen} onClick={(event) => onToggleHistory(event.currentTarget)}>
+        <button className="sidebar-toggle" aria-label="展开侧边栏" aria-expanded={historyOpen} onClick={(event) => onToggleHistory(event.currentTarget)}>
           <PanelIcon name="panelLeft" />
         </button>
       ) : null}
@@ -1988,14 +2042,14 @@ export const AgentPanel = forwardRef<
           <span className="head-actions">
             {variant === "newTab" ? (
               // Tabbit-shaped: the new-tab surface keeps history in a left column behind one toggle.
-              <button className={`nav ${historyOpen ? "on" : ""}`} title={historyOpen ? "收起历史会话" : "展开历史会话"} aria-label={historyOpen ? "收起历史会话" : "展开历史会话"} aria-expanded={historyOpen} aria-pressed={historyOpen} onClick={(event) => onToggleHistory(event.currentTarget)}>
+              <button className={`nav ${historyOpen ? "on" : ""}`} aria-label={historyOpen ? "收起历史会话" : "展开历史会话"} aria-expanded={historyOpen} aria-pressed={historyOpen} onClick={(event) => onToggleHistory(event.currentTarget)}>
                 <PanelIcon name="panelLeft" />
               </button>
             ) : null}
             {variant === "sidebar" && hasConversation ? (
               // Tabbit's right panel shows 新对话 in the top bar only once a session exists; the
               // new-tab surface keeps its conversation actions in the sidebar lists instead.
-              <button className="nav" title="新对话" aria-label="新对话" onClick={() => newConversation()}>
+              <button className="nav" aria-label="新对话" onClick={() => newConversation()}>
                 <PanelIcon name="new" />
               </button>
             ) : null}
@@ -2078,7 +2132,7 @@ export const AgentPanel = forwardRef<
             const elapsed = row.running ? Math.max(0, now - (row.startedAt ?? now)) : row.durationMs;
             return (
               <div key={`group-${row.key}`} className="tool-group">
-                <button type="button" className="tool-toggle tool-group-head" onClick={() => flip(setGroupOverrides, row.key, open)} aria-expanded={open} title="展开/收起执行步骤">
+                <button type="button" className="tool-toggle tool-group-head" onClick={() => flip(setGroupOverrides, row.key, open)} aria-expanded={open}>
                   <span className="tool-group-title">执行步骤</span>
                   {row.running ? <span className="tool-state">执行中</span> : null}
                   <PanelIcon name="down" />
@@ -2156,25 +2210,27 @@ export const AgentPanel = forwardRef<
             ))}
           </section>
         ) : null}
-        {/* Project strip attached above the input card (Tabbit's form, B-013): a transparent row on
-            the panel background 6px above the card, not inside it — the card's border wraps only
-            the editor and toolbar. Displayed in local mode only, like Tabbit (2026-12-12 CDP: the
-            row renders in local mode only; chat conversations keep their bound project) — hidden
-            via CSS because this picker owns the project registry bootstrap. */}
-        <div className="composer-project-row">
-          <ProjectPicker
-            project={active.project}
-            disabled={busy}
-            locked={projectLocked}
-            onError={setActionError}
-            onPendingChange={setProjectPending}
-            onSelected={() => {
-              resetViewState("");
-              setFocusSeq((seq) => seq + 1);
-            }}
-          />
-        </div>
         <div className="agent-input">
+          {/* Project strip: the input card's top row (Tabbit 2.2.29.0's `data-home-task-bar`, live
+              CDP 2026-12-30: 6px padding, 30px min height, bleeding to the card's edges, and no
+              environment label, tint or hairline in either surface — Tabbit's 本地 label belongs
+              to its active-task composer, not to this draft row). Displayed in local mode only,
+              like Tabbit — hidden via CSS because this picker owns the project registry
+              bootstrap. */}
+          <div className="composer-project-row">
+            <ProjectPicker
+              project={active.project}
+              disabled={busy}
+              locked={projectLocked}
+              surface={variant === "newTab" ? "newTab" : "sidebar"}
+              onError={setActionError}
+              onPendingChange={setProjectPending}
+              onSelected={() => {
+                resetViewState("");
+                setFocusSeq((seq) => seq + 1);
+              }}
+            />
+          </div>
           {page && pageTitle && !active.companionId ? (
             // Page-attachment chip inside the card top (Tabbit side-panel CDP, 2026-12-12): the site
             // favicon (glyph when absent) plus the page title only — no label or URL text, the URL
@@ -2206,7 +2262,8 @@ export const AgentPanel = forwardRef<
           ) : null}
           <Composer
             ref={composerRef}
-            placeholder={running ? "执行中…可先写下来" : variant === "newTab" ? (newTabEmpty ? (promptModeNow === "local" ? "描述要处理的网页或本机任务" : "与选中的模型对话") : "继续提问") : screenshotAvailable ? t("在页面划词，或截图提问", "Select text on the page, or ask with a screenshot") : "输入任务，或问问当前页面"}
+            placeholder={running ? "执行中…可先写下来" : variant === "newTab" ? (newTabEmpty ? NEW_TAB_PLACEHOLDER[promptModeNow] : "继续提问") : screenshotAvailable ? t("在页面划词，或截图提问", "Select text on the page, or ask with a screenshot") : "输入任务，或问问当前页面"}
+            placeholderCycle={variant === "newTab" && newTabEmpty && !running ? NEW_TAB_PLACEHOLDERS[promptModeNow] : undefined}
             ariaKeyshortcuts={variant === "newTab" ? `Enter ${SEARCH_MODIFIER}+Enter` : "Enter"}
             onChange={composerChange}
             onPasteFilePaths={(paths) => setPastedFilePaths((previous) => new Set([...previous, ...paths]))}
@@ -2305,7 +2362,7 @@ export const AgentPanel = forwardRef<
                       aria-pressed={(stickyMode ?? mode) === value}
                       disabled={locked}
                       className="bar-pill"
-                      title={running ? "任务运行中不能切换模式" : busy ? "正在读取状态或切换项目，稍后再切换模式" : active.companionId && value === "chat" ? t("手机会话的对话模式仅支持纯文本", "Chat mode in mobile conversations uses text only") : stickyMode && stickyMode !== value ? `切换后，本会话从下一条任务起以「${MODE_LABEL[value]}」模式执行` : value === "chat" ? "问答搜索，快速浏览或跳转网页" : "本机执行，处理文件、代码并操作浏览器"}
+                      title={running ? "任务运行中不能切换模式" : busy ? "正在读取状态或切换项目，稍后再切换模式" : active.companionId && value === "chat" ? t("手机会话的对话模式仅支持纯文本", "Chat mode in mobile conversations uses text only") : stickyMode && stickyMode !== value ? `切换后，本会话从下一条任务起以「${MODE_LABEL[value]}」模式执行` : value === "chat" ? "问答搜索，快速浏览或跳转网页" : "本地执行，处理文件、代码并操作浏览器"}
                       aria-label={MODE_LABEL[value]}
                       onClick={() => { if (!locked) chooseMode(value); }}
                     >
@@ -2319,9 +2376,9 @@ export const AgentPanel = forwardRef<
                 // prompt only, so a goal is never started by accident. Off in chat mode, where it hides.
                 <button
                   type="button"
-                  className="bar-pill"
+                  className="bar-pill goal-pill"
                   aria-pressed={goalMode}
-                  aria-disabled={busy}
+                  disabled={busy}
                   aria-label={t("目标模式", "Goal mode")}
                   title={busy ? t("正在读取状态或切换项目，稍后再开启目标模式", "Reading state or switching project; goal mode can be switched afterwards") : goalMode ? t("目标模式已开启。任务会自动续跑，完成、受阻、连续空转或达到轮次上限时结束。", "Goal mode is on. The task continues automatically until it completes, is blocked, stops making progress, or reaches the run limit.") : t("目标模式：开启后，下一条任务会在需要时自动续跑", "Goal mode: turn on automatic continuation for the next task")}
                   onClick={() => { if (!busy) setGoalMode((on) => !on); }}
@@ -2423,6 +2480,7 @@ export const AgentPanel = forwardRef<
           ) : null}
         </div>
       </div>
+      {localPreviewPath ? <LocalFilePreview key={localPreviewPath} path={localPreviewPath} onClose={closeLocalFile} /> : null}
     </div>
   );
 });

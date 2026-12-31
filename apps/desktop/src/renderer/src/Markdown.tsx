@@ -21,6 +21,10 @@ type TableBlock = Extract<Block, { type: "table" }>;
 /** A code block longer than this gets a fold toggle; short blocks never need one. */
 const CODE_FOLD_LINES = 10;
 
+/** What a local-file link announces after its own label; kept out of the attribute's template so the
+ * UI-text gate reads it as one translated string. */
+const PREVIEW_ACTION = t("预览本地文件", "Preview local file");
+
 const CODE_EXTENSIONS: Record<string, string> = {
   js: "js", javascript: "js", mjs: "js", cjs: "js", ts: "ts", typescript: "ts", jsx: "jsx", tsx: "tsx",
   python: "py", py: "py", bash: "sh", sh: "sh", shell: "sh", zsh: "sh", console: "sh",
@@ -28,7 +32,12 @@ const CODE_EXTENSIONS: Record<string, string> = {
   toml: "toml", rust: "rs", go: "go", java: "java", c: "c", cpp: "cpp", sql: "sql", xml: "xml",
 };
 
-export function Markdown({ text }: { text: string }) {
+/** `onOpenLocalFile` opens a link whose target is a local file; without it such a link stays a
+ * plain label (a chat-mode reply, a replay, a tooltip). It gets the link itself as the trigger, so
+ * a dialog opened from it can hand focus back. */
+export type OpenLocalFile = (path: string, trigger: HTMLElement) => void;
+
+export function Markdown({ text, onOpenLocalFile }: { text: string; onOpenLocalFile?: OpenLocalFile }) {
   const blocks = useMemo(() => parseBlocks(text), [text]);
   // The table shown in the expanded dialog, kept as the block itself: streaming re-parses the text and
   // would move an index onto another block, while the opened table stays what the user expanded.
@@ -53,22 +62,22 @@ export function Markdown({ text }: { text: string }) {
   return (
     <div className="md">
       {blocks.map((block, index) => (
-        <MdBlock key={index} block={block} onExpandTable={expandTable} />
+        <MdBlock key={index} block={block} onExpandTable={expandTable} onOpenLocalFile={onOpenLocalFile} />
       ))}
       {expandedTable && tableLayer
-        ? createPortal(<MdTableDialog block={expandedTable} onClose={closeTable} />, tableLayer)
+        ? createPortal(<MdTableDialog block={expandedTable} onClose={closeTable} onOpenLocalFile={onOpenLocalFile} />, tableLayer)
         : null}
     </div>
   );
 }
 
-function MdBlock({ block, onExpandTable }: { block: Block; onExpandTable: (block: TableBlock, trigger: HTMLElement) => void }) {
+function MdBlock({ block, onExpandTable, onOpenLocalFile }: { block: Block; onExpandTable: (block: TableBlock, trigger: HTMLElement) => void; onOpenLocalFile?: OpenLocalFile }) {
   switch (block.type) {
     case "heading": {
       const Tag = (`h${block.level}`) as "h1" | "h2" | "h3";
       return (
         <>
-          <Tag className={`md-h${block.level}`}>{parseInline(block.text)}</Tag>
+          <Tag className={`md-h${block.level}`}>{parseInline(block.text, onOpenLocalFile)}</Tag>
           {"\n"}
         </>
       );
@@ -80,7 +89,7 @@ function MdBlock({ block, onExpandTable }: { block: Block; onExpandTable: (block
             {block.lines.map((line, index) => (
               <span key={index}>
                 {index > 0 ? <br /> : null}
-                {parseInline(line)}
+                {parseInline(line, onOpenLocalFile)}
               </span>
             ))}
           </p>
@@ -92,13 +101,13 @@ function MdBlock({ block, onExpandTable }: { block: Block; onExpandTable: (block
     case "list": {
       const items = block.items.map((item, index) =>
         item.checked === undefined ? (
-          <li key={index}>{parseInline(item.text)}</li>
+          <li key={index}>{parseInline(item.text, onOpenLocalFile)}</li>
         ) : (
           <li key={index} className="md-task">
             <span className={`md-task-box${item.checked ? " done" : ""}`} role="img" aria-label={item.checked ? t("已完成", "Completed") : t("未完成", "Unfinished")}>
               {item.checked ? <PanelIcon name="check" /> : null}
             </span>
-            <span>{parseInline(item.text)}</span>
+            <span>{parseInline(item.text, onOpenLocalFile)}</span>
           </li>
         ),
       );
@@ -116,7 +125,7 @@ function MdBlock({ block, onExpandTable }: { block: Block; onExpandTable: (block
         <>
           <blockquote className="md-quote">
             {block.lines.map((line, index) => (
-              <p key={index}>{parseInline(line)}</p>
+              <p key={index}>{parseInline(line, onOpenLocalFile)}</p>
             ))}
           </blockquote>
           {"\n"}
@@ -132,7 +141,7 @@ function MdBlock({ block, onExpandTable }: { block: Block; onExpandTable: (block
     case "table":
       return (
         <>
-          <MdTable block={block} onExpand={onExpandTable} />
+          <MdTable block={block} onExpand={onExpandTable} onOpenLocalFile={onOpenLocalFile} />
           {"\n"}
         </>
       );
@@ -195,7 +204,7 @@ function MdCode({ lang, code }: { lang: string; code: string }) {
   );
 }
 
-function MdTable({ block, onExpand }: { block: TableBlock; onExpand: (block: TableBlock, trigger: HTMLElement) => void }) {
+function MdTable({ block, onExpand, onOpenLocalFile }: { block: TableBlock; onExpand: (block: TableBlock, trigger: HTMLElement) => void; onOpenLocalFile?: OpenLocalFile }) {
   const [copied, setCopied] = useState(false);
   const copy = () => {
     void copyText(tableMarkdown(block)).then((ok) => {
@@ -218,19 +227,19 @@ function MdTable({ block, onExpand }: { block: TableBlock; onExpand: (block: Tab
         </button>
       </div>
       <div className="md-table-wrap" tabIndex={0}>
-        <MdTableBody block={block} />
+        <MdTableBody block={block} onOpenLocalFile={onOpenLocalFile} />
       </div>
     </div>
   );
 }
 
-function MdTableBody({ block }: { block: TableBlock }) {
+function MdTableBody({ block, onOpenLocalFile }: { block: TableBlock; onOpenLocalFile?: OpenLocalFile }) {
   return (
     <table className="md-table">
       <thead>
         <tr>
           {block.header.map((cell, index) => (
-            <th key={index}>{parseInline(cell)}</th>
+            <th key={index}>{parseInline(cell, onOpenLocalFile)}</th>
           ))}
         </tr>
       </thead>
@@ -238,7 +247,7 @@ function MdTableBody({ block }: { block: TableBlock }) {
         {block.rows.map((row, rowIndex) => (
           <tr key={rowIndex}>
             {row.map((cell, cellIndex) => (
-              <td key={cellIndex}>{parseInline(cell)}</td>
+              <td key={cellIndex}>{parseInline(cell, onOpenLocalFile)}</td>
             ))}
           </tr>
         ))}
@@ -247,7 +256,7 @@ function MdTableBody({ block }: { block: TableBlock }) {
   );
 }
 
-function MdTableDialog({ block, onClose }: { block: TableBlock; onClose: () => void }) {
+function MdTableDialog({ block, onClose, onOpenLocalFile }: { block: TableBlock; onClose: () => void; onOpenLocalFile?: OpenLocalFile }) {
   const dialog = useRef<HTMLDivElement | null>(null);
   const closeButton = useRef<HTMLButtonElement | null>(null);
   const [copied, setCopied] = useState(false);
@@ -256,6 +265,10 @@ function MdTableDialog({ block, onClose }: { block: TableBlock; onClose: () => v
   }, []);
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      // A file preview opened from inside this dialog is the top layer and takes these keys itself (it
+      // listens in the capture phase). This guard covers the events that reach the window as their
+      // target, where both listeners run in registration order.
+      if (document.querySelector(".local-preview")) return;
       if (event.key === "Escape") {
         onClose();
       } else if (event.key === "Tab") {
@@ -295,7 +308,7 @@ function MdTableDialog({ block, onClose }: { block: TableBlock; onClose: () => v
           </div>
         </div>
         <div className="md-table-dialog-scroll">
-          <MdTableBody block={block} />
+          <MdTableBody block={block} onOpenLocalFile={onOpenLocalFile} />
         </div>
       </div>
     </div>
@@ -355,20 +368,44 @@ export async function copyText(text: string): Promise<boolean> {
 }
 
 /** Inline pass over the tokens: anything but a link stays text or a styled span; React escapes it. */
-function parseInline(text: string): React.ReactNode[] {
+function parseInline(text: string, onOpenLocalFile?: OpenLocalFile): React.ReactNode[] {
   const nodes: React.ReactNode[] = [];
   for (const token of parseInlineTokens(text)) {
     const key = nodes.length;
     switch (token.kind) {
       case "text": nodes.push(token.text); break;
       case "code": nodes.push(<code className="md-inline-code" key={key}>{token.text}</code>); break;
-      case "strong": nodes.push(<strong key={key}>{parseInline(token.text)}</strong>); break;
-      case "em": nodes.push(<em key={key}>{parseInline(token.text)}</em>); break;
-      case "del": nodes.push(<del className="md-del" key={key}>{parseInline(token.text)}</del>); break;
+      case "strong": nodes.push(<strong key={key}>{parseInline(token.text, onOpenLocalFile)}</strong>); break;
+      case "em": nodes.push(<em key={key}>{parseInline(token.text, onOpenLocalFile)}</em>); break;
+      case "del": nodes.push(<del className="md-del" key={key}>{parseInline(token.text, onOpenLocalFile)}</del>); break;
       case "link": nodes.push(linkNode(token.href, token.label, key, token.bare)); break;
+      case "file": nodes.push(fileNode(token.path, token.label, key, onOpenLocalFile)); break;
     }
   }
   return nodes;
+}
+
+/** A link to a local file: a button that opens the panel's preview when the panel can open one,
+ * otherwise the label alone, as any other link that is not a web address. The path itself stays in
+ * the button's tooltip, never in the label, and never reaches a reply that cannot open it. */
+function fileNode(path: string, label: string, key: number, onOpenLocalFile?: OpenLocalFile): React.ReactNode {
+  if (!onOpenLocalFile) return <span key={key}>{label}</span>;
+  return (
+    <button
+      type="button"
+      className="md-file-link"
+      key={key}
+      title={path}
+      data-local-file-path={path}
+      aria-label={label + " · " + PREVIEW_ACTION}
+      onClick={(event) => {
+        event.preventDefault();
+        onOpenLocalFile(path, event.currentTarget);
+      }}
+    >
+      {label}
+    </button>
+  );
 }
 
 function linkNode(href: string, label: string, key: number, bare = false): React.ReactNode {

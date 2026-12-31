@@ -44,6 +44,8 @@ exec-plan/
 
 进行中（`active/`）：
 
+- [本地文件路径链接与图片预览（对齐 Tabbit 2.2.29）](active/2026-12-30-local-file-preview.md)：解析器、面板内模态预览、主进程只读图片、单元测试、真机验收脚本与文档回写全部完成（`verify:local-file-preview` PASS）；发版前两轮独立 CR 的阻塞项与重要项已修完并复验，随 v0.14.0 提交，剩 Windows 端验收。
+
 - [外部 Agent 后端：面板会话连接本机 Codex / Claude Code](active/2026-12-27-external-agent-backend.md)：ADR 0040 已采纳；阶段 A–F 全部落地（`packages/external-agent` 契约与注册表、Codex 适配器、Claude Code 适配器 + 回环 MCP 网关、agent-core 接线、面板与设置页、通用 ACP 适配器 + dsh），阶段 G 进行中：四轮独立 CR 的问题已修完，余项是真实账号回合、Windows 验收与评测复跑。
 - [外部 Agent 接入：CLI 与 Skill 分发](active/2026-12-15-external-agent-cli.md)：ADR 0028 已采纳；A–F 全部落地（协议、控制面、`packages/cli`、任务接线、Skill 包与设置开关），单测 250 全绿、`verify:external-cli` 端到端 PASS、真机外部 Agent 验收 10/10 pass；余项见计划 §12 待办遗留。
 - [Agent 能力沉淀：提示词引导 + 内置 skill-creator / extension-creator](active/2026-12-18-agent-capability-promotion.md)：实现与测试已提交（`239cc9a`，2026-12-18；内置技能、安装器、`LOCAL_PROMPT` 引导与文档回写）；剩真实模型与安装包验收。

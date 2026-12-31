@@ -76,10 +76,10 @@ flowchart TB
 
 设计原则：
 - **壳与 Agent 解耦**：Agent 核心不依赖 Electron API，通过抽象接口访问浏览器与存储，为后期 Chromium fork 留迁移路径。
-- **Playwright 驱动，CDP 连接**：对话用只读工具；本机通过任务 REPL 调用 Playwright，由宿主限定可访问的浏览器目标（见 ADR 0018）。
+- **Playwright 驱动，CDP 连接**：对话用只读工具；本地通过任务 REPL 调用 Playwright，由宿主限定可访问的浏览器目标（见 ADR 0018）。
 - **复用 pi**：Agent 核心基于 pi 的 SDK、扩展机制与 codemode 沙箱构建，自研限于浏览器适配、交付物与任务编排（见 ADR 0002）。
 - **纯本地**：无项目服务端；模型请求直连厂商；交付物写本地磁盘。
-- **安全默认值**：未保存默认模式的配置以本机模式启动（ADR 0034，取代原「默认对话模式」）；浏览器能力按任务限定，执行可观测且可打断。用户接管与硬拦截的区别见 §6。
+- **安全默认值**：未保存默认模式的配置以本地模式启动（ADR 0034，取代原「默认对话模式」）；浏览器能力按任务限定，执行可观测且可打断。用户接管与硬拦截的区别见 §6。
 
 ## 2. 模块划分
 
@@ -103,14 +103,14 @@ flowchart TB
 | 任务路由器 | 识别输入类型：普通对话 / Agent 任务 / 妙招调用 / 外部 CLI 指令 |
 | 规划器 | 拆解任务、选择执行范式、生成计划与确认点 |
 | 观察-动作执行器 | 探索式任务：感知页面 → 模型决策 → 单步执行 → 循环 |
-| 代码执行器 | 本机模式：模型生成 JavaScript → per-task REPL 直调真实 Playwright 对象 → 按结构化异常证据核对或改代码 |
+| 代码执行器 | 本地模式：模型生成 JavaScript → per-task REPL 直调真实 Playwright 对象 → 按结构化异常证据核对或改代码 |
 | 持续执行环境 | 维护任务浏览器上下文、变量、回执与错误现场；支持等待查询、停止、接管和 fail-closed 恢复 |
 | 上下文管理器 | `@` 引用解析：标签页、截图、收藏、本地文件；token 预算策略自研，压缩由 pi 提供 |
 | 回放记录器 | 记录每一步输入、模型输出、动作、截图、代码版本 |
 
 ### 2.3 工具层
 
-- **浏览器工具**：对话模式收敛为单一 `browser` 工具（`action` 枚举即只读白名单，ADR 0024）加 pi 内建 `read`；本机模式以 pi 扩展注册单一 `browser_js`，在任务 REPL 内注入真实 `browser/context/page/pages()` 等 Playwright 对象，支持 `query_receipt`、`reportIssue` 与页面角色。Playwright 只由 `browser-adapter` 驱动，桌面壳不依赖 Playwright；任务 CDP 通道仍复用唯一 MessagePort。
+- **浏览器工具**：对话模式收敛为单一 `browser` 工具（`action` 枚举即只读白名单，ADR 0024）加 pi 内建 `read`；本地模式以 pi 扩展注册单一 `browser_js`，在任务 REPL 内注入真实 `browser/context/page/pages()` 等 Playwright 对象，支持 `query_receipt`、`reportIssue` 与页面角色。Playwright 只由 `browser-adapter` 驱动，桌面壳不依赖 Playwright；任务 CDP 通道仍复用唯一 MessagePort。
 - **文件工具**：读取 PDF/Word/Excel/Markdown/图片；授权目录白名单。
 - **交付物工具**：`create_docx`、`create_xlsx`，以及 pi 内建 `write` 写 Markdown 与自包含 HTML 等文件；写入所选项目目录，未选项目时写交付目录（见源码地图 Deliverables）。
 - **Skill 运行时**：加载 `SKILL.md` 与妙招脚本；支持 Prompt 型与脚本型；脚本按 URL glob 注入。
@@ -185,7 +185,7 @@ stateDiagram-v2
 ### 3.3 代码生成执行循环
 
 ```text
-1. 模型生成 JavaScript，在本机任务的持久 REPL 中直调真实 Playwright 对象。
+1. 模型生成 JavaScript，在本地任务的持久 REPL 中直调真实 Playwright 对象。
 2. 提交前持久化 request_id 与代码指纹；执行经历 queued → running → ok/error/uncertain：
    - deadline_ms 限制执行，wait_ms 只限制本次回执等待。
    - 等待结束仍未完成时返回 queued/running，模型用 query_receipt 继续查原执行。
@@ -304,7 +304,7 @@ sequenceDiagram
 
 ### 6.1 权限分级
 
-当前采用「对话 / 本机」双模式。下表是未实施的长期设计草案，不作为现行确认或拦截能力的依据。现行边界见 [源码地图](../../ARCHITECTURE.md#permission-modes)。
+当前采用「对话 / 本地」双模式。下表是未实施的长期设计草案，不作为现行确认或拦截能力的依据。现行边界见 [源码地图](../../ARCHITECTURE.md#permission-modes)。
 
 | 等级 | 操作 | 默认策略 |
 |---|---|---|
@@ -316,11 +316,11 @@ sequenceDiagram
 
 ### 6.2 站点授权
 
-现行设置提供「AI 不可访问的网站」名单；对话在工具层检查，本机浏览器通道由宿主按任务目标逐跳检查。细粒度站点授权和首次提示只是后续设计。
+现行设置提供「AI 不可访问的网站」名单；对话在工具层检查，本地浏览器通道由宿主按任务目标逐跳检查。细粒度站点授权和首次提示只是后续设计。
 
 ### 6.3 代码执行沙箱
 
-本机浏览器执行是任务专属 REPL，不是 QuickJS 沙箱。宿主限制浏览器目标和通道，这不构成本机文件、bash 或系统网络的沙箱。pi codemode 保留用于非浏览器编排。本机模式的 bash 命令不做执行层拦截；登录、密码、验证码和支付等浏览器终点由模型按行为契约交接，不保证硬拦截。见 [ADR 0018](../adr/0018-local-mode-repl.md)、[ADR 0030](../adr/0030-remove-bash-destructive-gate.md) 与 [现行权限边界](../../ARCHITECTURE.md#permission-modes)。
+本地浏览器执行是任务专属 REPL，不是 QuickJS 沙箱。宿主限制浏览器目标和通道，这不构成本地文件、bash 或系统网络的沙箱。pi codemode 保留用于非浏览器编排。本地模式的 bash 命令不做执行层拦截；登录、密码、验证码和支付等浏览器终点由模型按行为契约交接，不保证硬拦截。见 [ADR 0018](../adr/0018-local-mode-repl.md)、[ADR 0030](../adr/0030-remove-bash-destructive-gate.md) 与 [现行权限边界](../../ARCHITECTURE.md#permission-modes)。
 
 ## 7. 外部接口设计（CLI 已落地，MCP 为 P1 预留）
 
@@ -348,7 +348,7 @@ pibrowser-cli finish --task NAME
 - `browser.task.cancel`
 - `browser.page.screenshot`
 
-外部 Agent（Claude Code / Codex）通过 MCP 接管，复用本机登录态。
+外部 Agent（Claude Code / Codex）通过 MCP 接管，复用本地登录态。
 
 ## 8. 技术选型清单
 
@@ -387,7 +387,7 @@ pibrowser-cli finish --task NAME
 11. **utility process + 远程调试端口**：Agent 与 Playwright 在 utility process，主进程只提供标签页身份映射与窗口管理（见 ADR 0003）。
 
 12. **产品插件优先**：宿主保留浏览器基础能力与安全边界，通过原子 API 和通用扩展点支持其余 UI、交互和功能由插件实现；见 §12.2 和 [ADR 0010](../adr/0010-plugin-first-product-ui.md)。
-13. **项目按会话绑定**：主进程持有项目 id 与规范路径，prompt 才解析为 worker 的会话 cwd；对话/本机工具与交付根保持一致，同一会话不得切换项目。见 [ADR 0016](../adr/0016-project-selection.md)。
+13. **项目按会话绑定**：主进程持有项目 id 与规范路径，prompt 才解析为 worker 的会话 cwd；对话/本地工具与交付根保持一致，同一会话不得切换项目。见 [ADR 0016](../adr/0016-project-selection.md)。
 
 ## 10. Demo 边界与基准任务
 
@@ -415,8 +415,8 @@ pibrowser-cli finish --task NAME
 - 任务历史：侧栏「历史」抽屉，列表 → 详情 → 「继续对话」；「新对话」丢弃当前会话文件引用
 - 应用取得 Electron 单实例锁：同一 profile 双开时第二个实例直接退出
 - 试用阶段权限全开（见 ADR 0004，阶段性偏差）
-- 权限按模式切换：侧边面板底部「对话 / 本机」，对话只读（允许导航）、本机无约束但不做逐次确认（见 ADR 0005；§6.1 的分级保留为长期目标）
-- 本机模式不做执行层拦截：bash 命令原样执行（ADR 0030 取消了 ADR 0006 的类别门）；登录、密码、支付/下单、验证码等浏览器终点按模型行为契约交还用户并保留现场（ADR 0018 修订）
+- 权限按模式切换：侧边面板底部「对话 / 本地」，对话只读（允许导航）、本地无约束但不做逐次确认（见 ADR 0005；§6.1 的分级保留为长期目标）
+- 本地模式不做执行层拦截：bash 命令原样执行（ADR 0030 取消了 ADR 0006 的类别门）；登录、密码、支付/下单、验证码等浏览器终点按模型行为契约交还用户并保留现场（ADR 0018 修订）
 - 本地项目选择：输入区打开目录或选择最近项目，空草稿原地切换，已有对话换项目时开启新对话；项目随任务历史恢复，未选项目保持原交付目录（见 ADR 0016）
 
 ### Demo 不做（留到 MVP/V1）

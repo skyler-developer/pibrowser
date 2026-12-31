@@ -20,7 +20,7 @@ JS
 ## 通道与凭据
 
 - PI 浏览器主进程启动时创建随机本地控制通道（macOS / Linux 为 `0700` 临时目录下的 unix socket；Windows 为每次启动随机命名的 named pipe `\\.\pipe\pibrowser-<hex32>`）与每次启动新生成的 token。Windows named pipe 没有文件系统条目，因此不创建/清理临时目录；随机管道名区分实例，token 用于应用层鉴权，端点文件位于当前用户的 Electron 用户数据目录（`%APPDATA%\PI 浏览器\LocalAgent\endpoint.json`）。
-- Windows 的每个管道实例在创建时启用 `PIPE_REJECT_REMOTE_CLIENTS`。仅本机连接可进入 token 校验。辅助进程不可用时不发布端点，启动后异常退出则撤下端点。见 [ADR 0039](../adr/0039-windows-local-cli-pipe.md)。
+- Windows 的每个管道实例在创建时启用 `PIPE_REJECT_REMOTE_CLIENTS`。仅本地连接可进入 token 校验。辅助进程不可用时不发布端点，启动后异常退出则撤下端点。见 [ADR 0039](../adr/0039-windows-local-cli-pipe.md)。
 - 端点元数据写用户数据目录 `LocalAgent/endpoint.json`（macOS/Linux `0600`，每次启动轮换）：
 
 ```json
@@ -93,7 +93,7 @@ Windows 上 `address` 为 `\\.\pipe\pibrowser-<hex32>`、`transport` 为 `"named
 
 ## 行为契约
 
-- 外部任务权限 = 面板本机任务：站点名单、终点动作行为契约、认领页规则全部适用（ADR 0028 决策 3）。`help` 输出自带最小示例、注入名与隐式任务页说明，并指明自动化只经此 CLI、调试端口不是自动化入口（`debug-port` 文件供评测与验证脚本使用，见 ADR 0003 已知风险）。
+- 外部任务权限 = 面板本地任务：站点名单、终点动作行为契约、认领页规则全部适用（ADR 0028 决策 3）。`help` 输出自带最小示例、注入名与隐式任务页说明，并指明自动化只经此 CLI、调试端口不是自动化入口（`debug-port` 文件供评测与验证脚本使用，见 ADR 0003 已知风险）。
 - `nodejs` 的 effect：`--effect read|mutate` 必须显式声明本次运行是否变更（省略即拒绝，退出码 1，控制面 `CLI_INVALID_ARGUMENT`）。`effect` 为 `mutate` 的帧必须带 `--request-id`，否则 CLI 侧按参数错误拒绝（退出码 1），控制面以 `CLI_INVALID_ARGUMENT` 拒绝（与任务 REPL 对变更脚本的规则一致）；读运行（`--effect read`）不幂等，失败回执也不带「可能已产生变更」提示。`--request-id` 的幂等 journal 按任务名持久化，`finish` 与同名重建任务后仍保留：同一脚本、effect 与 scope 复用同一 id 返回旧回执而不执行，脚本不同则拒绝；清理等每轮新动作必须使用唯一 id；重放已结算回执带 `replayed: true`。每个任务目录的 journal 在打开时压缩至最新 500 条：更早的 request-id 落出窗口后按全新请求处理（读脚本会重新执行），因此长任务也不要复用很久以前的 id。
 - 脚本在任务的 Node REPL 中执行，不在页面内：`document`、`window`、`location` 在脚本层未定义，裸引用报 `… is not defined`（错误回执按已知模式附 `Hint:`，指向 `page.evaluate(() => ...)` 或 Playwright API）；Node 自身提供的 Web API（如 `navigator`）取到的是 Node 的值而非页面的。页面状态须经 `page.evaluate(() => ...)` 读取，或改用 `page.title()`、`page.url()` 等 Playwright API。
 - 任务名限非空且不超过 200 字符，单独的 `.` 与 `..` 被拒绝；回执目录名取任务名的路径安全形式（非字母、数字、下划线、点、连字符的字符换成 `-`，去掉首尾的点与连字符，空时用 `task`）。
@@ -133,7 +133,7 @@ Windows 上 `address` 为 `\\.\pipe\pibrowser-<hex32>`、`transport` 为 `"named
 
 Windows x64 构建、开发和单测使用系统自带的 .NET Framework 4.x 编译器构建 `local-cli-pipe.exe`。安装包已包含该文件。
 
-在允许本机 SMB 回环的 Windows 测试机上，PowerShell 中执行以下命令。测试先确认同一条 SMB 路径能打开普通临时管道，再要求 CLI 管道在连接时返回拒绝访问。实际启动器执行 `diagnose` 后还会复测新实例。若对照管道无法打开，测试失败，不视为通过。
+在允许本地 SMB 回环的 Windows 测试机上，PowerShell 中执行以下命令。测试先确认同一条 SMB 路径能打开普通临时管道，再要求 CLI 管道在连接时返回拒绝访问。实际启动器执行 `diagnose` 后还会复测新实例。若对照管道无法打开，测试失败，不视为通过。
 
 ```powershell
 $env:PI_BROWSER_VERIFY_SMB = "1"

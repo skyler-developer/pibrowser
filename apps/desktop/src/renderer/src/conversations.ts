@@ -318,6 +318,9 @@ export class ConversationStore {
   activeId = (): string => this.current;
   active = (): Snapshot => this.snapshots.get(this.current)!;
   get = (id: string): Snapshot | undefined => this.snapshots.get(id);
+  /** Session file of the conversation on screen, for the sidebar's 项目 group: the project holding
+   * it opens by itself. A primitive, so useSyncExternalStore sees a stable snapshot. */
+  activeSessionFile = (): string | null => this.active().sessionFile;
 
   titleForTab(tabId: string): string | undefined {
     const bound = this.tabs.get(tabId);

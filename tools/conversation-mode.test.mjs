@@ -174,7 +174,7 @@ test("the same conversation file reloads with the other mode's session dir and c
     // same file, the other mode's session directory and working directory.
     const localManager = SessionManager.open(file, join(agentDir, "sessions", "local"), localCwd);
     const local = await createBrowserAgentSession({ ...base, cwd: localCwd, systemPrompt: "You are a local agent.", sessionManager: localManager });
-    await local.prompt("第二轮：本机模式的任务");
+    await local.prompt("第二轮：本地模式的任务");
     assert.equal(local.getLastAssistantText(), "第二轮完成");
     assert.ok(
       JSON.stringify(requests[1].body.messages).includes("第一轮：对话模式的任务"),

@@ -76,7 +76,7 @@ export function CompanionSettings() {
     online: t("中继已连接，可以配对手机。", "Relay connected. You can pair a phone."),
     offline: t("中继连接中断，正在重连。请检查地址和服务状态。", "Relay disconnected. Reconnecting. Check the address and server status."),
     unauthorized: t("中继拒绝了访问密钥。请关闭连接后核对并更新密钥。", "The relay rejected the access key. Turn off the connection, then check and update the key."),
-    storage: t("无法读取本机保存的中继密钥。请解锁系统凭据存储，然后关闭连接并重新开启。", "Could not read the saved relay keys. Unlock your system credential store, then turn the connection off and on again."),
+    storage: t("无法读取本地保存的中继密钥。请解锁系统凭据存储，然后关闭连接并重新开启。", "Could not read the saved relay keys. Unlock your system credential store, then turn the connection off and on again."),
   };
   return (
     <SettingRow id="settings-mobile-endpoint" title={t("手机连接", "Mobile connection")} description={t("从手机使用这台电脑上的 Agent。请让电脑保持唤醒，并保留一个普通窗口。", "Use this computer's agent from your phone. Keep the computer awake and a regular window open.")} stacked>

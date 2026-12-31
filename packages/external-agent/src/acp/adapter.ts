@@ -548,7 +548,7 @@ export function createAcpAdapter(descriptor: AcpProviderDescriptor, options: Acp
       if (startOptions.policy === "read-only") {
         const modeId = readOnlyModeId(session.modes);
         if (!modeId) {
-          return fail(new Error(`${descriptor.displayName} 没有可验证的只读档位，对话模式不可用；请改用本机模式或内置 Agent。`));
+          return fail(new Error(`${descriptor.displayName} 没有可验证的只读档位，对话模式不可用；请改用本地模式或内置 Agent。`));
         }
         pinnedModeId = modeId;
         // A session the agent already reports as read-only needs no switch. Otherwise `session/set_mode`
@@ -571,7 +571,7 @@ export function createAcpAdapter(descriptor: AcpProviderDescriptor, options: Acp
           awaitingMode = false;
           if (reported !== modeId) {
             return fail(new Error(reported === undefined
-              ? `${descriptor.displayName} 没有确认切到只读档位，对话模式不可用；请改用本机模式或内置 Agent。`
+              ? `${descriptor.displayName} 没有确认切到只读档位，对话模式不可用；请改用本地模式或内置 Agent。`
               : `${descriptor.displayName} 没有切到只读档位（当前为 ${reported}），对话模式不可用。`));
           }
           if (pinViolation) {

@@ -114,8 +114,7 @@ export function errorPrompts(entries: readonly Entry[]): Map<number, Entry> {
   return prompts;
 }
 
-export const MODE_LABEL: Record<AgentMode, string> = { chat: "对话", local: "本机" };
-
+export const MODE_LABEL: Record<AgentMode, string> = { chat: "对话", local: "本地" };
 export const OUTCOME_LABEL: Record<TaskOutcome, string> = {
   done: "完成",
   "done-warnings": "完成但有警告",

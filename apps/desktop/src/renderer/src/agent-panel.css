@@ -212,6 +212,7 @@
 .session-bar .bar-pill:disabled { cursor: default; opacity: .55; }
 .session-bar .bar-pill[aria-disabled="true"] { cursor: default; opacity: .55; }
 .session-bar .bar-pill[aria-disabled="true"]:hover { background: none; color: var(--muted); }
+.session-bar .goal-pill:disabled:hover { background: none; color: var(--muted); }
 .session-bar .bar-pill.static { cursor: default; }
 .session-bar .bar-pill.static:hover, .session-bar .bar-pill.static:focus-visible { background: none; }
 .token-meter { display: grid; width: 18px; height: 18px; overflow: hidden; border: 1px solid var(--muted); border-radius: 50%; }
@@ -308,7 +309,6 @@
 .sidebar.new-tab-surface .history-tab[aria-pressed="true"] { background: var(--agent-tab-active); color: var(--agent-hover-solid); box-shadow: 0 4px 12px rgb(0 0 0 / 6%), 0 -1px 2px rgb(0 0 0 / 2%); }
 .sidebar.new-tab-surface .history-item-main { color: var(--agent-toolbar-strong); }
 .sidebar.new-tab-surface .history-more { color: var(--agent-toolbar-strong); }
-.sidebar.new-tab-surface .project-row[aria-pressed="true"] { background: var(--agent-selected); }
 .agent-search { flex: none; display: flex; align-items: center; gap: 8px; padding: 8px var(--panel-gutter); border-bottom: 1px solid var(--agent-line); animation: panel-pop var(--motion-pop) var(--ease-enter) both; }
 .agent-search .search-pill { flex: 1; }
 .agent-search .hint { flex: none; color: var(--muted); font-size: 12px; }
@@ -686,11 +686,17 @@
 .agent-page-detached { opacity: 0.5; }
 .agent-page-detached .agent-page-title { color: var(--agent-context-muted); }
 .agent-input { position: relative; display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 12px 12px 10px; border: 1px solid var(--agent-composer-border); border-radius: 20px; background: var(--agent-composer); }
-.composer { position: relative; display: flex; flex-direction: column; width: 100%; min-height: 0; }
+.composer { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); width: 100%; min-height: 0; }
 /* The editor keeps the textarea's metrics: it grows with the text up to the same ceiling. */
-.composer .composer-editor { display: block; flex: 1; width: 100%; min-height: 50px; max-height: min(140px, 27vh); padding: 2px; border: 0; background: transparent; color: var(--fg); font: inherit; font-size: 14px; line-height: 22px; outline: none; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+.composer .composer-editor { display: block; width: 100%; min-height: 50px; max-height: min(140px, 27vh); padding: 2px; border: 0; background: transparent; color: var(--fg); font: inherit; font-size: 14px; line-height: 22px; outline: none; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
 .composer .composer-editor > p { margin: 0; }
 .composer-placeholder { position: absolute; top: 2px; left: 2px; right: 2px; color: var(--agent-placeholder); opacity: 1; pointer-events: none; user-select: none; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.composer-placeholder-cycle { display: grid; grid-template-columns: minmax(0, 1fr); }
+.composer-placeholder-cycle > span { grid-area: 1 / 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; user-select: none; -webkit-user-select: none; }
+.composer-placeholder-cycle > .in { animation: placeholder-roll-in 500ms cubic-bezier(0.4, 0, 0.2, 1) both; }
+.composer-placeholder-cycle > .out { opacity: 0; animation: placeholder-roll-out 500ms cubic-bezier(0.4, 0, 0.2, 1) both; }
+@keyframes placeholder-roll-in { from { transform: translateY(100%); opacity: 0; } to { transform: translateY(0); opacity: 1; } }
+@keyframes placeholder-roll-out { from { transform: translateY(0); opacity: 1; } to { transform: translateY(-100%); opacity: 0; } }
 /* Quote, reference and pasted-image chips are inline atomic nodes: they sit in the text, move with
  * the caret and wrap with the line. */
 .composer-chip-node { display: inline-block; vertical-align: middle; }
@@ -749,23 +755,32 @@ share the panel's surface tokens; the model menu opens upward (forceUp), the pro
 the chip and flips up only where the panel runs out of room. */
 .model-switcher { flex: none; width: 32px; align-self: center; }
 .project-switcher { width: auto; flex: 0 1 auto; align-self: center; min-width: 0; max-width: 100%; }
-/* The project strip sits ABOVE the input card (Tabbit's composer header, B-013): a transparent row
-on the panel background 6px above the card — not inside it. Unselected a full
-foreground "选择项目" entry (Tabbit CDP: 28px, 999px radius, 0 8px padding, 13px/20px, 14px folder
-icon, full foreground), selected the same pill; recent candidates stay in the dropdown menu. The
-row hugs the chip (fit-content) so the hover area matches Tabbit's, not the full card width. */
-.composer-project-row { position: relative; display: flex; align-items: center; gap: 4px; width: fit-content; max-width: 100%; min-width: 0; min-height: 28px; /* Tabbit pins the strip 6px above the card (CDP); cancel the composer grid gap wherever it is overridden (empty state 30/20px). */ margin-bottom: calc(6px - var(--composer-gap)); }
+/* The project strip is the input card's top row (Tabbit 2.2.29.0 `data-home-task-bar`, live CDP
+2026-12-30: 6px padding, 30px min height, and no environment label, tint or hairline in either
+surface — Tabbit's 本地 label belongs to its active-task composer). The row bleeds to the card's
+edges so the picker sits 6px from the card edge, and the 6px gap is Tabbit's picker-to-chips
+spacing. Unselected a "选择项目" pill in the 80% foreground, selected the same pill in the accent
+color; the most recent projects sit inline as chips while nothing is bound. */
+.composer-project-row { display: flex; align-items: center; gap: 6px; min-width: 0; min-height: 30px; padding: 6px; margin: -12px -12px 0; }
+/* The session card pads itself by 12px 4px 12px 12px; the empty new-tab card has none. */
+.agent-panel.new-tab:not(.empty) .composer-project-row { margin: -12px -4px 0; }
+.agent-panel.new-tab.empty .composer-project-row { margin: 0; }
+/* The sidebar card (an ordinary tab's right-hand AI panel) pads itself by 0 0 10px, so the row is
+   already at the card's edges; the new-tab bleed would push it 12px outside the card. */
+.agent-panel:not(.new-tab) .composer-project-row { margin: 0; }
+.project-chip { position: relative; display: inline-flex; flex: 0 1 auto; align-items: center; min-width: 0; max-width: min(100%, 256px); }
 /* Chat mode hides the strip (Tabbit renders it in local mode only, B-013) but keeps the picker
 mounted: it owns the project registry bootstrap, and chat conversations still carry a bound
 project even though the UI offers no way to change it here. */
 .agent-panel:not(.local) .composer-project-row { display: none; }
-.composer-project-row .project-switcher { max-width: 320px; }
-.composer-project-row .project-switcher .settings-select-trigger { width: auto; min-height: 28px; height: 28px; padding: 0 8px; border-radius: 999px; color: var(--fg); font-size: 13px; line-height: 20px; gap: 6px; }
-.composer-project-row .project-switcher .settings-select-trigger:not(:disabled):hover, .composer-project-row .project-switcher.open .settings-select-trigger { background: var(--agent-hover); color: var(--fg); }
-.composer-project-row .project-switcher .settings-select-value { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.composer-project-row .project-switcher .settings-select-leading { display: grid; place-items: center; flex: none; transition: opacity var(--motion-fast, 120ms) ease; }
-.composer-project-row .project-switcher .settings-select-leading svg { width: 14px; height: 14px; }
-.composer-project-row .project-switcher .settings-select-caret { display: none; }
+.project-chip .project-switcher { min-width: 0; max-width: 100%; }
+.project-chip .project-switcher .settings-select-trigger { width: auto; min-height: 24px; height: 24px; padding: 0 8px; border-radius: 999px; color: var(--fg); font-size: 12px; line-height: 16px; gap: 6px; }
+.project-chip .project-switcher.has-project .settings-select-trigger { color: var(--agent-accent); }
+.project-chip .project-switcher .settings-select-trigger:not(:disabled):hover, .project-chip .project-switcher.open .settings-select-trigger { background: var(--agent-hover); }
+.project-chip .project-switcher .settings-select-value { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.project-chip .project-switcher .settings-select-leading { display: grid; place-items: center; flex: none; transition: opacity var(--motion-fast, 120ms) ease; }
+.project-chip .project-switcher .settings-select-leading svg { width: 14px; height: 14px; }
+.project-chip .project-switcher .settings-select-caret { display: none; }
 /* Hover (or keyboard focus on the × itself) swaps the folder icon for the clear ×, Tabbit CDP
 (B-013 三轮)： the button overlays the icon slot at the chip's left edge (24px wide centered on
 the 14px icon's center, i.e. left 3px) and fades in only while the chip is hovered or the × is
@@ -773,12 +788,24 @@ tab-focused — Tabbit 2.1.39.0 removed the menu's unbind row, so the × is the 
 stays tab-reachable; the label keeps its position. The trigger's own focus never reveals the ×
 (a focused chip is not a hovering one). Gated on a non-disabled clear so a busy panel never loses
 its icon with no × to show. */
-.composer-project-row:hover:has(.composer-project-clear:not(:disabled)) .project-switcher.has-project .settings-select-leading,
-.composer-project-row:has(.composer-project-clear:focus-visible) .project-switcher.has-project .settings-select-leading { opacity: 0; }
-.composer-project-clear { position: absolute; left: 3px; top: 0; display: grid; place-items: center; width: 24px; height: 28px; padding: 0; border-radius: 999px; color: var(--muted); opacity: 0; pointer-events: none; }
-.composer-project-row:hover .composer-project-clear:not(:disabled),
-.composer-project-clear:focus-visible { opacity: 1; pointer-events: auto; }
+.project-chip:hover:has(.composer-project-clear:not(:disabled)) .project-switcher.has-project .settings-select-leading,
+.project-chip:has(.composer-project-clear:focus-visible) .project-switcher.has-project .settings-select-leading,
+.project-chip:has(.settings-select-trigger[aria-expanded="true"]) .project-switcher.has-project .settings-select-leading { opacity: 0; }
+.composer-project-clear { position: absolute; left: 3px; top: 0; display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border-radius: 999px; color: var(--agent-suggestion-text); opacity: 0; pointer-events: none; }
+.project-chip:hover .composer-project-clear:not(:disabled),
+.composer-project-clear:focus-visible,
+.project-chip:has(.settings-select-trigger[aria-expanded="true"]) .composer-project-clear:not(:disabled) { opacity: 1; pointer-events: auto; }
 .composer-project-clear:not(:disabled):hover { color: var(--fg); }
+/* Inline 最近项目 chips (Tabbit's LocalAgentProjectSelector): 24px pills with a hairline border;
+   the strip's free width decides how many show (72 / 176 / 272px container thresholds). */
+.project-recommendations { container: project-recommendations / inline-size; display: flex; flex: 1 1 0; align-items: center; gap: 6px; min-width: 0; }
+.project-candidate { display: none; flex: 0 1 auto; align-items: center; gap: 4px; min-width: 0; max-width: 128px; height: 24px; padding: 0 8px; border: .5px solid var(--agent-line); border-radius: 999px; color: var(--agent-suggestion-text); font-size: 12px; line-height: 16px; white-space: nowrap; }
+.project-candidate .panel-icon { flex: none; width: 12px; height: 12px; }
+.project-candidate span { overflow: hidden; text-overflow: ellipsis; }
+.project-candidate:not(:disabled):hover { background: var(--agent-hover); }
+@container project-recommendations (min-width: 72px) { .project-candidate:first-child { display: inline-flex; } }
+@container project-recommendations (min-width: 176px) { .project-candidate:nth-child(2) { display: inline-flex; } }
+@container project-recommendations (min-width: 272px) { .project-candidate:nth-child(3) { display: inline-flex; } }
 .model-switcher .settings-select-trigger, .project-switcher .settings-select-trigger { width: 100%; max-width: 100%; min-width: 0; border: 0; background: none; color: var(--agent-suggestion-text); }
 .model-switcher .settings-select-trigger { display: grid; place-items: center; height: 32px; min-height: 32px; padding: 0; border-radius: 50%; }
 .model-switcher-icon { display: block; }
@@ -789,24 +816,41 @@ its icon with no × to show. */
 .project-switcher .settings-select-trigger:not(:disabled):hover, .project-switcher.open .settings-select-trigger { background: var(--agent-hover); color: var(--fg); }
 .model-switcher.open .settings-select-trigger, .project-switcher.open .settings-select-trigger { border-color: transparent; }
 .model-switcher .settings-select-menu, .project-switcher .settings-select-menu { width: min(340px, calc(100cqw - 28px)); max-width: min(340px, calc(100cqw - 28px)); border-color: var(--agent-line); border-radius: 15px; background: var(--agent-popover); box-shadow: var(--shadow-pop); }
-/* The project dropdown follows Tabbit 2.1.39.0's dialog (live CDP 2026-12-18, B-056): 304px wide,
-   28px radius and a pill search field inside. */
-.project-switcher .settings-select-menu { --project-menu-fg: light-dark(#18181b, #fff); right: auto; left: 0; width: min(304px, calc(100cqw - 96px)); max-width: min(304px, calc(100cqw - 96px)); max-height: 392px; gap: 4px; border: 0; border-radius: 28px; outline: 1px solid light-dark(rgb(0 0 0 / 8%), rgb(0 0 0 / 30%)); }
+/* The project dropdown follows Tabbit 2.2.29.0's dialog (live CDP 2026-12-30): 304px wide, capped
+   at the surface minus Tabbit's 24px (`max-w-[calc(100vw-24px)]`), 28px radius, a 440px ceiling
+   over a 192px list, and a pill search field inside. */
+.project-switcher .settings-select-menu { --project-menu-fg: light-dark(#18181b, #fff); right: auto; left: 0; width: min(304px, calc(100cqw - 24px)); max-width: min(304px, calc(100cqw - 24px)); max-height: 440px; gap: 4px; border: 0; border-radius: 28px; outline: 1px solid light-dark(rgb(0 0 0 / 8%), rgb(0 0 0 / 30%)); }
 .agent-panel.new-tab .project-switcher .settings-select-menu { width: min(304px, calc(100cqw - 28px)); max-width: min(304px, calc(100cqw - 28px)); }
 /* Tabbit's floating panel surface (live CDP 2026-12-17): 40 40 40 / 66% with 30px blur, a 0.5px
-   white 20% inset rim and soft dark shadows. Menu geometry stays PIB's; the material follows Tabbit. */
+   white 20% inset rim and soft dark shadows. Menu geometry stays PIB's; the material follows Tabbit.
+   The sidebar's project dialog is Tabbit's opaque panel popover instead (live CDP 2026-12-30:
+   rgb(46 46 46) with the same rim and shadows). */
 .agent-panel.new-tab .model-switcher .settings-select-menu,
-.project-switcher .settings-select-menu {
+.agent-panel.new-tab .project-switcher .settings-select-menu {
   border-color: transparent;
   background: light-dark(#ffffff, rgb(40 40 40 / 66%));
   backdrop-filter: blur(30px) saturate(100%);
   box-shadow: inset 0 0 0 .5px light-dark(rgb(0 0 0 / 8%), rgb(255 255 255 / 20%)), 0 4px 12px light-dark(rgb(0 0 0 / 10%), rgb(0 0 0 / 30%)), 0 -1px 2px light-dark(rgb(0 0 0 / 4%), rgb(0 0 0 / 30%));
 }
+.agent-panel:not(.new-tab) .project-switcher .settings-select-menu {
+  border-color: transparent;
+  background: var(--agent-popover);
+  box-shadow: inset 0 0 0 .5px light-dark(rgb(0 0 0 / 8%), rgb(255 255 255 / 20%)), 0 4px 12px light-dark(rgb(0 0 0 / 10%), rgb(0 0 0 / 30%)), 0 -1px 2px light-dark(rgb(0 0 0 / 4%), rgb(0 0 0 / 30%));
+}
 @supports (corner-shape: squircle) { .project-switcher .settings-select-menu { corner-shape: squircle; } }
 .project-switcher .settings-select-search { margin: 4px 4px 2px; }
 .project-switcher .settings-select-search input { color: var(--project-menu-fg); }
-.project-switcher .settings-select-list { position: relative; min-height: 0; max-height: 220px; }
+/* Tabbit's 清空搜索 control (live CDP 2026-12-30): a 24px × at the pill's end, shown only while the
+   query is non-empty; the pill's end padding shrinks to 2px to make room for it. */
+.project-switcher .settings-select-search.has-clear { padding-right: 2px; }
+.project-switcher .settings-select-search-clear { flex: none; display: grid; place-items: center; width: 24px; height: 24px; padding: 2px; border: 0; border-radius: 999px; background: transparent; color: color-mix(in srgb, var(--project-menu-fg) 75%, transparent); cursor: pointer; }
+.project-switcher .settings-select-search-clear:hover { background: var(--agent-hover); }
+.project-switcher .settings-select-list { position: relative; min-height: 0; max-height: 192px; }
 .project-switcher .settings-select-group-label { display: flex; align-items: center; height: 24px; margin-bottom: 4px; padding: 0 8px; font-size: 12px; line-height: 16px; font-weight: 400; color: light-dark(#626262, #a1a1a1); }
+/* The heading pinned above the scroll box gets its 4px from the menu's own gap. */
+.project-switcher .settings-select-group-label.above { margin-bottom: 0; }
+/* Tabbit's empty row (live CDP 2026-12-30): a 36px centred line in the heading's tertiary colour. */
+.project-switcher .settings-select-state { display: grid; place-items: center; min-height: 36px; padding: 8px; color: light-dark(#626262, #a1a1a1); font-size: 12px; line-height: 16px; text-align: center; }
 .project-switcher .settings-select-option { min-height: 32px; padding: 0 8px; gap: 8px; border-radius: 12px; color: var(--project-menu-fg); }
 .project-switcher .settings-select-option + .settings-select-option { margin-top: 2px; }
 .project-switcher .settings-select-option-icon { display: grid; place-items: center; flex: none; opacity: .5; }
@@ -822,6 +866,8 @@ its icon with no × to show. */
 .project-switcher .settings-select-footer button:hover, .project-switcher .settings-select-footer button.active { background: var(--agent-hover); }
 .project-switcher .settings-select-footer-icon { display: grid; place-items: center; flex: none; }
 .project-switcher .settings-select-footer-icon .panel-icon { width: 14px; height: 14px; }
+/* The dialog's own failure line (Tabbit's `localAgentFolderFailed`, 11px/14px centered). */
+.project-switcher .settings-select-alert { margin: 2px 0 0; padding: 0 8px; color: light-dark(rgb(0 0 0 / 50%), rgb(255 255 255 / 30%)); font-size: 11px; line-height: 14px; text-align: center; }
 /* The check mark identifies the selected model when its row is idle. */
 .model-switcher .settings-select-option[aria-selected="true"]:not(:hover):not(.active) { background: transparent; }
 .model-switcher .settings-select-option[aria-selected="true"] .settings-select-option-copy strong { color: var(--fg); }
@@ -969,23 +1015,55 @@ its icon with no × to show. */
 .history-project { flex: 0 1 auto; max-width: 88px; overflow: hidden; color: var(--muted); font-size: 11px; line-height: 16px; text-overflow: ellipsis; white-space: nowrap; }
 .history-time { flex: none; color: var(--muted); font-size: 12px; line-height: 16px; font-variant-numeric: tabular-nums; }
 
-/* Sidebar 项目 view (B-051): recent project folders with the one used for the next chat marked. */
-.project-view { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 2px; padding: 2px var(--panel-gutter) 16px; }
-.project-view .history-empty { padding: 20px 10px; }
-.project-group-title { margin: 2px 0 4px; padding: 0 10px; color: var(--muted); font-size: 11px; line-height: 16px; font-weight: 500; }
-.project-list { display: grid; gap: 1px; margin: 0; padding: 0; list-style: none; }
-.project-row { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; padding: 6px 10px; border-radius: 12px; color: var(--fg); text-align: left; }
-.project-row:hover { background: var(--agent-hover); }
-.project-row[aria-pressed="true"] { background: var(--agent-inset); }
-.project-row > .panel-icon { width: 14px; height: 14px; color: var(--muted); }
-.project-row[aria-pressed="true"] > .panel-icon { color: var(--agent-accent); }
-.project-row-text { display: grid; min-width: 0; gap: 1px; }
-.project-row-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; line-height: 18px; }
-.project-row-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 11px; line-height: 15px; }
-.project-action { display: flex; align-items: center; gap: 8px; min-height: 34px; margin-top: 6px; padding: 0 10px; border-radius: 10px; color: var(--fg); font-size: 13px; line-height: 18px; text-align: left; }
-.project-action:hover { background: var(--agent-hover); }
-.project-action > .panel-icon { width: 14px; height: 14px; color: var(--muted); }
-.project-note { margin: 6px 10px 0; color: var(--muted); font-size: 12px; line-height: 18px; }
+/* 项目 group in the column's 本地 list (Tabbit 2.2.29.0 live CDP 2026-12-30): a foldable heading
+   whose chevron and 创建项目 only show on hover, project rows that open into their own
+   conversations, and a 展开更多 stepper. Geometry follows Tabbit (32px rows, 24px nested indent,
+   14px chevron, 16px folder, 24px actions, 4% row hover); colors stay on PIB tokens. */
+.history-group-head { display: flex; align-items: center; gap: 2px; padding-right: 4px; }
+.history-projects .history-group-title { flex: 1; min-width: 0; margin: 4px 0 3px; padding: 0; }
+.history-projects-heading { display: flex; align-items: center; gap: 4px; width: 100%; min-width: 0; min-height: 24px; padding: 0 10px; border-radius: 6px; color: var(--muted); font-size: 11px; line-height: 16px; font-weight: 500; text-align: left; }
+.history-projects-heading:disabled { cursor: default; }
+.history-projects-heading:focus-visible { outline: 2px solid var(--agent-accent); outline-offset: -2px; }
+.history-projects-heading > .panel-icon { flex: none; width: 12px; height: 12px; opacity: 0; transition: transform var(--motion-fast) ease-out, opacity var(--motion-fast) ease-out; }
+.history-group-head:hover .history-projects-heading > .panel-icon, .history-projects-heading:focus-visible > .panel-icon { opacity: 1; }
+.history-projects-heading[aria-expanded="true"] > .panel-icon { transform: rotate(90deg); }
+.history-projects-add { flex: none; display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border-radius: 50%; color: var(--agent-toolbar-strong); opacity: 0; transition: opacity var(--motion-fast) ease-out; }
+.history-group-head:hover .history-projects-add, .history-projects-add:focus-visible { opacity: 1; }
+.history-projects-add:hover { background: var(--agent-hover); color: var(--fg); }
+.history-projects-add:focus-visible { outline: 2px solid var(--agent-accent); outline-offset: -2px; }
+.history-projects-add:disabled { cursor: default; }
+.history-projects-add .panel-icon { width: 14px; height: 14px; }
+.history-projects-body { display: grid; gap: 1px; }
+.history-projects-body[hidden] { display: none; }
+.history-projects-error { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; padding: 4px 10px; }
+.history-projects-empty { margin: 0; padding: 6px 10px; color: var(--muted); font-size: 12px; line-height: 18px; }
+.history-project-group { display: grid; gap: 1px; }
+.history-project-row { display: flex; align-items: center; min-width: 0; min-height: 32px; border-radius: 12px; transition: background-color var(--motion-fast) ease-out; }
+.history-project-row:hover, .history-project-row:has(:focus-visible) { background: var(--agent-inset); }
+.history-project-toggle { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 0 8px; border-radius: 12px; color: var(--fg); text-align: left; }
+.history-project-toggle:disabled { cursor: default; }
+.history-project-toggle:focus-visible { outline: 2px solid var(--agent-accent); outline-offset: -2px; }
+.history-project-chevron { flex: none; width: 14px; height: 14px; color: var(--muted); transition: transform var(--motion-fast) ease-out; }
+.history-project-toggle[aria-expanded="true"] .history-project-chevron { transform: rotate(90deg); }
+.history-project-folder { flex: none; width: 16px; height: 16px; color: var(--agent-toolbar-strong); }
+.history-project-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--agent-toolbar-strong); font-size: 13px; line-height: 18px; }
+/* The row's 在 X 中新建对话 shows on hover and stays while the project is open, as in Tabbit. */
+.history-project-new { flex: none; display: grid; place-items: center; width: 24px; height: 24px; margin-right: 4px; padding: 0; border-radius: 50%; color: var(--agent-toolbar-strong); opacity: 0; transition: opacity var(--motion-fast) ease-out; }
+.history-project-new .panel-icon { width: 14px; height: 14px; }
+.history-project-row:hover .history-project-new, .history-project-row:has(:focus-visible) .history-project-new, .history-project-row[data-expanded="true"] .history-project-new { opacity: 1; }
+.history-project-new:hover { background: var(--agent-hover); color: var(--fg); }
+.history-project-new:focus-visible { outline: 2px solid var(--agent-accent); outline-offset: -2px; }
+.history-project-new:disabled { cursor: default; }
+@media (hover: none) { .history-project-new, .history-projects-add, .history-projects-heading > .panel-icon { opacity: 1; } }
+.history-project-rows { display: grid; gap: 1px; padding: 1px 0 0 24px; }
+.history-project-empty { margin: 0; padding: 6px 10px; color: var(--muted); font-size: 12px; line-height: 18px; }
+.history-project-more { display: flex; align-items: center; gap: 8px; width: fit-content; min-height: 28px; padding: 6px 8px; border-radius: 10px; color: var(--agent-toolbar-strong); font-size: 12px; line-height: 16px; font-weight: 500; text-align: left; }
+.history-project-more:hover { background: var(--agent-inset); color: var(--fg); }
+.history-project-more:focus-visible { outline: 2px solid var(--agent-accent); outline-offset: -2px; }
+.history-project-more .panel-icon { flex: none; width: 14px; height: 14px; }
+@media (prefers-reduced-motion: reduce) {
+  .history-project-row, .history-projects-heading > .panel-icon, .history-projects-add, .history-project-chevron, .history-project-new { transition: none; }
+}
 
 /* B-026: the overlay drawer aligns Tabbit's in-panel history popover — folding section headers
  * (28px row, 12px label, chevron), 12px row radius, 13px row title, centered empty state. */
@@ -1139,3 +1217,33 @@ its icon with no × to show. */
 
 /* Running conversations in the history list (ADR 0020). */
 .history-item.live { align-items: center; gap: 8px; min-height: 36px; padding: 6px 10px; color: var(--fg); text-align: left; font-weight: 500; }
+
+/* A link to a local file in a local-mode reply (Markdown.tsx): the label itself, underlined like a
+   link; the path stays in the tooltip and never becomes visible text. */
+.md-file-link { padding: 0; border: 0; background: none; color: var(--agent-accent); font: inherit; line-height: inherit; text-align: left; text-decoration: underline; text-underline-offset: 2px; white-space: normal; overflow-wrap: anywhere; }
+.md-file-link:focus-visible { outline: 2px solid var(--agent-accent); outline-offset: 2px; border-radius: 4px; }
+
+/* Local file preview (LocalFilePreview.tsx): the expanded table's modal within the panel, with the
+   image fitted into the body and a zoom row under it. The scroller centres the image through auto
+   margins, so a zoomed image scrolls from its top-left corner instead of losing its left edge. */
+.local-preview-body { width: min(100%, 896px); height: min(100%, 560px); }
+/* The preview can sit on top of the expanded-table dialog, so it takes the higher layer itself
+   instead of relying on which of the two React mounted last. */
+.md-table-dialog.local-preview { z-index: 70; }
+/* A stable gutter keeps the fitted size independent of whether a zoom step brought a scrollbar in. */
+.local-preview-scroll { display: flex; flex: 1; min-height: 0; padding: 16px; overflow: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
+.local-preview-image { flex: none; max-width: 100%; max-height: 100%; margin: auto; border-radius: 8px; }
+.local-preview-note { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; margin: auto; padding: 8px 12px; color: var(--muted); font-size: 13px; line-height: 20px; text-align: center; }
+.local-preview-note .panel-icon { flex: none; width: 16px; height: 16px; animation: panel-spin .8s linear infinite; }
+.local-preview-reveal-error { display: block; margin: 0; padding: 8px 16px 12px; color: var(--danger); font-size: 12px; line-height: 18px; text-align: left; }
+.local-preview-zoom { display: flex; flex: none; align-items: center; justify-content: center; gap: 4px; min-height: 48px; padding: 0 12px; box-shadow: inset 0 1px light-dark(rgb(0 0 0 / 8%), rgb(255 255 255 / 10%)); }
+.local-preview-zoom .md-code-action { height: 32px; border-radius: 16px; }
+.local-preview-zoom .md-code-action:disabled, .local-preview-zoom .md-code-action[aria-disabled="true"] { background: none; color: var(--muted); opacity: .4; cursor: default; }
+.local-preview-step { width: 32px; padding: 0; font-size: 18px; line-height: 1; }
+.local-preview-reset { min-width: 64px; padding: 0 10px; font-size: 12px; font-variant-numeric: tabular-nums; }
+.md-table-dialog-head .md-code-action.local-preview-reveal { width: auto; padding: 0 10px; gap: 6px; border-radius: 16px; font-size: 12px; }
+@container panel (max-width: 359px) {
+  /* A narrow panel keeps the file name: the reveal action falls back to its icon. */
+  .local-preview-reveal-label { display: none; }
+  .md-table-dialog-head .md-code-action.local-preview-reveal { width: 32px; padding: 0; }
+}

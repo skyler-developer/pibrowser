@@ -525,6 +525,9 @@ export interface ProjectEntry extends ProjectRef {
 export interface ProjectSummary extends ProjectEntry {
   /** Conversations whose latest mode is local and that are bound to this project. */
   localTaskCount: number;
+  /** Latest activity of a local task bound to this project, or null when it has none; the
+   * manager's 默认排序 ranks by it (Tabbit: projects with recent task activity first). */
+  lastTaskAt: string | null;
 }
 
 export interface ProjectsView {
@@ -547,8 +550,10 @@ export interface ProjectsApi {
   setPinned(id: string, pinned: boolean): Promise<ProjectsView>;
   /** Hides a project from the lists. Files and conversations stay; reopening the folder revives it. */
   remove(id: string): Promise<ProjectsView>;
-  /** Opens (or focuses) the 我的项目 manager page. */
-  openManager(): Promise<void>;
+  /** Opens the 我的项目 manager page in a new foreground tab and resolves to its tab id — Tabbit's
+   * 管理项目 link opens `/project-manager` with `target="_blank"` every time. `reuse` focuses the
+   * page tab that is already open instead (the sidebar's 项目 entry). */
+  openManager(reuse?: boolean): Promise<string>;
   onChanged(listener: (view: ProjectsView) => void): () => void;
   /** The manager tab asked to reload its list. */
   onReload(listener: () => void): () => void;
@@ -612,6 +617,11 @@ export interface BackendModel {
   name?: string;
 }
 
+/** One image read for the panel's preview: its bytes as a data URL, or why there is none. */
+export type LocalFilePreview =
+  | { ok: true; path: string; name: string; mime: string; bytes: number; dataUrl: string }
+  | { ok: false; reason: "invalid" | "outside" | "missing" | "not-file" | "too-large" | "too-many-pixels" | "not-image" | "denied" | "unreadable" };
+
 export interface AgentApi {
   state(): Promise<AgentState>;
   mode(): Promise<AgentMode>;
@@ -653,6 +663,8 @@ export interface AgentApi {
   onMode(listener: (mode: AgentMode) => void): () => void;
   /** Reveals a produced file in the system file manager. */
   reveal(path: string): Promise<void>;
+  /** Reads one image inside the deliverables or project directories, for the panel's preview. */
+  previewFile(path: string): Promise<LocalFilePreview>;
 }
 
 export type TaskOutcome = "done" | "done-warnings" | "needs-handoff" | "needs-review" | "cancelled" | "failed";
@@ -723,11 +735,11 @@ export interface ConversationSummary {
   turnCount: number;
   companion?: true;
   running?: true;
-  /** Mode of the most recent turn, used to filter history by 对话 / 本机. */
+  /** Mode of the most recent turn, used to filter history by 对话 / 本地. */
   mode: AgentMode;
   /** Consecutive mode runs of retained turns, oldest first (adjacent repeats collapsed); present
    * only when the conversation switched modes mid-way, for the history row's accessible name
-   * (e.g. 对话 → 本机); its last entry always matches `mode`. */
+   * (e.g. 对话 → 本地); its last entry always matches `mode`. */
   modes?: AgentMode[];
   latestOutcome?: TaskOutcome;
   /** Starred conversations surface in their own top group of the history list. */
@@ -1209,6 +1221,7 @@ export const IPC = {
   AGENT_STATE_CHANGED: "agent:state-changed",
   AGENT_MODE_CHANGED: "agent:mode-changed",
   AGENT_REVEAL: "agent:reveal",
+  AGENT_PREVIEW_FILE: "agent:preview-file",
   HISTORY_LIST: "history:list",
   HISTORY_GET: "history:get",
   HISTORY_SET_STARRED: "history:set-starred",
