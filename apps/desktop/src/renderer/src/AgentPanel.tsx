@@ -2362,7 +2362,7 @@ export const AgentPanel = forwardRef<
                       aria-pressed={(stickyMode ?? mode) === value}
                       disabled={locked}
                       className="bar-pill"
-                      title={running ? "任务运行中不能切换模式" : busy ? "正在读取状态或切换项目，稍后再切换模式" : active.companionId && value === "chat" ? t("手机会话的对话模式仅支持纯文本", "Chat mode in mobile conversations uses text only") : stickyMode && stickyMode !== value ? `切换后，本会话从下一条任务起以「${MODE_LABEL[value]}」模式执行` : value === "chat" ? "问答搜索，快速浏览或跳转网页" : "本地执行，处理文件、代码并操作浏览器"}
+                      title={running ? "任务运行中不能切换模式" : busy ? "正在读取状态或切换项目，稍后再切换模式" : active.companionId && value === "chat" ? t("手机会话的对话模式仅支持纯文本", "Chat mode in mobile conversations uses text only") : value === "chat" ? "对话" : "本地任务"}
                       aria-label={MODE_LABEL[value]}
                       onClick={() => { if (!locked) chooseMode(value); }}
                     >
