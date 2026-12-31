@@ -93,11 +93,14 @@ test("a deeply nested value serializes as far as JSON.stringify does", () => {
   let deep = { end: true };
   for (let i = 0; i < 1000; i++) deep = { next: deep };
   assert.equal(serializeReceiptValue(deep), JSON.stringify(deep));
-  // Far past every platform's limit: both throw instead of returning something shorter.
+  // Far past every platform's limit: the two must agree, whether that is a text or a throw.
   let tooDeep = { end: true };
   for (let i = 0; i < 200_000; i++) tooDeep = { next: tooDeep };
-  assert.throws(() => JSON.stringify(tooDeep), RangeError);
-  assert.throws(() => serializeReceiptValue(tooDeep), RangeError);
+  const outcome = (serialize) => {
+    try { return { text: serialize() }; } catch (error) { return { error: error.constructor.name }; }
+  };
+  assert.deepEqual(outcome(() => serializeReceiptValue(tooDeep)), outcome(() => JSON.stringify(tooDeep)),
+    "past the stack the two agree instead of one returning something shorter");
 });
 
 test("an oversized value keeps its head and tail and names what was omitted", () => {
