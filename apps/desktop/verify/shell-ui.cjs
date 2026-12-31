@@ -5530,11 +5530,16 @@ async function verifyShellUi(window, js) {
   }));
   await until("quick sidebar reversal settles fully open", () => panelAligned(344, 708));
   await js(() => window.piBrowser.shell.togglePanel(false));
-  assert(await js((pageRight, contentWidth) =>
-    document.querySelector("#agent-sidebar").hidden && document.querySelector(".chat-toggle").getAttribute("aria-pressed") === "false" &&
-    pageRight === contentWidth,
-  page.getBounds().x + page.getBounds().width, window.getContentBounds().width),
-  "reduced-motion sidebar hide is immediate and aligns the native page");
+  // The main process lays the native page out inside the handler, so its geometry is final here;
+  // only React's commit of the hidden sidebar lands later, so the DOM is read two frames on.
+  const hiddenPageRight = page.getBounds().x + page.getBounds().width;
+  const contentWidth = window.getContentBounds().width;
+  await js(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  assert.deepEqual(await js(() => ({
+    hidden: document.querySelector("#agent-sidebar").hidden,
+    pressed: document.querySelector(".chat-toggle").getAttribute("aria-pressed"),
+  })), { hidden: true, pressed: "false" }, "reduced-motion sidebar hide is immediate");
+  assert.equal(hiddenPageRight, contentWidth, "the native page fills the content area as soon as the panel hides");
   await until("closed toggle restores the product mark", () => js(() =>
     Number(getComputedStyle(document.querySelector(".chat-toggle-logo")).opacity) === 1));
   await js(() => window.piBrowser.shell.togglePanel(false));
