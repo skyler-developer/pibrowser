@@ -1373,6 +1373,29 @@ async function verifyModelSwitcher(window, js, settingsFile) {
   });
   const hoverDebugger = window.webContents.debugger;
   const moveTo = (target) => hoverDebugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseMoved", x: target.x, y: target.y });
+  const refocus = () => { if (!window.isFocused()) { app.focus({ steal: true }); window.focus(); window.webContents.focus(); } };
+  // Hovers `point` until the tooltip shows `text`. The tooltip only shows for the key window, and a
+  // blur while the pointer rests on the trigger cancels its pending dwell without releasing the
+  // anchor: a pointer that never leaves could then never bring it back. So leave and enter again
+  // whenever the shell lost the keyboard, and after three seconds without the tooltip for a dwell
+  // that something else cancelled.
+  const hoverUntilTooltip = (label, point, text) => {
+    let enteredAt = 0;
+    let blurred = false;
+    const onBlur = () => { blurred = true; };
+    window.on("blur", onBlur);
+    window.webContents.on("blur", onBlur);
+    return until(label, async () => {
+      refocus();
+      if (blurred || Date.now() - enteredAt > 3000) {
+        blurred = false;
+        await moveTo({ x: 2, y: 2 });
+        enteredAt = Date.now();
+      }
+      await moveTo(point);
+      return await tooltipText() === text;
+    }).finally(() => { window.off("blur", onBlur); window.webContents.off("blur", onBlur); });
+  };
   // The model control must stay readable: focusable, and naming the model in its accessible name.
   const footer = () => js(() => {
     const trigger = document.querySelector(".message-footer .model-trigger");
@@ -1466,10 +1489,7 @@ async function verifyModelSwitcher(window, js, settingsFile) {
     await moveTo({ x: 2, y: 2 });
     await until("the native tooltip renderer is ready", () => tooltipView()?.webContents.executeJavaScript('document.body.classList.contains("shell-tooltip-view")'));
     const point = await switcherCenter();
-    await until("hovering the Claude icon shows the full model name", async () => {
-      await moveTo(point);
-      return await tooltipText() === "Claude Sonnet 4 through the test gateway";
-    });
+    await hoverUntilTooltip("hovering the Claude icon shows the full model name", point, "Claude Sonnet 4 through the test gateway");
     await moveTo({ x: 2, y: 2 });
     await until("moving away hides the model name tooltip", () => !tooltipView().getVisible());
   } finally {
@@ -1621,24 +1641,41 @@ async function verifyModelSwitcher(window, js, settingsFile) {
   try {
     if (attachedHere) hoverDebugger.attach("1.3");
     const point = await switcherCenter();
-    const hoverUntilShown = (label) => until(label, async () => {
-      // Another app may have taken the keyboard while this ran; the tooltip only shows for the key window.
-      if (!window.isFocused()) { app.focus({ steal: true }); window.focus(); }
-      await moveTo(point);
-      return await tooltipText() === reason;
-    });
+    const hoverUntilShown = (label) => hoverUntilTooltip(label, point, reason);
     const awayUntilRestored = (label) => until(label, async () => {
+      refocus();
       await moveTo({ x: 2, y: 2 });
       return (await tooltipText()) !== reason &&
         await js((expected) => document.querySelector("#agent-model-switcher").getAttribute("title") === expected, reason);
     });
-    await hoverUntilShown("hovering the disabled switcher shows why it is disabled");
     // The conversation log scrolls while a task runs; a scroll that cannot move the anchor keeps
     // the tooltip on screen instead of cancelling it. The event is dispatched rather than scrolled
-    // for real, so following the tail does not shift the composer under the parked pointer.
-    assert(await js(() => Boolean(document.querySelector(".agent-log")?.dispatchEvent(new Event("scroll")))), "the conversation log takes a scroll event");
-    await new Promise((resolve) => setTimeout(resolve, 200));
-    assert.equal(await tooltipText(), reason, "scrolling the conversation log keeps the reason tooltip");
+    // for real, so following the tail does not shift the composer under the parked pointer. That
+    // only holds while the shell keeps the keyboard, so another app (or another view) taking it
+    // during the wait is not a product failure: hover again and repeat. A scroll that really hides
+    // the tooltip still fails within three attempts.
+    let lostFocus = false;
+    const onBlur = () => { lostFocus = true; };
+    window.on("blur", onBlur);
+    window.webContents.on("blur", onBlur);
+    try {
+      const keepsThroughUnrelatedScroll = async () => {
+        assert(await js(() => Boolean(document.querySelector(".agent-log")?.dispatchEvent(new Event("scroll")))), "the conversation log takes a scroll event");
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        return await tooltipText() === reason;
+      };
+      for (let attempt = 1; ; attempt++) {
+        lostFocus = false;
+        await hoverUntilShown("hovering the disabled switcher shows why it is disabled");
+        if (await keepsThroughUnrelatedScroll()) break;
+        assert(lostFocus, `scrolling the conversation log keeps the reason tooltip (tooltip ${JSON.stringify(await tooltipText())}, shell focused ${window.isFocused()})`);
+        assert(attempt < 3, `scrolling the conversation log keeps the reason tooltip, but the shell lost the keyboard ${attempt} times in a row (tooltip ${JSON.stringify(await tooltipText())})`);
+        await awayUntilRestored("moving the pointer away gives the title back");
+      }
+    } finally {
+      window.off("blur", onBlur);
+      window.webContents.off("blur", onBlur);
+    }
     // The same scroll conceals the tooltip once the anchor itself has moved, since a placed tooltip
     // would then point at the wrong place. The shift keeps the trigger under the parked pointer.
     await js(() => { document.querySelector("#agent-model-switcher").closest(".agent-input").style.transform = "translateY(12px)"; });
