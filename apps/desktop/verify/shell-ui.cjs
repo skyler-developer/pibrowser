@@ -821,7 +821,7 @@ async function verifyHistoryTab(window, js) {
   const opened = [];
   let origin = '';
   const priorDiagnostics = diagState;
-  diagState = async () => `${await priorDiagnostics()} children=${JSON.stringify(window.contentView.children.map((view) => view.webContents?.getURL()))} expanded=${await js(() => document.querySelector('.browser-menu-trigger')?.getAttribute('aria-expanded'))} rows=${JSON.stringify(await titles())} q=${JSON.stringify(await js(() => document.querySelector('.visits-page:not([hidden]) .visits-search input')?.value ?? null))} err=${JSON.stringify(await js(() => document.querySelector('.plugin-error')?.textContent ?? null))}`;
+  diagState = async () => `${await priorDiagnostics()} children=${JSON.stringify(window.contentView.children.map((view) => view.webContents?.getURL()))} expanded=${await js(() => document.querySelector('.browser-menu-trigger')?.getAttribute('aria-expanded'))} rows=${JSON.stringify(await titles())} q=${JSON.stringify(await js(() => document.querySelector('.visits-page:not([hidden]) .visits-search input')?.value ?? null))} err=${JSON.stringify(await js(() => document.querySelector('.plugin-error')?.textContent ?? null))} loading=${JSON.stringify((await tabs()).filter((tab) => tab.loading).map((tab) => tab.url))}`;
   try {
     await until('history source is visible', () => native.getVisible() && !native.webContents.isLoading());
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
