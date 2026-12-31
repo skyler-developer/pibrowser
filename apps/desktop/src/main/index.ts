@@ -89,7 +89,7 @@ import { allowedRevealPath, canonicalProjectDirectory, ProjectStore } from "./pr
 import { parsePromptImages, parsePromptMarkup } from "./prompt-images";
 import { uiLanguage, t } from "./ui-text";
 import { isElementPickId, parsePromptHtmlContent, parsePromptReferences } from "./prompt-references";
-import type { PluginAction, PluginResult, PluginView } from "../shared/plugins";
+import type { PluginAction, PluginResult, PluginToolbarItem, PluginView } from "../shared/plugins";
 import type { ScheduleDraft } from "../shared/scheduled-tasks";
 
 /** The persistent partition keeps logins across launches (ADR 0007). */
@@ -101,6 +101,8 @@ const IS_MAC = process.platform === "darwin";
 const IS_WINDOWS = process.platform === "win32";
 const BROWSER_MENU_WIDTH = 288;
 const BROWSER_MENU_SHADOW = 12;
+/** How long an open menu may take to report its size before it counts as failed and its view is replaced. */
+const BROWSER_MENU_TIMEOUT_MS = 3000;
 /** ⌘R on a shell-drawn internal page re-reads its data instead of reloading the empty document. */
 const INTERNAL_PAGE_RELOAD: Partial<Record<InternalPage, string>> = {
   settings: IPC.SETTINGS_RELOAD,
@@ -192,6 +194,28 @@ function freeLoopbackPort(): Promise<number> {
 const pinnedDebugPortEnv = Number(process.env.PI_BROWSER_DEBUG_PORT);
 const pinnedDebugPort = Number.isInteger(pinnedDebugPortEnv) && pinnedDebugPortEnv > 0 && pinnedDebugPortEnv < 65536 ? pinnedDebugPortEnv : null;
 
+/** The window's browser menu view, created with the window and kept loaded. A menu that builds a
+ * renderer process and parses the shell bundle on every click needs hundreds of milliseconds to
+ * appear, and whatever happens in that window (a second press, the window losing focus) cancels a
+ * menu the user never saw. One view per window makes an open a state push, a size report and a show. */
+interface BrowserMenuView {
+  view: WebContentsView;
+  contents: WebContents;
+  /** The renderer subscribed to its state; a state pushed before that is sent when it arrives. */
+  ready: boolean;
+  /** Whether the view is in the window's content view. */
+  attached: boolean;
+  /** The state the open menu draws; null while no menu is open. */
+  state: BrowserMenuState | null;
+  /** The open menu's size report; null while no menu is open. */
+  measure: ((height: number) => void) | null;
+  /** Reports that the view itself is gone (it crashed, was destroyed or failed to load). */
+  fail: ((error: Error) => void) | null;
+  /** What the open menu's rows act on: the plugin commands and the active tab when it opened. */
+  toolbar: PluginToolbarItem[];
+  active: TabSummary | undefined;
+}
+
 interface Shell {
   win: BrowserWindow;
   recordingTranslationShortcut?: boolean;
@@ -213,7 +237,10 @@ interface Shell {
   siteInfo?: { context: string; close(focus?: SiteInfoPopupState["focus"]): void };
   /** The permission bubble under the omnibox chip (E4), created on first use and reused per window. */
   permissionPrompt?: PermissionPromptView;
-  browserMenu?: { close(result?: BrowserMenuResult): void };
+  /** The open toolbar menu; `action` runs after it is taken off the window and settles its promise. */
+  browserMenu?: { close(result?: BrowserMenuResult, action?: () => Promise<unknown>): void };
+  /** The menu view the open menu lives in; it outlives the menu and is replaced when it fails. */
+  browserMenuView?: BrowserMenuView;
   /** The omnibox suggestions view (D4), kept per window and shown while the shell has rows for it.
    * `request` numbers the latest show or hide so a load finishing late cannot show rows the shell closed;
    * `attached` says whether the view is in the window's content view (it is attached only once loaded). */
@@ -282,6 +309,8 @@ export class ShellApp {
   private readonly insecureHosts = new Set<string>();
   /** Distinguishes the network log directories of successive windows (tab ids restart at tab-1 in each). */
   private windowSeq = 0;
+  /** Numbers the toolbar menu's opens, so each one mounts a fresh list in its view (BrowserMenuState.visit). */
+  private browserMenuVisit = 0;
 
   constructor(
     private readonly debuggingPort: number,
@@ -1069,6 +1098,8 @@ export class ShellApp {
       },
     });
     shellRecord.tooltip.load();
+    // The toolbar menu's view is built with the window, so the first press already finds it loaded.
+    this.ensureBrowserMenuView(shellRecord);
     let previousActiveId: string | undefined;
     const tabs = new TabManager({
       contentView: win.contentView,
@@ -1346,6 +1377,7 @@ export class ShellApp {
       shellRecord.statusBubble?.destroy();
       shellRecord.translateBubble?.destroy();
       shellRecord.tooltip?.destroy();
+      this.destroyBrowserMenuView(shellRecord);
       this.destroyOmniboxPopup(shellRecord);
       this.closingAgents.add(agent);
       void agent.dispose().then(() => this.closingAgents.delete(agent));
@@ -1395,16 +1427,16 @@ export class ShellApp {
   }
 
   /** Stack the toolbar menu over native pages without changing their bounds or visibility. */
-  private popupBrowserMenu(owner: Shell, right: unknown, bottom: unknown, focusLast: unknown, canFindInPage: unknown, pointerOpen: unknown): Promise<BrowserMenuResult> {
+  private async popupBrowserMenu(owner: Shell, right: unknown, bottom: unknown, focusLast: unknown, canFindInPage: unknown, pointerOpen: unknown): Promise<BrowserMenuResult> {
     const anchor = finitePoint(right, bottom);
-    if (!anchor || owner.browserMenu) return Promise.resolve(null);
+    if (!anchor || owner.browserMenu) return null;
     const { win, tabs } = owner;
     const { width, height } = win.getContentBounds();
     const menuWidth = Math.min(BROWSER_MENU_WIDTH, width - BROWSER_MENU_SHADOW * 2);
     const y = Math.max(0, Math.min(height - 1, Math.round(anchor[1])));
     const x = Math.max(0, Math.min(width - menuWidth - BROWSER_MENU_SHADOW * 2, Math.round(anchor[0]) - menuWidth - BROWSER_MENU_SHADOW));
     const maxHeight = height - y - BROWSER_MENU_SHADOW;
-    if (menuWidth < 1 || maxHeight < 24) return Promise.resolve(null);
+    if (menuWidth < 1 || maxHeight < 24) return null;
 
     owner.translate?.closePanel();
     owner.translate?.dismissSelection();
@@ -1422,85 +1454,195 @@ export class ShellApp {
       focusLast: focusLast === true,
       pointerOpen: pointerOpen === true,
       maxHeight,
+      visit: ++this.browserMenuVisit,
     };
+    const placement = { x, y, width: menuWidth + BROWSER_MENU_SHADOW * 2, maxHeight };
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await this.openBrowserMenu(owner, placement, state, toolbar, active);
+      } catch (error) {
+        // A view that never showed the menu is replaced once, so a load that failed on the first
+        // try does not cost the user a second click; a menu that was already on screen fails as it
+        // is, and a second failure reaches the trigger as an error.
+        if ((error as { shown?: boolean }).shown || attempt > 0) throw error;
+        this.destroyBrowserMenuView(owner);
+      }
+    }
+  }
+
+  /** Shows one menu in the window's menu view and settles when it closes. The view outlives the menu,
+   * so an open is a state push, a size report and a show. */
+  private openBrowserMenu(owner: Shell, placement: { x: number; y: number; width: number; maxHeight: number }, state: BrowserMenuState, toolbar: PluginToolbarItem[], active: TabSummary | undefined): Promise<BrowserMenuResult> {
+    const { win } = owner;
+    const record = this.ensureBrowserMenuView(owner);
+    const { contents } = record;
+    return new Promise<BrowserMenuResult>((resolve, reject) => {
+      let settled = false;
+      let shown = false;
+      let timer: NodeJS.Timeout | null = null;
+      const finish = (settle: () => void) => {
+        if (settled) return;
+        settled = true;
+        settle();
+      };
+      /** Takes the menu off the window and releases everything this open kept in the view, so a later
+       * open in the same view cannot be touched by this one. Returns whether the view held the keyboard. */
+      const hide = () => {
+        if (owner.browserMenu !== popup) return false;
+        owner.browserMenu = undefined;
+        if (timer) clearTimeout(timer);
+        record.state = null;
+        record.measure = null;
+        record.fail = null;
+        record.toolbar = [];
+        record.active = undefined;
+        const heldFocus = !contents.isDestroyed() && contents.isFocused();
+        if (!contents.isDestroyed()) contents.send(IPC.BROWSER_MENU_STATE, null);
+        if (!win.isDestroyed()) {
+          if (record.view.getVisible()) record.view.setVisible(false);
+          if (!win.webContents.isDestroyed()) win.webContents.send(IPC.SHELL_BROWSER_MENU_SHOWN, false);
+        }
+        return heldFocus;
+      };
+      /** The shell takes the keyboard back from a view that is hidden while it held the focus. */
+      const returnFocus = () => {
+        if (win.isDestroyed() || !win.isFocused() || win.webContents.isDestroyed()) return;
+        win.webContents.focus();
+      };
+      const popup = {
+        close: (result: BrowserMenuResult = null, action?: () => Promise<unknown>) => {
+          if (owner.browserMenu !== popup) return;
+          const heldFocus = hide();
+          // A hidden view that still holds the keyboard would swallow typing, so the shell takes it back.
+          if (result || heldFocus) returnFocus();
+          if (action) void action().then(() => finish(() => resolve(result)), (error: unknown) => finish(() => reject(error)));
+          else finish(() => resolve(result));
+        },
+      };
+      owner.browserMenu = popup;
+      record.state = state;
+      record.toolbar = toolbar;
+      record.active = active;
+      record.measure = (measured: number) => {
+        if (owner.browserMenu !== popup || win.isDestroyed()) return;
+        record.view.setBounds({ x: placement.x, y: placement.y, width: placement.width, height: Math.min(placement.maxHeight, Math.ceil(measured)) + BROWSER_MENU_SHADOW });
+        if (shown) return;
+        shown = true;
+        if (timer) clearTimeout(timer);
+        // Page views and other shell views created since the last open stack above it; re-attach on top.
+        if (record.attached) win.contentView.removeChildView(record.view);
+        win.contentView.addChildView(record.view);
+        record.attached = true;
+        record.view.setVisible(true);
+        contents.focus();
+        if (!win.webContents.isDestroyed()) win.webContents.send(IPC.SHELL_BROWSER_MENU_SHOWN, true);
+      };
+      record.fail = (error: Error) => {
+        if (owner.browserMenu !== popup) return;
+        const failure = error as Error & { shown?: boolean };
+        failure.shown = shown;
+        // A menu that was on screen leaves the keyboard nowhere when its view dies, so the shell takes it back.
+        if (hide() || shown) returnFocus();
+        finish(() => reject(failure));
+      };
+      record.view.setBounds({ x: placement.x, y: placement.y, width: placement.width, height: placement.maxHeight + BROWSER_MENU_SHADOW });
+      if (record.ready && !contents.isDestroyed()) contents.send(IPC.BROWSER_MENU_STATE, state);
+      timer = setTimeout(() => record.fail?.(new Error("浏览器菜单没有在限定时间内显示")), BROWSER_MENU_TIMEOUT_MS);
+    });
+  }
+
+  /** Creates the window's menu view once and keeps it loaded; every open afterwards only shows it. */
+  private ensureBrowserMenuView(owner: Shell): BrowserMenuView {
+    const existing = owner.browserMenuView;
+    if (existing) return existing;
+    const { win } = owner;
     const view = new WebContentsView({ webPreferences: {
       preload: join(import.meta.dirname, "../preload/index.js"), sandbox: true,
       additionalArguments: ["--pibrowser-browser-menu", ...(owner.temporary ? [] : ["--pibrowser-extension-actions"])],
     } });
     view.setBackgroundColor("#00000000");
-    view.setBounds({ x, y, width: menuWidth + BROWSER_MENU_SHADOW * 2, height: maxHeight + BROWSER_MENU_SHADOW });
+    view.setVisible(false);
     const contents = view.webContents;
-    return new Promise<BrowserMenuResult>((resolve, reject) => {
-      let attached = false;
-      const popup = {
-        close: (result: BrowserMenuResult = null, action?: () => Promise<unknown>) => {
-          if (owner.browserMenu !== popup) return;
-          owner.browserMenu = undefined;
-          if (attached && !win.isDestroyed()) {
-            win.contentView.removeChildView(view);
-            if (result && win.isFocused()) win.webContents.focus();
-          }
-          if (!contents.isDestroyed()) contents.close();
-          if (action) void action().then(() => resolve(result), reject);
-          else resolve(result);
-        },
-      };
-      owner.browserMenu = popup;
-      contents.on("destroyed", () => popup.close());
-      contents.on("render-process-gone", () => popup.close("restore-focus"));
-      contents.setWindowOpenHandler(() => ({ action: "deny" }));
-      contents.on("will-frame-navigate", (event) => event.preventDefault());
-      contents.ipc.on(IPC.BROWSER_MENU_READY, () => contents.send(IPC.BROWSER_MENU_STATE, state));
-      contents.ipc.on(IPC.BROWSER_MENU_RESIZE, (_event, measured: unknown) => {
-        if (owner.browserMenu !== popup || win.isDestroyed() || typeof measured !== "number" || !Number.isFinite(measured) || measured < 24) return;
-        view.setBounds({ x, y, width: menuWidth + BROWSER_MENU_SHADOW * 2, height: Math.min(maxHeight, Math.ceil(measured)) + BROWSER_MENU_SHADOW });
-        if (!attached) {
-          attached = true;
-          win.contentView.addChildView(view);
-          contents.focus();
-        }
-      });
-      contents.ipc.on(IPC.BROWSER_MENU_CLOSE, (_event, restore: unknown) => popup.close(restore === true ? "restore-focus" : null));
-      contents.ipc.handle(IPC.BROWSER_MENU_SELECT, (_event, action: unknown) => {
-        if (owner.browserMenu !== popup) return;
-        switch (action) {
-          case "history": case "downloads": case "settings":
-            popup.close(action);
-            return;
-          case "find":
-            if (state.canFindInPage) popup.close(action);
-            return;
-          case "manage-extensions":
-            if (!owner.temporary) popup.close(action);
-            return;
-          case "new-tab":
-            popup.close(null, () => this.newTabNextToActive(owner));
-            return;
-          case "new-window": case "temporary-window":
-            popup.close(null, () => this.openWindow({ partition: action === "new-window" ? MAIN_PARTITION : this.temporaryPartition() }));
-            return;
-          case "bookmarks-bar":
-            popup.close("restore-focus");
-            this.toggleBookmarksBar();
-            return;
-        }
-        if (typeof action !== "number" || !Number.isInteger(action)) return;
-        const command = toolbar[action];
-        if (!command || (command.needsTab && !active)) return;
-        popup.close("restore-focus");
-        this.clickPlugin(owner, command, command.needsTab ? { tabId: active?.id } : undefined);
-      });
-      const rendererUrl = process.env.ELECTRON_RENDERER_URL;
-      const query = { view: "browser-menu" };
-      const load = rendererUrl
-        ? contents.loadURL(new URL("?view=browser-menu", rendererUrl).href)
-        : contents.loadFile(join(import.meta.dirname, "../renderer/index.html"), { query });
-      void load.catch((error: unknown) => {
-        if (owner.browserMenu !== popup) return;
-        reject(error);
-        popup.close("restore-focus");
-      });
+    const record: BrowserMenuView = { view, contents, ready: false, attached: false, state: null, measure: null, fail: null, toolbar: [], active: undefined };
+    owner.browserMenuView = record;
+    contents.setWindowOpenHandler(() => ({ action: "deny" }));
+    contents.on("will-frame-navigate", (event) => event.preventDefault());
+    contents.ipc.on(IPC.BROWSER_MENU_READY, () => {
+      record.ready = true;
+      if (record.state && !contents.isDestroyed()) contents.send(IPC.BROWSER_MENU_STATE, record.state);
     });
+    contents.ipc.on(IPC.BROWSER_MENU_RESIZE, (_event, measured: unknown) => {
+      if (typeof measured !== "number" || !Number.isFinite(measured) || measured < 24) return;
+      record.measure?.(measured);
+    });
+    contents.ipc.on(IPC.BROWSER_MENU_CLOSE, (_event, restore: unknown) => owner.browserMenu?.close(restore === true ? "restore-focus" : null));
+    contents.ipc.handle(IPC.BROWSER_MENU_SELECT, (_event, action: unknown) => this.selectBrowserMenuAction(owner, record, action));
+    contents.on("render-process-gone", () => {
+      if (owner.browserMenuView === record) this.destroyBrowserMenuView(owner, new Error("浏览器菜单视图进程已退出"));
+    });
+    contents.on("destroyed", () => {
+      if (owner.browserMenuView === record) this.destroyBrowserMenuView(owner, new Error("浏览器菜单视图已销毁"));
+    });
+    if (!win.isDestroyed()) {
+      win.contentView.addChildView(view);
+      record.attached = true;
+    }
+    const rendererUrl = process.env.ELECTRON_RENDERER_URL;
+    const query = { view: "browser-menu" };
+    const load = rendererUrl
+      ? contents.loadURL(new URL("?view=browser-menu", rendererUrl).href)
+      : contents.loadFile(join(import.meta.dirname, "../renderer/index.html"), { query });
+    void load.catch((error: unknown) => {
+      console.error("browser menu view failed to load", error);
+      if (owner.browserMenuView === record) this.destroyBrowserMenuView(owner, error instanceof Error ? error : new Error(String(error)));
+    });
+    return record;
+  }
+
+  /** Drops the window's menu view; an open menu that lived in it is reported as failed, so the
+   * trigger can retry with a fresh view or show the failure. The next open builds a new one. */
+  private destroyBrowserMenuView(owner: Shell, error = new Error("浏览器菜单视图不可用")): void {
+    const record = owner.browserMenuView;
+    if (!record) return;
+    owner.browserMenuView = undefined;
+    record.fail?.(error);
+    if (!owner.win.isDestroyed()) {
+      if (record.attached) owner.win.contentView.removeChildView(record.view);
+      if (!owner.win.webContents.isDestroyed()) owner.win.webContents.send(IPC.SHELL_BROWSER_MENU_SHOWN, false);
+    }
+    if (!record.contents.isDestroyed()) record.contents.close();
+  }
+
+  /** Acts on a row the open menu reported; the rows of a closed menu are ignored. */
+  private selectBrowserMenuAction(owner: Shell, record: BrowserMenuView, action: unknown): void {
+    const popup = owner.browserMenu;
+    if (!popup || !record.state) return;
+    switch (action) {
+      case "history": case "downloads": case "settings":
+        popup.close(action);
+        return;
+      case "find":
+        if (record.state.canFindInPage) popup.close(action);
+        return;
+      case "manage-extensions":
+        if (!owner.temporary) popup.close(action);
+        return;
+      case "new-tab":
+        popup.close(null, () => this.newTabNextToActive(owner));
+        return;
+      case "new-window": case "temporary-window":
+        popup.close(null, () => this.openWindow({ partition: action === "new-window" ? MAIN_PARTITION : this.temporaryPartition() }));
+        return;
+      case "bookmarks-bar":
+        popup.close("restore-focus");
+        this.toggleBookmarksBar();
+        return;
+    }
+    if (typeof action !== "number" || !Number.isInteger(action)) return;
+    const command = record.toolbar[action];
+    if (!command || (command.needsTab && !record.active)) return;
+    popup.close("restore-focus");
+    this.clickPlugin(owner, command, command.needsTab ? { tabId: record.active?.id } : undefined);
   }
 
   private newTabNextToActive(shell: Shell): Promise<TabSummary> {

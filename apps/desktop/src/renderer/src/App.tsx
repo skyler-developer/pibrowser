@@ -117,10 +117,12 @@ export function App({ productPlugins, workbenchPages, pageContextActions }: { pr
   const [findOpen, setFindOpen] = useState(false);
   const findTrigger = useRef<HTMLElement | null>(null);
   const activeDownloads = useActiveDownloadCount();
-  const [browserMenuOpen, setBrowserMenuOpen] = useState(false);
+  /** Whether the toolbar menu is on screen; the main process reports it when the menu is shown and when it closes. */
+  const [browserMenuShown, setBrowserMenuShown] = useState(false);
   const [pluginError, setPluginError] = useState("");
   const [captureError, setCaptureError] = useState("");
   useEffect(() => window.piBrowser.plugins.onError(setPluginError), []);
+  useEffect(() => window.piBrowser.shell.onBrowserMenuShown(setBrowserMenuShown), []);
   const panel = useRef<AgentPanelHandle>(null);
   const browserMenuTrigger = useRef<HTMLButtonElement>(null);
   const browserMenuPending = useRef(false);
@@ -508,9 +510,11 @@ export function App({ productPlugins, workbenchPages, pageContextActions }: { pr
     setFindOpen(true);
   }, [internalActive, internalSearch]);
 
-  const toggleBrowserMenu = async (trigger: HTMLButtonElement, focusLast = false, pointerOpen = false) => {
+  const toggleBrowserMenu = async (trigger: HTMLButtonElement, focusLast = false, pointerOpen = false, clickCount = 1) => {
     if (browserMenuPending.current) {
-      void window.piBrowser.shell.dismissBrowserMenu(true).catch(() => undefined);
+      // A press while the menu is still opening must not cancel a menu the user has not seen, and a
+      // double-click on an open menu must not close it again: only a single press on a shown menu dismisses it.
+      if (browserMenuShown && clickCount <= 1) void window.piBrowser.shell.dismissBrowserMenu(true).catch(() => undefined);
       return;
     }
     trigger.focus({ preventScroll: true });
@@ -518,7 +522,6 @@ export function App({ productPlugins, workbenchPages, pageContextActions }: { pr
     const canFindInPage = overlayRef.current === "none" &&
       (Boolean(internalSearch) || (!internalActive && !isNewTab && !active?.navigationError));
     browserMenuPending.current = true;
-    setBrowserMenuOpen(true);
     try {
       const action = await window.piBrowser.shell.popupBrowserMenu(right, bottom + 4, focusLast, canFindInPage, pointerOpen);
       if (!action) return;
@@ -534,19 +537,19 @@ export function App({ productPlugins, workbenchPages, pageContextActions }: { pr
       setPluginError(t("无法完成浏览器菜单操作，请重试", "The browser menu action could not be completed. Try again"));
     } finally {
       browserMenuPending.current = false;
-      setBrowserMenuOpen(false);
+      setBrowserMenuShown(false);
     }
   };
 
   useEffect(() => {
-    if (!browserMenuOpen) return;
+    if (!browserMenuShown) return;
     const dismiss = (event: PointerEvent) => {
       if (event.target instanceof Node && browserMenuTrigger.current?.contains(event.target)) return;
       void window.piBrowser.shell.dismissBrowserMenu().catch(() => undefined);
     };
     document.addEventListener("pointerdown", dismiss, true);
     return () => document.removeEventListener("pointerdown", dismiss, true);
-  }, [browserMenuOpen]);
+  }, [browserMenuShown]);
 
   // Menu-driven actions (⌘D / ⌘F / ⌘Y / ⌘⇧J and the Bookmarks bar toggle).
   useEffect(() => {
@@ -666,9 +669,9 @@ export function App({ productPlugins, workbenchPages, pageContextActions }: { pr
             </span>
             <span>{t("对话", "Chat")}</span>
           </button> : null}
-          <button ref={browserMenuTrigger} type="button" className="nav browser-menu-trigger" aria-haspopup="menu" aria-expanded={browserMenuOpen}
+          <button ref={browserMenuTrigger} type="button" className="nav browser-menu-trigger" aria-haspopup="menu" aria-expanded={browserMenuShown}
             aria-label={activeDownloads ? t(`浏览器菜单，${activeDownloads} 个未完成的下载`, `Browser menu, ${activeDownloads} downloads in progress`) : t("浏览器菜单", "Browser menu")}
-            onClick={(event) => void toggleBrowserMenu(event.currentTarget, false, event.detail > 0)}
+            onClick={(event) => void toggleBrowserMenu(event.currentTarget, false, event.detail > 0, event.detail)}
             onKeyDown={(event) => {
               if (event.nativeEvent.isComposing || !["ArrowDown", "ArrowUp"].includes(event.key)) return;
               event.preventDefault();

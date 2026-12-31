@@ -69,7 +69,8 @@ async function main() {
     };
     const exists = (selector) => js((selector) => Boolean(document.querySelector(selector)), selector);
     const appItems = (label) => Menu.getApplicationMenu().items.find((item) => item.label === label)?.submenu?.items ?? [];
-    const menuView = () => window.contentView.children.find((view) => view.webContents?.getURL().includes("view=browser-menu"));
+    // The menu's view is built with the window and stays hidden between opens, so "on screen" is its visibility.
+    const menuView = () => window.contentView.children.find((view) => view.webContents?.getURL().includes("view=browser-menu") && view.getVisible());
     const openBrowserMenu = async () => {
       window.focus();
       app.focus({ steal: true });

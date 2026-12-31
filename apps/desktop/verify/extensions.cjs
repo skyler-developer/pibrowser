@@ -123,7 +123,8 @@ async function runStage(stage, profile, knownId, baseUrl) {
     shellWindow = BrowserWindow.getAllWindows().find((win) => win.webContents.getURL().includes("/renderer/"));
     const js = (fn, ...args) => shellWindow.webContents.executeJavaScript(`(${fn})(...${JSON.stringify(args)})`);
     const view = () => js(() => window.piBrowser.chromeExtensions.view());
-    const menuView = (window = shellWindow) => window.contentView.children.find((view) => view.webContents?.getURL().includes("view=browser-menu"));
+    // The menu's view is built with the window and stays hidden between opens, so "on screen" is its visibility.
+    const menuView = (window = shellWindow) => window.contentView.children.find((view) => view.webContents?.getURL().includes("view=browser-menu") && view.getVisible());
     const openMenu = async (window = shellWindow) => {
       window.focus();
       app.focus({ steal: true });

@@ -1061,10 +1061,14 @@ export interface BrowserMenuState {
   /** The trigger was clicked with a pointer: the menu keeps its focused first row ringless until a key moves the focus. */
   pointerOpen: boolean;
   maxHeight: number;
+  /** Changes for each open, so the list mounts afresh even when the close and the next open reach the
+   * renderer in one render; the fresh mount is what reports the menu's size. */
+  visit: number;
 }
 
 export interface BrowserMenuPopupApi {
-  onState(listener: (state: BrowserMenuState) => void): () => void;
+  /** The state to draw, or null while no menu is open: the view outlives the menu, so it is emptied between opens. */
+  onState(listener: (state: BrowserMenuState | null) => void): () => void;
   ready(): void;
   resize(height: number): void;
   select(action: BrowserMenuAction | number): Promise<void>;
@@ -1113,6 +1117,10 @@ export interface ShellApi {
   /** Opens the toolbar menu. Only shell-rendered actions are returned to the trigger. */
   popupBrowserMenu(right: number, bottom: number, focusLast: boolean, canFindInPage: boolean, pointerOpen: boolean): Promise<BrowserMenuPageAction | "restore-focus" | null>;
   dismissBrowserMenu(restoreFocus?: boolean): Promise<void>;
+  /** Reports whether the toolbar menu is on screen; the trigger's expanded state and its
+   * click-outside dismissal follow it, so a press during the short opening window cannot cancel a
+   * menu the user has not seen. */
+  onBrowserMenuShown(listener: (shown: boolean) => void): () => void;
   /** Opens the native tab context menu, optionally including bounded product-provider items. */
   popupTabMenu(id: string, items?: readonly ProductMenuItem[]): Promise<string | null>;
   /** A bounded native menu for trusted product UI providers; no plugin-specific interpretation. */
@@ -1285,6 +1293,7 @@ export const IPC = {
   SHELL_NEW_TEMP_WINDOW: "shell:new-temp-window",
   SHELL_POPUP_BROWSER_MENU: "shell:popup-browser-menu",
   SHELL_DISMISS_BROWSER_MENU: "shell:dismiss-browser-menu",
+  SHELL_BROWSER_MENU_SHOWN: "shell:browser-menu-shown",
   BROWSER_MENU_STATE: "browser-menu:state",
   BROWSER_MENU_READY: "browser-menu:ready",
   BROWSER_MENU_RESIZE: "browser-menu:resize",

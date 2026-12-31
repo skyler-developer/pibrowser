@@ -193,7 +193,8 @@ async function main() {
   }
 }
 
-const browserMenuView = (window) => window.contentView.children.find((view) => view.webContents?.getURL().includes("view=browser-menu"));
+// The menu's view is built with the window and stays hidden between opens, so "on screen" is its visibility.
+const browserMenuView = (window) => window.contentView.children.find((view) => view.webContents?.getURL().includes("view=browser-menu") && view.getVisible());
 
 async function verifyTooltips(window, js) {
   const selector = ".session-screenshot";

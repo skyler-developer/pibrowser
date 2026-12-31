@@ -75,7 +75,8 @@ async function runStage(stage, profile, baseUrl) {
     await until("browser shell", () => BrowserWindow.getAllWindows().some((win) => win.webContents.getURL().includes("/renderer/")));
     const shellWindow = BrowserWindow.getAllWindows().find((win) => win.webContents.getURL().includes("/renderer/"));
     const js = (fn, ...args) => shellWindow.webContents.executeJavaScript(`(${fn})(...${JSON.stringify(args)})`);
-    const menuView = () => shellWindow.contentView.children.find((view) => view.webContents?.getURL().includes("view=browser-menu"));
+    // The menu's view is built with the window and stays hidden between opens, so "on screen" is its visibility.
+    const menuView = () => shellWindow.contentView.children.find((view) => view.webContents?.getURL().includes("view=browser-menu") && view.getVisible());
     const openExtensionsMenu = async (target) => {
       shellWindow.show();
       app.focus({ steal: true });

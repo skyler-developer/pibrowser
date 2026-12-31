@@ -6,13 +6,14 @@ import { t } from "./ui-text";
 import { platformShortcuts } from "../../shared/shortcuts";
 
 export function BrowserMenu({ api }: { api: BrowserMenuPopupApi }) {
-  const [state, setState] = useState<BrowserMenuState>();
+  // The view outlives the menu: null empties it between opens, so every open starts from a fresh list.
+  const [state, setState] = useState<BrowserMenuState | null>(null);
   useEffect(() => {
     const off = api.onState(setState);
     api.ready();
     return off;
   }, [api]);
-  return state ? <BrowserMenuList api={api} state={state} /> : null;
+  return state ? <BrowserMenuList key={state.visit} api={api} state={state} /> : null;
 }
 
 function BrowserMenuList({ api, state }: { api: BrowserMenuPopupApi; state: BrowserMenuState }) {

@@ -231,6 +231,7 @@ const shell: ShellApi = {
   newTemporaryWindow: () => ipcRenderer.invoke(IPC.SHELL_NEW_TEMP_WINDOW),
   popupBrowserMenu: (right, bottom, focusLast, canFindInPage, pointerOpen) => ipcRenderer.invoke(IPC.SHELL_POPUP_BROWSER_MENU, right, bottom, focusLast, canFindInPage, pointerOpen),
   dismissBrowserMenu: (restoreFocus) => ipcRenderer.invoke(IPC.SHELL_DISMISS_BROWSER_MENU, restoreFocus),
+  onBrowserMenuShown: (listener) => on(IPC.SHELL_BROWSER_MENU_SHOWN, listener),
   popupTabMenu: (id, items) => ipcRenderer.invoke(IPC.SHELL_POPUP_TAB_MENU, id, items),
   popupProductMenu: (request) => ipcRenderer.invoke(IPC.SHELL_POPUP_PRODUCT_MENU, request),
   layout: () => ipcRenderer.invoke(IPC.SHELL_GET_LAYOUT),
