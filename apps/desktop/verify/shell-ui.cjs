@@ -4880,11 +4880,31 @@ async function verifyShellUi(window, js) {
     }, projectRowByKey("p-alpha")));
     await js(() => document.querySelector('.history-column section[aria-label="置顶"] [data-more-for="proj-alpha-8"]').click());
     await until("the 置顶 row menu opens", () => js(() => Boolean(document.querySelector(".history-row-menu"))));
-    await js(() => [...document.querySelectorAll(".history-row-menu .history-menu-item")].find((item) => item.textContent.trim() === "取消置顶")?.click());
-    await until("unpinning reopens the project with the row in view and focused", () => js((selector) =>
-      document.querySelector(selector)?.querySelector(".history-project-toggle").getAttribute("aria-expanded") === "true" &&
-      document.querySelector(`${selector} [data-more-for="proj-alpha-8"]`) === document.activeElement &&
-      document.querySelector(`${selector} .history-project-more`)?.textContent.trim() === "展开更多（8 / 23）", projectRowByKey("p-alpha")));
+    // A timeout here has to say which part was missing: the column or its surface, the project's
+    // rows, the moved row's place among them, or the keyboard focus that follows it.
+    const unpinDiagnostics = diagState;
+    diagState = async () => `${await unpinDiagnostics()} unpin=${JSON.stringify(await js((selector) => {
+      const group = document.querySelector(selector);
+      return {
+        column: Boolean(document.querySelector(".history-column")),
+        newTab: Boolean(document.querySelector(".agent-panel.new-tab")),
+        expanded: group?.querySelector(".history-project-toggle")?.getAttribute("aria-expanded") ?? null,
+        rows: group?.querySelectorAll(".history-project-rows .history-item").length ?? 0,
+        more: group?.querySelector(".history-project-more")?.textContent.trim() ?? null,
+        rowFocused: group?.querySelector('[data-more-for="proj-alpha-8"]') === document.activeElement,
+        pinnedCopy: Boolean(document.querySelector('.history-column section[aria-label="置顶"] [data-more-for="proj-alpha-8"]')),
+        menu: Boolean(document.querySelector(".history-row-menu")),
+      };
+    }, projectRowByKey("p-alpha")))}`;
+    try {
+      await js(() => [...document.querySelectorAll(".history-row-menu .history-menu-item")].find((item) => item.textContent.trim() === "取消置顶")?.click());
+      await until("unpinning reopens the project with the row in view and focused", () => js((selector) =>
+        document.querySelector(selector)?.querySelector(".history-project-toggle")?.getAttribute("aria-expanded") === "true" &&
+        document.querySelector(`${selector} [data-more-for="proj-alpha-8"]`) === document.activeElement &&
+        document.querySelector(`${selector} .history-project-more`)?.textContent.trim() === "展开更多（8 / 23）", projectRowByKey("p-alpha")));
+    } finally {
+      diagState = unpinDiagnostics;
+    }
     await click(`${projectRowByKey("p-alpha")} .history-project-toggle`);
     // Opening a project conversation from the list leaves its project open in the sidebar; a new
     // chat closes it again.
