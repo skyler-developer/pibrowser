@@ -2,7 +2,7 @@
 // the roots the reveal action accepts, the bytes have to be an image by content, and the renderer
 // never gets a file:// URL: it receives a data URL it can drop into an <img>.
 
-import { open, stat } from "node:fs/promises";
+import { open, stat, type FileHandle } from "node:fs/promises";
 import { basename, isAbsolute } from "node:path";
 import type { LocalFilePreview } from "../shared/ipc";
 import { allowedRevealPath } from "./project-store";
@@ -15,8 +15,9 @@ export const PREVIEW_MAX_BYTES = 16 * 1024 * 1024;
 export const PREVIEW_MAX_PIXELS = 32_000_000;
 /** No single side may exceed this, whatever the area. */
 export const PREVIEW_MAX_SIDE = 16_384;
-/** Enough bytes to recognise every supported image signature. */
-const HEADER_BYTES = 4096;
+/** Enough bytes to recognise every supported image signature and to pass the declarations, comments
+ * and doctype an SVG may put before its root element; a longer preamble reads as an unknown text. */
+const HEADER_BYTES = 64 * 1024;
 
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
@@ -55,7 +56,7 @@ export async function previewLocalImage(target: unknown, roots: readonly string[
     }
     const mime = imageMime(sniffed, info.size);
     if (!mime) return { ok: false, reason: "not-image" };
-    const body = await handle.readFile();
+    const body = await readBounded(handle, info.size);
     if (body.length > PREVIEW_MAX_BYTES) return { ok: false, reason: "too-large" };
     // The bytes may be small while the picture is not: a 16 MiB file can still decode to gigabytes.
     const size = imageSize(body, mime);
@@ -67,6 +68,25 @@ export async function previewLocalImage(target: unknown, roots: readonly string[
     return { ok: false, reason: failureReason(error) };
   } finally {
     await handle.close().catch(() => {});
+  }
+}
+
+/** Reads the file to its end, never beyond PREVIEW_MAX_BYTES + 1 bytes: a file that grew after the
+ * stat is followed to the cap instead of being cut at the old size, and one that already exceeds
+ * the cap is refused without loading all of it into memory. */
+async function readBounded(handle: FileHandle, size: number): Promise<Buffer> {
+  let body = Buffer.allocUnsafe(Math.min(size + 1, PREVIEW_MAX_BYTES + 1));
+  let filled = 0;
+  for (;;) {
+    while (filled < body.length) {
+      const { bytesRead } = await handle.read(body, filled, body.length - filled, filled);
+      if (bytesRead === 0) return body.subarray(0, filled);
+      filled += bytesRead;
+    }
+    if (body.length > PREVIEW_MAX_BYTES) return body.subarray(0, filled);
+    const grown = Buffer.allocUnsafe(Math.min(body.length * 2, PREVIEW_MAX_BYTES + 1));
+    body.copy(grown, 0, 0, filled);
+    body = grown;
   }
 }
 

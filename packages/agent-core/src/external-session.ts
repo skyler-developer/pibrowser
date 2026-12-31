@@ -15,7 +15,7 @@ import { browserStateBlock, externalInstructions } from "./external-prompt.js";
 import { sessionBoundary, sessionDirFor } from "./fork-session.js";
 import { renderLocalReferences, renderReferences, resolveReferences, referenceSources, type ResolvedReference } from "./references.js";
 import { assertConversationProject, conversationCwd } from "./working-directory.js";
-import type { AgentEvent, AgentMode, AgentPrompt, AgentSettings, AgentSteer, AgentToHost, BrowserInventoryResult, TaskBrowserScope } from "./protocol.js";
+import type { AgentElementReference, AgentEvent, AgentMode, AgentPageReference, AgentPrompt, AgentSettings, AgentSteer, AgentToHost, BrowserInventoryResult, TaskBrowserScope } from "./protocol.js";
 
 export interface ExternalSessionDeps {
   send(message: AgentToHost): void;
@@ -242,7 +242,7 @@ export function createExternalSessionRunner(deps: ExternalSessionDeps): External
       }
 
       const signal = deps.cancelSignal(promptId);
-      const pages = message.references?.filter((reference) => "tabId" in reference);
+      const pages = message.references?.filter((reference): reference is AgentPageReference | AgentElementReference => reference.type !== "file" && reference.type !== "folder");
       const references = pages?.length
         ? await resolveReferences(deps.adapter, pages, { blockedSites: deps.settings().blockedSites, ...(signal ? { signal } : {}) })
         : [];

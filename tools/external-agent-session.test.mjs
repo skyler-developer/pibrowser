@@ -226,6 +226,20 @@ test("host: a page read that was already cancelled answers at once", async () =>
   assert.ok(Date.now() - started < 1_000, "it did not wait for the read timeout");
 });
 
+test("host: a page read refuses a blocklisted or extension page before reading it", async () => {
+  const calls = [];
+  const page = { url: () => "https://private.example.org/landing", title: async () => "Private", evaluate: async () => { calls.push("evaluate"); return ""; } };
+  const adapter = { activeTab: () => ({ id: "tab-1" }), pageFor: async () => page };
+  const blocked = await readTabPage(adapter, undefined, { blockedSites: ["example.org"] });
+  assert.equal(blocked.ok, false);
+  assert.match(blocked.message, /blocklist/u);
+  page.url = () => "chrome-extension://abc/options.html";
+  const extension = await readTabPage(adapter, undefined, { blockedSites: [] });
+  assert.equal(extension.ok, false);
+  assert.match(extension.message, /Extension pages/u);
+  assert.deepEqual(calls, [], "neither page is read");
+});
+
 test("host: permissions follow the mode policy", async () => {
   const options = [
     { id: "accept", label: "allow", kind: "allow" },

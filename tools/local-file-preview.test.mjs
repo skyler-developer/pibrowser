@@ -150,6 +150,14 @@ test("content decides, not the extension", async () => {
   assert.deepEqual(await previewLocalImage(empty, [root]), { ok: false, reason: "not-image" });
 });
 
+test("an SVG whose preamble is longer than a short header is still recognised", async () => {
+  const preamble = `<!-- ${"x".repeat(8000)} -->`;
+  const path = write(root, "long-preamble.svg", [Buffer.from(`<?xml version="1.0"?>\n${preamble}\n<svg xmlns="http://www.w3.org/2000/svg"></svg>`)]);
+  const result = await previewLocalImage(path, [root]);
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.equal(result.mime, "image/svg+xml");
+});
+
 test("a missing file, a directory and an oversized file each report their own reason", async () => {
   assert.deepEqual(await previewLocalImage(join(root, "absent.png"), [root]), { ok: false, reason: "missing" });
   const directory = join(root, "folder");

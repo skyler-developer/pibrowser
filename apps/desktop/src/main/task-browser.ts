@@ -320,7 +320,9 @@ export class TaskBrowser {
     if (!command || !Number.isSafeInteger(command.id) || !Number.isSafeInteger(connectionId) || typeof command.method !== "string") return;
     if (this.released || (scope !== "task" && scope !== "source")) return send({ id: command.id, sessionId: command.sessionId, error: { message: "Task browser or scope is unavailable" } });
     if (this.connection?.id !== connectionId) {
-      if (connectionId <= this.lastConnection) return;
+      // The worker keeps a promise per command id until the host answers, so a stale connection
+      // hears why nothing will run instead of waiting for its deadline.
+      if (connectionId <= this.lastConnection) return send({ id: command.id, sessionId: command.sessionId, error: { message: "This task browser connection has been replaced" } });
       this.closeConnection();
       this.lastConnection = connectionId;
       this.connection = { id: connectionId, scope, send, ready: false };

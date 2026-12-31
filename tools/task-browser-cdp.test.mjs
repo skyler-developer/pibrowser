@@ -328,6 +328,21 @@ async function attachIframe(alive) {
   return { browser, closed, childCalls, sent };
 }
 
+test("a command from a replaced connection is answered instead of dropped", async () => {
+  const browser = new TaskBrowser({ tab: () => undefined }, null, () => [], () => () => {});
+  try {
+    await browser.receive(1, "task", { id: 1, method: "Target.getTargetInfo" }, () => {});
+    await browser.receive(2, "task", { id: 2, method: "Target.getTargetInfo" }, () => {});
+    const sent = [];
+    await browser.receive(1, "task", { id: 3, method: "Target.getTargetInfo" }, (message) => sent.push(message));
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].id, 3);
+    assert.match(sent[0].error.message, /connection has been replaced/);
+  } finally {
+    browser.closeConnection();
+  }
+});
+
 test("an iframe that dies before its Service Worker bypass leaves the task page open", async () => {
   const { browser, closed, childCalls, sent } = await attachIframe(false);
   try {

@@ -71,15 +71,21 @@ export class CliService {
     const server = channel.transport === "named_pipe" ? new WindowsCliPipe(accept, this.options.cliDir) : createServer(accept);
     this.server = server;
     try {
+      let listening = false;
       await new Promise<void>((resolve, reject) => {
         this.cancelStart = () => reject(new Error("CLI control plane stopped before listening"));
         server.on("error", (error: Error) => {
           if (this.server !== server) return;
-          if (!this.token) return reject(error);
+          // Before the listen callback settles the caller still awaits this promise; afterwards the
+          // server owns an endpoint, so the failure is reported and the service stops.
+          if (!listening) return reject(error);
           this.stop();
           this.options.onFailure?.(error);
         });
-        server.listen(channel.address, resolve);
+        server.listen(channel.address, () => {
+          listening = true;
+          resolve();
+        });
       });
       if (this.server !== server) throw new Error("CLI control plane stopped before publishing its endpoint");
       this.token = writeEndpoint(this.options.userData, channel.address, this.options.browserPid, channel.transport).token;

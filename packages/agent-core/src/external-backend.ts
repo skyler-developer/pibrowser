@@ -63,6 +63,11 @@ export async function readTabPage(adapter: BrowserAdapter, tabId: string | undef
   const reading = (async (): Promise<ExternalPageRead> => {
     const page = await adapter.pageFor(target).catch(() => null);
     if (!page) return { ok: false, message: "The tab was closed or cannot be read." };
+    // An extension page or a blocklisted site is refused before the read runs, not after its content
+    // was already collected; the tab may have navigated since the tool call named it.
+    const opened = URL.parse(page.url());
+    if (opened?.protocol === "chrome-extension:") return { ok: false, message: "Extension pages are isolated from the agent." };
+    if (opened?.hostname && isBlockedHost(opened.hostname, options.blockedSites)) return { ok: false, message: "The site is on the blocklist." };
     const context = await extractPageContext(page, options.maxChars === undefined ? {} : { maxChars: options.maxChars }).catch(() => null);
     if (!context) return { ok: false, message: "The page could not be read." };
     const url = URL.parse(context.url);

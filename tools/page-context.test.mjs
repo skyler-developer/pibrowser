@@ -172,6 +172,17 @@ test("the current URL is checked after a referenced tab navigates", async () => 
   assert.equal(resolved[0].kind, "unavailable");
   assert.match(resolved[0].reason, /blocklist/);
   assert.equal(resolved[0].url, "https://private.example.org/landing");
+  assert.deepEqual(page.calls, [], "the blocklisted page is never read");
+});
+
+test("a tab that navigated to an extension page resolves unavailable without a read", async () => {
+  const page = pageAnswering({ markdown: "secret", url: "chrome-extension://abc/options.html" });
+  const resolved = await resolveReferences(adapterWithPages(new Map([["a", page]])), [
+    { type: "webpage", tabId: "a", title: "Originally safe", url: "https://safe.example/" },
+  ]);
+  assert.equal(resolved[0].kind, "unavailable");
+  assert.match(resolved[0].reason, /extension/);
+  assert.deepEqual(page.calls, [], "the extension page is never read");
 });
 
 test("a stuck page read times out with an unavailable note", async () => {

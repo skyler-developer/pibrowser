@@ -397,7 +397,7 @@ export function listChromeExtensions(profileDir: string): ChromeImportCandidate[
       continue;
     }
     // An unpacked extension is identified by its directory, and its name comes from that directory's manifest.
-    const path = typeof entry.path === "string" && existsSync(entry.path) && statSync(entry.path).isDirectory() ? entry.path : null;
+    const path = typeof entry.path === "string" && isDirectory(entry.path) ? entry.path : null;
     const manifest = path ? readUnpackedManifest(path) : null;
     if (!path || !manifest) {
       result.push(skipped("missing"));
@@ -413,6 +413,16 @@ export function listChromeExtensions(profileDir: string): ChromeImportCandidate[
 }
 
 type SkippedReason = Extract<ChromeImportCandidate, { status: "skipped" }>["reason"];
+
+/** Whether `path` names a directory; a missing, unreadable or looping path counts as absent so one
+ * bad entry never fails the whole extension list. */
+function isDirectory(path: string): boolean {
+  try {
+    return statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
+}
 
 /** The manifest of an unpacked extension directory, or null when the directory has no readable one. */
 function readUnpackedManifest(path: string): { name?: string; default_locale?: string; manifest_version?: number } | null {
