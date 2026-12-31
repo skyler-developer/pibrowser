@@ -878,6 +878,9 @@ async function verifyHistoryTab(window, js) {
       row.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ...primary }));
     }, process.platform === "darwin" ? { metaKey: true } : { ctrlKey: true });
     await until('Cmd/Ctrl-click opens the row in a background tab', async () => (await tabs()).some((tab) => tab.url === `${origin}/two` && !tab.active) && (await tabs()).find((tab) => tab.active)?.id === history.id);
+    // A tab records its visit when it stops loading, so a background tab still loading on a slow
+    // runner adds a record after the ones below are removed: wait for every tab to settle first.
+    await until('every tab finished loading', async () => (await tabs()).every((tab) => !tab.loading));
     const count = (await tabs()).length;
     await chooseBrowserMenu(window, js, 'history', true);
     await until('the browser menu reuses the history tab', async () => (await tabs()).find((tab) => tab.active)?.id === history.id && (await tabs()).length === count && await historyVisible());
@@ -909,7 +912,8 @@ async function verifyHistoryTab(window, js) {
       window.confirm = () => false;
       document.querySelector('.visits-page:not([hidden]) .visits-clear').click();
     });
-    assert.equal((await records()).length, 1, 'cancelling the confirmation keeps the records');
+    const kept = await records();
+    assert.equal(kept.length, 1, `cancelling the confirmation keeps the records: ${JSON.stringify(kept.map((row) => row.url))}`);
     assert(await js(() => !document.querySelector('.visits-page .status-text')?.textContent.includes('清空')), 'cancelling the confirmation reports no clear');
     await js(() => {
       window.confirm = () => true;
