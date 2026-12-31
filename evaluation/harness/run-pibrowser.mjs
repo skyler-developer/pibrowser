@@ -209,7 +209,7 @@ async function setLocalMode(page) {
   try {
     const group = page.locator('[aria-label="权限模式"]');
     if ((await group.count()) === 0) return;
-    const local = group.getByLabel("本机");
+    const local = group.getByLabel("本地");
     if ((await local.getAttribute("aria-pressed")) !== "true" && (await local.getAttribute("aria-disabled")) !== "true") {
       await local.click();
       await page.waitForTimeout(2500);
