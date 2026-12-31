@@ -4492,8 +4492,8 @@ async function verifyShellUi(window, js) {
     }), "the row menu matches Tabbit's glass panel, item geometry, hairline separator, destructive red and keyboard focus");
     assert(await js(() => {
       const items = [...document.querySelectorAll(".history-row-menu .history-menu-item")];
-      return items.length === 5 && !items[2].hasAttribute("title");
-    }), "the fork item carries no hover tooltip");
+      return items.length === 5 && !items[2].hasAttribute("title") && !items[4].hasAttribute("title");
+    }), "the fork and delete items carry no hover tooltip");
     await js(() => document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
     await until("Escape closes the row menu and returns focus to its trigger", () => js(() => !document.querySelector(".history-row-menu") && document.activeElement?.classList.contains("history-more")));
 

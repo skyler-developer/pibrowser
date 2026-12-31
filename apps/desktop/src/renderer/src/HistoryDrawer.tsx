@@ -1265,7 +1265,6 @@ export function HistoryDrawer({ variant, currentPageUrl, closing, width, onResiz
             role="menuitem"
             tabIndex={-1}
             className="history-menu-item danger"
-            title={t("删除会话（含任务记录与会话文件，不可恢复）", "Delete the chat with its task records and chat file; this cannot be undone")}
             onClick={(event) => {
               deleteTriggerRef.current = moreButtonFor(menuConversation.id);
               setConfirmLayer(event.currentTarget.closest(".sidebar") ?? event.currentTarget.closest(".agent-panel"));
