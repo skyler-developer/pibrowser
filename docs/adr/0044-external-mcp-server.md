@@ -35,3 +35,4 @@
 - 纯测试覆盖工具清单、参数映射、结构化结果、业务错误与 stdin 协议隔离。
 - 使用官方 MCP Client 经内存传输完成 initialize、tools/list、tools/call。
 - 真实 Electron + 官方 MCP Client 完成 diagnose、read、request-id 重放、claim、resume、receipt 与 finish，并验证关闭控制面后的友好错误。
+- 结果：2027-01-01 macOS 与 Windows 均通过上述真实 stdio 全流程及正常 EOF 退出断言（CI run 53182197579）。

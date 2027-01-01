@@ -1,6 +1,6 @@
 # 对外通用 MCP Server
 
-- 状态：进行中（2027-01-01 立项）
+- 状态：已完成（2027-01-01；双端验收与三轮独立 CR 均完成）
 - 对应决策：[ADR 0044](../../adr/0044-external-mcp-server.md)
 
 ## 目标
@@ -39,3 +39,12 @@
 - `pnpm verify:external-mcp` 在真实浏览器中完成工具全流程。
 - `pnpm test`、`pnpm typecheck`、`pnpm lint` 与相关 Electron 回归通过。
 - Windows 同一 MCP Client 验收；未执行前明确待验收，不用 macOS 结果替代。
+
+## 结果与复盘
+
+- `pibrowser-cli mcp` 已以官方 SDK 提供六工具 stdio MCP；stdout 只承载协议，CLI stdout/stderr 在适配层捕获并转为结构化结果。
+- 官方 Client 覆盖工具发现、参数映射、业务错误、request-id 重放、认领、恢复与结束。真实 Electron 全流程在 macOS 与 Windows 均通过（CI run 53182197579）。
+- 适配器单测覆盖 `error` / `uncertain` 回执标记，以及流 `close` / `destroy(error)` 的 Promise 结算与监听清理。
+- 真实进程退出断言覆盖初始化后关闭、控制面关闭及直接 EOF，退出码均为 0；Windows 直接 `.cmd` 由官方 cross-spawn 处理，无额外手工转义。
+- 初审与复审发现的 EOF 挂起、退出码空断言、错误标记、Windows 包装和异常提示问题均已修复并复审通过。
+- 全量 804 项测试（801 通过、3 平台跳过）、typecheck、lint 通过。长期事实已回写源码地图、外部 CLI 参考、PRD §5.7 / §10 第 105 项与 ADR 0044。
