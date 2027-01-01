@@ -45,7 +45,7 @@ exec-plan/
 进行中（`active/`）：
 
 
-- [外部 Agent 后端：面板会话连接本机 Codex / Claude Code](active/2026-12-27-external-agent-backend.md)：ADR 0040 已采纳；阶段 A–F 全部落地（`packages/external-agent` 契约与注册表、Codex 适配器、Claude Code 适配器 + 回环 MCP 网关、agent-core 接线、面板与设置页、通用 ACP 适配器 + dsh），阶段 G 进行中：四轮独立 CR 的问题已修完，余项是真实账号回合、Windows 验收与评测复跑。
+- [外部 Agent 后端：面板会话连接本机 Codex / Claude Code](active/2026-12-27-external-agent-backend.md)：ADR 0040 已采纳；阶段 A–F 全部落地（`packages/external-agent` 契约与注册表、Codex 适配器、Claude Code 适配器 + 回环 MCP 网关、agent-core 接线、面板与设置页、通用 ACP 适配器 + dsh），阶段 G 进行中：各轮独立 CR 的问题除 §12 挂账的两项（全局焦点环 CSS 范围、重新加载按钮的悬停提示入口）外已修完，余项是真实账号回合、Windows 验收与评测复跑。
 - [外部 Agent 接入：CLI 与 Skill 分发](active/2026-12-15-external-agent-cli.md)：ADR 0028 已采纳；A–F 全部落地（协议、控制面、`packages/cli`、任务接线、Skill 包与设置开关），单测 250 全绿、`verify:external-cli` 端到端 PASS、真机外部 Agent 验收 10/10 pass；余项见计划 §12 待办遗留。
 - [壳层原生弹窗对 Agent 可见性](active/2026-12-20-native-prompts-agent-visibility.md)：ADR 0036 实施完成，两轮 CR 与提交完成；评测用例集复跑延后补跑（待评测实例空出）。
 - [界面语言跟随浏览器运行语言](active/2026-12-14-ui-language.md)：阶段 1 完成、阶段 2 基本完成（余 `AgentPanel.tsx` / `agent-entries.ts`），阶段 3（产品插件文案）、4（主进程剩余文案、矩阵与 PRD）待排期。
