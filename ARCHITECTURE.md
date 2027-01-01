@@ -335,6 +335,8 @@ packages/agent-core/     Agent core on the pi SDK. No Electron, no Playwright.
 
 packages/cli/           pibrowser-cli: the external Agent entry point (ADR 0028). JS in on stdin, JSON receipts
                          out on stdout, over the desktop's token-gated local socket (unix socket or named pipe).
+  src/mcp.ts             Standard MCP over stdio (ADR 0044): six task tools, argument validation and structured
+                         results translated into the same CLI frames; no HTTP or CDP listener
   src/index.ts           Argument parsing (including `ensure-running`, which starts the app through the launcher and
                          waits for the endpoint, failing with CLI_APP_NOT_INSTALLED when there is none), endpoint
                          discovery (MISSING / CONTROL_PLANE_OFF / STALE friendly errors), the NDJSON socket client
@@ -657,6 +659,7 @@ Run these commands from the repository root after [setting up the development en
 | `pnpm verify:cdp` | Playwright over CDP from a utility process. The task REPL runs in the dedicated task-browser and external-CLI checks. |
 | `pnpm verify:task-browser` | Real shell, utility, pi and scoped REPL with loopback fixtures: source detachment, HTTP/API/navigation issues, auth handoff, content review, async receipts, deadline/Stop recovery, roles, tab inventory, claiming other tabs, closing a claimed tab, reuse of kept result pages, settling a duplicate onto the original tab, closing beforeunload-guarded pages without a dialog, idempotency and chat parity |
 | `pnpm verify:external-cli` | Real shell plus the external Agent CLI control plane (ADR 0028): endpoint.json publication and retry, concurrent enable/disable, token-gated local socket (unix socket or named pipe), diagnose/nodejs (declared effect, read + idempotent mutate, refusal without one)/resume/receipt/finish, business refusals after finish |
+| `pnpm verify:external-mcp` | Real shell plus the official MCP Client over public `pibrowser-cli mcp` stdio (ADR 0044): initialize, six-tool discovery, read, request-id replay, claim, resume, receipt, finish, argument errors and the disabled-control-plane response |
 | `pnpm verify:external-agent-claude` | The real Claude Code client against the loopback MCP gateway, without a login and without a model turn: connection, tool list, one real `mcp_call`, the refusal of a tool the mode withholds, the session's live permission rules (only this host's tools are allowed, every narrowed tool is denied) and a plugin hook that runs without the read-only profile and must not run with it (ADR 0040) |
 | `pnpm verify:external-agent-dsh` | The real DeepSeek Harness (`dsh --profile acp`): probe, model and effort discovery through a throwaway session, and a session created with this host's gateway (ADR 0040) |
 | `pnpm --filter @pibrowser/desktop verify:external-agent` | After `pnpm build`: the built shell with a scripted `codex` and `dsh` on PATH — the panel switches backend (a signed-out `claude` stays out of the list), a chat turn runs through each adapter with only the read-only tools, and the answers reach the panel once (ADR 0040) |

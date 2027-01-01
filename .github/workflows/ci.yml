@@ -91,3 +91,24 @@ jobs:
           name: extension-reports-${{ matrix.name }}
           path: extension-reports/*.json
           if-no-files-found: warn
+
+  verify-external-mcp:
+    name: ${{ matrix.name }} external MCP
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: macOS, runner: macos-latest }
+          - { name: Windows, runner: windows-latest }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+      - run: corepack enable
+      - run: pnpm install --frozen-lockfile
+      - run: node --test tools/mcp-server.test.mjs
+      - run: pnpm verify:external-mcp

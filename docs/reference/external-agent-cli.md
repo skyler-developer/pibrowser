@@ -53,6 +53,36 @@ Windows 上 `address` 为 `\\.\pipe\pibrowser-<hex32>`、`transport` 为 `"named
 | `finish` | `pibrowser-cli finish --task NAME` | 结束任务；保留标签页与回执 |
 | `skill` | `pibrowser-cli skill install / uninstall` | 安装/卸载 Skill 包到 `~/.agents/skills/pibrowser`（复制 + 整体替换 + `.pibrowser-managed` 托管标记；同名目录若没有该标记则安装与卸载都拒绝，不动用户自建的技能） |
 
+## 通用 MCP Server（stdio）
+
+`pibrowser-cli mcp` 是面向标准 MCP 客户端的独立入口（[ADR 0044](../adr/0044-external-mcp-server.md)）。它使用官方 MCP SDK 的 stdio transport，stdout 只承载 MCP 帧；客户端经同一 `endpoint.json`、本地 socket / named pipe 与轮换 token 连接浏览器，**不新增 HTTP、CDP 或局域网监听**。
+
+典型客户端配置（可执行文件换成自己的安装路径；Windows 为 `%USERPROFILE%\.local\bin\pibrowser-cli.cmd`）：
+
+```json
+{
+  "mcpServers": {
+    "pibrowser": {
+      "command": "/Users/you/.local/bin/pibrowser-cli",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+浏览器未运行时可先执行 `pibrowser-cli ensure-running`。非默认用户数据目录的客户端在 `env` 中设置 `PI_BROWSER_USER_DATA`，与运行实例保持一致。
+
+| 工具 | 参数 | 对应 CLI 与语义 |
+|---|---|---|
+| `browser_diagnose` | 可选 `task` | `diagnose`：任务与标签清单，不建任务或页面 |
+| `browser_run` | `task`、`code`、`effect`，可选 `requestId`、`claims`、`timeoutMs` | `nodejs`：整段 Playwright JavaScript；`mutate` 必须有 `requestId`，`claims` 是 `tab:<id>` 数组 |
+| `browser_claim` | `task`、`claims` | `claim`：先认领标签页再执行任务 |
+| `browser_resume` | `task` | `resume`：恢复已有任务，不运行脚本 |
+| `browser_receipt` | `task`、`requestId`，可选 `waitMs` | `receipt`：查询回执，不重新执行 |
+| `browser_finish` | `task` | `finish`：释放任务；客户端退出不隐式结束任务 |
+
+每次调用返回 `content` 文本和 `structuredContent` JSON。参数错误与 CLI 业务失败使用 `isError: true`；`attention: "error"` 的回执也按失败呈现，但保留完整回执供客户端核对。传输超时、连接中断或客户端退出不代表浏览器没有执行，必须先用 `browser_receipt` 核对，不自动重放变更。MCP 进程退出不结束任务，仍由 `browser_finish` 或既有 90 秒空闲策略释放。
+
 ## 回执 schema（stdout JSON）
 
 复用 ADR 0018 的 REPL 回执，直接对外：

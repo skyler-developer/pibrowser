@@ -25,6 +25,7 @@ import {
   type CliRunEffect,
 } from "@pibrowser/agent-core/cli";
 import { installSkill, skillVersion, uninstallSkill } from "./skill-install.js";
+import { runMcpServer } from "./mcp.js";
 
 /** Default user data directory: the same userData path Electron derives from the app name. */
 export function defaultUserData(platform: NodeJS.Platform = process.platform, env: NodeJS.ProcessEnv = process.env, home: string = homedir()): string {
@@ -53,7 +54,7 @@ export interface CliOptions {
 }
 
 export interface ParsedCommand {
-  command: "diagnose" | "nodejs" | "claim" | "resume" | "receipt" | "finish" | "skill" | "help" | "ensure-running";
+  command: "diagnose" | "nodejs" | "claim" | "resume" | "receipt" | "finish" | "skill" | "help" | "ensure-running" | "mcp";
   task?: string;
   requestId?: string;
   claims: string[];
@@ -64,7 +65,7 @@ export interface ParsedCommand {
   skillAction?: "install" | "uninstall";
 }
 
-const COMMANDS: readonly ParsedCommand["command"][] = ["diagnose", "nodejs", "claim", "resume", "receipt", "finish", "skill", "help", "ensure-running"];
+const COMMANDS: readonly ParsedCommand["command"][] = ["diagnose", "nodejs", "claim", "resume", "receipt", "finish", "skill", "help", "ensure-running", "mcp"];
 
 /** Parses argv into one command. Throws a plain Error whose message is user-facing. */
 export function parseArgs(argv: string[]): ParsedCommand {
@@ -309,6 +310,10 @@ export async function cliMain(argv: string[], options: CliOptions): Promise<numb
     options.stdout.write(USAGE);
     return CLI_EXIT_OK;
   }
+  if (parsed.command === "mcp") {
+    await runMcpServer(options, cliMain);
+    return CLI_EXIT_OK;
+  }
   if (parsed.command === "skill") {
     const source = join(dirname(fileURLToPath(import.meta.url)), "../skill");
     const root = options.skillRoot;
@@ -480,7 +485,12 @@ const USAGE = `usage: pibrowser-cli <command> [options]
   receipt --task NAME --request-id ID [--wait-ms MS]
   finish --task NAME
   skill install | uninstall
+  mcp
   help | --help | -h
+
+Standard MCP clients can connect with command \`pibrowser-cli mcp\` (stdio transport). The server
+offers browser_diagnose, browser_run, browser_claim, browser_resume, browser_receipt and
+browser_finish over the same authenticated control plane; it opens no HTTP or debugging port.
 
 Quick start. A script is Playwright JavaScript read from stdin; one JSON receipt is written to stdout:
 

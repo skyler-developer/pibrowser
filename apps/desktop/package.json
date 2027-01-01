@@ -20,6 +20,7 @@
     "verify:task-browser": "electron verify/task-browser.cjs",
     "verify:external-cli": "electron verify/external-cli.cjs",
     "verify:external-agent": "electron verify/external-agent.cjs",
+    "verify:external-mcp": "electron verify/external-mcp.cjs",
     "verify:ui": "electron verify/shell-ui.cjs",
     "verify:agent-error": "electron verify/agent-error.cjs",
     "verify:chrome-import": "electron verify/chrome-import.cjs",

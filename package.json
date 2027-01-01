@@ -27,6 +27,7 @@
     "verify:cdp": "pnpm --filter @pibrowser/desktop verify:cdp",
     "verify:task-browser": "pnpm build && pnpm --filter @pibrowser/desktop verify:task-browser",
     "verify:external-cli": "pnpm build && pnpm --filter @pibrowser/desktop verify:external-cli",
+    "verify:external-mcp": "pnpm build && pnpm --filter @pibrowser/desktop verify:external-mcp",
     "verify:external-agent-claude": "node packages/external-agent/verify/claude-mcp.mjs",
     "verify:external-agent-dsh": "node packages/external-agent/verify/dsh-acp.mjs",
     "verify:ui": "pnpm build && pnpm --filter @pibrowser/desktop verify:ui",
@@ -48,6 +49,7 @@
     "verify:bench": "node packages/agent-core/verify/bench.mjs"
   },
   "devDependencies": {
+    "@modelcontextprotocol/sdk": "^1.25.2",
     "@types/node": "24.19.4",
     "eslint": "9.39.5",
     "eslint-plugin-react-hooks": "7.1.1",
