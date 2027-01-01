@@ -1,0 +1,180 @@
+/* The right sidebar frame, the top-strip actions, the bookmarks bar and the find bar. */
+/* ---- right sidebar: agent panel ---- */
+.sidebar {
+  position: absolute;
+  top: var(--panel-top, var(--page-top, 44px));
+  right: 0;
+  bottom: 0;
+  width: var(--panel-w, 360px);
+  border-left: 1px solid var(--line);
+  background: var(--panel);
+  overflow: clip;
+}
+
+.sidebar.new-tab-surface {
+  top: var(--page-top, 44px);
+  left: var(--rail-w, 0px);
+  width: auto;
+  border-left: 0;
+  z-index: 2;
+}
+
+/* ---- top strip actions ---- */
+.strip-actions {
+  display: flex;
+  gap: 2px;
+  margin-left: 4px;
+}
+
+.nav.on {
+  background: var(--panel);
+  color: var(--fg);
+}
+
+/* Independent panel toggle, matching Tabbit's "Chat" pill. */
+.chat-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  margin-left: 4px;
+  padding: 0 10px;
+  border-radius: 8px;
+  background: var(--surface-inset);
+  color: var(--fg);
+  font-size: 12px;
+}
+
+/* Closed: the product mark. Open: the collapse glyph. Both stay in the same grid cell so the swap
+   cross-fades while the panel itself slides. */
+.chat-toggle-icon { position: relative; display: grid; place-items: center; flex: none; width: 16px; height: 16px; }
+.chat-toggle-icon > * { grid-area: 1 / 1; transition: opacity var(--motion-fast) ease-out, transform var(--motion-fast) ease-out; }
+.chat-toggle-logo { display: block; width: 16px; height: 16px; object-fit: contain; }
+.chat-toggle .toolbar-icon { opacity: 0; transform: scale(.8); }
+.chat-toggle.on .chat-toggle-logo { opacity: 0; transform: scale(.8); }
+.chat-toggle.on .toolbar-icon { opacity: 1; transform: none; }
+
+.chat-toggle:hover {
+  color: var(--fg);
+}
+
+.chat-toggle.on {
+  background: var(--hover);
+  color: var(--fg);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+/* Shared status colors used by site information, settings and plugin management. */
+.ok {
+  color: var(--success);
+}
+
+.warn {
+  color: var(--warning);
+}
+
+.status-text {
+  color: var(--muted);
+}
+
+/* ---- bookmarks bar (H5) ---- */
+.bookmarks-bar {
+  position: absolute;
+  top: var(--header-h, 44px);
+  right: var(--topbar-right, var(--panel-w, 360px));
+  height: 32px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 12px;
+  overflow: hidden;
+  border-bottom: 1px solid var(--line);
+  background: var(--bookmarks);
+}
+
+.bookmark {
+  display: flex;
+  /* Entries keep their width and overflow the bar; the overflow menu takes the rest. */
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  max-width: 200px;
+  height: 24px;
+  padding: 0 8px 0 6px;
+  border-radius: 6px;
+  overflow: hidden;
+  white-space: nowrap;
+  color: var(--fg);
+  font-size: 12px;
+}
+
+.bookmark-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bookmark-icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 3px;
+  object-fit: contain;
+}
+
+/* Letter tile for bookmarks whose site exposes no usable favicon. */
+.bookmark-fallback {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 3px;
+  background: var(--panel);
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.bookmark:hover {
+  background: var(--hover);
+}
+.bookmark:active { background: var(--pressed); }
+
+/* Folders and the overflow menu have a glyph instead of a site icon. */
+.bookmark-folder .bookmark-icon,
+.bookmark-overflow svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--muted);
+}
+
+.bookmark-overflow {
+  flex: none;
+  justify-content: center;
+  width: 28px;
+  max-width: 28px;
+  padding: 0;
+  margin-left: auto;
+}
+
+/* ---- find bar (E2) ---- */
+.findbar {
+  position: absolute;
+  right: calc(var(--panel-w, 360px) + 12px);
+  z-index: 45;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  background: var(--panel);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.16);
+}
+
+.findbar-count {
+  min-width: 40px;
+  text-align: center;
+  font-size: 11px;
+  color: var(--muted);
+}

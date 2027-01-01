@@ -1,14 +1,14 @@
 // Shell main process. Each window owns its tabs and one agent process; settings and task history are
 // global. Remote debugging is turned on for loopback only so the agent processes can drive tabs over CDP.
 
-import { BrowserWindow, Menu, MenuItem, WebContentsView, app, clipboard, dialog, globalShortcut, ipcMain, nativeTheme, powerMonitor, safeStorage, session, shell, type WebContents } from "electron";
+import { BrowserWindow, Menu, MenuItem, WebContentsView, app, clipboard, dialog, globalShortcut, nativeTheme, powerMonitor, safeStorage, session, shell, type WebContents } from "electron";
 import http from "node:http";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { AgentMode, AgentSettings } from "@pibrowser/agent-core";
-import type { ProductMenuItem, ProductMenuRequest } from "@pibrowser/plugin-sdk";
+import type { ProductMenuItem } from "@pibrowser/plugin-sdk";
 import {
   IPC,
   LAYOUT,
@@ -20,14 +20,11 @@ import {
   type AppSettingsView,
   type AreaCaptureResult,
   type BookmarkEntry,
-  type BrowserMenuPageAction,
   type BrowserMenuState,
-  type ChromeImportOptions,
   type ConversationDetail,
   type HistoryForkBoundary,
   type InternalPage,
   type LayoutState,
-  type ModelProviderSettings,
   type OmniboxPopupRow,
   type OmniboxPopupState,
   type OmniboxSuggestion,
@@ -35,7 +32,6 @@ import {
   type PermissionKind,
   type ProjectRef,
   type ProjectsView,
-  parseShellTooltipState,
   type SiteInfoPopupState,
   type TabSummary,
 } from "../shared/ipc";
@@ -49,7 +45,7 @@ import { removeControlState, removeEndpoint, writeControlState } from "./cli-end
 import { cliLauncherStatus, installCliLauncher } from "./cli-install";
 import { CliService } from "./cli-service";
 import { blockedTaskHost } from "../shared/blocked-host";
-import { isTaskPageUrl } from "./task-browser";
+import { isTaskPageUrl } from "./task-page-url";
 import { engineSearchUrl, resolveInput } from "./address";
 import { IMAGE_SEARCH_URL, isWebUrl, pageMenuItems, type PageMenuTarget, type PageTranslateItem } from "./page-menu";
 import { BookmarkStore } from "./bookmarks";
@@ -58,42 +54,53 @@ import { chromeUserDataDir, sweepHistoryCopies } from "./chrome-import";
 import { ChromeImportService } from "./chrome-import-service";
 import type { ChromeCookieSeed } from "./chrome-import";
 import { readChromeCookieKey } from "./chrome-keychain";
-import { resolveDiscoverRequest } from "./discovery-request";
 import { DownloadManager } from "./downloads";
 import { HistoryStore } from "./history-store";
 import { safeFileName } from "./file-name";
-import { previewLocalImage } from "./local-file-preview";
-import { replayFileName, replayHtml } from "./replay-export-file";
 import { safeStorageKeyEncryption } from "./keychain";
-import { SettingsStore, isThemePreference, loadDevEnv, resolveAgentProvider, type AppSettings } from "./settings";
+import { SettingsStore, loadDevEnv, resolveAgentProvider, type AppSettings } from "./settings";
 import { SerializedQueue } from "./serialized-queue";
 import { isManagedSessionFilePath } from "./session-file";
-import { clampHistoryColumnWidth } from "../shared/history-column";
-import { HOME_URL, TabManager, type PageContextMenu } from "./tabs";
-import { attachFaviconProtocol, favicons } from "./favicons";
+import { decisionKeys } from "./permission-decision";
+import { HOME_URL, TabManager, type PageContextMenu, type TabManagerOptions } from "./tabs";
+import { attachFaviconProtocol } from "./favicons";
 import { StatusBubble } from "./status-bubble";
 import { ShellTooltip } from "./shell-tooltip";
-import { PermissionPromptView } from "./permission-prompt-view";
 import { TranslateBubble } from "./translate-bubble";
-import { detectTranslationLanguage, TranslateManager } from "./translate";
-import { editTranslationList, isTranslationSection, readTranslationPreferences, TRANSLATION_LIMIT, type TranslationPreferences } from "../shared/translation";
+import { TranslateManager } from "./translate";
+import { readTranslationPreferences, type TranslationPreferences } from "../shared/translation";
 import { TaskStore } from "./task-store";
 import { ScheduledTasks } from "./scheduled-tasks";
 import { buildAppMenu } from "./menu";
 import { NetworkLog } from "./network-log";
 import { ConsoleLog } from "./console-log";
+import { loadOverlayView } from "./overlay-view";
 import { ENGINE_SEARCH_NAMES, fetchSuggestions } from "./search";
 import { ZoomStore } from "./zoom-store";
 import { PluginHost } from "./plugin-host";
-import { allowedRevealPath, canonicalProjectDirectory, ProjectStore } from "./project-store";
-import { parsePromptImages, parsePromptMarkup } from "./prompt-images";
+import { ProjectStore } from "./project-store";
 import { uiLanguage, t } from "./ui-text";
-import { isElementPickId, parsePromptHtmlContent, parsePromptReferences } from "./prompt-references";
 import type { PluginAction, PluginResult, PluginToolbarItem, PluginView } from "../shared/plugins";
 import type { ScheduleDraft } from "../shared/scheduled-tasks";
+import { MAIN_PARTITION, type BrowserMenuResult, type BrowserMenuView, type Shell } from "./shell";
+import { finitePoint, parseProductMenu, parseProductMenuItems } from "./shell-input";
+import { registerAgentIpc } from "./ipc/agent";
+import { registerBrowserDataIpc } from "./ipc/browser-data";
+import { registerChromeExtensionsIpc } from "./ipc/chrome-extensions";
+import { registerChromeImportIpc } from "./ipc/chrome-import";
+import { registerCompanionIpc } from "./ipc/companion";
+import { registerConversationsIpc } from "./ipc/conversations";
+import { registerDownloadsIpc } from "./ipc/downloads";
+import { registerOmniboxIpc } from "./ipc/omnibox";
+import { registerPermissionsIpc } from "./ipc/permissions";
+import { registerPluginsIpc } from "./ipc/plugins";
+import { registerProjectsIpc } from "./ipc/projects";
+import { registerScheduledTasksIpc } from "./ipc/scheduled-tasks";
+import { registerSettingsIpc } from "./ipc/settings";
+import { registerShellIpc } from "./ipc/shell";
+import { registerTabsIpc } from "./ipc/tabs";
+import { registerTranslationIpc } from "./ipc/translation";
 
-/** The persistent partition keeps logins across launches (ADR 0007). */
-const MAIN_PARTITION = "persist:pibrowser-main";
 /** Display name for the Dock, app menu and window titles. The userData path follows this name
  * (derived by Electron before whenReady). */
 const APP_NAME = "PI 浏览器";
@@ -113,7 +120,6 @@ const INTERNAL_PAGE_RELOAD: Partial<Record<InternalPage, string>> = {
   extensions: IPC.CHROME_EXTENSIONS_RELOAD,
   "quick-translate": IPC.TRANSLATION_RELOAD,
 };
-type BrowserMenuResult = BrowserMenuPageAction | "restore-focus" | null;
 /** Sidebar show/hide transition: one eased width sweep, re-laid out at roughly display rate. */
 const PANEL_TOGGLE_MS = 220;
 const PANEL_TOGGLE_FRAME_MS = 16;
@@ -194,116 +200,42 @@ function freeLoopbackPort(): Promise<number> {
 const pinnedDebugPortEnv = Number(process.env.PI_BROWSER_DEBUG_PORT);
 const pinnedDebugPort = Number.isInteger(pinnedDebugPortEnv) && pinnedDebugPortEnv > 0 && pinnedDebugPortEnv < 65536 ? pinnedDebugPortEnv : null;
 
-/** The window's browser menu view, created with the window and kept loaded. A menu that builds a
- * renderer process and parses the shell bundle on every click needs hundreds of milliseconds to
- * appear, and whatever happens in that window (a second press, the window losing focus) cancels a
- * menu the user never saw. One view per window makes an open a state push, a size report and a show. */
-interface BrowserMenuView {
-  view: WebContentsView;
-  contents: WebContents;
-  /** The renderer subscribed to its state; a state pushed before that is sent when it arrives. */
-  ready: boolean;
-  /** Whether the view is in the window's content view. */
-  attached: boolean;
-  /** The state the open menu draws; null while no menu is open. */
-  state: BrowserMenuState | null;
-  /** The open menu's size report; null while no menu is open. */
-  measure: ((height: number) => void) | null;
-  /** Reports that the view itself is gone (it crashed, was destroyed or failed to load). */
-  fail: ((error: Error) => void) | null;
-  /** What the open menu's rows act on: the plugin commands and the active tab when it opened. */
-  toolbar: PluginToolbarItem[];
-  active: TabSummary | undefined;
-}
-
-interface Shell {
-  win: BrowserWindow;
-  recordingTranslationShortcut?: boolean;
-  tabs: TabManager;
-  agent: AgentProcess;
-  elementPicker?: PageElementPicker;
-  /** Rail collapse is per-window state, mirrored to the renderer. */
-  railCollapsed: boolean;
-  /** Agent sidebar visibility (A6); the user's own switch (Cmd-\, the View menu, the toolbar button).
-   * Task tabs never change it: nothing closes it for a task page and nothing reopens it afterwards. */
-  panelVisible: boolean;
-  /** In-flight show/hide transition of the sidebar: the width currently applied and its timer. */
-  panelAnim?: { from: number; to: number; current: number; start: number; timer: NodeJS.Timeout } | null;
-  /** Native fullscreen is published only once the title and traffic-light state have been updated. */
-  fullScreen: boolean;
-  temporary: boolean;
-  /** Session partition of the window's tabs; a window opened from it keeps the same login state. */
-  partition: string;
-  siteInfo?: { context: string; close(focus?: SiteInfoPopupState["focus"]): void };
-  /** The permission bubble under the omnibox chip (E4), created on first use and reused per window. */
-  permissionPrompt?: PermissionPromptView;
-  /** The open toolbar menu; `action` runs after it is taken off the window and settles its promise. */
-  browserMenu?: { close(result?: BrowserMenuResult, action?: () => Promise<unknown>): void };
-  /** The menu view the open menu lives in; it outlives the menu and is replaced when it fails. */
-  browserMenuView?: BrowserMenuView;
-  /** The omnibox suggestions view (D4), kept per window and shown while the shell has rows for it.
-   * `request` numbers the latest show or hide so a load finishing late cannot show rows the shell closed;
-   * `attached` says whether the view is in the window's content view (it is attached only once loaded). */
-  omniboxPopup?: { view: WebContentsView; state: OmniboxPopupState | null; request: number; attached: boolean };
-  /** The background tab last opened from the address bar, and whether its view has taken the
-   * native focus since that open (the shell returns it right back); see resolveOmniboxBlur. */
-  backgroundOpen?: { tabId: string; bounced: boolean };
-  /** The link-under-pointer bubble (main/status-bubble.ts), one per window, shown above the page views. */
-  statusBubble?: StatusBubble;
-  /** The page-translation bubble (main/translate-bubble.ts), one per window, shown above the page views. */
-  translateBubble?: TranslateBubble;
-  /** The shell tooltip (main/shell-tooltip.ts), one per window, shown above the page views. */
-  tooltip?: ShellTooltip;
-  /** Page translation state machine (main/translate.ts): one entry per tab, driven by the page menu. */
-  translate?: TranslateManager;
-  /** Identifies the latest page context menu request while its translation entry is prepared. */
-  pageMenuRequest?: symbol;
-  /** The canonical folder this window's native project picker just returned. `projects.create` may
-   * register only this path, so the renderer cannot turn an arbitrary directory into a project cwd
-   * (ADR 0016 decision 2: the renderer names projects by id, never by filesystem path). */
-  pickedProjectPath?: string;
-  /** The folder this window's native deliverables picker just returned; a settings save may switch
-   * the deliverables directory to it even when it did not exist before. A one-time token: the next
-   * successful save from this window clears it, whether or not that save carried the directory. */
-  pickedWorkspaceDir?: string;
-}
-
 export class ShellApp {
-  private readonly shells = new Map<number, Shell>();
-  private readonly translationCache = new Map<string, string>();
-  private readonly areaCapture = new AreaCapture();
+  readonly shells = new Map<number, Shell>();
+  readonly translationCache = new Map<string, string>();
+  readonly areaCapture = new AreaCapture();
   private lastFocusedShell?: Shell;
   private readonly closingAgents = new Set<AgentProcess>();
-  private readonly settingsStore: SettingsStore;
-  private readonly tasks: TaskStore;
-  private readonly companion: CompanionService;
-  private readonly scheduledTasks: ScheduledTasks;
-  private readonly history: HistoryStore;
-  private readonly bookmarks: BookmarkStore;
-  private readonly chromeImport: ChromeImportService;
-  private readonly downloads = new DownloadManager();
+  readonly settingsStore: SettingsStore;
+  readonly tasks: TaskStore;
+  readonly companion: CompanionService;
+  readonly scheduledTasks: ScheduledTasks;
+  readonly history: HistoryStore;
+  readonly bookmarks: BookmarkStore;
+  readonly chromeImport: ChromeImportService;
+  readonly downloads = new DownloadManager();
   private readonly zoom: ZoomStore;
-  private readonly plugins: PluginHost;
-  private readonly projects: ProjectStore;
+  readonly plugins: PluginHost;
+  readonly projects: ProjectStore;
   private chromeExtensions: ChromeExtensionHost | null = null;
   private chromeExtensionsReady: Promise<void> | null = null;
-  private settings!: AppSettings;
-  private readonly settingsUpdates = new SerializedQueue();
+  settings!: AppSettings;
+  readonly settingsUpdates = new SerializedQueue();
   /** Prevents the quit dialog from re-triggering once the user already confirmed. */
   private quitConfirmed = false;
   private quitPromptOpen = false;
   /** Sessions that already have download/permission handlers attached. */
   private readonly attachedSessions = new WeakSet<Electron.Session>();
   /** "allow-always"/"deny" decisions per origin+permission kind (session lifetime; Chrome persists theirs). */
-  private readonly permissionDecisions = new Map<string, PermissionDecision>();
+  readonly permissionDecisions = new Map<string, PermissionDecision>();
   /** Native project picker is shared by all windows; only one may wait for a folder at a time. */
-  private projectPickerActive = false;
+  projectPickerActive = false;
   private nextPermissionId = 1;
   /** Debounces panel-width persistence: a drag sends a width every frame. */
-  private panelWidthSaveTimer: NodeJS.Timeout | null = null;
-  private historyColumnWidthSaveTimer: NodeJS.Timeout | null = null;
-  private readonly pendingPermissions = new Map<number, { webContentsId: number; tabId: string; win: BrowserWindow; origin: string; host: string; kinds: PermissionKind[]; permission: string; callback: (granted: boolean) => void }>();
-  private readonly pendingAuth = new Map<number, { webContentsId: number; win: BrowserWindow; answer: (credentials: string[] | null) => void }>();
+  panelWidthSaveTimer: NodeJS.Timeout | null = null;
+  historyColumnWidthSaveTimer: NodeJS.Timeout | null = null;
+  readonly pendingPermissions = new Map<number, { webContentsId: number; tabId: string; win: BrowserWindow; origin: string; host: string; kinds: PermissionKind[]; permission: string; callback: (granted: boolean) => void }>();
+  readonly pendingAuth = new Map<number, { webContentsId: number; win: BrowserWindow; answer: (credentials: string[] | null) => void }>();
   private nextAuthId = 1;
   /** Hosts whose certificate error the user chose to ignore; forgotten when the app quits. */
   private readonly insecureHosts = new Set<string>();
@@ -392,7 +324,7 @@ export class ShellApp {
     return join(this.userData, "agent");
   }
 
-  private runScheduledTask(owner: Shell, task: ScheduleDraft): Promise<string> {
+  runScheduledTask(owner: Shell, task: ScheduleDraft): Promise<string> {
     return owner.agent.prompt(task.prompt, {
       title: task.name, mode: "local", source: null, sourceDetached: true, taskPagesOnly: true, builtinByDesign: true,
     });
@@ -535,7 +467,7 @@ export class ShellApp {
 
   /** Reconciles the CLI with the saved switch within the settings queue, so a start and stop
    * cannot race to publish the shared endpoint. */
-  private async syncExternalAgentCli(): Promise<void> {
+  async syncExternalAgentCli(): Promise<void> {
     if (this.cliShuttingDown) return;
     const enabled = this.settings.externalAgentCli;
     try {
@@ -702,7 +634,7 @@ export class ShellApp {
 
   /** Tells the task owning this page about a shell prompt the agent cannot see (ADR 0036), so the
    * task's receipts say why an action is waiting on the user instead of only timing out. */
-  private notifyTaskHostEvent(webContentsId: number, event: { kind: "http-auth" | "permission" | "external-protocol"; state: "pending" | "resolved" | "blocked"; origin?: string; detail?: string }): void {
+  notifyTaskHostEvent(webContentsId: number, event: { kind: "http-auth" | "permission" | "external-protocol"; state: "pending" | "resolved" | "blocked"; origin?: string; detail?: string }): void {
     const shellRecord = [...this.shells.values()].find((s) => s.tabs.findByWebContentsId(webContentsId));
     shellRecord?.agent?.notifyHostEvent(webContentsId, event);
   }
@@ -734,7 +666,7 @@ export class ShellApp {
   }
 
   /** The navigation-error surface's 仍要访问: trust this page's host until the app quits. */
-  private allowInsecureHost(url: string): void {
+  allowInsecureHost(url: string): void {
     try {
       const host = new URL(url).host;
       if (host) this.insecureHosts.add(host);
@@ -787,7 +719,7 @@ export class ShellApp {
 
   /** The request is over without a user decision (the prompt expired or was superseded, the page that asked
    * navigated away or its tab closed): the page is refused, nothing is recorded, and the shell drops the prompt. */
-  private dropPermission(id: number, reason: "ignored" | "superseded" | "navigated" | "page closed"): void {
+  dropPermission(id: number, reason: "ignored" | "superseded" | "navigated" | "page closed"): void {
     const pending = this.pendingPermissions.get(id);
     if (!pending) return;
     this.pendingPermissions.delete(id);
@@ -807,7 +739,7 @@ export class ShellApp {
 
   /** Closes the window's permission bubble if it shows one, or only when it shows request `onlyForId`; returns
    * the window's shell record. */
-  private closePermissionBubble(win: BrowserWindow, notify: boolean, onlyForId?: number): Shell | undefined {
+  closePermissionBubble(win: BrowserWindow, notify: boolean, onlyForId?: number): Shell | undefined {
     const shellRecord = [...this.shells.values()].find((s) => s.win === win);
     shellRecord?.permissionPrompt?.close(notify, onlyForId);
     return shellRecord;
@@ -893,7 +825,7 @@ export class ShellApp {
 
   /** Shows or hides the sidebar with a width transition (A6): the page area and the renderer sidebar
    * move together, so the panel never snaps in or out. */
-  private togglePanel(shell: Shell, animate = true): void {
+  togglePanel(shell: Shell, animate = true): void {
     // Read the current width before flipping visibility: the resting width depends on that flag.
     // Keeping the in-flight value also makes a quick reversal continue from the visible frame.
     const from = this.panelSidebarWidth(shell);
@@ -936,7 +868,7 @@ export class ShellApp {
     if (target && !target.win.isDestroyed()) target.win.webContents.send(IPC.SHELL_CAPTURE_SHORTCUT);
   }
 
-  private async captureArea(owner: Shell, tabId: unknown): Promise<AreaCaptureResult> {
+  async captureArea(owner: Shell, tabId: unknown): Promise<AreaCaptureResult> {
     const { win, tabs } = owner;
     const tab = tabs.list().find((item) => item.active);
     if (!tab || tab.internalPage || tab.navigationError) return { kind: "unavailable" };
@@ -967,11 +899,11 @@ export class ShellApp {
     return shell.railCollapsed ? LAYOUT.railCollapsedWidth : LAYOUT.railWidth;
   }
 
-  private panelMaxWidth(shell: Shell): number {
+  panelMaxWidth(shell: Shell): number {
     return maxPanelWidth(shell.win.getContentBounds().width, this.railWidth(shell));
   }
 
-  private layoutState(shell: Shell): LayoutState {
+  layoutState(shell: Shell): LayoutState {
     const panelMaxWidth = this.panelMaxWidth(shell);
     return {
       temporary: shell.temporary,
@@ -998,7 +930,7 @@ export class ShellApp {
     return this.settings.showBookmarksBar && this.bookmarks.list().length > 0 ? 32 : 0;
   }
 
-  private async openWindow(options: { partition: string; initialUrls?: string[]; bounds?: { x: number; y: number } }): Promise<Shell> {
+  async openWindow(options: { partition: string; initialUrls?: string[]; bounds?: { x: number; y: number } }): Promise<Shell> {
     // The main partition's session may exist before start() registered session-created; attach here too.
     this.attachSession(session.fromPartition(options.partition));
     const temporary = !options.partition.startsWith("persist:");
@@ -1045,22 +977,17 @@ export class ShellApp {
     const networkLog = new NetworkLog(join(this.userData, "network", `w-${++this.windowSeq}`));
     const consoleLog = new ConsoleLog(join(this.userData, "console", `w-${this.windowSeq}`));
     let closing = false;
+    const sendToShell = (channel: string, ...args: unknown[]) => {
+      // Agent events can arrive after closing the last tab has destroyed the window.
+      if (!win.isDestroyed() && !win.webContents.isDestroyed()) win.webContents.send(channel, ...args);
+    };
     shellRecord.statusBubble = new StatusBubble({
       win,
       contentView: win.contentView,
       preload: join(import.meta.dirname, "../preload/index.js"),
       contentBounds: () => this.contentBounds(shellRecord),
-      load: (contents) => {
-        // The query names the view; the harness finds it by this marker.
-        const query = { view: "status-bubble" };
-        const rendererUrl = process.env.ELECTRON_RENDERER_URL;
-        if (rendererUrl) {
-          const target = new URL(rendererUrl);
-          for (const [key, value] of Object.entries(query)) target.searchParams.set(key, value);
-          return contents.loadURL(target.href);
-        }
-        return contents.loadFile(join(import.meta.dirname, "../renderer/index.html"), { query });
-      },
+      // The query names the view; the harness finds it by this marker.
+      load: (contents) => loadOverlayView(contents, { view: "status-bubble" }),
     });
     shellRecord.statusBubble.load();
     shellRecord.translateBubble = new TranslateBubble({
@@ -1068,31 +995,13 @@ export class ShellApp {
       contentView: win.contentView,
       preload: join(import.meta.dirname, "../preload/index.js"),
       contentBounds: () => this.contentBounds(shellRecord),
-      load: (contents) => {
-        const query = { view: "translate-bubble" };
-        const rendererUrl = process.env.ELECTRON_RENDERER_URL;
-        if (rendererUrl) {
-          const target = new URL(rendererUrl);
-          for (const [key, value] of Object.entries(query)) target.searchParams.set(key, value);
-          return contents.loadURL(target.href);
-        }
-        return contents.loadFile(join(import.meta.dirname, "../renderer/index.html"), { query });
-      },
+      load: (contents) => loadOverlayView(contents, { view: "translate-bubble" }),
       onAction: async (token, kind, value) => { await shellRecord.translate?.overlayAction(token, kind, value); },
     });
     shellRecord.tooltip = new ShellTooltip({
       contentView: win.contentView,
       preload: join(import.meta.dirname, "../preload/index.js"),
-      load: (contents) => {
-        const query = { view: "shell-tooltip" };
-        const rendererUrl = process.env.ELECTRON_RENDERER_URL;
-        if (rendererUrl) {
-          const target = new URL(rendererUrl);
-          for (const [key, value] of Object.entries(query)) target.searchParams.set(key, value);
-          return contents.loadURL(target.href);
-        }
-        return contents.loadFile(join(import.meta.dirname, "../renderer/index.html"), { query });
-      },
+      load: (contents) => loadOverlayView(contents, { view: "shell-tooltip" }),
       concealed: () => {
         if (!win.webContents.isDestroyed()) win.webContents.send(IPC.SHELL_TOOLTIP_CONCEALED);
       },
@@ -1101,122 +1010,9 @@ export class ShellApp {
     // The toolbar menu's view is built with the window, so the first press already finds it loaded.
     this.ensureBrowserMenuView(shellRecord);
     let previousActiveId: string | undefined;
-    const tabs = new TabManager({
-      contentView: win.contentView,
-      partition: options.partition,
-      // A task page's network policy also decides which icons the shell may fetch for it: the icon
-      // request is the host's own, so nothing else would apply the site's blocklist to it.
-      // Only web addresses serve a tab icon; a task page's icon must also not name a blocked host.
-      faviconAllowed: (contents, url) => {
-        const protocol = URL.parse(url)?.protocol;
-        if (protocol !== "http:" && protocol !== "https:") return false;
-        return !this.taskPagePolicies.has(contents.id) || !blockedTaskHost(url, this.settings.blockedSites);
-      },
-      // Tabbit names the group 任务：<conversation title>; without a title the strips fall back.
-      taskGroupName: (conversation) => {
-        const title = this.tasks.titleForSession(conversation);
-        if (title) return `任务：${title}`;
-        // An external CLI task's group is keyed by its task name (ADR 0028, B-075); the name stays
-        // resolvable past finish for the pages the task left behind in the group.
-        return shellRecord.agent && shellRecord.agent.cliGroupedTask(conversation) ? `任务：${conversation}` : undefined;
-      },
-      bounds: () => this.contentBounds(shellRecord),
-      onLayout: () => {
-        shellRecord.statusBubble?.layout();
-        shellRecord.translate?.layout();
-      },
-      engine: () => this.settings.searchEngine,
-      onVisit: (url, title) => this.history.record(url, title),
-      onContextMenu: (tabId, payload) => void this.showPageContextMenu(shellRecord, tabId, payload),
-      zoomLevel: (host) => this.zoom.get(host),
-      onZoomChange: (host, level) => this.zoom.set(host, level),
-      onFindResult: (result) => win.webContents.send(IPC.TABS_FIND_RESULT, result),
-      onReloadInternalPage: (page, tabId) => {
-        const channel = INTERNAL_PAGE_RELOAD[page];
-        if (channel) sendToShell(channel, tabId);
-      },
-      networkLog,
-      consoleLog,
-      onPageInteract: (pressedActivePage) => {
-        shellRecord.pageMenuRequest = undefined;
-        shellRecord.browserMenu?.close();
-        shellRecord.translate?.closePanel();
-        shellRecord.translate?.dismissSelection();
-        this.dismissOmniboxPopup(shellRecord, pressedActivePage);
-      },
-      onPageScroll: () => {
-        shellRecord.translate?.pageScrolled();
-        shellRecord.translate?.scheduleViewport();
-      },
-      onPageLoaded: (tabId) => {
-        void shellRecord.translate?.documentReady(tabId);
-        // A stopped navigation (Esc) leaves the overlay's loading state stale.
-        shellRecord.translate?.refresh(tabId);
-      },
-      onPageSelectionGesture: (tabId) => shellRecord.translate?.selectionGesture(tabId),
-      onPageModifier: (tabId, input) => {
-        if (!input.isAutoRepeat && !input.isComposing) shellRecord.translate?.hoverKey(input.code === "Backquote" ? "Backquote" : input.key, input.type === "keyDown");
-        if (input.type === "keyUp" && (input.shift || input.key === "Shift" || (input.key.toLowerCase() === "a" && (input.meta || input.control)))) {
-          shellRecord.translate?.selectionGesture(tabId);
-        }
-        if (input.type === "keyDown" && input.key === "Escape") shellRecord.translate?.dismissSelection();
-      },
-      onPageKey: onBrowserKey,
-      beforeCloseLastTab: () => this.confirmLastWindowClose(),
-      onEmpty: () => {
-        if (!closing) win.close();
-      },
-      onExtensionTabCreated: (contents) => this.chromeExtensions?.addTab(contents, win),
-      onExtensionTabActivated: (contents) => this.chromeExtensions?.selectTab(contents),
-      newTabOverride: () => temporary ? null : this.chromeExtensions?.newTabOverride() ?? null,
-      openExternal: (url, ask) => this.openExternal(url, ask),
-      requestAuth: (webContentsId, server, realm, answer) => this.requestAuth(webContentsId, server, realm, answer),
-      cancelAuth: (webContentsId) => this.cancelAuth(webContentsId),
-      taskHostEvent: (webContentsId, event) => this.notifyTaskHostEvent(webContentsId, event),
-      onTargetUrl: (url) => {
-        if (!shellRecord.elementPicker?.activeFor(tabs.activeTabId() ?? "")) shellRecord.statusBubble?.setUrl(url);
-      },
-      onMainFrameNavigated: (tabId) => {
-        if (tabId === tabs.activeTabId()) {
-          this.areaCapture.cancel(win);
-          shellRecord.browserMenu?.close();
-          // The link under the pointer belonged to the previous document; an internal page loaded
-          // into the same tab is drawn by the shell, which the native bubble would otherwise cover.
-          shellRecord.statusBubble?.hide();
-        }
-        shellRecord.translate?.navigated(tabId);
-        this.cancelPermissions(tabId, "navigated");
-      },
-      onPageCommitted: (tabId) => shellRecord.translate?.committed(tabId),
-      onMainFrameUrlChanged: (tabId) => shellRecord.translate?.urlChanged(tabId),
-      onTabClosed: (tabId) => {
-        shellRecord.translate?.closed(tabId);
-        this.cancelPermissions(tabId, "page closed");
-      },
-      onNavigationError: () => {
-        if (!shellRecord.win.isDestroyed()) shellRecord.win.webContents.focus();
-      },
-      onPagePointer: (tabId, event) => {
-        if (shellRecord.elementPicker?.activeFor(tabId)) return;
-        if (event.type === "move") {
-          shellRecord.statusBubble?.pointerMoved(event.x, event.y);
-          shellRecord.translate?.pointerMoved(tabId, event.x, event.y, event.modifiers);
-        } else {
-          shellRecord.statusBubble?.pointerLeft();
-          shellRecord.translate?.pointerLeft();
-        }
-      },
-      interceptPageInput: {
-        mouse: (tabId, input) => shellRecord.elementPicker?.handleMouse(tabId, input) ?? false,
-        key: (tabId, input) => shellRecord.elementPicker?.handleKey(tabId, input) ?? false,
-      },
-      onSelection: (tabId, text, url) => sendToShell(IPC.TABS_SELECTION, tabId, text, url),
-      onTitle: (title) => {
-        // Chrome titles a window after its page; native fullscreen leaves the bar to the system.
-        if (win.isDestroyed() || win.isFullScreen()) return;
-        win.setTitle(title ? (temporary ? `${title} — ${t("临时窗口", "Temporary Window")}` : title) : windowTitle());
-      },
-    });
+    const tabs = new TabManager(this.tabOptionsFor(shellRecord, {
+      win, partition: options.partition, temporary, networkLog, consoleLog, onBrowserKey, sendToShell, windowTitle, isClosing: () => closing,
+    }));
     shellRecord.tabs = tabs;
     const elementPicker = shellRecord.elementPicker = new PageElementPicker(win, tabs, () => this.settings.blockedSites);
     // macOS hides the native traffic lights in native fullscreen. The renderer draws stand-ins in
@@ -1290,11 +1086,85 @@ export class ShellApp {
     // The shell preload is only for the app UI; site navigation belongs in TabManager views.
     win.webContents.on("will-frame-navigate", (event) => event.preventDefault());
     win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-    const sendToShell = (channel: string, ...args: unknown[]) => {
-      // Agent events can arrive after closing the last tab has destroyed the window.
-      if (!win.isDestroyed() && !win.webContents.isDestroyed()) win.webContents.send(channel, ...args);
-    };
     const windowId = win.webContents.id;
+    const agent = this.createShellAgent(shellRecord, { win, tabs, networkLog, consoleLog, elementPicker, sendToShell, temporary, windowId });
+    this.shells.set(windowId, shellRecord);
+    if (!this.lastFocusedShell || win.isFocused()) this.lastFocusedShell = shellRecord;
+    win.on("focus", () => {
+      this.lastFocusedShell = shellRecord;
+      this.rebuildMenu();
+    });
+    win.on("closed", () => {
+      shellRecord.browserMenu?.close();
+      shellRecord.siteInfo?.close();
+      shellRecord.statusBubble?.destroy();
+      shellRecord.translateBubble?.destroy();
+      shellRecord.tooltip?.destroy();
+      this.destroyBrowserMenuView(shellRecord);
+      this.destroyOmniboxPopup(shellRecord);
+      this.closingAgents.add(agent);
+      void agent.dispose().then(() => this.closingAgents.delete(agent));
+      this.shells.delete(windowId);
+      if (this.lastFocusedShell === shellRecord) this.lastFocusedShell = this.focusedShell();
+      this.plugins.forgetWindow(windowId);
+      this.rebuildMenu();
+    });
+
+    let previousMembership: string | undefined;
+    let focusedInternalContext: string | undefined;
+    tabs.onChange(() => {
+      if (win.isDestroyed()) return;
+      elementPicker.update();
+      const list = tabs.list() satisfies TabSummary[];
+      const active = list.find((tab) => tab.active);
+      // Chrome drops the bubble at once on a tab switch: the link belonged to the page that was in front.
+      if (active?.id !== previousActiveId) {
+        shellRecord.recordingTranslationShortcut = false;
+        shellRecord.pageMenuRequest = undefined;
+        this.areaCapture.cancel(win);
+        if (active && !active.loading && !active.navigationError) void shellRecord.translate?.documentReady(active.id);
+        shellRecord.statusBubble?.hide();
+        shellRecord.browserMenu?.close();
+      }
+      previousActiveId = active?.id;
+      if (shellRecord.siteInfo && (active?.navigationError || shellRecord.siteInfo.context !== `${active?.id}:${active?.url}`)) shellRecord.siteInfo.close();
+      const internalContext = active?.internalPage ? `${active.id}:${active.internalPage}` : undefined;
+      if (internalContext && internalContext !== focusedInternalContext) {
+        this.dismissOmniboxPopup(shellRecord);
+        win.webContents.focus();
+      }
+      focusedInternalContext = internalContext;
+      win.webContents.send(IPC.TABS_CHANGED, list);
+      const membership = JSON.stringify(list.map(({ id, pinned }) => [id, pinned]));
+      if (membership !== previousMembership) win.webContents.send(IPC.PLUGINS_CHANGED, this.pluginView(shellRecord));
+      previousMembership = membership;
+    });
+    const rendererUrl = process.env.ELECTRON_RENDERER_URL;
+    if (rendererUrl) await win.loadURL(rendererUrl);
+    else await win.loadFile(join(import.meta.dirname, "../renderer/index.html"));
+    const initialUrls = options.initialUrls?.length ? options.initialUrls : [HOME_URL];
+    for (let index = 0; index < initialUrls.length; index++) {
+      await tabs.create(initialUrls[index] ?? HOME_URL, { activate: index === initialUrls.length - 1 });
+    }
+    return shellRecord;
+  }
+
+  /** The page views' callbacks for one shell window: what a page view reports goes to the
+   * shell's renderer, to the translation overlay or to the app's own stores. */
+  /** The agent process and the translation overlay for one shell window: both drive the
+   * shell's page views and report to the shell's renderer. */
+  private createShellAgent(shellRecord: Shell, ctx: {
+    win: BrowserWindow;
+    tabs: TabManager;
+    networkLog: NetworkLog;
+    consoleLog: ConsoleLog;
+    elementPicker: PageElementPicker;
+    sendToShell: (channel: string, ...args: unknown[]) => void;
+    temporary: boolean;
+    /** This window's webContents id: the agent claims its conversations by it. */
+    windowId: number;
+  }): AgentProcess {
+    const { win, tabs, networkLog, consoleLog, elementPicker, sendToShell, temporary, windowId } = ctx;
     const agent = new AgentProcess({
       debuggingPort: this.debuggingPort,
       temporary,
@@ -1365,69 +1235,141 @@ export class ShellApp {
       },
       cache: temporary ? new Map() : this.translationCache,
     });
-    this.shells.set(windowId, shellRecord);
-    if (!this.lastFocusedShell || win.isFocused()) this.lastFocusedShell = shellRecord;
-    win.on("focus", () => {
-      this.lastFocusedShell = shellRecord;
-      this.rebuildMenu();
-    });
-    win.on("closed", () => {
-      shellRecord.browserMenu?.close();
-      shellRecord.siteInfo?.close();
-      shellRecord.statusBubble?.destroy();
-      shellRecord.translateBubble?.destroy();
-      shellRecord.tooltip?.destroy();
-      this.destroyBrowserMenuView(shellRecord);
-      this.destroyOmniboxPopup(shellRecord);
-      this.closingAgents.add(agent);
-      void agent.dispose().then(() => this.closingAgents.delete(agent));
-      this.shells.delete(windowId);
-      if (this.lastFocusedShell === shellRecord) this.lastFocusedShell = this.focusedShell();
-      this.plugins.forgetWindow(windowId);
-      this.rebuildMenu();
-    });
+    return agent;
+  }
 
-    let previousMembership: string | undefined;
-    let focusedInternalContext: string | undefined;
-    tabs.onChange(() => {
-      if (win.isDestroyed()) return;
-      elementPicker.update();
-      const list = tabs.list() satisfies TabSummary[];
-      const active = list.find((tab) => tab.active);
-      // Chrome drops the bubble at once on a tab switch: the link belonged to the page that was in front.
-      if (active?.id !== previousActiveId) {
-        shellRecord.recordingTranslationShortcut = false;
+  private tabOptionsFor(shellRecord: Shell, ctx: {
+    win: BrowserWindow;
+    partition: string;
+    temporary: boolean;
+    networkLog: NetworkLog;
+    consoleLog: ConsoleLog;
+    onBrowserKey: (event: Electron.Event, input: Electron.Input) => boolean;
+    sendToShell: (channel: string, ...args: unknown[]) => void;
+    windowTitle: () => string;
+    isClosing: () => boolean;
+  }): TabManagerOptions {
+    const { win, partition, temporary, networkLog, consoleLog, onBrowserKey, sendToShell, windowTitle, isClosing } = ctx;
+    return {
+      contentView: win.contentView,
+      partition,
+      // A task page's network policy also decides which icons the shell may fetch for it: the icon
+      // request is the host's own, so nothing else would apply the site's blocklist to it.
+      // Only web addresses serve a tab icon; a task page's icon must also not name a blocked host.
+      faviconAllowed: (contents, url) => {
+        const protocol = URL.parse(url)?.protocol;
+        if (protocol !== "http:" && protocol !== "https:") return false;
+        return !this.taskPagePolicies.has(contents.id) || !blockedTaskHost(url, this.settings.blockedSites);
+      },
+      // Tabbit names the group 任务：<conversation title>; without a title the strips fall back.
+      taskGroupName: (conversation) => {
+        const title = this.tasks.titleForSession(conversation);
+        if (title) return `任务：${title}`;
+        // An external CLI task's group is keyed by its task name (ADR 0028, B-075); the name stays
+        // resolvable past finish for the pages the task left behind in the group.
+        return shellRecord.agent && shellRecord.agent.cliGroupedTask(conversation) ? `任务：${conversation}` : undefined;
+      },
+      bounds: () => this.contentBounds(shellRecord),
+      onLayout: () => {
+        shellRecord.statusBubble?.layout();
+        shellRecord.translate?.layout();
+      },
+      engine: () => this.settings.searchEngine,
+      onVisit: (url, title) => this.history.record(url, title),
+      onContextMenu: (tabId, payload) => void this.showPageContextMenu(shellRecord, tabId, payload),
+      zoomLevel: (host) => this.zoom.get(host),
+      onZoomChange: (host, level) => this.zoom.set(host, level),
+      onFindResult: (result) => win.webContents.send(IPC.TABS_FIND_RESULT, result),
+      onReloadInternalPage: (page, tabId) => {
+        const channel = INTERNAL_PAGE_RELOAD[page];
+        if (channel) sendToShell(channel, tabId);
+      },
+      networkLog,
+      consoleLog,
+      onPageInteract: (pressedActivePage) => {
         shellRecord.pageMenuRequest = undefined;
-        this.areaCapture.cancel(win);
-        if (active && !active.loading && !active.navigationError) void shellRecord.translate?.documentReady(active.id);
-        shellRecord.statusBubble?.hide();
         shellRecord.browserMenu?.close();
-      }
-      previousActiveId = active?.id;
-      if (shellRecord.siteInfo && (active?.navigationError || shellRecord.siteInfo.context !== `${active?.id}:${active?.url}`)) shellRecord.siteInfo.close();
-      const internalContext = active?.internalPage ? `${active.id}:${active.internalPage}` : undefined;
-      if (internalContext && internalContext !== focusedInternalContext) {
-        this.dismissOmniboxPopup(shellRecord);
-        win.webContents.focus();
-      }
-      focusedInternalContext = internalContext;
-      win.webContents.send(IPC.TABS_CHANGED, list);
-      const membership = JSON.stringify(list.map(({ id, pinned }) => [id, pinned]));
-      if (membership !== previousMembership) win.webContents.send(IPC.PLUGINS_CHANGED, this.pluginView(shellRecord));
-      previousMembership = membership;
-    });
-    const rendererUrl = process.env.ELECTRON_RENDERER_URL;
-    if (rendererUrl) await win.loadURL(rendererUrl);
-    else await win.loadFile(join(import.meta.dirname, "../renderer/index.html"));
-    const initialUrls = options.initialUrls?.length ? options.initialUrls : [HOME_URL];
-    for (let index = 0; index < initialUrls.length; index++) {
-      await tabs.create(initialUrls[index] ?? HOME_URL, { activate: index === initialUrls.length - 1 });
-    }
-    return shellRecord;
+        shellRecord.translate?.closePanel();
+        shellRecord.translate?.dismissSelection();
+        this.dismissOmniboxPopup(shellRecord, pressedActivePage);
+      },
+      onPageScroll: () => {
+        shellRecord.translate?.pageScrolled();
+        shellRecord.translate?.scheduleViewport();
+      },
+      onPageLoaded: (tabId) => {
+        void shellRecord.translate?.documentReady(tabId);
+        // A stopped navigation (Esc) leaves the overlay's loading state stale.
+        shellRecord.translate?.refresh(tabId);
+      },
+      onPageSelectionGesture: (tabId) => shellRecord.translate?.selectionGesture(tabId),
+      onPageModifier: (tabId, input) => {
+        if (!input.isAutoRepeat && !input.isComposing) shellRecord.translate?.hoverKey(input.code === "Backquote" ? "Backquote" : input.key, input.type === "keyDown");
+        if (input.type === "keyUp" && (input.shift || input.key === "Shift" || (input.key.toLowerCase() === "a" && (input.meta || input.control)))) {
+          shellRecord.translate?.selectionGesture(tabId);
+        }
+        if (input.type === "keyDown" && input.key === "Escape") shellRecord.translate?.dismissSelection();
+      },
+      onPageKey: onBrowserKey,
+      beforeCloseLastTab: () => this.confirmLastWindowClose(),
+      onEmpty: () => {
+        if (!isClosing()) win.close();
+      },
+      onExtensionTabCreated: (contents) => this.chromeExtensions?.addTab(contents, win),
+      onExtensionTabActivated: (contents) => this.chromeExtensions?.selectTab(contents),
+      newTabOverride: () => temporary ? null : this.chromeExtensions?.newTabOverride() ?? null,
+      openExternal: (url, ask) => this.openExternal(url, ask),
+      requestAuth: (webContentsId, server, realm, answer) => this.requestAuth(webContentsId, server, realm, answer),
+      cancelAuth: (webContentsId) => this.cancelAuth(webContentsId),
+      taskHostEvent: (webContentsId, event) => this.notifyTaskHostEvent(webContentsId, event),
+      onTargetUrl: (url) => {
+        if (!shellRecord.elementPicker?.activeFor(shellRecord.tabs.activeTabId() ?? "")) shellRecord.statusBubble?.setUrl(url);
+      },
+      onMainFrameNavigated: (tabId) => {
+        if (tabId === shellRecord.tabs.activeTabId()) {
+          this.areaCapture.cancel(win);
+          shellRecord.browserMenu?.close();
+          // The link under the pointer belonged to the previous document; an internal page loaded
+          // into the same tab is drawn by the shell, which the native bubble would otherwise cover.
+          shellRecord.statusBubble?.hide();
+        }
+        shellRecord.translate?.navigated(tabId);
+        this.cancelPermissions(tabId, "navigated");
+      },
+      onPageCommitted: (tabId) => shellRecord.translate?.committed(tabId),
+      onMainFrameUrlChanged: (tabId) => shellRecord.translate?.urlChanged(tabId),
+      onTabClosed: (tabId) => {
+        shellRecord.translate?.closed(tabId);
+        this.cancelPermissions(tabId, "page closed");
+      },
+      onNavigationError: () => {
+        if (!shellRecord.win.isDestroyed()) shellRecord.win.webContents.focus();
+      },
+      onPagePointer: (tabId, event) => {
+        if (shellRecord.elementPicker?.activeFor(tabId)) return;
+        if (event.type === "move") {
+          shellRecord.statusBubble?.pointerMoved(event.x, event.y);
+          shellRecord.translate?.pointerMoved(tabId, event.x, event.y, event.modifiers);
+        } else {
+          shellRecord.statusBubble?.pointerLeft();
+          shellRecord.translate?.pointerLeft();
+        }
+      },
+      interceptPageInput: {
+        mouse: (tabId, input) => shellRecord.elementPicker?.handleMouse(tabId, input) ?? false,
+        key: (tabId, input) => shellRecord.elementPicker?.handleKey(tabId, input) ?? false,
+      },
+      onSelection: (tabId, text, url) => sendToShell(IPC.TABS_SELECTION, tabId, text, url),
+      onTitle: (title) => {
+        // Chrome titles a window after its page; native fullscreen leaves the bar to the system.
+        if (win.isDestroyed() || win.isFullScreen()) return;
+        win.setTitle(title ? (temporary ? `${title} — ${t("临时窗口", "Temporary Window")}` : title) : windowTitle());
+      },
+    };
   }
 
   /** Stack the toolbar menu over native pages without changing their bounds or visibility. */
-  private async popupBrowserMenu(owner: Shell, right: unknown, bottom: unknown, focusLast: unknown, canFindInPage: unknown, pointerOpen: unknown): Promise<BrowserMenuResult> {
+  async popupBrowserMenu(owner: Shell, right: unknown, bottom: unknown, focusLast: unknown, canFindInPage: unknown, pointerOpen: unknown): Promise<BrowserMenuResult> {
     const anchor = finitePoint(right, bottom);
     if (!anchor || owner.browserMenu) return null;
     const { win, tabs } = owner;
@@ -1587,12 +1529,7 @@ export class ShellApp {
       win.contentView.addChildView(view);
       record.attached = true;
     }
-    const rendererUrl = process.env.ELECTRON_RENDERER_URL;
-    const query = { view: "browser-menu" };
-    const load = rendererUrl
-      ? contents.loadURL(new URL("?view=browser-menu", rendererUrl).href)
-      : contents.loadFile(join(import.meta.dirname, "../renderer/index.html"), { query });
-    void load.catch((error: unknown) => {
+    void loadOverlayView(contents, { view: "browser-menu" }).catch((error: unknown) => {
       console.error("browser menu view failed to load", error);
       if (owner.browserMenuView === record) this.destroyBrowserMenuView(owner, error instanceof Error ? error : new Error(String(error)));
     });
@@ -1649,7 +1586,7 @@ export class ShellApp {
     return shell.tabs.create(HOME_URL, { atIndex: shell.tabs.indexOf(shell.tabs.activeTabId() ?? "") + 1 });
   }
 
-  private temporaryPartition(): string {
+  temporaryPartition(): string {
     return `pibrowser-temp-${randomUUID()}`;
   }
 
@@ -1667,7 +1604,7 @@ export class ShellApp {
   }
 
   /** Site info must be stacked above the tab's native view, not merely above the shell DOM. */
-  private async toggleSiteInfo(owner: Shell, tabId: unknown, url: unknown, x: unknown, y: unknown): Promise<void> {
+  async toggleSiteInfo(owner: Shell, tabId: unknown, url: unknown, x: unknown, y: unknown): Promise<void> {
     owner.translate?.closePanel();
     const { win, tabs } = owner;
     if (typeof tabId !== "string" || typeof url !== "string" || typeof x !== "number" || typeof y !== "number" ||
@@ -1732,14 +1669,7 @@ export class ShellApp {
     });
     notify({ open: true });
     try {
-      const rendererUrl = process.env.ELECTRON_RENDERER_URL;
-      if (rendererUrl) {
-        const target = new URL(rendererUrl);
-        for (const [key, value] of Object.entries(query)) target.searchParams.set(key, value);
-        await contents.loadURL(target.href);
-      } else {
-        await contents.loadFile(join(import.meta.dirname, "../renderer/index.html"), { query });
-      }
+      await loadOverlayView(contents, query);
       if (owner.siteInfo !== popup || win.isDestroyed()) return;
       win.contentView.addChildView(view);
       contents.focus();
@@ -1752,7 +1682,7 @@ export class ShellApp {
    * view covers regardless of DOM z-order. It therefore lives in its own native view stacked above the
    * tab views. The shell keeps the rows, the selection and keyboard focus; this process places the view
    * and relays the view's pointer intent back by row index, dropping reports about rows it no longer shows. */
-  private async setOmniboxPopup(owner: Shell, input: unknown): Promise<void> {
+  async setOmniboxPopup(owner: Shell, input: unknown): Promise<void> {
     const state = parseOmniboxPopupState(input);
     const { win } = owner;
     if (win.isDestroyed()) return;
@@ -1782,13 +1712,7 @@ export class ShellApp {
       });
       try {
         // The view query marks this target in CDP /json/list, like every other hidden shell view.
-        const query = { view: "omnibox-popup" };
-        const rendererUrl = process.env.ELECTRON_RENDERER_URL;
-        if (rendererUrl) {
-          const target = new URL(rendererUrl);
-          for (const [key, value] of Object.entries(query)) target.searchParams.set(key, value);
-          await contents.loadURL(target.href);
-        } else await contents.loadFile(join(import.meta.dirname, "../renderer/index.html"), { query });
+        await loadOverlayView(contents, { view: "omnibox-popup" });
       } catch {
         this.destroyOmniboxPopup(owner);
         return;
@@ -1830,7 +1754,7 @@ export class ShellApp {
 
   /** A press on the active page ends address editing even if there are no suggestions. A native
    * focus event by itself can come from a background view attaching and only dismisses open suggestions. */
-  private dismissOmniboxPopup(owner: Shell, pressedActivePage = false): void {
+  dismissOmniboxPopup(owner: Shell, pressedActivePage = false): void {
     if (!pressedActivePage && !owner.omniboxPopup?.state) return;
     this.hideOmniboxPopup(owner);
     if (!owner.win.isDestroyed()) owner.win.webContents.send(IPC.SHELL_OMNIBOX_POPUP_DISMISS);
@@ -1852,7 +1776,7 @@ export class ShellApp {
 
   /** Relays one pointer report from the suggestions view to the shell, unless the shell has since
    * changed the rows (a different `version`), so a click can never land on a row the user did not see. */
-  private relayOmniboxPopupIntent(event: Electron.IpcMainEvent, channel: string, version: unknown, index: unknown, disposition?: unknown): void {
+  relayOmniboxPopupIntent(event: Electron.IpcMainEvent, channel: string, version: unknown, index: unknown, disposition?: unknown): void {
     const owner = this.shellForOmniboxPopup(event.sender.id);
     const state = owner?.omniboxPopup?.state;
     if (!owner || !state || version !== state.version) return;
@@ -1869,13 +1793,13 @@ export class ShellApp {
       channel === IPC.SHELL_OMNIBOX_POPUP_SWITCH) owner.win.webContents.focus();
   }
 
-  private shellFor(senderId: number): Shell {
+  shellFor(senderId: number): Shell {
     const found = this.shells.get(senderId);
     if (!found) throw new Error("unknown window");
     return found;
   }
 
-  private pluginView(shell: Shell): PluginView {
+  pluginView(shell: Shell): PluginView {
     return this.plugins.view(!shell.temporary);
   }
 
@@ -1887,7 +1811,7 @@ export class ShellApp {
     }
   }
 
-  private runPlugin(shell: Shell, action: unknown, target?: unknown): Promise<PluginResult> {
+  runPlugin(shell: Shell, action: unknown, target?: unknown): Promise<PluginResult> {
     if (shell.temporary || shell.win.isDestroyed()) return Promise.resolve({ ok: false, error: "此窗口不支持插件" });
     return this.plugins.run(shell.win.webContents.id, () => shell.win.isDestroyed() ? undefined : shell.tabs.list(), action, target);
   }
@@ -1905,7 +1829,7 @@ export class ShellApp {
     return this.chromeExtensions;
   }
 
-  private async readyExtensionHost(): Promise<ChromeExtensionHost> {
+  async readyExtensionHost(): Promise<ChromeExtensionHost> {
     await this.chromeExtensionsReady;
     return this.extensionHost();
   }
@@ -1981,7 +1905,7 @@ export class ShellApp {
 
   /** The native tab context menu (C3), at the mouse position, acting on one tab. Trusted product
    * providers can contribute bounded presentation items; only their opaque selection id returns. */
-  private popupTabMenu(shell: Shell, id: string, contributed?: unknown): Promise<string | null> {
+  popupTabMenu(shell: Shell, id: string, contributed?: unknown): Promise<string | null> {
     const tab = shell.tabs.tab(id);
     if (!tab) return Promise.resolve(null);
     const contributedItems = contributed === undefined ? [] : parseProductMenuItems(contributed);
@@ -2140,7 +2064,7 @@ export class ShellApp {
 
   /** A tab strip drag that ends off every window gives the tab a window of its own there, as in
    * Chrome; one that ends on another window moves the tab into that window. */
-  private async dropTab(shell: Shell, id: unknown, x: unknown, y: unknown): Promise<void> {
+  async dropTab(shell: Shell, id: unknown, x: unknown, y: unknown): Promise<void> {
     if (typeof id !== "string" || typeof x !== "number" || typeof y !== "number") return;
     const target = [...this.shells.values()].find((candidate) => {
       if (candidate.win.isDestroyed()) return false;
@@ -2160,7 +2084,7 @@ export class ShellApp {
    * navigation lands on — unless the shell itself draws that surface (an internal page, the error
    * page of a failed navigation) or covers the page area with a window overlay (the history
    * panel); then the keyboard stays with the shell. A background tab keeps it with the address bar. */
-  private async navigateFromOmnibox(shell: Shell, input: string, disposition: unknown): Promise<TabSummary | void> {
+  async navigateFromOmnibox(shell: Shell, input: string, disposition: unknown): Promise<TabSummary | void> {
     const { url } = resolveInput(input, this.settings.searchEngine);
     if (disposition === "new-window") {
       const target = await this.openWindow({ partition: shell.partition, initialUrls: [url] });
@@ -2230,7 +2154,7 @@ export class ShellApp {
   }
 
   /** Shift-Cmd-V: the clipboard's address or search opens in the active tab. */
-  private async pasteAndGo(shell: Shell): Promise<void> {
+  async pasteAndGo(shell: Shell): Promise<void> {
     const text = (await clipboard.readText()).trim();
     if (text) await this.navigateFromOmnibox(shell, text, undefined);
   }
@@ -2240,7 +2164,7 @@ export class ShellApp {
     void target.tabs.navigateUrl(url);
   }
 
-  private async downloadAction(id: number, action: string): Promise<void> {
+  async downloadAction(id: number, action: string): Promise<void> {
     const row = this.downloads.get(id);
     if (!row) throw new Error("Download record not found");
     switch (action) {
@@ -2267,7 +2191,7 @@ export class ShellApp {
     }
   }
 
-  private async settingsView(): Promise<AppSettingsView> {
+  async settingsView(): Promise<AppSettingsView> {
     const hasApiKeys: Record<string, boolean> = {};
     for (const providerId of this.settingsStore.listStoredKeys()) hasApiKeys[providerId] = true;
     if (process.env.DEEPSEEK_API_KEY) hasApiKeys.deepseek = true;
@@ -2300,7 +2224,7 @@ export class ShellApp {
   }
 
   /** Pushes committed preferences to workers. A refresh failure does not roll back the disk write. */
-  private async refreshAgentSettings(): Promise<void> {
+  async refreshAgentSettings(): Promise<void> {
     const refreshed = await Promise.allSettled([...this.shells.values()].map((shell) => shell.agent.updateSettings()));
     for (const result of refreshed) {
       if (result.status === "rejected") console.error("[agent] could not refresh settings");
@@ -2308,7 +2232,7 @@ export class ShellApp {
   }
 
   /** Omnibox dropdown rows (D4): history matches, answered instantly without network. */
-  private omniboxSuggest(query: string): OmniboxSuggestion[] {
+  omniboxSuggest(query: string): OmniboxSuggestion[] {
     const text = query.trim();
     if (!text) return [];
     return this.history.search(text, 5).map((entry) => ({
@@ -2321,7 +2245,7 @@ export class ShellApp {
 
   /** The search engine's suggestions for the same input. Chrome shows the engine on the first
    * suggestion only ("... - Microsoft Bing 搜索"), whether or not the input reads as an address. */
-  private async omniboxSearchSuggest(query: string): Promise<OmniboxSuggestion[]> {
+  async omniboxSearchSuggest(query: string): Promise<OmniboxSuggestion[]> {
     const text = query.trim();
     if (!text) return [];
     const engine = this.settings.searchEngine;
@@ -2331,7 +2255,7 @@ export class ShellApp {
   }
 
   /** The omnibox right-click menu (D5): act on the clipboard, Chrome-style. */
-  private async popupOmniboxMenu(shell: Shell): Promise<void> {
+  async popupOmniboxMenu(shell: Shell): Promise<void> {
     const text = (await clipboard.readText()).trim();
     const resolved = text ? resolveInput(text, this.settings.searchEngine) : null;
     const menu = Menu.buildFromTemplate([
@@ -2352,7 +2276,7 @@ export class ShellApp {
   }
 
   /** The reload button's menu (D6). */
-  private popupReloadMenu(shell: Shell): void {
+  popupReloadMenu(shell: Shell): void {
     const menu = Menu.buildFromTemplate([
       { label: t("正常重新加载", "Normal Reload"), click: () => shell.tabs.reload() },
       { label: t("强制重新加载", "Hard Reload"), click: () => shell.tabs.hardReload() },
@@ -2364,7 +2288,7 @@ export class ShellApp {
   /** Generic native menus let trusted product plugins stay inside the shell without React overlays
    * crossing the native page view. The host validates presentation data but knows nothing about
    * the plugin's business model or the meaning of the returned selection. */
-  private popupProductMenu(shell: Shell, value: unknown): Promise<string | null> {
+  popupProductMenu(shell: Shell, value: unknown): Promise<string | null> {
     const request = parseProductMenu(value);
     let selected: string | null = null;
     const menu = Menu.buildFromTemplate(this.productMenuTemplate(request.items, (itemId) => { selected = itemId; }));
@@ -2394,7 +2318,7 @@ export class ShellApp {
   }
 
   /** The renderer-facing view: the registry plus each project's local-task count. */
-  private projectsView(): ProjectsView {
+  projectsView(): ProjectsView {
     const snapshot = this.projects.view();
     const counts = new Map<string, number>();
     const lastTaskAt = new Map<string, string>();
@@ -2410,13 +2334,13 @@ export class ShellApp {
     };
   }
 
-  private publishProjects(): ProjectsView {
+  publishProjects(): ProjectsView {
     const view = this.projectsView();
     for (const { win } of this.shells.values()) win.webContents.send(IPC.PROJECTS_CHANGED, view);
     return view;
   }
 
-  private async resolvePromptProject(projectId: string, conversationFile?: string): Promise<ProjectRef | null> {
+  async resolvePromptProject(projectId: string, conversationFile?: string): Promise<ProjectRef | null> {
     try {
       return await this.projects.resolve(projectId);
     } catch (error) {
@@ -2451,7 +2375,7 @@ export class ShellApp {
   }
 
   /** Releases the idle session across windows after the store accepts deletion. */
-  private deleteConversation(id: string): { sessionFile: string | null } | null {
+  deleteConversation(id: string): { sessionFile: string | null } | null {
     const sessionFile = this.tasks.conversationSessionFile(id);
     if (sessionFile) {
       if (!this.isManagedSessionFile(sessionFile)) throw new Error("refusing to delete a session file outside the agent session directory");
@@ -2473,7 +2397,7 @@ export class ShellApp {
   }
 
   /** The task boundary selects both the pi prefix and the task records copied to history. */
-  private async forkConversation(agent: AgentProcess, sessionFile: string, boundary?: HistoryForkBoundary): Promise<ConversationDetail | null> {
+  async forkConversation(agent: AgentProcess, sessionFile: string, boundary?: HistoryForkBoundary): Promise<ConversationDetail | null> {
     const source = resolve(sessionFile);
     if (!this.isManagedSessionFile(source)) throw new Error("refusing to fork a session file outside the agent session directory");
     this.assertConversationIdle(source);
@@ -2501,713 +2425,33 @@ export class ShellApp {
   }
 
   private registerIpc(): void {
-    // Per-window handlers resolve the window from the sender.
-    const perWindow = <T>(fn: (shell: Shell, ...args: unknown[]) => T | Promise<T>) =>
-      (event: Electron.IpcMainInvokeEvent, ...args: unknown[]) => fn(this.shellFor(event.sender.id), ...args);
-
-    const companionSettings = <T>(fn: (...args: unknown[]) => T | Promise<T>) =>
-      (event: Electron.IpcMainInvokeEvent, ...args: unknown[]) => {
-        const owner = this.shellFor(event.sender.id);
-        if (owner.temporary || event.senderFrame !== event.sender.mainFrame) throw new Error(t("请在普通窗口管理手机连接。", "Manage mobile connection in a regular window."));
-        return fn(...args);
-      };
-    ipcMain.handle(IPC.COMPANION_GET, companionSettings(() => this.companion.view()));
-    ipcMain.handle(IPC.COMPANION_ENABLE, companionSettings((endpoint, accessKey) => this.companion.enable(endpoint, accessKey)));
-    ipcMain.handle(IPC.COMPANION_DISABLE, companionSettings(() => this.companion.disable()));
-    ipcMain.handle(IPC.COMPANION_INVITE, companionSettings(() => this.companion.invite()));
-    ipcMain.handle(IPC.COMPANION_COPY_INVITE, companionSettings(() => this.companion.copyInvitation((link) => clipboard.writeText(link))));
-    ipcMain.handle(IPC.COMPANION_DECIDE, companionSettings((comparison, allow) => this.companion.decide(comparison, allow)));
-    ipcMain.handle(IPC.COMPANION_REVOKE, companionSettings((id) => this.companion.revoke(id)));
-
-    const pluginWindow = (event: Electron.IpcMainInvokeEvent): Shell => {
-      const owner = this.shellFor(event.sender.id);
-      if (event.senderFrame !== event.sender.mainFrame) throw new Error("plugins require the shell's main frame");
-      return owner;
-    };
-    const scheduleWindow = (event: Electron.IpcMainInvokeEvent): Shell => {
-      const owner = this.shellFor(event.sender.id);
-      if (owner.temporary || event.senderFrame !== event.sender.mainFrame) throw new Error(t("请在普通窗口管理定时任务。", "Manage scheduled tasks in a regular window."));
-      return owner;
-    };
-    const translationWindow = (event: Electron.IpcMainInvokeEvent) => {
-      const owner = this.shellFor(event.sender.id);
-      if (event.senderFrame !== event.sender.mainFrame || !owner.translate) throw new Error("translation requires the shell's main frame");
-      return { owner, translate: owner.translate };
-    };
-    const quickIsOpen = (owner: Shell, id: unknown): id is string =>
-      typeof id === "string" && owner.tabs.list().some((tab) => tab.id === id && tab.internalPage === "quick-translate");
-    ipcMain.handle(IPC.TRANSLATION_TOGGLE_PANEL, (event, tabId: unknown, right: unknown, top: unknown) => {
-      const { owner, translate } = translationWindow(event);
-      const anchor = finitePoint(right, top);
-      if (typeof tabId !== "string" || !anchor || owner.tabs.activeTabId() !== tabId || blockedTaskHost(owner.tabs.urlForTab(tabId), this.settings.blockedSites)) return;
-      owner.browserMenu?.close();
-      owner.siteInfo?.close();
-      owner.tooltip?.hide();
-      this.dismissOmniboxPopup(owner);
-      translate.togglePanel(tabId, anchor[0], anchor[1]);
-    });
-    ipcMain.handle(IPC.TRANSLATION_CLOSE_PANEL, (event) => translationWindow(event).translate.closePanel());
-    ipcMain.handle(IPC.TRANSLATION_OPEN, (event, page: unknown) => {
-      const { owner } = translationWindow(event);
-      if (page !== "translation" && page !== "quick-translate") throw new Error("unknown translation page");
-      return owner.tabs.openInternalPage(page);
-    });
-    ipcMain.handle(IPC.TRANSLATION_NAVIGATE, (event, tabId: unknown, section: unknown) => {
-      const { owner } = translationWindow(event);
-      if (typeof tabId !== "string" || !isTranslationSection(section)) return;
-      return owner.tabs.navigateTranslation(tabId, section);
-    });
-    ipcMain.on(IPC.TRANSLATION_RECORD_SHORTCUT, (event, active: unknown) => {
-      const owner = this.shells.get(event.sender.id);
-      if (!owner || event.senderFrame !== event.sender.mainFrame) return;
-      const tabId = owner.tabs.activeTabId();
-      owner.recordingTranslationShortcut = active === true && !!tabId && internalPageForUrl(owner.tabs.urlForTab(tabId)) === "translation";
-    });
-    ipcMain.handle(IPC.TRANSLATION_PREFERENCES, (event) => ({ ...this.settings.translation, defaultTarget: translationWindow(event).translate.defaultTarget() }));
-    ipcMain.handle(IPC.TRANSLATION_SAVE_PREFERENCES, (event, update: unknown) => {
-      translationWindow(event);
-      return this.updateTranslationPreferences(() => update);
-    });
-    ipcMain.handle(IPC.TRANSLATION_EDIT_LIST, (event, change: unknown) => {
-      translationWindow(event);
-      return this.updateTranslationPreferences((current) => editTranslationList(change, current));
-    });
-    ipcMain.handle(IPC.TRANSLATION_CLEAR_CACHE, (event) => {
-      translationWindow(event);
-      this.translationCache.clear();
-      for (const owner of this.shells.values()) owner.translate?.clearCache();
-    });
-    ipcMain.handle(IPC.TRANSLATION_DETECT, (event, text: unknown) => {
-      translationWindow(event);
-      return typeof text === "string" ? detectTranslationLanguage(text) : null;
-    });
-    ipcMain.handle(IPC.TRANSLATION_QUICK, (event, tabId: unknown, request: unknown) => {
-      const { owner, translate } = translationWindow(event);
-      if (!quickIsOpen(owner, tabId)) return { ok: false, error: t("快速翻译页已关闭", "The quick translation tab has closed") };
-      return translate.quickTranslate(tabId, request, (progress) => {
-        if (!owner.win.isDestroyed()) owner.win.webContents.send(IPC.TRANSLATION_QUICK_PROGRESS, progress);
-      });
-    });
-    ipcMain.handle(IPC.TRANSLATION_QUICK_CANCEL, (event, tabId: unknown, id: unknown) => {
-      const { translate } = translationWindow(event);
-      if (typeof tabId === "string") translate.cancelQuick(tabId, id);
-    });
-    ipcMain.handle(IPC.TRANSLATION_COPY, async (event, text: unknown) => {
-      translationWindow(event);
-      if (typeof text !== "string" || text.length > TRANSLATION_LIMIT * 6) throw new Error("invalid translation clipboard content");
-      await clipboard.writeText(text);
-    });
-    ipcMain.handle(IPC.SCHEDULED_TASKS_OPEN, (event) => scheduleWindow(event).tabs.openInternalPage("scheduled-tasks"));
-    ipcMain.handle(IPC.SCHEDULED_TASKS_LIST, (event) => { scheduleWindow(event); return this.scheduledTasks.list(); });
-    ipcMain.handle(IPC.SCHEDULED_TASKS_SAVE, (event, id: unknown, draft: unknown) => { scheduleWindow(event); this.scheduledTasks.save(id, draft); });
-    ipcMain.handle(IPC.SCHEDULED_TASKS_PAUSE, (event, id: unknown, paused: unknown) => { scheduleWindow(event); this.scheduledTasks.setPaused(id, paused); });
-    ipcMain.handle(IPC.SCHEDULED_TASKS_REMOVE, (event, id: unknown) => { scheduleWindow(event); this.scheduledTasks.remove(id); });
-    ipcMain.handle(IPC.SCHEDULED_TASKS_RUN, (event, id: unknown) => {
-      const owner = scheduleWindow(event);
-      this.scheduledTasks.runNow(id, (task) => this.runScheduledTask(owner, task));
-    });
-    ipcMain.handle(IPC.SCHEDULED_TASKS_STOP, (event, id: unknown) => { scheduleWindow(event); this.scheduledTasks.stop(id); });
-    ipcMain.handle(IPC.PLUGINS_VIEW, (event) => this.pluginView(pluginWindow(event)));
-    ipcMain.handle(IPC.PLUGINS_RUN, (event, action: unknown, target: unknown) => this.runPlugin(pluginWindow(event), action, target));
-    ipcMain.handle(IPC.PLUGINS_INSTALL, async (event): Promise<PluginResult | null> => {
-      const owner = pluginWindow(event);
-      if (owner.temporary) return { ok: false, error: "临时窗口不支持安装插件" };
-      const selected = await dialog.showOpenDialog(owner.win, { title: "安装本地插件：选择包含 plugin.json 的目录", properties: ["openDirectory"] });
-      const path = selected.filePaths[0];
-      return selected.canceled || !path || owner.win.isDestroyed() ? null : this.plugins.install(path);
-    });
-    ipcMain.handle(IPC.PLUGINS_ENABLE, (event, id: unknown, enabled: unknown) => pluginWindow(event).temporary
-      ? { ok: false, error: "临时窗口不能管理插件" } : this.plugins.setEnabled(id, enabled));
-    ipcMain.handle(IPC.PLUGINS_UNINSTALL, (event, id: unknown) => pluginWindow(event).temporary
-      ? { ok: false, error: "临时窗口不能管理插件" } : this.plugins.uninstall(id));
-
-    const extensionWindow = (event: Electron.IpcMainInvokeEvent): Shell => {
-      const owner = pluginWindow(event);
-      if (owner.temporary) throw new Error("临时窗口不加载或管理 Chrome 扩展");
-      return owner;
-    };
-    ipcMain.handle(IPC.CHROME_EXTENSIONS_VIEW, async (event) => {
-      const owner = pluginWindow(event);
-      return (await this.readyExtensionHost()).view(!owner.temporary);
-    });
-    ipcMain.handle(IPC.CHROME_EXTENSIONS_OPEN_TAB, perWindow((s) => s.tabs.openInternalPage("extensions")));
-    ipcMain.handle(IPC.CHROME_EXTENSIONS_RELOAD, perWindow((s, tabId) => s.win.webContents.send(IPC.CHROME_EXTENSIONS_RELOAD, tabId)));
-    ipcMain.handle(IPC.CHROME_EXTENSIONS_INSTALL, async (event) => {
-      const owner = extensionWindow(event);
-      const selected = await dialog.showOpenDialog(owner.win, {
-        title: "安装 Chrome 扩展：选择包含 manifest.json 的目录",
-        properties: ["openDirectory"],
-      });
-      const path = selected.filePaths[0];
-      if (selected.canceled || !path || owner.win.isDestroyed()) return null;
-      const host = await this.readyExtensionHost();
-      const installed = await host.installUnpacked(owner.win, path);
-      return installed ? host.view(true) : null;
-    });
-    ipcMain.handle(IPC.CHROME_EXTENSIONS_ENABLE, async (event, id: unknown, enabled: unknown) => {
-      extensionWindow(event);
-      if (typeof enabled !== "boolean") throw new Error("扩展启用状态必须是布尔值");
-      const host = await this.readyExtensionHost();
-      await host.setEnabled(id, enabled);
-      return host.view(true);
-    });
-    ipcMain.handle(IPC.CHROME_EXTENSIONS_UNINSTALL, async (event, id: unknown) => {
-      const owner = extensionWindow(event);
-      const host = await this.readyExtensionHost();
-      await host.uninstall(owner.win, id);
-      return host.view(true);
-    });
-    ipcMain.handle(IPC.CHROME_EXTENSIONS_OPTIONS, async (event, id: unknown) => {
-      const owner = extensionWindow(event);
-      const host = await this.readyExtensionHost();
-      if (!owner.win.isDestroyed()) await host.openOptions(id, owner.win.id);
-    });
-    ipcMain.handle(IPC.CHROME_EXTENSIONS_OPEN_STORE, async (event) => {
-      const owner = extensionWindow(event);
-      const view = await (await this.readyExtensionHost()).view(true);
-      if (!owner.win.isDestroyed()) await owner.tabs.create(view.storeUrl);
-    });
-
-    ipcMain.handle(IPC.TABS_LIST, perWindow((s) => s.tabs.list()));
-    ipcMain.handle(IPC.TABS_CREATE, perWindow((s, url) => s.tabs.create(typeof url === "string" && url ? url : HOME_URL)));
-    ipcMain.handle(IPC.TABS_OPEN_WORKSPACE, perWindow((s) => s.tabs.create(HOME_URL, { useNewTabOverride: false })));
-    ipcMain.handle(IPC.TABS_ACTIVATE, perWindow((s, id) => s.tabs.activate(String(id))));
-    ipcMain.handle(IPC.TABS_OPEN_TASK_GROUP, perWindow((s, conversationId) => {
-      if (typeof conversationId !== "string" || !conversationId) throw new Error("openTaskGroupPage expects the conversation's session file");
-      return s.tabs.openTaskGroupPage(conversationId);
-    }));
-    ipcMain.handle(IPC.TABS_CLOSE, perWindow((s, id) => s.tabs.close(String(id))));
-    ipcMain.handle(IPC.TABS_NAVIGATE, perWindow((s, input, disposition) => this.navigateFromOmnibox(s, String(input), disposition)));
-    ipcMain.handle(IPC.TABS_DRAG_END, perWindow((s, id, x, y) => this.dropTab(s, id, x, y)));
-    ipcMain.handle(IPC.SHELL_PASTE_AND_GO, perWindow((s) => this.pasteAndGo(s)));
-    ipcMain.handle(IPC.TABS_BACK, perWindow((s) => s.tabs.back()));
-    ipcMain.handle(IPC.TABS_FORWARD, perWindow((s) => s.tabs.forward()));
-    ipcMain.handle(IPC.TABS_RELOAD, perWindow((s) => s.tabs.reload()));
-    ipcMain.handle(IPC.TABS_ALLOW_INSECURE_HOST, (event, url) => {
-      // Only the shell window whose active tab currently shows this exact bypassable certificate
-      // error may grant the host (ADR 0036): no trusting arbitrary hosts off a bare URL.
-      const shellRecord = [...this.shells.values()].find((s) => s.win.webContents.id === event.sender.id);
-      const error = shellRecord?.tabs.activeNavigationError();
-      const pageUrl = String(url);
-      let https = false;
-      try { https = new URL(pageUrl).protocol === "https:"; } catch { /* rejected below */ }
-      if (error?.certificate !== true || error.url !== pageUrl || !https) return;
-      this.allowInsecureHost(pageUrl);
-    });
-    ipcMain.handle(IPC.TABS_REOPEN_CLOSED, perWindow((s) => s.tabs.reopenClosedTab()));
-    ipcMain.handle(IPC.TABS_DUPLICATE, perWindow((s, id) => s.tabs.duplicate(String(id))));
-    ipcMain.handle(IPC.TABS_MOVE, perWindow((s, id, toIndex) => s.tabs.moveTab(String(id), Number(toIndex))));
-    ipcMain.handle(IPC.TABS_TOGGLE_PIN, perWindow((s, id) => s.tabs.togglePin(String(id))));
-    ipcMain.handle(IPC.TABS_TOGGLE_MUTE_SITE, perWindow((s, id) => s.tabs.toggleMuteSite(String(id))));
-    ipcMain.handle(IPC.TABS_CLOSE_OTHERS, perWindow((s, id) => s.tabs.closeOthers(String(id))));
-    ipcMain.handle(IPC.TABS_CLOSE_BELOW, perWindow((s, id) => s.tabs.closeTabsBelow(String(id))));
-    ipcMain.handle(IPC.TABS_ZOOM_IN, perWindow((s) => s.tabs.zoomIn()));
-    ipcMain.handle(IPC.TABS_ZOOM_OUT, perWindow((s) => s.tabs.zoomOut()));
-    ipcMain.handle(IPC.TABS_ZOOM_RESET, perWindow((s) => s.tabs.zoomReset()));
-    ipcMain.handle(IPC.OMNIBOX_SUGGEST, (_e, query: string) => this.omniboxSuggest(String(query)));
-    ipcMain.handle(IPC.OMNIBOX_SEARCH_SUGGEST, (_e, query: string) => this.omniboxSearchSuggest(String(query)));
-    ipcMain.handle(IPC.OMNIBOX_REMOVE_HISTORY, (_e, id: number) => this.history.remove(Number(id)));
-    ipcMain.handle(IPC.SHELL_NEW_TAB_SEARCH_SUGGEST, perWindow((s, tabId, draft) => {
-      if (typeof draft !== "string" || draft.length > 256 || typeof tabId !== "string" || tabId !== s.tabs.activeTabId()) return [];
-      if (s.tabs.urlForTab(tabId) !== HOME_URL) return [];
-      return fetchSuggestions(draft, "bing", 2);
-    }));
-    ipcMain.handle(IPC.SHELL_POPUP_OMNIBOX_MENU, perWindow((s) => this.popupOmniboxMenu(s)));
-    ipcMain.handle(IPC.SHELL_POPUP_RELOAD_MENU, perWindow((s) => this.popupReloadMenu(s)));
-    ipcMain.handle(IPC.SHELL_TOGGLE_SITE_INFO, perWindow((s, tabId, url, x, y) => this.toggleSiteInfo(s, tabId, url, x, y)));
-    ipcMain.handle(IPC.SHELL_DISMISS_SITE_INFO, perWindow((s) => s.siteInfo?.close()));
-    ipcMain.handle(IPC.SHELL_SET_OMNIBOX_POPUP, perWindow((s, state) => this.setOmniboxPopup(s, state)));
-    // A press in the suggestions view moves native keyboard focus to it; the shell keeps editing, so
-    // focus goes straight back and the shell is told the blur was only that. The same holds when the
-    // view of a background tab the address bar just opened takes the native focus as it attaches:
-    // only that recorded bounce answers "background" — any other blur (a click in the page, a
-    // switch to another window) belongs to the user and keeps its usual meaning.
-    ipcMain.handle(IPC.SHELL_RESOLVE_OMNIBOX_BLUR, perWindow((s): "popup" | "background" | "other" => {
-      if (!s.omniboxPopup?.state || !s.omniboxPopup.view.webContents.isFocused()) {
-        const bounced = s.backgroundOpen?.bounced === true;
-        s.backgroundOpen = undefined;
-        return bounced ? "background" : "other";
-      }
-      if (!s.win.isDestroyed()) s.win.webContents.focus();
-      return "popup";
-    }));
-    ipcMain.on(IPC.UI_LANGUAGE, (event) => { event.returnValue = uiLanguage(); });
-    ipcMain.on(IPC.OMNIBOX_POPUP_HOVER, (event, version, index) => this.relayOmniboxPopupIntent(event, IPC.SHELL_OMNIBOX_POPUP_HOVER, version, index));
-    ipcMain.on(IPC.OMNIBOX_POPUP_CHOOSE, (event, version, index, disposition) => this.relayOmniboxPopupIntent(event, IPC.SHELL_OMNIBOX_POPUP_CHOOSE, version, index, disposition));
-    ipcMain.on(IPC.OMNIBOX_POPUP_REMOVE, (event, version, index) => this.relayOmniboxPopupIntent(event, IPC.SHELL_OMNIBOX_POPUP_REMOVE, version, index));
-    ipcMain.on(IPC.OMNIBOX_POPUP_SWITCH, (event, version, index) => this.relayOmniboxPopupIntent(event, IPC.SHELL_OMNIBOX_POPUP_SWITCH, version, index));
-    ipcMain.handle(IPC.TABS_FIND, perWindow((s, text, forward) => s.tabs.find(String(text), Boolean(forward))));
-    ipcMain.handle(IPC.TABS_FIND_STOP, perWindow((s) => s.tabs.stopFind()));
-    ipcMain.handle(IPC.BROWSER_HISTORY_LIST, () => this.history.list());
-    ipcMain.handle(IPC.BROWSER_HISTORY_REMOVE, (_e, id: number) => this.history.remove(Number(id)));
-    ipcMain.handle(IPC.BROWSER_HISTORY_CLEAR, () => this.history.clear());
-    ipcMain.handle(IPC.BROWSER_HISTORY_OPEN_TAB, perWindow((s) => s.tabs.openInternalPage("history")));
-    ipcMain.handle(IPC.BROWSER_HISTORY_RELOAD, perWindow((s, tabId) => s.win.webContents.send(IPC.BROWSER_HISTORY_RELOAD, tabId)));
-    ipcMain.handle(IPC.BOOKMARKS_LIST, () => this.bookmarks.list());
-    ipcMain.handle(IPC.BOOKMARKS_ADD, (_e, title: string, url: string, favicon: string | null) =>
-      // A tab's icon address only means something while its bytes are cached, so a bookmark keeps
-      // the bytes instead of the address (favicons.ts).
-      this.bookmarks.add(String(title), String(url), favicon ? favicons.selfContained(String(favicon)) : null),
-    );
-    ipcMain.handle(IPC.BOOKMARKS_REMOVE, (_e, id: number) => this.bookmarks.remove(Number(id)));
-    // The bookmarks bar sits above the page views, so its menus are native menus the main process opens.
-    ipcMain.handle(IPC.BOOKMARKS_POPUP_FOLDER, perWindow((s, id: unknown, x: unknown, y: unknown, onlyIds: unknown) => {
-        const at = finitePoint(x, y);
-        const ids = Array.isArray(onlyIds) && onlyIds.every((value) => typeof value === "number") ? onlyIds : null;
-        if (!at || (id !== null && typeof id !== "number")) return;
-        this.popupBookmarkFolder(s, typeof id === "number" ? id : null, at[0], at[1], ids);
-    }));
-    ipcMain.handle(IPC.BOOKMARKS_POPUP_ITEM_MENU, perWindow((s, id: unknown, x: unknown, y: unknown) => {
-        const at = finitePoint(x, y);
-        if (typeof id !== "number" || !at) return;
-        this.popupBookmarkItemMenu(s, id, at[0], at[1]);
-    }));
-    // Temporary windows never import: their settings page shares the shell bundle but has no profile to fill.
-    const importWindow = (event: Electron.IpcMainInvokeEvent): Shell => {
-      const owner = pluginWindow(event);
-      if (owner.temporary) throw new Error("临时窗口不能导入 Chrome 数据");
-      return owner;
-    };
-    ipcMain.handle(IPC.CHROME_IMPORT_SCAN, (event) => {
-      importWindow(event);
-      return this.chromeImport.scan();
-    });
-    ipcMain.handle(IPC.CHROME_IMPORT_PREVIEW, async (event, profileId: unknown) => {
-      importWindow(event);
-      if (typeof profileId !== "string") throw new Error("无效的 Chrome 配置文件");
-      return this.chromeImport.preview(profileId);
-    });
-    ipcMain.handle(IPC.CHROME_IMPORT_RUN, async (event, profileId: unknown, options: unknown) => {
-      const owner = importWindow(event);
-      if (typeof profileId !== "string") throw new Error("无效的 Chrome 配置文件");
-      const raw = (options ?? {}) as Record<string, unknown>;
-      const parsed: ChromeImportOptions = { bookmarks: raw.bookmarks === true, history: raw.history === true, cookies: raw.cookies === true, extensions: raw.extensions === true };
-      if (!parsed.bookmarks && !parsed.history && !parsed.cookies && !parsed.extensions) throw new Error("请选择至少一项要导入的内容");
-      if (owner.win.isDestroyed()) throw new Error("窗口已关闭");
-      return this.chromeImport.run(owner.win, profileId, parsed);
-    });
-    ipcMain.handle(IPC.CHROME_IMPORT_DISMISS_PROMPT, (event) => {
-      importWindow(event);
-      this.chromeImport.dismissPrompt();
-    });
-    ipcMain.handle(IPC.DOWNLOADS_OPEN_TAB, perWindow((s) => s.tabs.openInternalPage("downloads")));
-    ipcMain.handle(IPC.DOWNLOADS_OPEN_FOLDER, perWindow(async () => {
-      const folder = app.getPath("downloads");
-      mkdirSync(folder, { recursive: true });
-      if (await shell.openPath(folder)) throw new Error("Could not open downloads folder");
-    }));
-    ipcMain.handle(IPC.DOWNLOADS_CLEAR_FINISHED, perWindow(() => this.downloads.clearFinished()));
-    ipcMain.handle(IPC.DOWNLOADS_LIST, () => this.downloads.list());
-    ipcMain.handle(IPC.DOWNLOADS_ACTION, perWindow((_s, id, action) => this.downloadAction(Number(id), String(action))));
-    ipcMain.handle(IPC.PERMISSION_RESPOND, (_e, id: number, decision: PermissionDecision) => {
-      const pending = this.pendingPermissions.get(Number(id));
-      if (!pending || (decision !== "allow-once" && decision !== "allow-always" && decision !== "deny")) return;
-      this.pendingPermissions.delete(Number(id));
-      if (decision !== "allow-once") for (const key of decisionKeys(pending.kinds, pending.permission)) this.permissionDecisions.set(`${pending.origin}|${key}`, decision);
-      pending.callback(decision !== "deny");
-      this.notifyTaskHostEvent(pending.webContentsId, { kind: "permission", state: "resolved", origin: pending.origin, detail: decision });
-      // The bubble goes with its answer; the shell's chip then confirms the decision, as Chrome's does, and
-      // the page gets the keyboard back.
-      const shellRecord = this.closePermissionBubble(pending.win, false);
-      const page = shellRecord?.tabs.tab(pending.tabId)?.view.webContents;
-      if (page && !page.isDestroyed() && shellRecord?.tabs.activeTabId() === pending.tabId) page.focus();
-      if (!pending.win.isDestroyed()) pending.win.webContents.send(IPC.PERMISSION_BUBBLE_CLOSED, { id: Number(id), decision });
-    });
-    ipcMain.handle(IPC.PERMISSION_DISMISS, (_e, input: unknown) => {
-      // The shell names the request and why it ended without an answer; a superseded request is not an expired one.
-      const { id, reason } = (input ?? {}) as { id?: unknown; reason?: unknown };
-      if (typeof id === "number" && Number.isInteger(id) && (reason === "ignored" || reason === "superseded")) this.dropPermission(id, reason);
-    });
-    ipcMain.handle(IPC.PERMISSION_BUBBLE_OPEN, perWindow(async (s, input: unknown) => {
-      const open = parsePermissionBubbleOpen(input);
-      const pending = open ? this.pendingPermissions.get(open.id) : undefined;
-      if (!open || !pending || s.win.isDestroyed()) return false;
-      // The bubble draws what the main process holds about the request, not what the shell sends.
-      s.permissionPrompt ??= new PermissionPromptView({
-        contentView: s.win.contentView,
-        onClose: (id) => {
-          if (s.win.isDestroyed()) return;
-          // A bubble the user closed hands the keyboard back to the shell, whose chip stays reachable.
-          s.win.webContents.send(IPC.PERMISSION_BUBBLE_CLOSED, { id });
-          s.win.webContents.focus();
-        },
-      });
-      await s.permissionPrompt.show({ id: open.id, host: pending.host, kinds: pending.kinds, permission: pending.permission }, open.x, open.y);
-      return true;
-    }));
-    ipcMain.on(IPC.PERMISSION_BUBBLE_CLOSE, perWindow((s) => s.permissionPrompt?.close(false)));
-    ipcMain.on(IPC.PERMISSION_BUBBLE_MOVE, perWindow((s, x: unknown, y: unknown) => {
-      if (typeof x === "number" && typeof y === "number" && Number.isFinite(x) && Number.isFinite(y)) s.permissionPrompt?.move(x, y);
-    }));
-    ipcMain.handle(IPC.AUTH_RESPOND, (event, id: unknown, credentials: unknown) => {
-      // Only the window showing the form may answer it, with a username and a password or nothing.
-      const valid = credentials === null || (Array.isArray(credentials) && credentials.length === 2 && credentials.every((entry) => typeof entry === "string"));
-      const pending = typeof id === "number" ? this.pendingAuth.get(id) : undefined;
-      if (!pending || !valid || pending.win.webContents.id !== event.sender.id) return;
-      this.pendingAuth.delete(id as number);
-      pending.answer(credentials as string[] | null);
-      this.notifyTaskHostEvent(pending.webContentsId, { kind: "http-auth", state: "resolved", detail: credentials === null ? "cancelled" : "submitted" });
-    });
-    ipcMain.handle(IPC.SHELL_PICK_REFERENCE_PATHS, perWindow(async (s, kind) => {
-      if (kind !== "file" && kind !== "folder") throw new Error("无效的本地引用类型");
-      const result = await dialog.showOpenDialog(s.win, {
-        properties: kind === "file" ? ["openFile", "multiSelections"] : ["openDirectory"],
-      });
-      return result.canceled ? [] : result.filePaths;
-    }));
-    // The replay export (PRD §10 第 78 项): the renderer renders the conversation, the shell decides
-    // where it lands. Name and document are validated before the dialog, so a bad export never asks.
-    ipcMain.handle(IPC.SHELL_SAVE_REPLAY, perWindow(async (s, rawName, rawHtml) => {
-      const replay = replayHtml(rawHtml);
-      if (!replay.ok) throw new Error(replay.reason === "too-large"
-        ? t("回放文件超过 64 MB，无法保存。", "The replay is over 64 MB and cannot be saved.")
-        : t("回放文件不是有效的文本，无法保存。", "The replay is not valid text and cannot be saved."));
-      const name = replayFileName(rawName, t("回放", "replay"));
-      const { canceled, filePath } = await dialog.showSaveDialog(s.win, {
-        title: t("导出回放", "Export replay"),
-        defaultPath: join(this.settings.workspaceDir, name),
-        filters: [{ name: "HTML", extensions: ["html"] }],
-      });
-      if (canceled || !filePath) return { saved: false };
-      writeFileSync(filePath, replay.html, { mode: 0o644 });
-      shell.showItemInFolder(filePath);
-      return { saved: true, path: filePath };
-    }));
-    ipcMain.handle(IPC.SHELL_CAPTURE_AREA, (event, tabId: unknown) => {
-      if (event.senderFrame !== event.sender.mainFrame) return { kind: "unavailable" };
-      return this.captureArea(this.shellFor(event.sender.id), tabId);
-    });
-    ipcMain.handle(IPC.SHELL_PICK_PAGE_ELEMENT, (event, tabId: unknown, requestId: unknown) => {
-      if (event.senderFrame !== event.sender.mainFrame || typeof tabId !== "string" || !isElementPickId(requestId)) return { kind: "unavailable" };
-      const owner = this.shellFor(event.sender.id);
-      if (!owner.panelVisible || !owner.win.isFocused() || this.areaCapture.isOpen || !owner.elementPicker) return { kind: "unavailable" };
-      owner.browserMenu?.close();
-      owner.statusBubble?.hide();
-      owner.tooltip?.hide();
-      owner.translate?.dismissSelection();
-      return owner.elementPicker.open(tabId, requestId);
-    });
-    ipcMain.on(IPC.SHELL_CANCEL_PAGE_ELEMENT_PICK, (event, requestId: unknown, restoreFocus: unknown) => {
-      if (event.senderFrame !== event.sender.mainFrame || !isElementPickId(requestId)) return;
-      this.shells.get(event.sender.id)?.elementPicker?.cancel(requestId, restoreFocus === true);
-    });
-    ipcMain.handle(IPC.SHELL_TOOLTIP_SHOW, perWindow((s, input) => {
-      const state = parseShellTooltipState(input);
-      if (!state) console.error("shell tooltip: invalid state from the shell renderer");
-      return state ? (s.tooltip?.show(state) ?? false) : false;
-    }));
-    ipcMain.on(IPC.SHELL_TOOLTIP_HIDE, perWindow((s) => { s.tooltip?.hide(); }));
-    ipcMain.handle(IPC.SHELL_SET_TAB_TITLE, perWindow((s, tabId, title) => {
-      if (typeof tabId === "string" && (typeof title === "string" || title === null)) s.tabs.setSessionTitle(tabId, title);
-    }));
-
-    ipcMain.handle(IPC.SHELL_POPUP_TAB_MENU, perWindow((s, id, items) => this.popupTabMenu(s, String(id), items)));
-    ipcMain.handle(IPC.SHELL_POPUP_PRODUCT_MENU, perWindow((s, request) => this.popupProductMenu(s, request)));
-    ipcMain.handle(IPC.SHELL_POPUP_BROWSER_MENU, perWindow((s, right, bottom, focusLast, canFindInPage, pointerOpen) => this.popupBrowserMenu(s, right, bottom, focusLast, canFindInPage, pointerOpen)));
-    ipcMain.handle(IPC.SHELL_DISMISS_BROWSER_MENU, perWindow((s, restore) => s.browserMenu?.close(restore === true ? "restore-focus" : null)));
-    ipcMain.handle(IPC.SHELL_GET_LAYOUT, perWindow((s) => this.layoutState(s)));
-    ipcMain.handle(IPC.SHELL_SET_RAIL_COLLAPSED, perWindow((s, collapsed) => {
-      s.railCollapsed = Boolean(collapsed);
-      s.tabs.layout();
-      s.win.webContents.send(IPC.SHELL_LAYOUT_CHANGED, this.layoutState(s));
-    }));
-    ipcMain.handle(IPC.SHELL_SET_PANEL_WIDTH, perWindow((s, width) => {
-      if (typeof width !== "number" || !Number.isFinite(width)) return;
-      // A drag during a show/hide transition wins: drop the transition so it cannot fight the drag.
-      if (s.panelAnim) {
-        clearInterval(s.panelAnim.timer);
-        s.panelAnim = null;
-      }
-      const clamped = clampPanelWidth(width, this.panelMaxWidth(s));
-      if (clamped === this.settings.panelWidth) {
-        s.win.webContents.send(IPC.SHELL_LAYOUT_CHANGED, this.layoutState(s));
-        return;
-      }
-      this.settings.panelWidth = clamped;
-      if (this.panelWidthSaveTimer) clearTimeout(this.panelWidthSaveTimer);
-      // The timer saves whatever this.settings holds when it fires, so a queued settings write
-      // that snapshots the object in between still carries this width. The save itself joins the
-      // settings queue, so it runs after the writes already submitted instead of beside them, and
-      // a failed save is logged like the other fire-and-forget settings writes instead of escaping
-      // the timer callback as an uncaught exception.
-      this.panelWidthSaveTimer = setTimeout(() => {
-        void this.settingsUpdates.run(async () => this.settingsStore.save(this.settings))
-          .catch((error) => console.warn("[settings] failed to save the panel width:", error));
-      }, 300);
-      // The preference is shared, but each window clamps it to its own bounds.
-      for (const shell of this.shells.values()) {
-        shell.tabs.layout();
-        shell.win.webContents.send(IPC.SHELL_LAYOUT_CHANGED, this.layoutState(shell));
-      }
-    }));
-    ipcMain.handle(IPC.SHELL_TOGGLE_PANEL, perWindow((s, animate) => this.togglePanel(s, animate !== false)));
-    ipcMain.handle(IPC.SHELL_SET_HISTORY_COLUMN_WIDTH, perWindow((_s, width) => {
-      this.settings.historyColumnWidth = clampHistoryColumnWidth(width);
-      if (this.historyColumnWidthSaveTimer) clearTimeout(this.historyColumnWidthSaveTimer);
-      // Debounced and queued like the panel width above.
-      this.historyColumnWidthSaveTimer = setTimeout(() => {
-        void this.settingsUpdates.run(async () => this.settingsStore.save(this.settings))
-          .catch((error) => console.warn("[settings] failed to save the history column width:", error));
-      }, 300);
-    }));
-    ipcMain.handle(IPC.SHELL_WINDOW_CONTROL, perWindow((s, action) => {
-      const value = String(action);
-      if (value === "close") s.win.close();
-      else if (value === "minimize") s.win.minimize();
-      else if (value === "toggleFullScreen") s.win.setFullScreen(!s.win.isFullScreen());
-      else throw new Error(`unknown window control: ${value}`);
-    }));
-
-    ipcMain.handle(IPC.AGENT_STATE, perWindow((s) => s.agent.currentState()));
-    ipcMain.handle(IPC.AGENT_MODE, perWindow((s) => s.agent.currentMode()));
-    ipcMain.handle(IPC.AGENT_SET_MODE, perWindow((s, mode) => {
-      if (mode !== "chat" && mode !== "local") throw new Error("无效的模式");
-      s.agent.setMode(mode);
-    }));
-    ipcMain.handle(IPC.AGENT_RESET, perWindow((s) => s.agent.reset()));
-    ipcMain.handle(IPC.AGENT_BACKENDS, perWindow((s) => s.agent.listBackends()));
-    ipcMain.handle(IPC.AGENT_BACKEND_MODELS, perWindow((s, backendId) => {
-      if (typeof backendId !== "string" || !backendId) throw new Error("无效的 Agent 后端");
-      return s.agent.listBackendModels(backendId);
-    }));
-    ipcMain.handle(IPC.AGENT_PROMPT, async (event, text, options) => {
-      const { agent, elementPicker, temporary } = this.shellFor(event.sender.id);
-      elementPicker?.cancel();
-      if (options !== undefined && (!options || typeof options !== "object" || Array.isArray(options))) throw new Error("无效的任务选项");
-      const raw = (options ?? {}) as Record<string, unknown>;
-      if (raw.sourceDetached !== undefined && typeof raw.sourceDetached !== "boolean") throw new Error("无效的页面引用状态");
-      const sourceDetached = raw.sourceDetached === true;
-      const source = sourceDetached ? null : agent.captureSourceTab();
-      if (raw.projectId !== undefined && raw.projectId !== null && typeof raw.projectId !== "string") throw new Error("无效的项目 ID");
-      const conversation = typeof raw.conversation === "string" && raw.conversation ? resolve(raw.conversation) : undefined;
-      if (raw.companionId !== undefined && typeof raw.companionId !== "string") throw new Error("无效的手机会话 ID");
-      const companionId = typeof raw.companionId === "string" && raw.companionId ? raw.companionId : undefined;
-      if (temporary && (companionId || (conversation && this.tasks.companionForSession(conversation)))) {
-        throw new Error(t("请在普通窗口继续手机会话。", "Continue mobile chats in a regular window."));
-      }
-      const project = typeof raw.projectId === "string" ? await this.resolvePromptProject(raw.projectId, conversation) : null;
-      const images = parsePromptImages(raw.images);
-      const markup = parsePromptMarkup(raw.markup);
-      const references = parsePromptReferences(raw.references);
-      const htmlContent = parsePromptHtmlContent(raw.htmlContent);
-      // The conversation's sticky mode (F5); validated like every other field at the boundary.
-      const promptMode: AgentMode | undefined = raw.mode === "chat" || raw.mode === "local" ? raw.mode : undefined;
-      // External Agent backend (ADR 0040): ids only; the agent process owns the CLI and its account.
-      let backend: { id: string; model?: string; effort?: string } | undefined;
-      const rawBackend = raw.backend as { id?: unknown; model?: unknown; effort?: unknown } | undefined;
-      if (rawBackend !== undefined && rawBackend !== null) {
-        if (typeof rawBackend !== "object" || Array.isArray(rawBackend)) throw new Error("无效的 Agent 后端");
-        const id = typeof rawBackend.id === "string" && rawBackend.id ? rawBackend.id : undefined;
-        if (!id) throw new Error("无效的 Agent 后端");
-        const model = typeof rawBackend.model === "string" && rawBackend.model ? rawBackend.model : undefined;
-        const effort = typeof rawBackend.effort === "string" && rawBackend.effort ? rawBackend.effort : undefined;
-        backend = { id, ...(model ? { model } : {}), ...(effort ? { effort } : {}) };
-      }
-      // Only provider/model ids cross the IPC boundary; the full provider settings and the key are
-      // resolved here, from the trusted settings store, never from the renderer.
-      let modelOverride: { provider: ModelProviderSettings; apiKey: string } | undefined;
-      const selection = raw.model as { providerId?: unknown; modelId?: unknown } | undefined;
-      if (selection !== undefined && selection !== null) {
-        const providerId = typeof selection.providerId === "string" ? selection.providerId : undefined;
-        const modelId = typeof selection.modelId === "string" ? selection.modelId : undefined;
-        if (!providerId || !modelId) throw new Error("无效的模型选择");
-        const candidate: AppSettings = { ...this.settings, selectedModel: { providerId, modelId } };
-        const provider = resolveAgentProvider(candidate);
-        const apiKey = (await this.settingsStore.loadApiKey(provider.id)) ?? "";
-        modelOverride = { provider, apiKey };
-      }
-      if (typeof text !== "string") throw new Error("任务内容须为文本");
-      const typed = text;
-      if (!typed.trim() && !images.length && !references.length) throw new Error("请输入任务或粘贴一张图片");
-      const promptText = !typed.trim() && images.length ? images.map(({ name }) => `@${name}`).join("") : typed;
-      const promptOptions = {
-        ...(conversation ? { conversation } : {}),
-        ...(companionId ? { companionId } : {}),
-        ...(raw.continued === true ? { continued: true } : {}),
-        project,
-        ...(images.length ? { images, ...(markup ? { markup } : {}) } : {}),
-        ...(references.length ? { references } : {}),
-        ...(raw.matchReferenceUrls === true ? { matchReferenceUrls: true } : {}),
-        ...(htmlContent ? { htmlContent } : {}),
-        ...(modelOverride ? { modelOverride } : {}),
-        ...(backend ? { backend } : {}),
-        // The conversation's sticky mode (F5), validated above.
-        ...(promptMode ? { mode: promptMode } : {}),
-        // Goal mode (ADR 0029) is a local-mode feature; in chat mode the flag is dropped here.
-        ...(raw.goal === true && promptMode === "local" ? { goal: true } : {}),
-        // Renderer id of a queued follow-up; opaque and only echoed back on its events.
-        ...(typeof raw.queueId === "string" && raw.queueId ? { queueId: raw.queueId } : {}),
-        ...(typeof raw.afterTaskId === "string" && raw.afterTaskId ? { afterTaskId: raw.afterTaskId } : {}),
-      };
-      return agent.prompt(promptText, { ...promptOptions, source, sourceDetached });
-    });
-    ipcMain.handle(IPC.AGENT_DEQUEUE, perWindow((s, conversation, queueId) => s.agent.dequeue(String(conversation), String(queueId))));
-    ipcMain.handle(IPC.AGENT_STEER, perWindow((s, conversation, queueId) => s.agent.steerQueued(String(conversation), String(queueId))));
-    ipcMain.handle(IPC.AGENT_CANCEL, perWindow((s, taskId) => s.agent.cancel(String(taskId))));
-    ipcMain.handle(IPC.AGENT_REVEAL, perWindow(async (s, requested) => {
-      const roots = [this.settings.workspaceDir, ...this.projects.directories()];
-      const allowed = await allowedRevealPath(String(requested), roots);
-      if (!allowed) throw new Error("refusing to reveal a path outside the deliverables or project directories");
-      shell.showItemInFolder(allowed);
-    }));
-    // The preview reads one image behind the same roots as reveal, and answers with a reason
-    // instead of throwing, so the panel can say why a file has no preview.
-    ipcMain.handle(IPC.AGENT_PREVIEW_FILE, perWindow((_s, requested) => {
-      const roots = [this.settings.workspaceDir, ...this.projects.directories()];
-      return previewLocalImage(requested, roots);
-    }));
-
-    // The handler result crosses IPC, so only plain data may be returned (never the shell record).
-    ipcMain.handle(IPC.SHELL_NEW_TEMP_WINDOW, async () => {
-      await this.openWindow({ partition: this.temporaryPartition() });
-    });
-
-    ipcMain.handle(IPC.HISTORY_LIST, (event) => {
-      const { temporary } = this.shellFor(event.sender.id);
-      const items = this.tasks.listConversations();
-      return temporary ? items.filter(({ companion }) => !companion) : items;
-    });
-    ipcMain.handle(IPC.HISTORY_GET, (event, id: string) => {
-      const detail = this.tasks.readConversation(id);
-      if (!detail) return null;
-      const owner = this.shellFor(event.sender.id);
-      if (owner.temporary) return detail.companion ? null : detail;
-      const running = owner.agent.runningTaskIds();
-      const runningTaskId = detail.turns.findLast((task) => running.has(task.id) && (detail.companion || this.tasks.isRemoteCompanionTask(task.id)))?.id;
-      return runningTaskId ? { ...detail, runningTaskId } : detail;
-    });
-    ipcMain.handle(IPC.HISTORY_SET_STARRED, (_e, id: unknown, starred: unknown) => {
-      this.tasks.setStarred(String(id), starred === true);
-    });
-    ipcMain.handle(IPC.HISTORY_RENAME, (_e, id: unknown, title: unknown) => {
-      if (typeof title !== "string") throw new Error("会话名称须为文本。");
-      const conversationId = String(id);
-      const renamed = this.tasks.renameConversation(conversationId, title);
-      this.companion.refreshReaders(conversationId);
-      return renamed;
-    });
-    ipcMain.handle(IPC.HISTORY_DELETE, perWindow((s, id) => this.deleteConversation(String(id))));
-    ipcMain.handle(IPC.HISTORY_FORK, perWindow((s, sessionFile, boundary) => {
-      if (typeof sessionFile !== "string") throw new Error("无效的会话文件。");
-      if (boundary === undefined) return this.forkConversation(s.agent, sessionFile);
-      const { taskId, before } = (boundary ?? {}) as Record<string, unknown>;
-      if (typeof taskId !== "string" || !taskId || (before !== undefined && typeof before !== "boolean")) throw new Error("无效的分叉位置。");
-      return this.forkConversation(s.agent, sessionFile, { taskId, before });
-    }));
-
-    ipcMain.handle(IPC.SETTINGS_OPEN, perWindow((s) => s.tabs.openInternalPage("settings")));
-    ipcMain.handle(IPC.SETTINGS_GET, () => this.settingsView());
-    ipcMain.handle(IPC.SETTINGS_SAVE, perWindow((s, next, expect) => this.settingsUpdates.run(async () => {
-      const previousMode = this.settings.defaultMode;
-      this.settings = this.settingsStore.update(this.settings, next, expect, { ...(s.pickedWorkspaceDir !== undefined ? { pickedWorkspaceDir: s.pickedWorkspaceDir } : {}) });
-      s.pickedWorkspaceDir = undefined;
-      this.rebuildMenu();
-      // A changed default mode applies to every window's new conversations now (the settings page's
-      // defaults are for new tasks); a save that leaves it alone keeps each window's composer choice.
-      if (this.settings.defaultMode !== previousMode) for (const shell of this.shells.values()) shell.agent.setMode(this.settings.defaultMode);
-      // The settings page can change the tab layout, which moves every window's page area.
-      for (const shell of this.shells.values()) {
-        shell.elementPicker?.update();
-        shell.tabs.layout();
-        shell.translate?.preferencesChanged();
-        shell.win.webContents.send(IPC.SHELL_LAYOUT_CHANGED, this.layoutState(shell));
-      }
-      // The external CLI switch (ADR 0028) starts/stops the control plane immediately.
-      await this.syncExternalAgentCli();
-      this.publishSettingsChange();
-      await this.refreshAgentSettings();
-    })));
-    ipcMain.handle(IPC.SETTINGS_SET_THEME, (_e, theme: unknown) => {
-      if (!isThemePreference(theme)) throw new Error("Invalid theme preference");
-      return this.settingsUpdates.run(async () => {
-        if (theme === this.settings.theme) return;
-        const next = { ...this.settings, theme };
-        this.settingsStore.save(next);
-        this.settings = next;
-        nativeTheme.themeSource = theme;
-        for (const { win } of this.shells.values()) win.webContents.send(IPC.SETTINGS_THEME_CHANGED, theme);
-      });
-    });
-    ipcMain.handle(IPC.SETTINGS_SET_KEY, (_e, providerId: unknown, key: unknown) => this.settingsUpdates.run(async () => {
-      if (typeof providerId !== "string" || !providerId || providerId.length > 64) throw new Error("无效的供应商 ID");
-      if (typeof key !== "string" || !key) throw new Error("无效的 API Key");
-      const result = await this.settingsStore.saveApiKey(providerId, key.trim());
-      this.publishSettingsChange();
-      await this.refreshAgentSettings();
-      return result;
-    }));
-    ipcMain.handle(IPC.SETTINGS_CLEAR_KEY, (_e, providerId: unknown) => this.settingsUpdates.run(async () => {
-      if (typeof providerId !== "string" || !providerId || providerId.length > 64) throw new Error("无效的供应商 ID");
-      await this.settingsStore.clearApiKey(providerId);
-      this.publishSettingsChange();
-      await this.refreshAgentSettings();
-    }));
-    ipcMain.handle(IPC.SETTINGS_MODEL_CATALOG, perWindow(async (s) => ({ providers: await s.agent.modelCatalog() })));
-    ipcMain.handle(IPC.SETTINGS_DISCOVER_MODELS, perWindow(async (s, request: unknown) =>
-      s.agent.discoverModels(await resolveDiscoverRequest(request, {
-        customProviders: this.settings.customProviders,
-        loadApiKey: (providerId) => this.settingsStore.loadApiKey(providerId),
-      }))));
-    ipcMain.handle(IPC.SETTINGS_CLEAR_DATA, async () => {
-      await session.fromPartition(MAIN_PARTITION).clearStorageData();
-      await session.fromPartition(MAIN_PARTITION).clearCache();
-    });
-    ipcMain.handle(IPC.SETTINGS_PICK_DIR, perWindow(async (s) => {
-      s.pickedWorkspaceDir = undefined;
-      const result = await dialog.showOpenDialog({ properties: ["openDirectory", "createDirectory"] });
-      if (result.canceled || !result.filePaths[0]) return null;
-      s.pickedWorkspaceDir = result.filePaths[0];
-      return s.pickedWorkspaceDir;
-    }));
-    ipcMain.handle(IPC.PROJECTS_LIST, () => this.projectsView());
-    ipcMain.handle(IPC.PROJECTS_SELECT, async (_event, id: unknown) => {
-      if (id !== null && typeof id !== "string") throw new Error("无效的项目 ID");
-      await this.projects.select(id);
-      return this.publishProjects();
-    });
-    ipcMain.handle(IPC.PROJECTS_PICK, perWindow(async (s) => {
-      if (this.projectPickerActive) throw new Error("正在等待选择项目文件夹，请先完成或取消当前选择。");
-      this.projectPickerActive = true;
-      try {
-        s.pickedProjectPath = undefined;
-        const result = await dialog.showOpenDialog(s.win, { properties: ["openDirectory", "createDirectory"] });
-        if (result.canceled || !result.filePaths[0]) return null;
-        s.pickedProjectPath = await canonicalProjectDirectory(result.filePaths[0]);
-        return s.pickedProjectPath;
-      } finally {
-        this.projectPickerActive = false;
-      }
-    }));
-    ipcMain.handle(IPC.PROJECTS_CREATE, perWindow(async (s, path: unknown) => {
-      // Only the folder the native picker handed to this window may be registered; a renderer
-      // message naming any other directory is refused rather than trusted as a project cwd.
-      if (typeof path !== "string" || !path || path !== s.pickedProjectPath) throw new Error("请先通过目录选择器选择项目文件夹。");
-      await this.projects.open(path);
-      // Consumed only once the folder is registered, so a failed attempt (folder removed between
-      // pick and confirmation) can be retried from the trust dialog without picking again.
-      s.pickedProjectPath = undefined;
-      return this.publishProjects();
-    }));
-    ipcMain.handle(IPC.PROJECTS_PIN, async (_event, id: unknown, pinned: unknown) => {
-      if (typeof id !== "string" || !id) throw new Error("无效的项目 ID");
-      await this.projects.setPinned(id, pinned === true);
-      return this.publishProjects();
-    });
-    ipcMain.handle(IPC.PROJECTS_REMOVE, async (_event, id: unknown) => {
-      if (typeof id !== "string" || !id) throw new Error("无效的项目 ID");
-      await this.projects.remove(id);
-      return this.publishProjects();
-    });
-    ipcMain.handle(IPC.PROJECTS_OPEN_MANAGER, perWindow((s, reuse: unknown) => s.tabs.openInternalPage("projects", { reuse: reuse === true })));
+    // Every channel group is its own module under ./ipc and names the members it reaches; the shell
+    // only wires them up, so a handler never grows a dependency the group did not declare.
+    registerCompanionIpc(this);
+    registerTranslationIpc(this);
+    registerScheduledTasksIpc(this);
+    registerPluginsIpc(this);
+    registerChromeExtensionsIpc(this);
+    registerTabsIpc(this);
+    registerOmniboxIpc(this);
+    registerBrowserDataIpc(this);
+    registerChromeImportIpc(this);
+    registerDownloadsIpc(this);
+    registerPermissionsIpc(this);
+    registerShellIpc(this);
+    registerAgentIpc(this);
+    registerConversationsIpc(this);
+    registerSettingsIpc(this);
+    registerProjectsIpc(this);
   }
 
-  private publishSettingsChange(): void {
+  publishSettingsChange(): void {
     for (const { win } of this.shells.values()) {
       if (!win.isDestroyed()) win.webContents.send(IPC.SETTINGS_CHANGED);
     }
   }
 
-  private updateTranslationPreferences(update: (current: TranslationPreferences) => unknown) {
+  updateTranslationPreferences(update: (current: TranslationPreferences) => unknown) {
     return this.settingsUpdates.run(async () => {
       const current = this.settings.translation;
       const translation = readTranslationPreferences(update(current), current);
@@ -3224,7 +2468,7 @@ export class ShellApp {
   }
 
   /** The pages of one folder (or of the bar) as a native menu below `x`/`y`, with nested folders as submenus. */
-  private popupBookmarkFolder(shell: Shell, folderId: number | null, x: number, y: number, onlyIds: readonly number[] | null): void {
+  popupBookmarkFolder(shell: Shell, folderId: number | null, x: number, y: number, onlyIds: readonly number[] | null): void {
     const children = this.bookmarks.list().filter((entry) => entry.parentId === folderId && (!onlyIds || onlyIds.includes(entry.id)));
     if (!children.length || shell.win.isDestroyed()) return;
     Menu.buildFromTemplate(children.map((entry) => this.bookmarkMenuItem(shell, entry))).popup({ window: shell.win, x: Math.round(x), y: Math.round(y) });
@@ -3243,7 +2487,7 @@ export class ShellApp {
   }
 
   /** Right-click menu of one entry on the bar: open it, or delete it (a folder together with its contents). */
-  private popupBookmarkItemMenu(shell: Shell, id: number, x: number, y: number): void {
+  popupBookmarkItemMenu(shell: Shell, id: number, x: number, y: number): void {
     const entry = this.bookmarks.list().find((candidate) => candidate.id === id);
     if (!entry || shell.win.isDestroyed()) return;
     const template: Electron.MenuItemConstructorOptions[] = [];
@@ -3424,10 +2668,6 @@ function fileNameOf(url: string): string {
 
 /** The keys a decision is stored under: one per kind, except that the generic kind keeps Chromium's own
  * permission name so allowing one little-known permission never allows another. */
-function decisionKeys(kinds: readonly PermissionKind[], permission: string): string[] {
-  return kinds.map((kind) => (kind === "other" ? permission : kind));
-}
-
 /** Maps a Chromium permission request onto the kinds the prompt names (E4). A media request names the camera,
  * the microphone or both, as Chrome's prompt lists them; anything else is one kind. */
 function permissionKindsOf(permission: string, mediaTypes: readonly string[]): PermissionKind[] {
@@ -3453,28 +2693,6 @@ function originOf(url: string): string {
   }
 }
 
-/** The shell's request to draw the permission bubble for request `id` below its chip at content coordinates
- * (`x`, `y`), or null when the message is not that. */
-function parsePermissionBubbleOpen(value: unknown): { id: number; x: number; y: number } | null {
-  if (!value || typeof value !== "object") return null;
-  const { id, x, y } = value as { id?: unknown; x?: unknown; y?: unknown };
-  if (typeof id !== "number" || !Number.isInteger(id) || typeof x !== "number" || typeof y !== "number" || !Number.isFinite(x) || !Number.isFinite(y)) return null;
-  return { id, x, y };
-}
-
-function parseProductMenu(value: unknown): ProductMenuRequest {
-  if (!value || typeof value !== "object") throw new Error("Invalid product menu");
-  const { x, y, items } = value as { x?: unknown; y?: unknown; items?: unknown };
-  if (typeof x !== "number" || !Number.isFinite(x) || typeof y !== "number" || !Number.isFinite(y)) {
-    throw new Error("Invalid product menu position");
-  }
-  return {
-    x: Math.max(-10_000, Math.min(10_000, Math.round(x))),
-    y: Math.max(-10_000, Math.min(10_000, Math.round(y))),
-    items: parseProductMenuItems(items),
-  };
-}
-
 /**
  * Writes one Chrome cookie into the main session. A host_key with a leading dot is sent to
  * subdomains too and needs Electron's `domain`; without the dot the cookie stays host-only, which
@@ -3496,37 +2714,6 @@ async function setImportedCookie(cookie: ChromeCookieSeed): Promise<void> {
   await session.fromPartition(MAIN_PARTITION).cookies.set(details);
 }
 
-/** A finite pair of window coordinates from an IPC call, or null. */
-function finitePoint(x: unknown, y: unknown): [number, number] | null {
-  return typeof x === "number" && typeof y === "number" && Number.isFinite(x) && Number.isFinite(y) ? [x, y] : null;
-}
-
-function parseProductMenuItems(input: unknown): ProductMenuItem[] {
-  const parseItems = (entries: unknown, depth: number): ProductMenuItem[] => {
-    if (!Array.isArray(entries) || entries.length > 64 || depth > 4) throw new Error("Invalid product menu items");
-    return entries.map((raw): ProductMenuItem => {
-      if (!raw || typeof raw !== "object") throw new Error("Invalid product menu item");
-      const item = raw as Record<string, unknown>;
-      if (item.type === "separator") return { type: "separator" };
-      if (typeof item.id !== "string" || !item.id || item.id.length > 100 ||
-        typeof item.label !== "string" || !item.label.trim() || item.label.length > 200 ||
-        (item.enabled !== undefined && typeof item.enabled !== "boolean") ||
-        (item.checked !== undefined && typeof item.checked !== "boolean") ||
-        (item.kind !== undefined && item.kind !== "checkbox" && item.kind !== "radio")) {
-        throw new Error("Invalid product menu item");
-      }
-      return {
-        id: item.id,
-        label: item.label,
-        enabled: item.enabled as boolean | undefined,
-        checked: item.checked as boolean | undefined,
-        kind: item.kind as "checkbox" | "radio" | undefined,
-        submenu: item.submenu === undefined ? undefined : parseItems(item.submenu, depth + 1),
-      };
-    });
-  };
-  return parseItems(input, 0);
-}
 
 async function main(): Promise<void> {
   // Two instances on one profile would fight over the partition's databases (logins, storage).

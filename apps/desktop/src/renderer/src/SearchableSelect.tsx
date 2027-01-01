@@ -1,45 +1,9 @@
 import { t } from "./ui-text";
 import { useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, ReactNode, Ref } from "react";
+import { filterSearchableOptions, groupSearchableOptions, OPEN_KEYS, type SearchableOption } from "./searchable-select-options";
 
-/** One pickable row of a searchable select. Consecutive options sharing a `section` render under
- * that non-interactive group heading (e.g. 已配置 / 常用 / 全部 / 自定义). */
-export type SearchableOption = {
-  value: string;
-  label: string;
-  icon?: ReactNode;
-  /** Second line under the label: model id, provider model count, etc. */
-  description?: string;
-  /** Extra match text that is never rendered (ids, aliases). */
-  keywords?: string;
-  /** Right-aligned muted annotation (context window sizes, model counts). */
-  meta?: string;
-  /** Small status chip rendered before the check mark (已配置 / 自定义). */
-  badge?: string;
-  section?: string;
-};
-
-type SearchableGroup = { section?: string; options: Array<{ option: SearchableOption; index: number }> };
-
-/** Filters by label, value and keywords; empty query keeps the full list. */
-function filterSearchableOptions(options: ReadonlyArray<SearchableOption>, normalizedQuery: string): SearchableOption[] {
-  return normalizedQuery
-    ? options.filter((option) => `${option.label} ${option.value} ${option.keywords ?? ""}`.toLocaleLowerCase().includes(normalizedQuery))
-    : [...options];
-}
-
-const OPEN_KEYS = ["ArrowDown", "ArrowUp", "Enter", " "];
-
-/** Groups consecutive options sharing a `section`; indices are positions in the filtered list. */
-function groupSearchableOptions(filtered: ReadonlyArray<SearchableOption>): SearchableGroup[] {
-  const groups: SearchableGroup[] = [];
-  filtered.forEach((option, index) => {
-    const last = groups[groups.length - 1];
-    if (last && last.section === option.section) last.options.push({ option, index });
-    else groups.push({ section: option.section, options: [{ option, index }] });
-  });
-  return groups;
-}
+export type { SearchableOption } from "./searchable-select-options";
 
 // A themed dropdown for long lists (model catalog, provider catalog): same shell tokens and open/
 // flip/close behavior as SettingsSelect, plus an in-menu search field. With `searchable={false}`

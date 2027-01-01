@@ -15,6 +15,7 @@ const { setTimeout: delay } = require("node:timers/promises");
 const { deflateSync } = require("node:zlib");
 const { app, BrowserWindow, nativeTheme, shell } = require("electron");
 const { removeProfile } = require("./cleanup-profile.cjs");
+const { pinDebugPort } = require("./pin-debug-port.cjs");
 const { COMPOSER, composerInstall } = require("./composer.cjs");
 
 async function until(label, predicate, timeout = 15_000) {
@@ -158,10 +159,7 @@ app.getLocale = () => "zh-CN";
 app.on("before-quit", (event) => event.preventDefault());
 // Pin the debug port during synchronous evaluation: Chromium ignores --remote-debugging-port once
 // "ready" has fired, so the in-process import below must never race browser startup for it.
-const debugPort = 20000 + Math.floor(Math.random() * 20000);
-process.env.PI_BROWSER_DEBUG_PORT = String(debugPort);
-app.commandLine.appendSwitch("remote-debugging-port", String(debugPort));
-app.commandLine.appendSwitch("remote-debugging-address", "127.0.0.1");
+pinDebugPort();
 require("../out/main/index.js");
 
 async function main() {

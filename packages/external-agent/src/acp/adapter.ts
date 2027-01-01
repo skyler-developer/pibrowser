@@ -5,14 +5,13 @@
 
 import type { ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { extname } from "node:path";
 import { createJsonRpcTransport, type JsonRpcTransport } from "../jsonl.js";
 import { startMcpGateway, type McpGateway } from "../mcp/gateway.js";
 import { firstExecutable, parseVersion, resolveAgentCommand, runCommand, spawnAgent, spawnFailure, terminateProcessTree, versionAtLeast } from "../process.js";
 import { combineSignals } from "../signals.js";
 import { asString, clip, isRecord, summarise } from "../text.js";
+import { INTERRUPT_GRACE_MS, MAX_OPEN_TOOL_CALLS, readPromptImage, STDERR_LIMIT, TOOL_INPUT_LIMIT, TOOL_OUTPUT_LIMIT } from "../tool-payload.js";
 import type {
   BackendEvent,
   BackendHost,
@@ -67,23 +66,8 @@ const MCP_SERVER_NAME = "pibrowser";
 const INITIALIZE_TIMEOUT_MS = 30_000;
 const SESSION_TIMEOUT_MS = 60_000;
 const CONTROL_TIMEOUT_MS = 15_000;
-const INTERRUPT_GRACE_MS = 10_000;
 /** How long a read-only session waits for the agent to confirm the mode it was pinned to. */
 const MODE_CONFIRM_MS = 2_000;
-const TOOL_INPUT_LIMIT = 8_000;
-const TOOL_OUTPUT_LIMIT = 20_000;
-/** Tool calls kept for matching updates; the oldest is dropped first, so a call that never
- * completes cannot grow the map for the life of the session. */
-const MAX_OPEN_TOOL_CALLS = 256;
-const STDERR_LIMIT = 4_000;
-const MAX_IMAGE_BYTES = 12 * 1024 * 1024;
-const IMAGE_TYPES: ReadonlyMap<string, string> = new Map([
-  [".png", "image/png"],
-  [".jpg", "image/jpeg"],
-  [".jpeg", "image/jpeg"],
-  [".webp", "image/webp"],
-  [".gif", "image/gif"],
-]);
 
 interface ActiveTurn {
   text: string;
@@ -168,15 +152,8 @@ function optionKind(kind: string): PermissionRequest["options"][number]["kind"] 
 }
 
 function imageBlock(path: string): unknown {
-  const mediaType = IMAGE_TYPES.get(extname(path).toLowerCase());
-  if (!mediaType) return null;
-  try {
-    const data = readFileSync(path);
-    if (data.byteLength > MAX_IMAGE_BYTES) return null;
-    return { type: "image", mimeType: mediaType, data: data.toString("base64") };
-  } catch {
-    return null;
-  }
+  const image = readPromptImage(path);
+  return image ? { type: "image", mimeType: image.mediaType, data: image.data } : null;
 }
 
 export function createAcpAdapter(descriptor: AcpProviderDescriptor, options: AcpAdapterOptions = {}): ProviderAdapter {

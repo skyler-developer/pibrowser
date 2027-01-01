@@ -1,17 +1,15 @@
 import { t } from "./ui-text";
 import { IS_MAC, MOD_KEY } from "./platform";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { clampPanelWidth, INTERNAL_PAGES, LAYOUT, maxPanelWidth, type InternalPage } from "../../shared/ipc";
+import { LAYOUT, type InternalPage } from "../../shared/ipc";
 import { safeDecodeURIComponent } from "../../shared/address";
 import { blockedTaskHost } from "../../shared/blocked-host";
 import { useSyncExternalStore, type CSSProperties } from "react";
 import { conversations } from "./conversations";
 import productLogo from "./assets/product-logo.png";
-import type { BookmarkEntry, LayoutState, ModelSelectionUpdate, TabLayout, TabSummary } from "../../shared/ipc";
 import { AddressBar } from "./AddressBar";
 import { AgentPanel, type AgentPanelHandle } from "./AgentPanel";
 import { PanelIcon } from "./PanelIcon";
-import type { ModelSelectionView } from "./ModelSwitcher";
 import { BookmarksBar } from "./BookmarksBar";
 import { TrafficLights } from "./TrafficLights";
 import { AuthPrompt } from "./AuthPrompt";
@@ -22,7 +20,6 @@ import { HistoryPage } from "./HistoryPage";
 import { ExtensionsPage } from "./ChromeExtensions";
 import { ImportPrompt } from "./ImportPrompt";
 import { PermissionPrompt } from "./PermissionPrompt";
-import type { SettingsSectionRequest } from "./SettingsPage";
 import { SettingsPage } from "./SettingsPage";
 import { TaskGroupPage } from "./TaskGroupPage";
 import { ProjectTrustDialog } from "./ProjectTrustDialog";
@@ -30,10 +27,12 @@ import { TooltipLayer } from "./TooltipLayer";
 import { createProductUiRegistry, ProductUiSlot, type PageContextActionContribution, type WorkbenchPageContribution, type WorkspacePageContribution, type StandalonePageContribution } from "./product-plugin-host/ProductUi";
 import type { ProductUiPlugin } from "@pibrowser/plugin-sdk";
 import { bindProductTabs } from "./product-plugin-host/tabs";
+import { useShellTabs, useTabConversationBinding } from "./shell-tabs";
+import { useShellSettings } from "./shell-settings";
+import { useShellOverlay } from "./shell-overlay";
+import { PanelResizer, useShellLayout } from "./shell-layout";
+import { useInternalPages } from "./shell-pages";
 
-/** Popovers the shell draws itself; the page views stay visible underneath. Pages that replace the
- * page area are internal-page tabs instead. */
-type Overlay = "none" | "taskHistory";
 /** Shell-drawn pages with a search field of their own: ⌘F and the menu's Find focus it instead of
  * opening the find bar. */
 const INTERNAL_PAGE_SEARCH: Partial<Record<InternalPage, string>> = {
@@ -41,18 +40,6 @@ const INTERNAL_PAGE_SEARCH: Partial<Record<InternalPage, string>> = {
   downloads: ".downloads-search input",
   history: ".visits-search input",
 };
-/** Each internal page's tab: the active one, else the tracked one while it still shows that page. */
-function retainedInternalTabIds(next: TabSummary[], current: Partial<Record<InternalPage, string>>): Partial<Record<InternalPage, string>> {
-  const result: Partial<Record<InternalPage, string>> = {};
-  for (const page of Object.keys(INTERNAL_PAGES) as InternalPage[]) {
-    const id = next.find((tab) => tab.active && tab.internalPage === page)?.id
-      ?? next.find((tab) => tab.id === current[page] && tab.internalPage === page)?.id;
-    if (id) result[page] = id;
-  }
-  return result;
-}
-const PANEL_RESIZER_WIDTH = 9;
-const HISTORY_EXIT_MS = 160;
 function ToolbarIcon({ kind }: { kind: "chat" | "close" | "menu" }) {
   return (
     <svg className="toolbar-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
@@ -84,36 +71,8 @@ export function App({ productPlugins, workbenchPages, pageContextActions }: { pr
       return next;
     });
   };
-  const [{ tabs, internalTabIds }, setTabState] = useState<{ tabs: TabSummary[]; internalTabIds: Partial<Record<InternalPage, string>> }>({ tabs: [], internalTabIds: {} });
-  const [overlay, setOverlay] = useState<Overlay>("none");
-  const [tabLayout, setTabLayout] = useState<TabLayout>("horizontal");
-  const [temporary, setTemporary] = useState(true);
-  const [railCollapsed, setRailCollapsed] = useState(false);
-  const [showFullUrls, setShowFullUrls] = useState(false);
-  const [showBookmarksBar, setShowBookmarksBar] = useState(false);
-  const [fullScreen, setFullScreen] = useState(false);
-  const [windowControlsOverlay, setWindowControlsOverlay] = useState(false);
-  const [requestedPanelWidth, setPanelWidth] = useState<number>(LAYOUT.sidebarWidth);
-  const [panelMaxWidth, setPanelMaxWidth] = useState(() => maxPanelWidth(window.innerWidth, 0));
-  const panelWidth = clampPanelWidth(requestedPanelWidth, panelMaxWidth);
-  const panelMinWidth = Math.min(LAYOUT.sidebarMinWidth, panelMaxWidth);
-  const [historyColumnWidth, setHistoryColumnWidth] = useState(300);
   const liveConversations = useSyncExternalStore(conversations.subscribe, conversations.running);
   const activeSessionFile = useSyncExternalStore(conversations.subscribe, conversations.activeSessionFile);
-  const [panelVisible, setPanelVisible] = useState(true);
-  /** Sidebar width the main process currently applies (0 while hidden); animated on show/hide. */
-  const [panelSidebarWidth, setPanelSidebarWidth] = useState<number>(LAYOUT.sidebarWidth);
-  const [panelDragging, setPanelDragging] = useState(false);
-  const [historyLeaving, setHistoryLeaving] = useState(false);
-  const [sectionRequest, setSectionRequest] = useState<{ tabId: string } & SettingsSectionRequest>();
-  // False until the first settings snapshot says whether the import offer is due, so nothing else
-  // claims the new-tab surface first.
-  const [importPrompt, setImportPrompt] = useState<{ known: boolean; pending: boolean }>({ known: false, pending: false });
-  const [bookmarks, setBookmarks] = useState<BookmarkEntry[]>([]);
-  const [modelView, setModelView] = useState<ModelSelectionView | null>(null);
-  /** Which Agent the settings page selected for the panel's next message (ADR 0040); null until the
-   * first settings snapshot arrives, which the panel reads as the built-in agent. */
-  const [agentBackend, setAgentBackend] = useState<{ id: string; model: string } | null>(null);
   const [findOpen, setFindOpen] = useState(false);
   const findTrigger = useRef<HTMLElement | null>(null);
   const activeDownloads = useActiveDownloadCount();
@@ -127,100 +86,22 @@ export function App({ productPlugins, workbenchPages, pageContextActions }: { pr
   const browserMenuTrigger = useRef<HTMLButtonElement>(null);
   const browserMenuPending = useRef(false);
   const chatTrigger = useRef<HTMLButtonElement>(null);
-  const overlayRef = useRef<Overlay>("none");
-  const returnFocus = useRef<HTMLElement | null>(null);
-  const restoreFocus = useRef(false);
-  const drag = useRef<{ startX: number; startWidth: number; width: number; frame: number | null } | null>(null);
-  const historyExitTimer = useRef<number | null>(null);
-  const panelVisibleRef = useRef(panelVisible);
-  const cancelHistoryExit = useCallback(() => {
-    if (historyExitTimer.current !== null) window.clearTimeout(historyExitTimer.current);
-    historyExitTimer.current = null;
-    setHistoryLeaving(false);
-  }, []);
-  const openOverlay = useCallback((next: Exclude<Overlay, "none">, trigger?: HTMLElement | null) => {
-    if (overlayRef.current === next) return;
-    cancelHistoryExit();
-    const focused = trigger ?? document.activeElement;
-    // Capture at the action, before the child has focused itself.
-    if (focused instanceof HTMLElement && focused !== document.body && !focused.closest('.settings, .history')) {
-      returnFocus.current = focused;
-    } else if (overlayRef.current === "none") {
-      returnFocus.current = null;
-    }
-    restoreFocus.current = false;
-    overlayRef.current = next;
-    setOverlay(next);
-  }, [cancelHistoryExit]);
-
-  const closeOverlay = useCallback((restore = true) => {
-    const current = overlayRef.current;
-    if (current === "none") return;
-    restoreFocus.current = restore;
-    overlayRef.current = "none";
-    setOverlay("none");
-    if (current !== "taskHistory") return;
-    cancelHistoryExit();
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    // Keep only a visual copy during exit. The underlying panel is interactive and focus returns now.
-    setHistoryLeaving(true);
-    historyExitTimer.current = window.setTimeout(() => {
-      historyExitTimer.current = null;
-      setHistoryLeaving(false);
-    }, HISTORY_EXIT_MS);
-  }, [cancelHistoryExit]);
-  const openSettings = useCallback((section?: SettingsSectionRequest["section"]) => {
-    closeOverlay(false);
-    setFindOpen(false);
-    void window.piBrowser.settings.open().then((tabId) => {
-      if (section) setSectionRequest((request) => ({ tabId, section, sequence: (request?.sequence ?? 0) + 1 }));
-    }).catch(() => setPluginError(t("无法打开设置，请重试", "Settings could not be opened. Try again")));
-  }, [closeOverlay]);
-  const openDownloads = useCallback(() => {
-    closeOverlay(false);
-    setFindOpen(false);
-    void window.piBrowser.downloads.openTab().catch(() => setPluginError(t("无法打开下载记录，请重试", "Downloads could not be opened. Try again")));
-  }, [closeOverlay]);
-  const openHistory = useCallback(() => {
-    closeOverlay(false);
-    setFindOpen(false);
-    void window.piBrowser.browserHistory.openTab().catch(() => setPluginError(t("无法打开历史记录，请重试", "History could not be opened. Try again")));
-  }, [closeOverlay]);
-  const openExtensions = useCallback(() => {
-    closeOverlay(false);
-    setFindOpen(false);
-    void window.piBrowser.chromeExtensions.openTab().catch(() => setPluginError(t("无法打开扩展管理页，请重试", "Extensions could not be opened. Try again")));
-  }, [closeOverlay]);
-  const openWorkbenchPage = async (destination: WorkspacePageContribution) => {
-    setFindOpen(false);
-    try {
-      const tabId = await destination.open();
-      // A destination that keeps the navigation (Tabbit's 项目) leaves the column exactly as the
-      // user has it; every other one closes the column and lands focus on its own sidebar toggle.
-      if (destination.keepNavigationOnOpen) return;
-      closeOverlay(activePage === destination.page);
-      if (activePage !== destination.page) requestAnimationFrame(() => {
-        document.querySelector<HTMLElement>('[data-workbench-tab="' + CSS.escape(tabId) + '"] .sidebar-toggle')?.focus({ preventScroll: true });
-      });
-    } catch {
-      setPluginError(t("无法打开「" + destination.label + "」，请重试", "Could not open " + destination.label + ". Try again."));
-    }
-  };
-  const openWorkspaceConversation = async (id: string) => {
-    const conversation = await window.piBrowser.history.get(id);
-    if (!conversation) throw new Error(t("这次运行已不在历史记录中。", "This run is no longer in history."));
-    const tab = await window.piBrowser.tabs.openWorkspace();
-    conversations.loadFromHistory(conversation, tab.id);
-  };
-  const returnToWorkspace = (keepNavigation = false) => {
-    // A page that keeps the navigation (Tabbit's 项目) leaves the column as the user has it.
-    if (!keepNavigation) closeOverlay(false);
-    const home = tabs.find((tab) => !tab.fromPage && !tab.taskRole && !tab.taskOperating && tab.url === "about:blank");
-    const action = home ? window.piBrowser.tabs.activate(home.id) : window.piBrowser.tabs.openWorkspace();
-    void action.catch(() => setPluginError(t("无法打开首页", "Home could not be opened")));
-  };
+  const { tabs, internalTabIds } = useShellTabs();
+  const { bookmarks, modelView, agentBackend, importPrompt, setImportPrompt, blockedSites, saveModelSelection } = useShellSettings();
+  const { overlay, overlayRef, returnFocus, restoreFocus, historyLeaving, openOverlay, closeOverlay } = useShellOverlay();
+  const {
+    temporary, tabLayout, railCollapsed, showFullUrls, showBookmarksBar, fullScreen, windowControlsOverlay,
+    historyColumnWidth, setHistoryColumnWidth, panelMaxWidth, panelWidth, panelMinWidth, panelSidebarWidth,
+    panelVisible, panelVisibleRef, panelDragging, setPanelDragging, drag, setPanelWidth, finishPanelDrag,
+  } = useShellLayout({ closeOverlay, chatTriggerRef: chatTrigger, overlayRef });
   const active = tabs.find((tab) => tab.active);
   const activePage = active?.internalPage;
+  const {
+    sectionRequest, openSettings, openDownloads, openHistory, openExtensions,
+    openWorkbenchPage, openWorkspaceConversation, returnToWorkspace,
+  } = useInternalPages({ tabs, activePage, closeOverlay, setFindOpen, setPluginError });
+  const activeTabId = active?.id ?? null;
+  useTabConversationBinding({ tabs, activeTabId });
   const settingsActive = activePage === "settings";
   const downloadsActive = activePage === "downloads";
   const historyActive = activePage === "history";
@@ -267,7 +148,7 @@ export function App({ productPlugins, workbenchPages, pageContextActions }: { pr
     panel.current?.captureScreenshot(setCaptureError, () => {
       if (overlayRef.current === "taskHistory" && !newTabSurface) closeOverlay(false);
     });
-  }), [closeOverlay, internalActive, newTabSurface]);
+  }), [closeOverlay, internalActive, newTabSurface, overlayRef]);
   // The new-tab conversation sidebar starts collapsed (2026-12-17 user decision): the corner toggle
   // is the way in. Navigating away still closes a leftover history overlay on the session surface.
   // The drawer belongs to the session surface: navigating away (address bar, a link from history,
@@ -277,123 +158,8 @@ export function App({ productPlugins, workbenchPages, pageContextActions }: { pr
   useEffect(() => {
     if (wasWorkbenchSurface.current && !workbenchSurface && overlayRef.current === "taskHistory") closeOverlay(false);
     wasWorkbenchSurface.current = workbenchSurface;
-  }, [workbenchSurface, closeOverlay]);
+  }, [workbenchSurface, closeOverlay, overlayRef]);
   const currentBookmark = active ? bookmarks.find((bookmark) => bookmark.kind === "bookmark" && bookmark.url === active.url) : undefined;
-
-  useEffect(() => {
-    let useInitial = true;
-    const setTabs = (next: TabSummary[]) => setTabState((current) => ({
-      tabs: next,
-      // Keep a page's surface mounted when switching to a website, but only mount one copy of its form.
-      internalTabIds: retainedInternalTabIds(next, current.internalTabIds),
-    }));
-    const off = window.piBrowser.tabs.onChanged((next) => { useInitial = false; setTabs(next); });
-    void window.piBrowser.tabs.list().then((initial) => { if (useInitial) setTabs(initial); }).catch(() => undefined);
-    return () => { useInitial = false; off(); };
-  }, []);
-
-  // Conversations belong to tabs (ADR 0020): switching tabs puts that tab's conversation on
-  // screen; a tab that never sent one shows its default state.
-  const activeTabId = active?.id ?? null;
-  useEffect(() => {
-    if (activeTabId) conversations.switchTab(activeTabId);
-  }, [activeTabId]);
-
-  // A closed tab releases its conversation binding; the conversation stays reachable from history.
-  const knownTabs = useRef<Set<string>>(new Set());
-  useEffect(() => {
-    const live = new Set(tabs.map((tab) => tab.id));
-    for (const id of knownTabs.current) if (!live.has(id)) conversations.forgetTab(id);
-    knownTabs.current = live;
-  }, [tabs]);
-
-  const [blockedSites, setBlockedSites] = useState<string[]>([]);
-  // Settings can change with the tab in the background or in another window.
-  useEffect(() => {
-    let request = 0;
-    let attempts = 0;
-    let retry: number | null = null;
-    const refresh = () => {
-      // One read at a time: a retry another read superseded must not fire later.
-      if (retry !== null) {
-        window.clearTimeout(retry);
-        retry = null;
-      }
-      const id = ++request;
-      void window.piBrowser.settings.get().then((view) => {
-      if (id !== request) return;
-      attempts = 0;
-      setModelView({
-        selectedModel: view.selectedModel,
-        modelByProvider: view.modelByProvider,
-        customProviders: view.customProviders,
-        hasApiKeys: view.hasApiKeys,
-      });
-      setAgentBackend({ id: view.agentBackend, model: view.agentBackendModel });
-      setImportPrompt({ known: true, pending: view.chromeImportPrompt });
-      setBlockedSites(view.blockedSites);
-      }).catch(() => {
-        // A snapshot that could not be read leaves the window on the built-in agent, which is not
-        // what the settings say: retry a few times before waiting for the next settings change.
-        if (id !== request || attempts >= 3) return;
-        retry = window.setTimeout(refresh, 1000 * 2 ** attempts);
-        attempts += 1;
-      });
-    };
-    const off = window.piBrowser.settings.onChanged(() => { attempts = 0; refresh(); });
-    refresh();
-    return () => { ++request; if (retry !== null) window.clearTimeout(retry); off(); };
-  }, []);
-
-  // Saves a selection picked in the panel's model switcher; the switcher keeps its previous
-  // selection on screen when this rejects (a failed save leaves nothing changed).
-  const saveModelSelection = useCallback(async (patch: ModelSelectionUpdate) => {
-    await window.piBrowser.settings.save(patch);
-    setModelView((current) => current ? { ...current, ...patch } : current);
-  }, []);
-
-  useEffect(() => {
-    void window.piBrowser.bookmarks.list().then(setBookmarks);
-    return window.piBrowser.bookmarks.onChanged(setBookmarks);
-  }, []);
-
-  useEffect(() => {
-    let useInitial = true;
-    const sync = (state: LayoutState) => {
-      setTemporary(state.temporary);
-      setTabLayout(state.tabLayout);
-      setRailCollapsed(state.railCollapsed);
-      setShowFullUrls(state.showFullUrls);
-      setShowBookmarksBar(state.showBookmarksBar);
-      setFullScreen(state.fullScreen);
-      setWindowControlsOverlay(state.windowControlsOverlay);
-      setHistoryColumnWidth(state.historyColumnWidth);
-      setPanelMaxWidth(state.panelMaxWidth);
-      if (!drag.current) setPanelWidth(state.panelWidth);
-      setPanelSidebarWidth(state.panelSidebarWidth);
-      if (!state.panelVisible && panelVisibleRef.current) {
-        if (overlayRef.current === "taskHistory") closeOverlay(false);
-        if (document.activeElement?.closest(".sidebar, .panel-resizer")) chatTrigger.current?.focus({ preventScroll: true });
-      }
-      panelVisibleRef.current = state.panelVisible;
-      setPanelVisible(state.panelVisible);
-    };
-    const off = window.piBrowser.shell.onLayoutChanged((state) => { useInitial = false; sync(state); });
-    void window.piBrowser.shell.layout().then((state) => { if (useInitial) sync(state); });
-    return () => { useInitial = false; off(); };
-  }, [closeOverlay]);
-
-  // Every overlay and the top bar end where the sidebar begins; one CSS variable keeps them in sync
-  // with the main process's contentBounds math (A1). The header variables carry the tab layout.
-  useEffect(() => {
-    document.body.classList.toggle("panel-dragging", panelDragging);
-    return () => document.body.classList.remove("panel-dragging");
-  }, [panelDragging]);
-
-  useEffect(() => () => {
-    if (historyExitTimer.current !== null) window.clearTimeout(historyExitTimer.current);
-    if (drag.current?.frame !== null && drag.current?.frame !== undefined) cancelAnimationFrame(drag.current.frame);
-  }, []);
 
   useEffect(() => {
     const style = document.documentElement.style;
@@ -441,7 +207,7 @@ export function App({ productPlugins, workbenchPages, pageContextActions }: { pr
     };
     focusSurface();
     return () => { cancelled = true; cancelAnimationFrame(frame); };
-  }, [overlay, isNewTab, internalSearch, newTabSurface, workbenchSurface]);
+  }, [isNewTab, internalSearch, newTabSurface, overlay, overlayRef, panelVisibleRef, restoreFocus, returnFocus, workbenchSurface]);
 
   useEffect(() => {
     const onEscape = (event: KeyboardEvent) => {
@@ -508,7 +274,7 @@ export function App({ productPlugins, workbenchPages, pageContextActions }: { pr
     }
     findTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setFindOpen(true);
-  }, [internalActive, internalSearch]);
+  }, [internalActive, internalSearch, overlayRef]);
 
   const toggleBrowserMenu = async (trigger: HTMLButtonElement, focusLast = false, pointerOpen = false, clickCount = 1) => {
     if (browserMenuPending.current) {
@@ -612,17 +378,6 @@ export function App({ productPlugins, workbenchPages, pageContextActions }: { pr
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [tabs]);
 
-  const finishPanelDrag = (width?: number) => {
-    const current = drag.current;
-    if (!current) return;
-    current.width = clampPanelWidth(width ?? current.width, panelMaxWidth);
-    setPanelWidth(current.width);
-    if (current.frame !== null) cancelAnimationFrame(current.frame);
-    drag.current = null;
-    setPanelDragging(false);
-    void window.piBrowser.shell.setPanelWidth(current.width);
-  };
-
   const tabViewProps = {
     tabs: bindProductTabs(tabs),
   };
@@ -684,60 +439,17 @@ export function App({ productPlugins, workbenchPages, pageContextActions }: { pr
       </div>
       {bookmarksBarVisible ? <BookmarksBar bookmarks={bookmarks} railWidth={railWidth} top={stripTop + LAYOUT.stripHeight} /> : null}
       {sidebarWidth > 0 && !newTabSurface ? (
-          <div
-            className={`panel-resizer ${panelDragging ? "dragging" : ""}`}
-            role="separator"
-            tabIndex={0}
-            aria-label={t("调整 AI 助手宽度", "Resize the AI assistant")}
-            aria-orientation="vertical"
-            aria-controls="agent-sidebar"
-            aria-valuemin={panelMinWidth}
-            aria-valuemax={panelMaxWidth}
-            aria-valuenow={panelWidth}
-            aria-valuetext={t(`${panelWidth} 像素`, `${panelWidth} px`)}
-            style={{ right: sidebarWidth - PANEL_RESIZER_WIDTH, touchAction: "none" }}
-            onKeyDown={(event) => {
-              if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) return;
-              const step = 50;
-              const width = event.key === "ArrowLeft" ? clampPanelWidth(panelWidth + step, panelMaxWidth)
-                : event.key === "ArrowRight" ? clampPanelWidth(panelWidth - step, panelMaxWidth) : null;
-              if (width === null) return;
-              event.preventDefault();
-              setPanelWidth(width);
-              void window.piBrowser.shell.setPanelWidth(width);
-            }}
-            onPointerDown={(event) => {
-              if (event.button !== 0 || !event.isPrimary) return;
-              // Pointer capture doesn't require focus. Leave focus where it was so a drag cannot
-              // leave the keyboard highlight on the divider (or take focus from the composer).
-              event.preventDefault();
-              event.currentTarget.setPointerCapture(event.pointerId);
-              // Capture keeps the drag in the shell even across the native page boundary.
-              drag.current = { startX: event.clientX, startWidth: panelWidth, width: panelWidth, frame: null };
-              setPanelDragging(true);
-            }}
-            onPointerMove={(event) => {
-              const current = drag.current;
-              if (!current || !event.currentTarget.hasPointerCapture(event.pointerId)) return;
-              current.width = clampPanelWidth(current.startWidth + current.startX - event.clientX, panelMaxWidth);
-              setPanelWidth(current.width);
-              // Match the native page to the same render cadence as the shell instead of a 25fps timer.
-              if (current.frame === null) {
-                current.frame = requestAnimationFrame(() => {
-                  current.frame = null;
-                  if (drag.current === current) void window.piBrowser.shell.setPanelWidth(current.width);
-                });
-              }
-            }}
-            onPointerUp={(event) => {
-              const current = drag.current;
-              if (!current || !event.currentTarget.hasPointerCapture(event.pointerId)) return;
-              finishPanelDrag(current.startWidth + current.startX - event.clientX);
-              event.currentTarget.releasePointerCapture(event.pointerId);
-            }}
-            onPointerCancel={() => finishPanelDrag()}
-            onLostPointerCapture={() => finishPanelDrag()}
-          />
+        <PanelResizer
+          sidebarWidth={sidebarWidth}
+          panelWidth={panelWidth}
+          panelMinWidth={panelMinWidth}
+          panelMaxWidth={panelMaxWidth}
+          dragging={panelDragging}
+          dragRef={drag}
+          onWidth={setPanelWidth}
+          onDragging={setPanelDragging}
+          onFinish={finishPanelDrag}
+        />
       ) : null}
       {/* Keep the task subscription alive even when the user collapses the panel. */}
       <aside id="agent-sidebar" className={`sidebar ${workbenchSurface ? "new-tab-surface" : ""} ${workbenchPageActive ? "workspace-navigation-layer" : ""}`}

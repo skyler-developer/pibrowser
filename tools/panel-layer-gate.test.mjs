@@ -17,7 +17,7 @@ const FIXED = /position:\s*(?:fixed|["']fixed["'])/;
 
 /** Files that may position a layer against the viewport; `line` is text the allowed line must hold. */
 const ALLOWED = [
-  { file: "app.css", line: ".tooltip {", why: "shell chrome: the title tooltip follows its target anywhere in the window" },
+  { file: "styles/shell-pages.css", line: ".tooltip {", why: "shell chrome: the title tooltip follows its target anywhere in the window" },
   { file: "agent-panel.css", line: ".composer-chip-preview {", why: "portalled to the document, but clamped to the panel by chip-popup.ts (tools/chip-popup.test.mjs)" },
 ];
 
@@ -65,6 +65,6 @@ test("the gate reports a viewport-positioned panel layer and a stale exception",
   assert.deepEqual(unapprovedFixedLayers(sample, ALLOWED), [
     "agent-panel.css:4: position: fixed;",
     'Panel.tsx:1: <div style={{ position: "fixed" }} />',
-    "stale allowlist entry: app.css / .tooltip {",
+    "stale allowlist entry: styles/shell-pages.css / .tooltip {",
   ]);
 });

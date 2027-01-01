@@ -15,7 +15,7 @@ import type { NetworkLog, TabNetworkLog } from "./network-log";
 import type { ConsoleLog, TabConsoleLog } from "./console-log";
 import { taskPageCommand } from "./task-page-cdp";
 import { blockedTaskHost } from "../shared/blocked-host";
-import { isTaskPageUrl } from "./task-browser";
+import { isTaskPageUrl } from "./task-page-url";
 import { t } from "./ui-text";
 import { translationSectionForUrl, translationSectionUrl, type TranslationSection } from "../shared/translation";
 
@@ -527,26 +527,24 @@ export class TabManager {
     if (this.mutedSites.has(hostOf(initialUrl))) view.webContents.setAudioMuted(true);
     this.tabs.set(id, tab);
     this.order.splice(atIndex, 0, id);
+    // The id is read now: the webContents object is gone by the time the page is destroyed.
+    const webContentsId = view.webContents.id;
+    this.wirePageEvents(view, tab);
+    this.wirePageInput(view, tab);
+    this.wireTeardown(view, tab);
+    this.wirePageDialogs(view, tab, webContentsId);
+    this.wireTaskGuards(view, tab, webContentsId);
+    this.options.onExtensionTabCreated?.(view.webContents);
+    return tab;
+  }
+
+  /** What the page reports about itself: its title, icon, loading and navigation state, its
+   * audio, the link under the pointer, and a load that failed. */
+  private wirePageEvents(view: WebContentsView, tab: Tab): void {
+    const id = tab.id;
     view.webContents.on("page-title-updated", () => {
       this.notify();
       this.onVisitIfLoaded(tab);
-    });
-    view.webContents.on("focus", () => this.options.onPageInteract(false));
-    view.webContents.on("before-mouse-event", (event, input: Electron.MouseInputEvent) => {
-      if (this.options.interceptPageInput?.mouse(id, input)) { event.preventDefault(); return; }
-      if (input.type === "mouseDown" || input.type === "contextMenu") this.options.onPageInteract(this.activeId === id);
-      if (this.activeId === id && (input.type === "mouseMove" || input.type === "mouseLeave")) {
-        this.options.onPagePointer?.(id, { type: input.type === "mouseMove" ? "move" : "leave", x: input.x, y: input.y, modifiers: input.modifiers });
-      }
-      if (input.type === "mouseWheel" && this.activeId === id) this.options.onPageScroll?.();
-      // A finished drag in the page may have selected text: read it once, throttled per tab (F1).
-      if (input.type === "mouseUp" && this.activeId === id) {
-        if (input.button === "left") this.options.onPageSelectionGesture?.(id);
-        void this.readSelection(tab);
-        // Pages clear their selection in the click handler, after mouseUp: re-read once more
-        // just after, so a chip mirroring a selection the page already dropped disappears too.
-        this.scheduleSelectionRecheck(tab);
-      }
     });
     view.webContents.on("page-favicon-updated", (_e, icons: string[]) => {
       tab.favicon = icons[icons.length - 1] ?? tab.favicon;
@@ -602,6 +600,45 @@ export class TabManager {
       tab.audible = audible;
       this.notify();
     });
+    // E1: hand the click context to the shell, which owns the native menu and the open-in-tab policy.
+    // The link under the pointer, for the shell's status bubble; empty when there is none.
+    view.webContents.on("update-target-url", (_e, url: string) => {
+      if (this.activeId === id) this.options.onTargetUrl(url);
+    });
+    // E6: leave Chromium's failed navigation in place for Back, Forward and Reload.
+    // Only the shell draws the error UI; no synthetic URL is added to navigation history.
+    view.webContents.on("did-fail-load", (_e, code, description, failedUrl, isMainFrame) => {
+      if (!isMainFrame || code === -3 || !failedUrl) return;
+      tab.pendingUrl = undefined;
+      tab.navigationError = describeNavigationError(code, description, failedUrl);
+      tab.favicon = null;
+      this.applyVisibility();
+      this.notify();
+      if (this.activeId === tab.id) this.options.onNavigationError();
+    });
+  }
+
+  /** What the reader does on the page: focus, the mouse (selection, pointer position, scrolling)
+   * and the keys Chrome keeps out of its own menus. */
+  private wirePageInput(view: WebContentsView, tab: Tab): void {
+    const id = tab.id;
+    view.webContents.on("focus", () => this.options.onPageInteract(false));
+    view.webContents.on("before-mouse-event", (event, input: Electron.MouseInputEvent) => {
+      if (this.options.interceptPageInput?.mouse(id, input)) { event.preventDefault(); return; }
+      if (input.type === "mouseDown" || input.type === "contextMenu") this.options.onPageInteract(this.activeId === id);
+      if (this.activeId === id && (input.type === "mouseMove" || input.type === "mouseLeave")) {
+        this.options.onPagePointer?.(id, { type: input.type === "mouseMove" ? "move" : "leave", x: input.x, y: input.y, modifiers: input.modifiers });
+      }
+      if (input.type === "mouseWheel" && this.activeId === id) this.options.onPageScroll?.();
+      // A finished drag in the page may have selected text: read it once, throttled per tab (F1).
+      if (input.type === "mouseUp" && this.activeId === id) {
+        if (input.button === "left") this.options.onPageSelectionGesture?.(id);
+        void this.readSelection(tab);
+        // Pages clear their selection in the click handler, after mouseUp: re-read once more
+        // just after, so a chip mirroring a selection the page already dropped disappears too.
+        this.scheduleSelectionRecheck(tab);
+      }
+    });
     // Chrome keeps Cmd+1..9 (macOS) / Ctrl+1..9 (Windows, Linux) out of its menus; key equivalents
     // are per-window, so we watch the page's keys here. Digit 1..8 selects by absolute position,
     // digit 9 selects the last tab, out-of-range presses do nothing.
@@ -632,6 +669,12 @@ export class TabManager {
       if (n === 9) this.activateLast();
       else this.activateIndex(n - 1);
     });
+  }
+
+  /** A destroyed page view leaves the rail: its logs close, its closed-tab entry is kept, and the
+   * tab beside it takes over when it was the active one. */
+  private wireTeardown(view: WebContentsView, tab: Tab): void {
+    const id = tab.id;
     view.webContents.on("destroyed", () => {
       tab.log.close();
       tab.consoleLog.close();
@@ -653,11 +696,12 @@ export class TabManager {
       this.options.onTabClosed?.(id);
       if (this.order.length === 0) this.options.onEmpty();
     });
-    // E1: hand the click context to the shell, which owns the native menu and the open-in-tab policy.
-    // The link under the pointer, for the shell's status bubble; empty when there is none.
-    view.webContents.on("update-target-url", (_e, url: string) => {
-      if (this.activeId === id) this.options.onTargetUrl(url);
-    });
+  }
+
+  /** The dialogs and hand-offs a page asks for: its context menu, Find, the unload question, the
+   * windows it opens, and HTTP authentication. */
+  private wirePageDialogs(view: WebContentsView, tab: Tab, webContentsId: number): void {
+    const id = tab.id;
     view.webContents.on("context-menu", (_e, params) => {
       this.options.onContextMenu(id, {
         raw: params,
@@ -678,17 +722,6 @@ export class TabManager {
     });
     view.webContents.on("found-in-page", (_e, result) => {
       this.options.onFindResult({ matches: result.matches, activeMatch: result.activeMatchOrdinal });
-    });
-    // E6: leave Chromium's failed navigation in place for Back, Forward and Reload.
-    // Only the shell draws the error UI; no synthetic URL is added to navigation history.
-    view.webContents.on("did-fail-load", (_e, code, description, failedUrl, isMainFrame) => {
-      if (!isMainFrame || code === -3 || !failedUrl) return;
-      tab.pendingUrl = undefined;
-      tab.navigationError = describeNavigationError(code, description, failedUrl);
-      tab.favicon = null;
-      this.applyVisibility();
-      this.notify();
-      if (this.activeId === tab.id) this.options.onNavigationError();
     });
     // E7: preventDefault on 'will-prevent-unload' means "allow leaving" - the reverse of the DOM event.
     // The dialog is blocking so the answer is known synchronously.
@@ -717,14 +750,18 @@ export class TabManager {
     // the task's scope instead of being denied, so the model can follow flows that leave the page.
     view.webContents.setWindowOpenHandler((details) => (tab.releaseTask || tab.borrowedForTask) ? this.openFromTaskPage(tab, details) : this.openFromPage(tab, details));
     // With no handler Chromium cancels HTTP authentication, so a Basic-auth site could not open.
-    // The id is read now: the webContents object is gone by the time the page is destroyed.
-    const webContentsId = view.webContents.id;
     view.webContents.on("login", (event, _request, authInfo, callback) => {
       event.preventDefault();
       const server = authInfo.isProxy ? `代理服务器 ${authInfo.host}:${authInfo.port}` : `${authInfo.host}:${authInfo.port}`;
       this.options.requestAuth(webContentsId, server, authInfo.realm, (credentials) => callback(credentials?.[0], credentials?.[1]));
     });
     view.webContents.on("destroyed", () => this.options.cancelAuth(webContentsId));
+  }
+
+  /** What a claimed task page may not do: leave its task scope, open an external protocol, or
+   * replace itself with an internal page. */
+  private wireTaskGuards(view: WebContentsView, tab: Tab, webContentsId: number): void {
+    const id = tab.id;
     // A mailto:, tel: or app link opens in its application (Chrome asks first when a page asked).
     // A file dropped on the page opens as a tab of its own instead of replacing the page, as in Chrome;
     // links between local files stay in the tab.
@@ -756,8 +793,6 @@ export class TabManager {
         void this.create(url, { atIndex: this.order.indexOf(id) + 1 });
       }
     });
-    this.options.onExtensionTabCreated?.(view.webContents);
-    return tab;
   }
 
   /** Resolves the tab's CDP target id, then tells the agent process, which lists the tab from then on.

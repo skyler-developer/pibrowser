@@ -7,6 +7,7 @@ import { randomUUID } from "node:crypto";
 import { createJsonRpcTransport, type JsonRpcTransport } from "../jsonl.js";
 import { isExecutableFile, parseVersion, resolveAgentCommand, runCommand, spawnAgent, spawnFailure, terminateProcessTree, versionAtLeast } from "../process.js";
 import { asNumber, asString, clip, isRecord, summarise } from "../text.js";
+import { INTERRUPT_GRACE_MS, MAX_OPEN_TOOL_CALLS, STDERR_LIMIT, TOOL_INPUT_LIMIT, TOOL_OUTPUT_LIMIT, toolResultText } from "../tool-payload.js";
 import type {
   BackendEvent,
   BackendHost,
@@ -53,23 +54,9 @@ const CLIENT_INFO = { name: "pibrowser", title: "PI 浏览器", version: "0.1.0"
 /** A first start can spend a long time syncing plugin marketplaces before it answers. */
 const INITIALIZE_TIMEOUT_MS = 60_000;
 const THREAD_TIMEOUT_MS = 30_000;
-const INTERRUPT_GRACE_MS = 10_000;
-const TOOL_INPUT_LIMIT = 8_000;
-const TOOL_OUTPUT_LIMIT = 20_000;
-/** Open tool calls kept for matching completions; the oldest is dropped first, so a call that never
- * completes cannot grow the map for the life of the session. */
-const MAX_OPEN_TOOL_CALLS = 256;
-const STDERR_LIMIT = 4_000;
-
-function textOf(result: ToolResult): string | undefined {
-  const parts = result.content.filter((part): part is { type: "text"; text: string } => part.type === "text").map((part) => part.text);
-  if (!parts.length) return result.content.some((part) => part.type === "image") ? "（返回图片）" : undefined;
-  return clip(parts.join("\n"), TOOL_OUTPUT_LIMIT);
-}
-
 function toCodexToolResult(result: ToolResult): Record<string, unknown> {
   if (result.isError) {
-    return { success: false, errorMessage: textOf(result) ?? "The tool call failed." };
+    return { success: false, errorMessage: toolResultText(result) ?? "The tool call failed." };
   }
   if (result.structured !== undefined) return { success: true, structuredContent: result.structured };
   return {
@@ -469,7 +456,7 @@ export function createCodexAdapter(options: CodexAdapterOptions = {}): ProviderA
           emit({ type: "tool-start", callId, tool, input: summarise(call.arguments, TOOL_INPUT_LIMIT) });
           try {
             const result = await host.callTool({ callId, tool, arguments: call.arguments ?? {} }, currentTurn()?.signal ?? startOptions.signal);
-            emit({ type: "tool-end", callId, tool, ...(textOf(result) ? { output: textOf(result) } : {}), ...(result.isError ? { isError: true } : {}), durationMs: Date.now() - startedAt });
+            emit({ type: "tool-end", callId, tool, ...(toolResultText(result) ? { output: toolResultText(result) } : {}), ...(result.isError ? { isError: true } : {}), durationMs: Date.now() - startedAt });
             return toCodexToolResult(result);
           } catch (error) {
             const message = error instanceof Error ? error.message : String(error);

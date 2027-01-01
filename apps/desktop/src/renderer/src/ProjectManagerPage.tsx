@@ -14,96 +14,15 @@ import { PanelIcon } from "./PanelIcon";
 import { conversations } from "./conversations";
 import { requestProjectCreation } from "./project-creation";
 import type { WorkbenchPageProps } from "./product-plugin-host/ProductUi";
-
-type SortMode = "default" | "modified-asc" | "modified-desc" | "added-desc" | "added-asc" | "name-asc" | "name-desc";
-
-/** Tabbit keeps the chosen sort across visits (its `tabbit-local-agent-project-sort`); so does PIB. */
-const SORT_STORAGE_KEY = "pibrowser-project-sort";
-const SORT_MODES: ReadonlyArray<SortMode> = ["default", "modified-asc", "modified-desc", "added-desc", "added-asc", "name-asc", "name-desc"];
-
-function savedSort(): SortMode {
-  try {
-    const saved = window.localStorage.getItem(SORT_STORAGE_KEY);
-    return SORT_MODES.includes(saved as SortMode) ? saved as SortMode : "default";
-  } catch {
-    return "default";
-  }
-}
-
-function saveSort(mode: SortMode): void {
-  try { window.localStorage.setItem(SORT_STORAGE_KEY, mode); } catch { /* storage unavailable: the sort lasts for this visit */ }
-}
+import { saveSort, savedSort, sortOptions, sortProjects, type SortMode } from "./project-manager-sort";
+import { RemoveProjectDialog, SortMenu, walkFocus } from "./project-manager-dialogs";
+import { ProjectCard } from "./project-manager-card";
 
 interface CardMenuState {
   id: string;
   focusFirst: boolean;
   /** Bottom rows open the menu upward so the page's scroll box never clips it. */
   up: boolean;
-}
-
-function sortOptions(): Array<{ mode: SortMode; label: string }> {
-  return [
-    { mode: "default", label: t("默认排序", "Default") },
-    { mode: "modified-asc", label: t("改动时间从旧到新", "Modified: oldest first") },
-    { mode: "modified-desc", label: t("改动时间从新到旧", "Modified: newest first") },
-    { mode: "added-desc", label: t("添加时间从新到旧", "Added: newest first") },
-    { mode: "added-asc", label: t("添加时间从旧到新", "Added: oldest first") },
-    { mode: "name-asc", label: t("名称首字母正序", "Name: A to Z") },
-    { mode: "name-desc", label: t("名称首字母倒序", "Name: Z to A") },
-  ];
-}
-
-function sortProjects(projects: ReadonlyArray<ProjectSummary>, mode: SortMode): ProjectSummary[] {
-  const byName = (a: ProjectSummary, b: ProjectSummary) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" });
-  // 默认排序 is Tabbit's recency: projects with local tasks first, most recently active first; the
-  // ones without a task follow in the order they were last opened.
-  const defaultOrder = (a: ProjectSummary, b: ProjectSummary) => {
-    const at = a.lastTaskAt ? Date.parse(a.lastTaskAt) || 0 : null;
-    const bt = b.lastTaskAt ? Date.parse(b.lastTaskAt) || 0 : null;
-    if (at !== null && bt !== null) return bt - at || byName(a, b);
-    if (at !== null) return -1;
-    if (bt !== null) return 1;
-    return (Date.parse(b.lastOpenedAt) || 0) - (Date.parse(a.lastOpenedAt) || 0) || byName(a, b);
-  };
-  if (mode === "default") return [...projects].sort(defaultOrder);
-  return [...projects].sort((a, b) => {
-    switch (mode) {
-      case "modified-asc": return a.lastOpenedAt.localeCompare(b.lastOpenedAt) || byName(a, b);
-      case "modified-desc": return b.lastOpenedAt.localeCompare(a.lastOpenedAt) || byName(a, b);
-      case "added-desc": return b.addedAt.localeCompare(a.addedAt) || byName(a, b);
-      case "added-asc": return a.addedAt.localeCompare(b.addedAt) || byName(a, b);
-      case "name-asc": return byName(a, b);
-      case "name-desc": return byName(b, a);
-      default: return 0;
-    }
-  });
-}
-
-/** The menu buttons walk focus with the arrow keys (Home/End jump to the ends). */
-function walkFocus(container: HTMLElement | null, selector: string, key: string): void {
-  const items = Array.from(container?.querySelectorAll<HTMLElement>(selector) ?? []);
-  if (!items.length) return;
-  const current = items.indexOf(document.activeElement as HTMLElement);
-  const index = key === "Home" ? 0
-    : key === "End" ? items.length - 1
-    : key === "ArrowDown" ? (current < 0 ? 0 : (current + 1) % items.length)
-    : (current < 0 ? items.length - 1 : (current - 1 + items.length) % items.length);
-  items[index]?.focus({ preventScroll: true });
-}
-
-function trapTab(container: HTMLElement | null, event: ReactKeyboardEvent<HTMLElement>): void {
-  if (event.key !== "Tab") return;
-  const focusables = [...(container?.querySelectorAll<HTMLElement>("button:not([disabled])") ?? [])];
-  if (!focusables.length) return;
-  const first = focusables[0]!;
-  const last = focusables[focusables.length - 1]!;
-  if (event.shiftKey && document.activeElement === first) {
-    event.preventDefault();
-    last.focus();
-  } else if (!event.shiftKey && document.activeElement === last) {
-    event.preventDefault();
-    first.focus();
-  }
 }
 
 export function ProjectManagerPage({ navigationOpen, navigationWidth, onOpenNavigation }: WorkbenchPageProps) {
@@ -381,6 +300,24 @@ export function ProjectManagerPage({ navigationOpen, navigationWidth, onOpenNavi
     }
   };
 
+  const card = (project: ProjectSummary) => (
+    <ProjectCard
+      key={project.id}
+      project={project}
+      busy={busy === project.id}
+      menuOpen={cardMenu?.id === project.id}
+      menuUp={cardMenu?.up === true}
+      menuRef={cardMenuRef}
+      onOpen={() => void openProject(project)}
+      onToggleMenu={(event) => openCardMenu(project, event)}
+      onOpenMenuFromKey={(anchor) => { setSortMenu(null); setCardMenu({ id: project.id, focusFirst: true, up: cardMenuOpensUp(anchor) }); }}
+      onMenuKeyDown={onCardMenuKeyDown}
+      onReveal={() => { closeCardMenu(true); revealFolder(project); }}
+      onTogglePinned={() => { closeCardMenu(true); void togglePinned(project); }}
+      onRemove={() => { closeCardMenu(false); setActionError(""); setRemoving(project); }}
+    />
+  );
+
   const statusText = busy === "__create__"
     ? t("正在创建项目…", "Creating a project…")
     : removeBusy
@@ -391,89 +328,6 @@ export function ProjectManagerPage({ navigationOpen, navigationWidth, onOpenNavi
           ? t("正在读取项目…", "Reading projects…")
           : error || actionError || t(`${view?.projects.length ?? 0} 个项目`, `${view?.projects.length ?? 0} projects`);
 
-  const card = (project: ProjectSummary) => (
-    <li key={project.id} className="project-card" data-project-card={project.id}>
-      <button
-        type="button"
-        className="project-card-open"
-        aria-label={t(`打开项目 ${project.name}`, `Open project ${project.name}`)}
-        data-tooltip-overflow={`${project.name}\n${project.path}`}
-        disabled={busy === project.id}
-        onClick={() => void openProject(project)}
-      >
-        <span className="project-card-icon" aria-hidden="true"><PanelIcon name="folder" /></span>
-        <span className="project-card-name" data-tooltip-label>{project.name}</span>
-        <span className="project-card-path" data-tooltip-label>{project.path}</span>
-      </button>
-      <div className="project-card-foot">
-        <span className="project-card-count">{t(`${project.localTaskCount} 个本地任务`, `${project.localTaskCount} local task${project.localTaskCount === 1 ? "" : "s"}`)}</span>
-        <button
-          type="button"
-          className="project-card-action"
-          aria-label={t(`在 ${project.name} 中新建本地任务`, `New local task in ${project.name}`)}
-          title={t("新建本地任务", "New local task")}
-          disabled={busy === project.id}
-          onClick={() => void openProject(project)}
-        >
-          <PanelIcon name="plus" />
-        </button>
-        <button
-          type="button"
-          className="project-card-action"
-          data-project-menu-for={project.id}
-          aria-label={t(`项目操作 ${project.name}`, `Project actions for ${project.name}`)}
-          aria-haspopup="menu"
-          aria-expanded={cardMenu?.id === project.id}
-          onClick={(event) => openCardMenu(project, event)}
-          onKeyDown={(event) => {
-            if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-            event.preventDefault();
-            setSortMenu(null);
-            setCardMenu({ id: project.id, focusFirst: true, up: cardMenuOpensUp(event.currentTarget) });
-          }}
-        >
-          <PanelIcon name="more" />
-        </button>
-      </div>
-      {cardMenu?.id === project.id ? (
-        <div className={`project-menu project-card-menu${cardMenu.up ? " up" : ""}`} role="menu" aria-label={t("项目操作", "Project actions")} tabIndex={-1} ref={cardMenuRef} onKeyDown={onCardMenuKeyDown}>
-          <button
-            type="button"
-            role="menuitem"
-            tabIndex={-1}
-            className="project-menu-item"
-            aria-label={t(`打开项目文件夹 ${project.name}`, `Reveal project folder ${project.name}`)}
-            onClick={() => { closeCardMenu(true); revealFolder(project); }}
-          >
-            <PanelIcon name="folder" />
-            <span>{t("打开文件夹", "Open folder")}</span>
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            tabIndex={-1}
-            className="project-menu-item"
-            aria-label={project.pinned ? t(`取消置顶 ${project.name}`, `Unpin ${project.name}`) : t(`置顶 ${project.name}`, `Pin ${project.name}`)}
-            onClick={() => { closeCardMenu(true); void togglePinned(project); }}
-          >
-            <PanelIcon name={project.pinned ? "pin-filled" : "pin"} />
-            <span>{project.pinned ? t("取消置顶", "Unpin") : t("置顶", "Pin")}</span>
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            tabIndex={-1}
-            className="project-menu-item danger"
-            aria-label={t(`移除项目 ${project.name}`, `Remove project ${project.name}`)}
-            onClick={() => { closeCardMenu(false); setActionError(""); setRemoving(project); }}
-          >
-            <PanelIcon name="trash" />
-            <span>{t("移除项目", "Remove project")}</span>
-          </button>
-        </div>
-      ) : null}
-    </li>
-  );
 
   return (
     <main className="project-manager-page" role="main">
@@ -562,27 +416,13 @@ export function ProjectManagerPage({ navigationOpen, navigationWidth, onOpenNavi
                 <PanelIcon name="sort" />
               </button>
               {sortMenu ? (
-                <div className="project-menu project-sort-menu" role="menu" aria-label={t("项目排序方式", "Project sort order")} tabIndex={-1} ref={sortMenuRef} onKeyDown={onSortMenuKeyDown}>
-                  <div className="project-menu-label">{t("项目排序方式", "Project sort order")}</div>
-                  {options.map((option) => (
-                    <button
-                      key={option.mode}
-                      type="button"
-                      role="menuitemradio"
-                      aria-checked={sortMode === option.mode}
-                      tabIndex={-1}
-                      className="project-menu-item"
-                      onClick={() => {
-                        setSortMode(option.mode);
-                        saveSort(option.mode);
-                        closeSortMenu(true);
-                      }}
-                    >
-                      <span>{option.label}</span>
-                      {sortMode === option.mode ? <PanelIcon name="check" /> : null}
-                    </button>
-                  ))}
-                </div>
+                <SortMenu
+                  options={options}
+                  mode={sortMode}
+                  menuRef={sortMenuRef}
+                  onSelect={(mode) => { setSortMode(mode); saveSort(mode); closeSortMenu(true); }}
+                  onKeyDown={onSortMenuKeyDown}
+                />
               ) : null}
             </div>
           </div>
@@ -615,38 +455,14 @@ export function ProjectManagerPage({ navigationOpen, navigationWidth, onOpenNavi
         </div>
       </div>
       {removing ? (
-        <div className="project-modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) cancelRemove(); }}>
-          <div
-            ref={removeDialogRef}
-            className="project-modal"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="project-remove-title"
-            aria-describedby="project-remove-desc"
-            onKeyDown={(event) => {
-              if (event.nativeEvent.isComposing) return;
-              if (event.key === "Escape") {
-                event.preventDefault();
-                event.stopPropagation();
-                cancelRemove();
-                return;
-              }
-              trapTab(removeDialogRef.current, event);
-            }}
-          >
-            <div className="project-modal-body">
-              <h2 id="project-remove-title">{t(`移除 ${removing.name}？`, `Remove ${removing.name}?`)}</h2>
-              <p id="project-remove-desc">{t("项目和任务将从列表收起。电脑上的文件和已有任务都会保留，重新选择此文件夹后即可再次查看任务。", "The project and its tasks will be hidden from the lists. The files on this computer and existing tasks stay; pick this folder again to see its tasks again.")}</p>
-              {actionError ? <p className="project-modal-error" role="alert">{actionError}</p> : null}
-            </div>
-            <div className="project-modal-actions">
-              <button type="button" className="project-modal-cancel" disabled={removeBusy} onClick={cancelRemove}>{t("取消", "Cancel")}</button>
-              <button type="button" className="project-modal-confirm danger" disabled={removeBusy} onClick={() => void confirmRemove()}>
-                {removeBusy ? t("正在移除…", "Removing…") : t("移除项目", "Remove project")}
-              </button>
-            </div>
-          </div>
-        </div>
+        <RemoveProjectDialog
+          project={removing}
+          error={actionError}
+          busy={removeBusy}
+          dialogRef={removeDialogRef}
+          onCancel={cancelRemove}
+          onConfirm={() => void confirmRemove()}
+        />
       ) : null}
     </main>
   );

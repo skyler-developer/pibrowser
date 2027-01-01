@@ -11,16 +11,9 @@ const { promisify } = require("node:util");
 const { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeTheme, screen, session, webContents: allWebContents } = require("electron");
 const { removeProfile } = require("./cleanup-profile.cjs");
 const { COMPOSER, composerInstall, composerSet } = require("./composer.cjs");
+const { pinDebugPort } = require("./pin-debug-port.cjs");
 
-// Chromium reads --remote-debugging-port once, during browser startup, and silently ignores the
-// switch once "ready" has fired. This in-process harness lets "ready" fire while the app module
-// graph evaluates, so the agent worker would lose its CDP server for the whole run. Pin the port
-// here, during synchronous entry evaluation (always before browser startup finishes), and hand it
-// to the app through the environment.
-const debugPort = 20000 + Math.floor(Math.random() * 20000);
-process.env.PI_BROWSER_DEBUG_PORT = String(debugPort);
-app.commandLine.appendSwitch("remote-debugging-port", String(debugPort));
-app.commandLine.appendSwitch("remote-debugging-address", "127.0.0.1");
+pinDebugPort();
 
 /** File-manager wording the renderer uses for the deliverable card's reveal action. */
 const REVEAL_ACTION = process.platform === "darwin" ? "在 Finder 中显示" : "在文件夹中显示";

@@ -1,6 +1,7 @@
 import { t } from "./ui-text";
 import { useEffect, useRef } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
+import { trapTabFocus } from "./modal-focus";
 
 /** The first-launch offer to import from Chrome: a modal over the new-tab surface with one way
  * forward (open settings on the import section) and a safe way out. Shown once per profile. */
@@ -19,17 +20,8 @@ export function ImportPrompt({ onImport, onDismiss }: { onImport: () => void; on
       event.stopPropagation();
       onDismiss();
     } else if (event.key === "Tab") {
-      const focusables = [...(dialogRef.current?.querySelectorAll<HTMLElement>("button:not([disabled])") ?? [])];
-      if (!focusables.length) return;
-      const first = focusables[0]!;
-      const last = focusables[focusables.length - 1]!;
-      if (event.shiftKey && document.activeElement === first) {
-        event.preventDefault();
-        last.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault();
-        first.focus();
-      }
+      trapTabFocus(dialogRef.current, event);
+
     }
   };
 

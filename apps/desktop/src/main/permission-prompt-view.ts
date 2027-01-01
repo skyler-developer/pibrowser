@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { WebContentsView, type View } from "electron";
 import { IPC, type PermissionPopupState } from "../shared/ipc";
+import { loadOverlayView } from "./overlay-view";
 
 export const PERMISSION_BUBBLE_WIDTH = 320;
 
@@ -77,13 +78,8 @@ export class PermissionPromptView {
       event.preventDefault();
       if (this.view === view) this.close();
     });
-    const rendererUrl = process.env.ELECTRON_RENDERER_URL;
     try {
-      if (rendererUrl) {
-        const target = new URL(rendererUrl);
-        target.searchParams.set("view", "permission");
-        await contents.loadURL(target.href);
-      } else await contents.loadFile(join(import.meta.dirname, "../renderer/index.html"), { query: { view: "permission" } });
+      await loadOverlayView(contents, { view: "permission" });
     } catch {
       if (this.view === view) this.close();
       return;

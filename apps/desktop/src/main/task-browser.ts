@@ -4,6 +4,7 @@ import type { BrowserEvidence, BrowserInventoryTab, BrowserTargetSnapshot, Brows
 import { classifyCursorCommand, cursorLabel, CursorLabelState, SILENT_CURSOR, type CursorInput } from "./agent-cursor-event";
 import { blockedTaskHost } from "../shared/blocked-host";
 import { taskPageCommand } from "./task-page-cdp";
+import { isTaskPageUrl } from "./task-page-url";
 import type { TabManager } from "./tabs";
 
 type Json = Record<string, unknown>;
@@ -30,11 +31,6 @@ interface Session { target: Target; native?: string; runtimeInitialized?: boolea
 const CONTEXT = "pibrowser-task";
 const MAX_PAGES = 16;
 const SOURCE_READ_WORLD = 1001;
-
-export function isTaskPageUrl(url: string): boolean {
-  const parsed = URL.parse(url);
-  return parsed !== null && (["http:", "https:", "file:"].includes(parsed.protocol) || parsed.href === "about:blank");
-}
 
 /** The address of a page that shows nothing: the document every task page starts on, and what a
  * navigation that never committed leaves behind. */

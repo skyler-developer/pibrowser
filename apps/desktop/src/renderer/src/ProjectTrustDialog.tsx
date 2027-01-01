@@ -3,6 +3,7 @@ import { t } from "./ui-text";
 // picked folder before the project is registered. The safe option (Cancel) takes the initial focus.
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
+import { trapTabFocus } from "./modal-focus";
 import { cancelProjectCreation, confirmProjectCreation, projectCreationSnapshot, subscribeProjectCreation } from "./project-creation";
 
 export function ProjectTrustDialog({ scope }: { scope: "panel" | "full" }) {
@@ -28,17 +29,8 @@ export function ProjectTrustDialog({ scope }: { scope: "panel" | "full" }) {
       event.stopPropagation();
       cancelProjectCreation();
     } else if (event.key === "Tab") {
-      const focusables = [...(dialogRef.current?.querySelectorAll<HTMLElement>("button:not([disabled])") ?? [])];
-      if (!focusables.length) return;
-      const first = focusables[0]!;
-      const last = focusables[focusables.length - 1]!;
-      if (event.shiftKey && document.activeElement === first) {
-        event.preventDefault();
-        last.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault();
-        first.focus();
-      }
+      trapTabFocus(dialogRef.current, event);
+
     }
   };
   return (

@@ -1,0 +1,191 @@
+/* Tokens, resets and the screen-capture surface. */
+:root {
+  color-scheme: light dark;
+  font-family: -apple-system, system-ui, sans-serif;
+  --bg: light-dark(#f4f4f5, #1f1f23);
+  --panel: light-dark(#ffffff, #2c2c31);
+  --fg: light-dark(#18181b, #f4f4f5);
+  --muted: light-dark(#62626b, #aaaab2);
+  --accent: light-dark(#2563eb, #60a5fa);
+  --on-accent: light-dark(#ffffff, #0f172a);
+  --accent-ink: light-dark(#1d4ed8, #60a5fa);
+  --line: light-dark(#e4e4e7, #414145);
+  --control-line: light-dark(#80808a, #82828d);
+  --search-fill: light-dark(rgb(0 0 0 / 5%), rgb(255 255 255 / 7%));
+  --search-icon: light-dark(rgb(0 0 0 / 60%), rgb(255 255 255 / 60%));
+  --search-placeholder: light-dark(rgb(0 0 0 / 35%), rgb(255 255 255 / 35%));
+  --input-focus: light-dark(#626262, #aaaaaa);
+  --surface-inset: light-dark(#eeeef1, #323234);
+  --chrome: light-dark(#f8f8f8, #2d2c2d);
+  --toolbar: light-dark(#ffffff, #303134);
+  /* The address-bar row. Tabbit 2.2 unifies its native chrome (tab strip, address
+   * row, bookmark bar): light #f8f8f8 (2.2.29), dark #2d2c2d (2.2.28). */
+  --topbar: light-dark(#f8f8f8, #2d2c2d);
+  --bookmarks: light-dark(#f8f8f8, #2d2c2d);
+  --hover: color-mix(in srgb, var(--fg) 7%, var(--panel));
+  --pressed: color-mix(in srgb, var(--fg) 13%, var(--panel));
+  --accent-soft: color-mix(in srgb, var(--accent) 12%, var(--panel));
+  --success: light-dark(#166534, #86efac);
+  --warning: light-dark(#92400e, #fde68a);
+  --danger: light-dark(#b91c1c, #fca5a5);
+  --shadow-pop: 0 8px 24px light-dark(#18181b1f, #0006);
+  --tip-bg: #1a1a1a;
+  --tip-fg: #fff;
+  --tip-line: rgb(255 255 255 / 15%);
+  --tip-shadow: 0 8px 24px rgb(0 0 0 / 8%), 0 -1px 10px rgb(0 0 0 / 2%);
+  --motion-fast: 120ms;
+  --motion-pop: 160ms;
+  --motion-panel: 200ms;
+  --ease-enter: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-exit: cubic-bezier(0.4, 0, 1, 1);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--fg);
+  font-size: 13px;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+/* Screen capture runs in its own borderless native window, above all webpage views. */
+.capture-surface {
+  --capture-surface: #2e2e2e;
+  --capture-fg: #f2f2f2;
+  --capture-surface-line: inset 0 0 0 .5px rgb(255 255 255 / 12%);
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  color-scheme: dark;
+  background: var(--capture-surface);
+  color: var(--capture-fg);
+  cursor: crosshair;
+  touch-action: none;
+  user-select: none;
+  outline: none;
+}
+.capture-frame, .capture-shade, .capture-preview { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.capture-frame { object-fit: fill; }
+.capture-shade { background: rgb(0 0 0 / 40%); }
+.capture-hint {
+  position: absolute;
+  left: 50%;
+  top: 64px;
+  transform: translateX(-50%);
+  padding: 9px 14px;
+  border-radius: 24px;
+  background: var(--capture-surface);
+  box-shadow: var(--capture-surface-line);
+  font-size: 12px;
+  line-height: 16.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.capture-selection { position: absolute; box-shadow: 0 0 0 9999px rgb(0 0 0 / 40%); cursor: move; }
+.capture-selection::after { position: absolute; inset: 0; border: 1px solid #9a9a9a; content: ""; pointer-events: none; }
+.capture-surface[data-tool] .capture-selection { cursor: crosshair; }
+.capture-surface[data-tool="text"] .capture-selection { cursor: text; }
+.capture-handle { position: absolute; z-index: 1; width: 14px; height: 14px; transform: translate(-50%, -50%); }
+.capture-handle::before { position: absolute; inset: 4px; border: 1px solid #626262; background: #fff; border-radius: 50%; content: ""; }
+.capture-handle[data-edge*="w"] { left: 0; }
+.capture-handle[data-edge*="e"] { left: 100%; }
+.capture-handle[data-edge*="n"] { top: 0; }
+.capture-handle[data-edge*="s"] { top: 100%; }
+.capture-handle:is([data-edge="n"], [data-edge="s"]) { left: 50%; cursor: ns-resize; }
+.capture-handle:is([data-edge="w"], [data-edge="e"]) { top: 50%; cursor: ew-resize; }
+.capture-handle:is([data-edge="nw"], [data-edge="se"]) { cursor: nwse-resize; }
+.capture-handle:is([data-edge="ne"], [data-edge="sw"]) { cursor: nesw-resize; }
+.capture-size {
+  position: absolute;
+  padding: 0 10px;
+  border-radius: 2px;
+  background: rgb(50 50 50 / 88%);
+  color: #fff;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  line-height: 28px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.capture-tools { position: absolute; z-index: 2; width: max-content; max-width: calc(100% - 16px); cursor: default; }
+.capture-toolbar, .capture-style {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  padding: 8px;
+  border-radius: 999px;
+  background: var(--capture-surface);
+  box-shadow: var(--capture-surface-line), 0 6px 20px rgb(0 0 0 / 16%);
+}
+.capture-divider { width: 1px; height: 16px; margin: 0 4px; background: rgb(255 255 255 / 10%); }
+.capture-toolbar button, .capture-style button {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border-radius: 999px;
+  color: rgb(255 255 255 / 80%);
+}
+.capture-toolbar .capture-ask { display: flex; justify-content: center; width: 69px; gap: 7px; background: rgb(255 255 255 / 7%); color: rgb(255 255 255 / 90%); }
+.capture-toolbar .panel-icon { width: 18px; height: 18px; }
+.capture-ask .panel-icon { color: var(--accent); }
+.capture-toolbar .capture-cancel { color: #e65c53; }
+.capture-toolbar .capture-copy { color: #60cc5e; }
+.capture-toolbar button:is(:hover, [aria-pressed="true"]):not(:disabled), .capture-style button:hover { background: rgb(255 255 255 / 12%); }
+.capture-toolbar button:disabled, .capture-style button:disabled { opacity: .45; cursor: default; }
+.capture-toolbar button:focus-visible, .capture-style button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.capture-style { width: fit-content; margin: 6px 0 0 auto; padding: 4px; }
+.capture-style button { width: 23px; height: 23px; }
+.capture-style button[aria-pressed="true"] { box-shadow: inset 0 0 0 1px rgb(255 255 255 / 60%); }
+.capture-style button > span { border-radius: 50%; background: currentColor; }
+.capture-style .capture-color span { width: 13px; height: 13px; box-shadow: inset 0 0 0 .5px rgb(255 255 255 / 45%); }
+.capture-text {
+  position: absolute;
+  z-index: 3;
+  field-sizing: content;
+  padding: 0;
+  border: none;
+  outline: 1px dashed rgb(255 255 255 / 60%);
+  background: transparent;
+  font-family: system-ui, sans-serif;
+  line-height: 1.25;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  resize: none;
+  user-select: text;
+}
+.capture-error { width: fit-content; margin: 6px 0 0; padding: 6px 10px; border-radius: 8px; background: var(--capture-surface); color: var(--danger); }
+.capture-magnifier {
+  position: absolute;
+  overflow: hidden;
+  width: 130px;
+  border-radius: 8px;
+  background: #252525;
+  color: #f5f5f5;
+  pointer-events: none;
+}
+.capture-magnifier canvas { display: block; }
+.capture-magnifier-cross { position: absolute; left: 61px; top: 52px; width: 8px; height: 8px; outline: 1px solid #fff; box-shadow: 0 0 0 2px #222; }
+.capture-magnifier-info { display: grid; grid-template-columns: auto 1fr; gap: 4px 8px; padding: 10px 8px; font-size: 12px; font-variant-numeric: tabular-nums; }
+.capture-magnifier-info span:nth-child(even) { text-align: right; }
+.capture-magnifier-info small { grid-column: 1 / -1; color: #bbb; }
+.capture-sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

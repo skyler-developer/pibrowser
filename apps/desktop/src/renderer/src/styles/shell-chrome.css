@@ -1,0 +1,403 @@
+/* Native window geometry, the top bar, the omnibox and its suggestions, the zoom popover and the site-info view. */
+/* ---- native window geometry: vertical tabs slot ---- */
+.rail-slot-fixed {
+  position: absolute;
+  top: 0;
+  left: 0;
+  bottom: 0;
+  z-index: 10;
+}
+
+/* Bridge the shell theme to the SDK's public tab-view tokens. */
+[data-product-region] {
+  --pibrowser-tab-background: var(--toolbar);
+  --pibrowser-tab-panel: var(--toolbar);
+  --pibrowser-tab-foreground: var(--fg);
+  --pibrowser-tab-muted: var(--muted);
+  --pibrowser-tab-chrome: var(--chrome);
+  --pibrowser-tab-line: var(--line);
+  --pibrowser-tab-control-line: var(--control-line);
+  --pibrowser-tab-accent: var(--accent-ink);
+  --pibrowser-tab-accent-soft: var(--accent-soft);
+  --pibrowser-tab-hover: var(--hover);
+  --pibrowser-tab-pressed: var(--pressed);
+  --pibrowser-tab-motion: var(--motion-fast);
+  --pibrowser-tab-motion-enter: var(--motion-pop);
+  --pibrowser-tab-ease-enter: var(--ease-enter);
+  --pibrowser-tab-ease-exit: var(--ease-exit);
+}
+
+.strip-actions > :is(.plugin-error, .capture-trigger-error) {
+  width: auto;
+  max-width: min(116px, 12vw);
+  padding: 0 6px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 12px;
+  display: block;
+}
+.strip-actions > :is(.plugin-error, .capture-trigger-error) { color: light-dark(#b42318, #ffa5a0); }
+.plugin-settings-entry { padding: 16px 0; border-top: 1px solid var(--line); }
+
+/* Native window geometry and traffic-light clearance belong to the host. */
+.top-tabs-slot {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: var(--strip-top, 40px);
+  padding-left: 78px;
+  background: var(--chrome);
+  -webkit-app-region: drag;
+}
+
+/* Windows keeps the system caption buttons as an overlay in the top-right corner of the strip
+   (three 46px buttons). There are no traffic lights on the left, so the tab strip keeps only a
+   small inset; the vertical layout's top bar leaves the same box clear for the buttons. */
+html[data-window-controls="overlay"] {
+  /* Width the system caption buttons claim at the right; WCO exposes it as the gap between the
+     viewport and the titlebar area, with three 46px buttons as the fallback. */
+  --window-controls-w: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, calc(100vw - 138px)));
+}
+html[data-window-controls="overlay"] .top-tabs-slot {
+  padding-right: var(--window-controls-w);
+  padding-left: 8px;
+}
+html[data-window-controls="overlay"][data-tab-layout="vertical"] .topbar {
+  padding-right: calc(var(--window-controls-w) + 4px);
+}
+/* The rail's top inset clears macOS traffic lights; Windows has none on that side and the caption
+   buttons sit far right, so the list starts at the top edge instead of leaving a dead band. */
+html[data-window-controls="overlay"][data-tab-layout="vertical"] .rail {
+  padding-top: 0;
+}
+
+/* ---- top bar: address bar + actions; drag region for the hiddenInset title bar ---- */
+.topbar {
+  position: absolute;
+  top: var(--strip-top, 0);
+  height: 44px;
+  right: 0;
+  left: var(--rail-w, 220px);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px;
+  -webkit-app-region: drag;
+  background: var(--topbar);
+  box-shadow: inset 0 -1px var(--line);
+}
+
+/* Empty chrome takes the click that leaves the address bar, even before suggestions appear. */
+body:has(.omnibox .input:focus) :is(.topbar, .top-tabs-slot),
+body:has(.browser-menu-trigger[aria-expanded="true"]) :is(.topbar, .top-tabs-slot) {
+  -webkit-app-region: no-drag;
+}
+
+.topbar .address,
+.topbar .strip-actions {
+  -webkit-app-region: no-drag;
+}
+
+.address {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  position: relative;
+}
+
+.address > .nav {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+}
+.address > .nav:not(:disabled):hover { background: var(--hover); }
+.address > .nav:not(:disabled):active { background: var(--pressed); }
+
+/* ---- omnibox ---- */
+.omnibox {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-right: 4px;
+  border-radius: 999px;
+  background: var(--search-fill);
+}
+
+.omnibox:hover:not(:has(.input:focus)) { background: var(--hover); }
+
+.omnibox-field {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  overflow: clip;
+}
+
+.omnibox-actions {
+  display: flex;
+  flex: none;
+  gap: 4px;
+}
+
+.omnibox-actions > .nav { border-radius: 50%; }
+.omnibox-actions > .nav:focus-visible { outline-offset: -2px; }
+
+/* Omnibox suggestions (D4) fill their own native view, stacked above the page (see OmniboxSuggestions).
+ * Chrome's single-line rows, measured on Tabbit: 38px rows, a 30px highlight pill, the engine or
+ * address in dimmed text after the main text. */
+.suggestions {
+  height: 100%;
+  box-sizing: border-box;
+  padding: 4px 6px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.suggest-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: none;
+  height: 38px;
+  padding: 0 10px 0 12px;
+  border-radius: 8px;
+  cursor: default;
+  white-space: nowrap;
+}
+
+.suggest-row.on {
+  background: var(--hover);
+}
+
+/* Hover is the row's own state, as in Chrome: it highlights the row under the pointer without
+ * touching the keyboard's row or the address field. */
+.suggest-row:hover {
+  background: var(--hover);
+}
+
+/* A visit's remove control belongs to the keyboard's row and to the row under the pointer. */
+.suggest-row .suggest-remove { display: none; }
+.suggest-row.on .suggest-remove,
+.suggest-row:hover .suggest-remove { display: grid; }
+
+.suggest-icon {
+  flex: none;
+  width: 16px;
+  text-align: center;
+  font-size: 12px;
+}
+
+.suggest-text {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The row for searching the typed text is dimmed until chosen, as in Chrome. */
+.suggest-row.kind-search:not(.on) .suggest-text {
+  color: var(--muted);
+}
+
+.suggest-text b,
+.suggest-detail b {
+  font-weight: 600;
+}
+
+.suggest-detail {
+  flex: 0 100000 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--muted);
+}
+
+.suggest-switch {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  padding: 3px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font-size: 12px;
+  color: var(--fg);
+}
+
+.suggest-switch svg {
+  width: 14px;
+  height: 14px;
+}
+
+.suggest-switch:hover {
+  background: var(--hover);
+}
+
+.suggest-remove {
+  flex: none;
+  opacity: 0.7;
+  padding: 0 4px;
+  border-radius: 4px;
+}
+
+.suggest-remove:hover {
+  opacity: 1;
+  background: light-dark(#d4d4d8, #52525b);
+}
+
+/* ---- zoom popover (D9) ---- */
+.zoom-panel {
+  position: absolute;
+  top: 36px;
+  z-index: 40;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--panel);
+  box-shadow: var(--shadow-pop);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 200px;
+}
+
+/* Site info (D7) fills its own native view, layered above the loaded page. */
+.site-panel {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+}
+
+.site-panel:focus { outline: none; }
+
+.site-panel header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.site-panel strong {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.site-panel p {
+  margin: 0;
+  font-size: 12px;
+}
+
+.site-panel hr {
+  width: 100%;
+  border: 0;
+  border-top: 1px solid var(--line);
+  margin: 2px 0;
+}
+
+.site-panel > button {
+  min-height: 24px;
+  text-align: left;
+  padding: 4px 6px;
+  border-radius: 6px;
+  font-size: 12px;
+}
+
+.site-panel button:disabled {
+  color: var(--muted);
+  cursor: default;
+}
+
+.zoom-panel {
+  right: 30px;
+  flex-direction: row;
+  align-items: center;
+  min-width: 0;
+}
+
+.zoom-panel button {
+  width: 28px;
+  height: 26px;
+  border-radius: 6px;
+}
+
+.zoom-panel button:nth-child(2) {
+  width: 56px;
+}
+
+.zoom-panel button:hover {
+  background: var(--line);
+}
+
+.zoom-chip {
+  width: auto;
+  padding: 0 6px;
+  font-size: 12px;
+}
+
+.navigation-error {
+  position: absolute;
+  inset: var(--page-top, 44px) var(--panel-w, 360px) 0 var(--rail-w, 0px);
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: clamp(24px, 15vh, 120px) clamp(16px, 4vw, 48px) 24px;
+  overflow: auto;
+  background: var(--panel);
+}
+
+.navigation-error-content { width: min(100%, 560px); overflow-wrap: anywhere; }
+.navigation-error-content svg, .navigation-error-content p { color: var(--muted); }
+.navigation-error-content h1 { margin: 16px 0 12px; font-size: 24px; font-weight: 600; }
+.navigation-error-content p { margin: 0 0 8px; line-height: 21px; }
+.navigation-error-content code { font-size: 12px; }
+.navigation-error-actions { display: flex; gap: 8px; margin-top: 16px; }
+
+.nav {
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  color: var(--muted);
+}
+
+.nav:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+
+.input {
+  flex: 1;
+  height: 30px;
+  min-width: 0;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--fg);
+  font: inherit;
+  outline: none;
+}
+
+.omnibox .input {
+  height: 32px;
+  border: 0;
+  background: transparent;
+}
+.omnibox .input:focus-visible { outline: none; }
+.omnibox .input::placeholder { color: var(--search-placeholder); }

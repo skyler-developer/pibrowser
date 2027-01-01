@@ -10,6 +10,16 @@ Naming: the product ships as **PI 浏览器** (`productName` in `apps/desktop/pa
 apps/desktop/            Electron shell
   src/main/              Main process:
     index.ts             windows, IPC registration, shell layout bounds, page context menu wiring, permission routing
+    shell.ts             Shell record, the main partition constant and the browser-menu view contract shared by the IPC modules
+    shell-input.ts       validated input parsing for the shell's IPC (points, product-menu payloads)
+    ipc/                 domain IPC registration split out of index.ts: one module per area (window, tabs, agent,
+                         conversations, history, settings, projects, plugins, downloads, permissions, translation,
+                         scheduled tasks, companion, chrome extensions/import, omnibox, browser data, shell); each
+                         declares `registerXxxIpc(shellApp)` and the narrow `Pick<ShellApp, ...>` host it needs
+    overlay-view.ts      loads one overlay view's renderer bundle with its view= query (status bubble, translate
+                         bubble, shell tooltip, browser menu, site info, omnibox popup, area capture, permission prompt)
+    task-page-url.ts     task-page URL classification shared by tabs.ts and task-browser.ts without an import cycle
+    permission-decision.ts  the permission-decision key set shared by the permission prompt and the shell
     area-capture.ts     native screen selection window, capture permission, export and cropped image result
     tabs.ts              TabManager: one WebContentsView per tab, rail order, pin/mute, find, zoom, error pages
     favicons.ts          page icons: fetches a tab's icon in the main process with the tab's own session and
@@ -109,8 +119,25 @@ apps/desktop/            Electron shell
                          with the enhanced chrome.* APIs
   src/renderer/src/      React shell and UI composition
     main.tsx, App.tsx     app assembly, window snapshot, slot geometry and capability injection
+    shell-*.ts(x)         the shell split out of App.tsx: shell-tabs.ts (tab registry and per-tab conversation binding),
+                         shell-settings.ts (settings and bookmarks snapshots with retry), shell-overlay.ts (the
+                         shell's own popover and its focus hand-off), shell-layout.tsx (layout state, the panel's
+                         edge drag and the PanelResizer component), shell-pages.ts (internal-page and workbench
+                         openers)
     BrowserMenu.tsx      right-hand toolbar menu, keyboard navigation and the extensions list
     AgentPanel.tsx       conversation, task events, shared session-bar toolbar (reference, mode pills, project, model); mirrors the composer draft and sends it; Markdown.tsx renders safe Markdown, and markdown-table.ts parses table rows (a pipe inside inline code or written `\|` stays in its cell; a row wider than the header folds into its columns); panel layers are positioned inside the panel — the expanded table dialog is portalled to `.agent-panel` and the image chip preview (`chip-popup.ts`) is clamped to the sidebar — because the page view covers the renderer outside it (`tools/panel-layer-gate.test.mjs`)
+    agent-panel-*.ts(x)  the panel split into focused modules: agent-panel-entry-view.tsx (how one conversation row
+                         draws), agent-panel-parts.tsx (head, search, suggestions, queued follow-ups, page attachment),
+                         agent-panel-regen-menu.ts (regeneration popover state and layout), agent-panel-view-state.ts
+                         (disclosure overrides, copied marker, live elapsed), agent-panel-log.ts (tail following and
+                         in-conversation search), agent-panel-references.tsx (the @ reference picker's data, keyboard
+                         model and panel), agent-panel-turns.ts (fork / regenerate / retry), agent-panel-draft.ts
+                         (the composer's unsubmitted content per conversation), agent-panel-send.ts (prompt submit,
+                         queue, stop, new-tab URL/search actions), agent-panel-bridge.ts (agent IPC subscriptions and
+                         the mode switch), agent-panel-page.ts (page-attachment actions), agent-panel-screenshot.ts
+                         (Screenshot Chat capture), agent-panel-preview.ts (local file preview), agent-panel-mark.ts
+                         (the blank new tab's idle mark), agent-panel-thread.tsx (the message log), agent-panel-composer.tsx
+                         (the composer toolbar and the new-tab draft actions)
     conversations.ts     ConversationStore (ADR 0020): one snapshot per conversation, pure reducer over task events; routes task-less queued-dropped events by session file
     agent-entries.ts     builds entries from live and recorded events and projects each turn's execution timeline for the panel and export
     markdown-parse.ts    the Markdown block and inline parser Markdown.tsx renders from; a pure module so the replay export can render a reply the same way without React
@@ -119,6 +146,12 @@ apps/desktop/            Electron shell
                          note per failure reason
     replay-export.ts     renders one ConversationDetail as a self-contained HTML replay (same entries as the panel replay; every text escaped, only http(s)/mailto addresses as links, prompt images as data URLs, a CSP that admits no script or external resource); the history row's 导出回放 hands the result to shell.saveReplay
     HistoryDrawer.tsx    history: current-page/all groups in the sidebar, search/filter/continuation, the new-tab history column and the row menu (pin, rename, fork, export replay, delete); the column's 本地 list groups conversations by project (项目 group, PRD §10 第 92 项)
+    history-drawer-*.ts(x)  the drawer split into focused modules: history-drawer-dialogs.tsx (row action menu, delete
+                         confirmation, rename dialog), history-drawer-rows.tsx (conversation and live rows), history-drawer-resize.ts
+                         (the column's edge drag), history-drawer-overlays.ts (row menu / rename / delete state and focus),
+                         history-drawer-data.ts (history list and project registry reads), history-drawer-actions.ts
+                         (open / fork / export replay), history-drawer-groups.tsx (mode filter, title search, grouping,
+                         the 项目 section)
     ModelSwitcher.tsx    icon-only composer model quick switcher (A12); the regenerate-with-another-model entry lives in AgentPanel
     AreaCaptureView.tsx  full-display selector and annotations in an isolated renderer; returns only the accepted crop
     Composer.tsx         the composer: Lexical plain-text editor; pasted images become inline atomic chips in the text flow (ImageChipNode, the same mechanism as the reference/quote chips); selected-text quote chips cap the Lexical wrapper and chip at 160px, keep the full quote in the DOM/tooltip and reveal Remove on hover/focus; reports the draft
@@ -135,12 +168,22 @@ apps/desktop/            Electron shell
                          from the sidebar's 项目 entry or in a new tab from the picker's 管理项目: card grid with
                          local task counts, search, seven-way persisted sort (default by latest task activity),
                          pinned section, open / new local task, remove with confirmation
+    project-manager-sort.ts, project-manager-card.tsx, project-manager-dialogs.tsx  the manager split: the persisted
+                         sort model, one project card, and the sort menu / remove confirmation with their focus moves
     ProjectTrustDialog.tsx 信任此文件夹吗？ modal shared by every project-creation entry
     project-creation.ts  the shared folder picker -> trust dialog -> register-and-select flow behind those entries
     SearchableSelect.tsx accessible searchable dropdown shared by project and model pickers; optional
                          pinnedSectionLabel (a heading above the scroll box), searchClearable (清空搜索),
                          keepOpen footer actions and pinned (a menu only its caller closes)
+    searchable-select-options.ts  the option model and the filter/group helpers the dropdown draws from
+    modal-focus.ts         the Tab focus trap every modal dialog shares (import prompt, project trust, manager
+                         confirmations)
     AddressBar.tsx       omnibox input, suggestions and keyboard model
+    address-bar-*.ts(x)  the address bar split into focused modules: address-bar-icons.tsx (toolbar glyphs),
+                         address-bar-text.ts (compact URL form, host, modifier dispositions), address-bar-suggestions.tsx
+                         (dropdown rows, the two suggestion sources, the native popup bridge and the suggestions view),
+                         address-bar-site-info.tsx (the site-info panel), address-bar-popups.ts (translation panel,
+                         site-info and page-zoom popup state)
     BookmarksBar.tsx     bookmarks bar and folder menus
     FindBar.tsx          in-page find bar
     HistoryPage.tsx, Downloads.tsx  the Cmd-Y history page, download feedback and the Cmd-Shift-J downloads page
@@ -149,6 +192,8 @@ apps/desktop/            Electron shell
     provider-presets.ts, highlight.ts  settings surfaces: the Agent backend row and the mobile connection
                          section, model/provider configuration, the catalog client, provider presets and the
                          Markdown highlighter
+    settings-page-parts.tsx, settings-page-search.tsx  the settings page split: sections, shortcut reference, search
+                         index, shared controls, and the search field with its result list
     PermissionPrompt.tsx, permission-prompt-store.ts, PermissionPromptView.tsx, permission-text.tsx  Chrome's permission prompt:
                          the omnibox chip's state and timers, the request bubble's view and its copy
     AuthPrompt.tsx, ImportPrompt.tsx  HTTP auth and Chrome-import prompts
@@ -162,6 +207,9 @@ apps/desktop/            Electron shell
     image-only-text.ts   the `@name` text of an image-only turn (the task title and hosted tab title too)
     pibrowser.d.ts       renderer types for window.piBrowser and the shell globals
     app.css              shell layout and component styles; loaded before agent-panel.css
+    styles/              the shell's own styles, split out of app.css into an ordered @import index and one file
+                         per area (shell-base, shell-chrome, shell-toolbars, shell-pages, shell-translation,
+                         shell-panel, shell-permission, shell-settings, shell-projects, shell-scheduled-tasks)
     agent-panel.css      Tabbit-aligned panel tokens and layouts; loaded after app.css
     product-plugin-host/ bundled provider selection, slot mounting, workbench contributions and desktop-to-SDK adapter
     product-plugins/     static registration lists for tab providers and trusted workbench pages, including
@@ -254,7 +302,11 @@ packages/agent-core/     Agent core on the pi SDK. No Electron, no Playwright.
   src/worker.ts          Utility-process entry: hosts the BrowserAdapter, one pi session per conversation and —
                          where the prompt names one (ADR 0040) — an external backend session instead; dispatches
                          `translate.batch` / `translate.cancel` and forwards `translate.batch.progress`
-                         for streamed quick translation, without a conversation or a saved transcript
+                         for streamed quick translation, without a conversation or a saved transcript. The process
+                         keeps its shared state in a WorkerContext (the port, the adapter, the directories, the
+                         conversation map, the pending requests) that the module-level handlers (open, answerPrompt,
+                         answerSteer, answerCli, answerDiscover, answerTranslate, forkConversation, handleMessage)
+                         receive explicitly, so `run()` is only the setup and the port wiring
   src/working-directory.ts Resolves one conversation's validated project cwd or the mode-specific fallback
   src/bundled-skills.ts  installs the skills bundled with the package (skill-creator, ADR 0033) into the agent
                          skills directory on first boot; an installed copy is never overwritten
@@ -298,6 +350,8 @@ packages/external-agent/  External Agent backends (ADR 0040): provider contract,
   src/jsonl.ts           JSON-RPC over NDJSON with a frame cap, backpressure and reject-on-close
   src/lines.ts           NDJSON reader for provider streams that are not JSON-RPC (Claude Code stream-json)
   src/text.ts            clipping and summarising helpers shared by the adapters
+  src/tool-payload.ts    the tool-call payload contract the three adapters share: input/output caps, the open-call
+                         limit, stderr and interrupt budgets, prompt-image reading, and the result-text projector
   src/signals.ts         combining a turn's cancellation with a tool call's own abort signal
   src/mcp/gateway.ts     loopback MCP gateway (127.0.0.1, ephemeral port, per-session bearer token) that serves
                          the session's tools to Claude Code and ACP agents

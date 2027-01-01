@@ -32,9 +32,20 @@ export async function resolve(specifier, context, next) {
   try {
     return await next(specifier, context);
   } catch (error) {
-    if (error?.code !== "ERR_MODULE_NOT_FOUND" || !specifier.startsWith(".")) throw error;
+    if (error?.code !== "ERR_MODULE_NOT_FOUND" && error?.code !== "ERR_UNSUPPORTED_DIR_IMPORT") throw error;
+    if (!specifier.startsWith(".")) throw error;
     if (/\.js$/.test(specifier)) return await next(specifier.replace(/\.js$/u, ".ts"), context);
-    if (!/\.[cm]?[jt]s$/.test(specifier)) return await next(`${specifier}.ts`, context);
+    if (!/\.[cm]?[jt]s$/.test(specifier)) {
+      try {
+        return await next(`${specifier}.ts`, context);
+      } catch (error) {
+        // Only a failed resolution falls through to the directory's index; a real error inside
+        // the module must still fail the test.
+        if (error?.code !== "ERR_MODULE_NOT_FOUND" && error?.code !== "ERR_UNSUPPORTED_DIR_IMPORT") throw error;
+        // A directory that holds the module: its index, the way the bundler resolves it.
+        return await next(`${specifier}/index.ts`, context);
+      }
+    }
     throw error;
   }
 }

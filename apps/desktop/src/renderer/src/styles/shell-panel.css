@@ -1,0 +1,145 @@
+/* The agent panel frame inside the shell: resizer, search field, empty state, model/token foot and the shared field states. */
+/* ---- agent panel: resizer, tool blocks, search, empty state, model/token foot (A1–A5) ---- */
+.panel-resizer {
+  position: absolute;
+  top: var(--panel-top, var(--page-top, 44px));
+  bottom: 0;
+  width: 9px;
+  /* Match the native side-panel border hit area; the handle appears only on hover or focus. */
+  z-index: 30;
+  cursor: col-resize;
+}
+
+.panel-resizer::after {
+  position: absolute;
+  top: calc(50% - 12px);
+  left: 2px;
+  width: 4px;
+  height: 24px;
+  border-radius: 2px;
+  background: var(--accent);
+  content: "";
+  opacity: 0;
+  pointer-events: none;
+}
+.panel-resizer:is(:hover, .dragging)::after { opacity: 1; }
+.panel-resizer:focus-visible::after {
+  outline: 2px solid var(--accent-ink);
+  outline-offset: 2px;
+  opacity: 1;
+}
+body.panel-dragging { cursor: col-resize; user-select: none; }
+
+/* Search fields share the project picker's capsule and caret-only focus treatment. */
+.search-pill {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  height: 28px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--search-fill);
+  color: var(--search-icon);
+  cursor: text;
+}
+.search-pill > svg { flex: none; width: 14px; height: 14px; }
+.search-pill > input {
+  flex: 1;
+  width: 0;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  font-size: 13px;
+  line-height: 18px;
+}
+.search-pill > input::placeholder { color: var(--search-placeholder); opacity: 1; }
+
+/* Shared shell states. Window geometry is deliberately not animated. */
+/* Text fields (text-like inputs and textareas) show no focus ring and keep their resting border
+   (2026-12-28): the caret is the focus cue. Checkboxes, radios, buttons, selects and the other
+   controls keep their ring. */
+:where(button, a[href], input:is([type="checkbox"], [type="radio"], [type="button"], [type="submit"], [type="reset"]), select, [tabindex="0"]):focus-visible {
+  outline: 2px solid var(--accent-ink);
+  outline-offset: 2px;
+}
+:where(input:not([type="checkbox"], [type="radio"], [type="button"], [type="submit"], [type="reset"]), textarea):focus-visible {
+  outline: none;
+}
+:where(select):focus-visible {
+  outline-color: var(--input-focus);
+}
+
+:where(input, textarea)::placeholder { color: var(--muted); opacity: 1; }
+:where(button, input, select, textarea) { accent-color: var(--accent); }
+:where(button:disabled, button[aria-disabled="true"]) { cursor: default; }
+
+.nav, .chat-toggle, .close, .bookmark,
+.suggest-row, .suggest-remove, .suggest-switch, .zoom-panel button, .settings-nav button, .row button,
+.settings-button, .settings-icon-button, .settings-search-results button, .settings-switch,
+.settings-select-trigger, .settings-select-option,
+.visits-row, .visits-remove, .surface-state-action {
+  transition: background-color var(--motion-fast) ease-out, color var(--motion-fast) ease-out,
+    border-color var(--motion-fast) ease-out;
+}
+
+.nav { flex: none; display: inline-grid; place-items: center; padding: 0; }
+.nav svg, .toolbar-icon, .close svg, .suggest-icon svg {
+  display: block;
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+.close svg { width: 14px; height: 14px; }
+.suggest-remove, .visits-remove {
+  display: grid;
+  place-items: center;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0;
+}
+
+.bookmark:focus-visible { outline-offset: -2px; }
+
+.nav:not(:disabled):not([aria-disabled="true"]):hover, .settings-nav button:not(.on):hover,
+.suggest-remove:hover, .visits-remove:hover, .chat-toggle:hover, .suggest-switch:hover {
+  background: var(--hover);
+  color: var(--fg);
+}
+.nav:not(:disabled):not([aria-disabled="true"]):active, .chat-toggle:active,
+.bookmark:active { background: var(--pressed); }
+.nav.on, .suggest-row.on { color: var(--accent-ink); background: var(--accent-soft); }
+.strip-actions .nav.on { color: var(--fg); background: var(--hover); }
+.suggest-row.on { color: var(--fg); background: var(--hover); }
+.strip-actions { flex: none; align-items: center; }
+.suggest-icon { flex: none; opacity: 1; color: var(--muted); }
+.zoom-panel, .findbar, .permission-pop {
+  -webkit-app-region: no-drag;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: var(--shadow-pop);
+  animation: pop-in var(--motion-pop) var(--ease-enter) both;
+}
+
+.findbar {
+  right: 8px;
+  padding: 3px 8px;
+  min-height: 36px;
+  max-width: calc(100% - var(--rail-w, 0px) - 20px);
+  animation-name: fade-in;
+}
+.findbar .search-pill { flex: 1; width: 170px; }
+.findbar-count { min-width: 44px; max-width: 160px; font-size: 12px; line-height: 14px; }
+.permission-pop { animation-name: fade-in; }
+.permission-pop p { color: var(--muted); }
+.permission-pop [role="alert"] { color: var(--danger); }
+.permission-actions .nav { color: var(--fg); }
+.permission-actions .nav:last-child { background: var(--surface-inset); }
+.permission-actions .nav[aria-disabled="true"] { color: var(--muted); }

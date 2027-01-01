@@ -1,0 +1,418 @@
+/* The history, downloads and extensions tabs, download feedback, the browser menu, the HTTP auth form, the shell tooltip and the status bubble. */
+/* ---- history tab (H2): rows and groups; the page box and header are shared with the downloads tab ---- */
+.visits-group + .visits-group { margin-top: 24px; }
+.visits-group h2 { margin: 0 0 10px; color: var(--muted); font-size: 13px; font-weight: 600; line-height: 20px; }
+.visits-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 48px;
+  padding-right: 4px;
+  border-radius: 8px;
+}
+
+.visits-row:hover,
+.visits-row:focus-within { background: var(--hover); }
+
+.visits-open {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-width: 0;
+  padding: 6px 8px;
+  text-align: left;
+  border-radius: 8px;
+}
+
+.visits-title {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.visits-url {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--muted);
+}
+
+.visits-remove {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  color: var(--muted);
+}
+
+/* ---- download feedback and browser menu ---- */
+.download-feedback-live {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.strip-actions .download-feedback {
+  --download-feedback-ink: var(--muted);
+  display: inline-grid;
+  grid-template-columns: 16px max-content minmax(0, auto);
+  align-items: center;
+  gap: 4px;
+  width: auto;
+  min-width: min-content;
+  max-width: clamp(28px, calc(100vw - var(--rail-w, 0px) - 300px), 200px);
+  padding: 0 6px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--download-feedback-ink) 10%, var(--panel));
+  color: var(--fg);
+  font-size: 12px;
+  animation: fade-in var(--motion-fast) ease-out;
+}
+.download-feedback[data-state="started"] { --download-feedback-ink: var(--accent-ink); }
+.download-feedback[data-state="completed"] { --download-feedback-ink: var(--success); }
+.download-feedback[data-state="interrupted"] { --download-feedback-ink: var(--danger); }
+.download-feedback .panel-icon { width: 16px; height: 16px; color: var(--download-feedback-ink); }
+.download-feedback:focus-visible { outline-offset: -2px; }
+.download-feedback-label { white-space: nowrap; }
+.download-feedback-filename { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.browser-menu-trigger { position: relative; margin-left: 4px; }
+.browser-menu-trigger[aria-expanded="true"] { color: var(--fg); background: var(--hover); }
+.downloads-badge {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 2px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 9px;
+  line-height: 14px;
+}
+
+html:has(body.browser-menu-view),
+body.browser-menu-view,
+body.browser-menu-view #root { background: transparent; }
+
+.browser-menu {
+  margin: 0 12px;
+  padding: 6px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: var(--shadow-pop);
+}
+.browser-menu-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 32px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  line-height: 20px;
+  text-align: left;
+}
+.browser-menu-row:disabled { opacity: .55; }
+.browser-menu-row:not(:disabled):hover { background: var(--hover); }
+.browser-menu-row:not(:disabled):active { background: var(--pressed); }
+.browser-menu-row:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: -2px; }
+/* Chromium can still report the keyboard position as :focus-visible after a click opened the
+ * menu; a pointer-opened menu shows no ring until a key moves the focus. */
+.browser-menu[data-pointer-open] .browser-menu-row:focus-visible { outline: none; }
+.browser-menu-row .panel-icon { width: 16px; height: 16px; color: var(--muted); }
+.browser-menu-label { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.browser-menu-shortcut { flex: none; white-space: nowrap; color: var(--muted); font-size: 12px; }
+.browser-menu-count { padding: 0 6px; border-radius: 999px; background: var(--accent-soft); color: var(--accent-ink); font-size: 12px; }
+.browser-menu-divider { height: 1px; margin: 4px 0; background: var(--line); }
+.browser-menu-note { margin: 0; padding: 8px; color: var(--muted); line-height: 20px; }
+.browser-menu-extension-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  background-color: var(--surface-inset);
+  object-fit: contain;
+  font-size: 11px;
+  line-height: 16px;
+}
+
+/* ---- downloads tab (H6), history tab (H2) and extensions tab: the same page box, title row,
+ * search pill, action button and centred column ---- */
+.downloads-page, .visits-page, .extensions-page {
+  --page-column: 640px;
+  position: absolute;
+  inset: var(--page-top) 0 0 var(--rail-w);
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  container-type: inline-size;
+}
+.downloads-page[hidden], .visits-page[hidden], .extensions-page[hidden] { display: none; }
+.downloads-header, .visits-header {
+  display: grid;
+  grid-template-columns: minmax(144px, 1fr) minmax(0, var(--page-column)) minmax(144px, 1fr);
+  align-items: center;
+  gap: 12px;
+  min-height: 64px;
+  padding: 12px 20px;
+}
+.downloads-header h1, .visits-header h1, .extensions-header h1 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 28px;
+  white-space: nowrap;
+}
+.downloads-header h1 svg, .visits-header h1 svg, .extensions-header h1 svg { width: 22px; height: 22px; }
+.downloads-page button:focus-visible, .visits-page button:focus-visible, .extensions-page button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.downloads-clear, .visits-clear {
+  justify-self: end;
+  height: 34px;
+  padding: 0 12px;
+  border: 1px solid var(--control-line);
+  border-radius: 999px;
+  color: var(--accent-ink);
+  white-space: nowrap;
+}
+.downloads-scroll, .visits-scroll { min-height: 0; flex: 1; overflow: auto; }
+.downloads-list, .visits-list { width: min(var(--page-column), calc(100% - 40px)); margin: 0 auto; padding: 0 0 32px; }
+.downloads-folder { display: flex; justify-content: center; margin: 0 0 8px; }
+.downloads-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  min-height: 24px;
+  padding: 0 4px;
+  border-radius: 4px;
+  color: var(--accent-ink);
+}
+.downloads-folder svg { color: var(--muted); }
+.downloads-group + .downloads-group { margin-top: 24px; }
+.downloads-group h2 { margin: 0 0 10px; color: var(--muted); font-size: 13px; font-weight: 600; line-height: 20px; }
+.downloads-group ul { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.downloads-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-height: 68px;
+  padding: 12px 12px 12px 20px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+}
+.downloads-file-icon { flex: none; display: grid; place-items: center; color: var(--muted); }
+.downloads-file-icon svg { width: 24px; height: 24px; }
+.downloads-file { display: grid; flex: 1; gap: 4px; min-width: 0; }
+.downloads-filename { display: block; justify-self: start; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; font-weight: 500; }
+.downloads-file > span.downloads-filename { max-width: 100%; padding-inline: 4px; }
+.downloads-detail { padding-inline: 4px; color: var(--muted); font-size: 12px; }
+.downloads-file progress { width: 100%; height: 6px; accent-color: var(--accent); }
+.downloads-row-actions { display: flex; align-items: center; gap: 4px; }
+.downloads-row-action { display: grid; place-items: center; min-width: 32px; height: 32px; padding: 0 6px; border-radius: 50px; color: var(--muted); }
+.downloads-clear:hover, .visits-clear:hover, .downloads-link:hover, .downloads-row-action:hover { background: var(--hover); }
+.downloads-page button[aria-disabled="true"] { color: var(--muted); cursor: wait; }
+.downloads-notice { margin: 0 0 12px; color: var(--muted); overflow-wrap: anywhere; }
+.downloads-notice.error { color: var(--danger); }
+.downloads-empty { display: grid; justify-items: center; margin-inline: auto; text-align: center; }
+.downloads-empty svg { width: 32px; height: 32px; margin: 12px 0 8px; color: var(--muted); }
+
+@container (max-width: 580px) {
+  .downloads-header, .visits-header { grid-template-columns: minmax(0, 1fr) auto; padding: 12px 16px; }
+  .downloads-search, .visits-search { grid-area: 2 / 1 / 3 / -1; }
+  .downloads-clear, .visits-clear { grid-area: 1 / 2; }
+  .downloads-list, .visits-list { width: calc(100% - 32px); }
+  .downloads-row { padding-inline: 12px 8px; gap: 8px; }
+}
+
+/* ---- extensions tab: the title row carries the install actions; entries keep the settings card look ---- */
+.extensions-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  min-height: 64px;
+  padding: 12px 20px;
+}
+.extensions-header .chrome-extension-install-actions { margin-left: auto; }
+.extensions-body { flex: 1; min-height: 0; overflow: auto; width: min(var(--page-column), calc(100% - 40px)); margin: 0 auto; padding: 0 0 32px; }
+.extensions-note { margin: 0 0 12px; color: var(--muted); font-size: 13px; line-height: 20px; }
+@container (max-width: 580px) {
+  .extensions-header { padding: 12px 16px; }
+  .extensions-body { width: calc(100% - 32px); }
+}
+
+/* ---- HTTP auth form: a strip over the omnibox row (the permission prompt uses the chip and bubble below) ---- */
+.permission-pop {
+  position: absolute;
+  top: calc(var(--page-top, 44px) + 12px);
+  z-index: 60;
+  width: 320px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--panel);
+  box-shadow: 0 10px 32px rgba(0, 0, 0, 0.2);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* ---- tooltip: the `title` of any shell element, drawn at once beside it (TooltipLayer.tsx) ---- */
+.tooltip {
+  position: fixed;
+  z-index: 1200;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: max-content;
+  max-width: min(280px, calc(100vw - 16px));
+  min-height: 28px;
+  padding: 6px 9px;
+  border-radius: 10px;
+  background: var(--tip-bg);
+  color: var(--tip-fg);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 16px;
+  text-align: left;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  box-shadow: inset 0 0 0 1px var(--tip-line), var(--tip-shadow);
+  pointer-events: none;
+  animation: tooltip-in 150ms var(--ease-enter) both;
+}
+
+.tooltip kbd {
+  flex: none;
+  font: inherit;
+  white-space: nowrap;
+}
+
+.tooltip-bottom { --tip-arrow-angle: 225deg; transform-origin: var(--tooltip-arrow) -5px; }
+.tooltip-top { --tip-arrow-angle: 45deg; transform-origin: var(--tooltip-arrow) calc(100% + 5px); }
+.tooltip-right { --tip-arrow-angle: 135deg; transform-origin: -5px var(--tooltip-arrow); }
+.tooltip-left { --tip-arrow-angle: -45deg; transform-origin: calc(100% + 5px) var(--tooltip-arrow); }
+
+@keyframes tooltip-in {
+  from { opacity: 0; transform: scale(0.95); }
+  to { opacity: 1; transform: none; }
+}
+
+.tooltip-arrow {
+  position: absolute;
+  width: 7px;
+  height: 7px;
+  border: solid var(--tip-line);
+  border-width: 0 1px 1px 0;
+  border-radius: 0 0 1px 0;
+  background: var(--tip-bg);
+  transform: rotate(var(--tip-arrow-angle));
+}
+
+/* Measures a tooltip before it is handed to the native view; never seen. */
+.tooltip-ruler {
+  left: 0;
+  top: 0;
+  visibility: hidden;
+  pointer-events: none;
+  animation: none;
+}
+
+.tooltip-bottom .tooltip-arrow, .tooltip-top .tooltip-arrow { left: calc(var(--tooltip-arrow) - 3.5px); }
+.tooltip-right .tooltip-arrow, .tooltip-left .tooltip-arrow { top: calc(var(--tooltip-arrow) - 3.5px); }
+.tooltip-bottom .tooltip-arrow { top: -3.5px; }
+.tooltip-top .tooltip-arrow { bottom: -3.5px; }
+.tooltip-right .tooltip-arrow { left: -3.5px; }
+.tooltip-left .tooltip-arrow { right: -3.5px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .tooltip { animation: none; }
+}
+
+/* ---- status bubble: the link under the pointer, in its own native view over the page ---- */
+body.status-bubble-view,
+html:has(body.status-bubble-view),
+body.status-bubble-view #root {
+  background: transparent;
+}
+
+/* The shell tooltip view: transparent except for the tooltip and its shadow. */
+body.shell-tooltip-view,
+html:has(body.shell-tooltip-view),
+body.shell-tooltip-view #root {
+  background: transparent;
+}
+
+/* Chrome's status bubble: docked at the bottom-left of the page, a 1px ring, rounded on the right.
+   The view extends one pixel left of and below the page; the window edge clips the ring there. */
+.status-bubble,
+.status-bubble-ruler {
+  font: 13px / 16px -apple-system, system-ui, sans-serif;
+  white-space: pre;
+}
+
+.status-bubble-ruler {
+  position: absolute;
+  visibility: hidden;
+}
+
+.status-bubble {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 1px;
+  left: 1px;
+  display: block;
+  padding: 2px 5px;
+  border: solid light-dark(#0000001e, #0000003d);
+  border-width: 1px 1px 0 0;
+  border-radius: 0 4px 4px 0;
+  background: var(--bg);
+  color: var(--fg);
+  overflow: hidden;
+  user-select: none;
+  opacity: 0;
+}
+
+/* Slid down out of the page with the pointer near: every side gets its ring and corners. */
+.status-bubble[data-style="floating"] {
+  left: 0;
+  border-width: 1px 1px 0 1px;
+  border-radius: 4px;
+}
+
+.status-bubble[data-phase="shown"],
+.status-bubble[data-phase="leaving"] {
+  opacity: 1;
+  transition: opacity var(--motion-fast) var(--ease-enter);
+}
+
+.status-bubble[data-phase="fading"] {
+  transition: opacity 200ms var(--ease-exit);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .status-bubble {
+    transition: none;
+  }
+}

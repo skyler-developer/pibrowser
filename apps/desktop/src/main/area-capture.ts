@@ -4,6 +4,7 @@ import { app, BrowserWindow, clipboard, ClipboardItem, desktopCapturer, dialog, 
 import { IPC, MAX_PROMPT_IMAGE_BYTES, type AreaCaptureApi, type AreaCaptureResult } from "../shared/ipc";
 import { t } from "./ui-text";
 import { matchesCaptureShortcut, platformShortcuts } from "../shared/shortcuts";
+import { loadOverlayView } from "./overlay-view";
 
 export const CAPTURE_ACCELERATOR = platformShortcuts(process.platform === "darwin").capture.accelerator;
 
@@ -165,9 +166,7 @@ export class AreaCapture {
             completing = false;
           }
         });
-        const rendererUrl = process.env.ELECTRON_RENDERER_URL;
-        if (rendererUrl) await window.loadURL(new URL("?view=area-capture", rendererUrl).href);
-        else await window.loadFile(join(import.meta.dirname, "../renderer/index.html"), { query: { view: "area-capture" } });
+        await loadOverlayView(window.webContents, { view: "area-capture" });
       };
       void begin().catch(() => finish({ kind: capturePermissionDenied() ? "permission" : "unavailable" }));
     });

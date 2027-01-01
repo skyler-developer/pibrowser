@@ -4,14 +4,15 @@
 
 import type { ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { extname, join } from "node:path";
+import { join } from "node:path";
 import { readJsonLines, type JsonLinesReader } from "../lines.js";
 import { startMcpGateway, type McpGateway } from "../mcp/gateway.js";
 import { isExecutableFile, parseVersion, resolveAgentCommand, runCommand, spawnAgent, spawnFailure, terminateProcessTree, versionAtLeast } from "../process.js";
 import { combineSignals } from "../signals.js";
 import { asNumber, asString, clip, isRecord, summarise } from "../text.js";
+import { INTERRUPT_GRACE_MS, MAX_OPEN_TOOL_CALLS, readPromptImage, STDERR_LIMIT, TOOL_INPUT_LIMIT, TOOL_OUTPUT_LIMIT, toolResultText } from "../tool-payload.js";
 import type {
   BackendEvent,
   BackendHost,
@@ -24,7 +25,6 @@ import type {
   ProviderModel,
   ProviderProbe,
   StartOptions,
-  ToolResult,
   TurnOutcome,
 } from "../contract.js";
 import type { ClaudeContentBlock, ClaudeInitializeResult, ClaudeUserInput } from "./protocol.js";
@@ -38,24 +38,9 @@ const MCP_SERVER_NAME = "pibrowser";
 const TOOL_PREFIX = `mcp__${MCP_SERVER_NAME}__`;
 const INITIALIZE_TIMEOUT_MS = 30_000;
 const CONTROL_TIMEOUT_MS = 15_000;
-const INTERRUPT_GRACE_MS = 10_000;
 /** How often, and for how long, a session asks the CLI whether this host's MCP server is up. */
 const TOOLS_STATUS_ATTEMPTS = 20;
 const TOOLS_STATUS_INTERVAL_MS = 500;
-const TOOL_INPUT_LIMIT = 8_000;
-const TOOL_OUTPUT_LIMIT = 20_000;
-/** Open tool calls kept for matching results; the oldest is dropped first, so a CLI that never
- * reports a completion cannot grow the map for the life of the session. */
-const MAX_OPEN_TOOL_CALLS = 256;
-const STDERR_LIMIT = 4_000;
-const MAX_IMAGE_BYTES = 12 * 1024 * 1024;
-const IMAGE_TYPES: ReadonlyMap<string, string> = new Map([
-  [".png", "image/png"],
-  [".jpg", "image/jpeg"],
-  [".jpeg", "image/jpeg"],
-  [".webp", "image/webp"],
-  [".gif", "image/gif"],
-]);
 
 export interface ClaudeAdapterOptions {
   /** A configured binary path; PATH and the well-known install directories are the default. */
@@ -83,12 +68,6 @@ interface ActiveTurn {
   resolve(outcome: TurnOutcome): void;
 }
 
-function textOf(result: ToolResult): string | undefined {
-  const parts = result.content.filter((part): part is { type: "text"; text: string } => part.type === "text").map((part) => part.text);
-  if (!parts.length) return result.content.some((part) => part.type === "image") ? "（返回图片）" : undefined;
-  return clip(parts.join("\n"), TOOL_OUTPUT_LIMIT);
-}
-
 function messageContent(message: unknown): unknown[] {
   if (!isRecord(message)) return [];
   const content = message.content;
@@ -96,7 +75,8 @@ function messageContent(message: unknown): unknown[] {
   return Array.isArray(content) ? content : [];
 }
 
-function toolResultText(content: unknown): string | undefined {
+/** The text of a tool result the CLI itself reported, in its own content shape. */
+function blockResultText(content: unknown): string | undefined {
   if (typeof content === "string") return content;
   if (!Array.isArray(content)) return undefined;
   const parts = content
@@ -170,15 +150,8 @@ function catalogModels(payload: ClaudeInitializeResult): ProviderModel[] {
 }
 
 function imageBlock(path: string): ClaudeContentBlock | undefined {
-  const mediaType = IMAGE_TYPES.get(extname(path).toLowerCase());
-  if (!mediaType) return undefined;
-  try {
-    const data = readFileSync(path);
-    if (data.byteLength > MAX_IMAGE_BYTES) return undefined;
-    return { type: "image", source: { type: "base64", media_type: mediaType, data: data.toString("base64") } };
-  } catch {
-    return undefined;
-  }
+  const image = readPromptImage(path);
+  return image ? { type: "image", source: { type: "base64", media_type: image.mediaType, data: image.data } } : undefined;
 }
 
 function authMessage(error: unknown): string | undefined {
@@ -487,7 +460,7 @@ export function createClaudeAdapter(options: ClaudeAdapterOptions = {}): Provide
         const started = id ? startedTools.get(id) : undefined;
         if (!id || !started) continue;
         startedTools.delete(id);
-        const output = toolResultText(block.content);
+        const output = blockResultText(block.content);
         emit({
           type: "tool-end",
           callId: id,
@@ -820,7 +793,7 @@ export function createClaudeAdapter(options: ClaudeAdapterOptions = {}): Provide
         host.onEvent({ type: "tool-start", callId: request.callId, tool: request.tool, input: summarise(request.arguments, TOOL_INPUT_LIMIT) });
         try {
           const result = await host.callTool(request, combineSignals(requestSignal, turnState.signal));
-          const output = textOf(result);
+          const output = toolResultText(result);
           host.onEvent({
             type: "tool-end",
             callId: request.callId,
