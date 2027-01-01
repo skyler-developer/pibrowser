@@ -3788,11 +3788,12 @@ async function verifyTabInteractions(window, js) {
       const typed = list.find((tab) => tab.url === "https://tabs.example/typed");
       return typed && list.length === enterBefore.length + 1 && !typed.active && list[list.indexOf(typed) - 1].active;
     });
+    await until("Cmd-Enter keeps the keyboard with the address bar", async () =>
+      (await js(() => document.activeElement?.matches(".omnibox input"))) && (await window.webContents.isFocused()));
     const keptEdit = await js(() => ({
       focused: document.activeElement?.matches(".omnibox input"),
       value: document.querySelector(".omnibox input").value,
     }));
-    assert(keptEdit.focused && await window.webContents.isFocused(), `Cmd-Enter keeps the keyboard with the address bar (${await diagState()})`);
     assert.equal(keptEdit.value, "tabs.example/typed", "Cmd-Enter keeps the typed text for the next open");
     // The background view's attach may hand the focus off and back again: the retention must hold
     // after that settles, not only in the instant sampled above.

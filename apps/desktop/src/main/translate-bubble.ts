@@ -13,6 +13,12 @@ interface Options {
   onAction: (token: unknown, kind: unknown, value: unknown) => Promise<void>;
 }
 
+/** Width each overlay surface asks for before clamping to the window; the renderer lays its
+ * surface out at this width unless the window is narrower. */
+function nominalWidth(kind: TranslationOverlayState["kind"]): number {
+  return kind === "selection-tool" ? 42 : kind === "page" ? 320 : 420;
+}
+
 export class TranslateBubble {
   private view: WebContentsView | null = null;
   private ready = false;
@@ -49,6 +55,16 @@ export class TranslateBubble {
     contents.ipc.on(IPC.TRANSLATE_BUBBLE_RESIZE, (event, token: unknown, width: unknown, height: unknown) => {
       if (event.senderFrame !== contents.mainFrame || !this.state || token !== this.state.token ||
           typeof width !== "number" || typeof height !== "number" || !Number.isFinite(width) || !Number.isFinite(height)) return;
+      // The renderer lays the incoming state out against its current viewport, which can still be
+      // the previous surface's size (a selection toolbar is 42px wide) before the native resize
+      // lands; a report narrower than the surface's nominal width is that stale layout, so keep
+      // the nominal size and resize the view to it rather than adopting the clamped width. Wider
+      // reports (such as the selection toolbar with its options menu open) are legitimate.
+      const expected = Math.min(nominalWidth(this.state.kind), this.area(this.state.kind).width);
+      if (Math.ceil(width) < expected - 1) {
+        this.layout();
+        return;
+      }
       this.size = { width: Math.max(1, Math.ceil(width)), height: Math.max(1, Math.ceil(height)) };
       this.layout();
     });
@@ -74,8 +90,7 @@ export class TranslateBubble {
     this.anchor = anchor;
     if (opening) {
       this.position = undefined;
-      this.size = state.kind === "selection-tool" ? { width: 42, height: 42 } :
-        state.kind === "page" ? { width: 320, height: 328 } : { width: 420, height: 266 };
+      this.size = { width: nominalWidth(state.kind), height: state.kind === "selection-tool" ? 42 : state.kind === "page" ? 328 : 266 };
     }
     if (state && !this.view) this.load();
     if (opening) this.view?.setBorderRadius(state.kind === "selection-tool" ? 0 : state.kind === "page" ? 16 : 14);
@@ -84,14 +99,13 @@ export class TranslateBubble {
     if (opening && this.ready && state.kind === "page" && this.options.win.isFocused()) this.view?.webContents.focus();
   }
 
-  layout(): void {
+  private layout(): void {
     const view = this.view;
     if (!view || view.webContents.isDestroyed() || this.options.win.isDestroyed()) return;
     const state = this.state;
     if (!state || !this.ready) { view.setVisible(false); return; }
     const content = this.options.contentBounds();
-    const window = this.options.win.getContentBounds();
-    const area = state.kind === "page" ? { x: 0, y: 0, width: window.width, height: window.height } : content;
+    const area = this.area(state.kind);
     const width = Math.max(1, Math.min(this.size.width, area.width));
     const height = Math.max(1, Math.min(this.size.height, area.height));
     const right = this.anchor?.right ?? content.x + content.width - 12;
@@ -108,6 +122,14 @@ export class TranslateBubble {
       view.setVisible(true);
       if (state.kind === "page" && this.options.win.isFocused()) view.webContents.focus();
     }
+  }
+
+  /** Visible area the overlay may occupy: the whole window for the page panel, the page area
+   * beside the sidebar for selection surfaces. */
+  private area(kind: TranslationOverlayState["kind"]): Rectangle {
+    if (kind !== "page") return this.options.contentBounds();
+    const window = this.options.win.getContentBounds();
+    return { x: 0, y: 0, width: window.width, height: window.height };
   }
 
   destroy(): void {

@@ -154,3 +154,5 @@
 - 重新加载按钮的悬停提示被删（`apps/desktop/src/renderer/src/AddressBar.tsx`），右键与长按的三种刷新失去唯一发现入口，文档未记录该移除。
 - 建议项：图标被 LRU 逐出后不会自愈（`packages/plugin-sdk/src/tabs-view.tsx`）；旧图标跨导航残留会触发对上一页站点的再次请求（`apps/desktop/src/main/tabs.ts` 的 `page-favicon-updated`）；`verify/external-agent.cjs` 的两个竞态用例用同窗口 `settings.save` 模拟「另一个窗口」；`ARCHITECTURE.md` 删掉了 `pnpm dist:mobile:android` 的「重复 prebuild 就地更新 / `-clean` 重新生成」说明。
 - 第二轮 CR 追加的建议项：`agent.ts` 的守卫只挡「没带后端而设置有后端」，不挡反向——渲染进程快照过期（另一窗口刚切回内置或换了后端）时，带旧 `backend` 的提示照样放行；`verify/external-agent.cjs` 的两个竞态用例用绝对计数（`probes() >= 4` / `>= 5`）判断再探测，前面探测次数一变就失去区分力。
+
+- 2027-01-01（Windows 实机）：`verify/external-agent.cjs` 补齐 Windows `.cmd` 替身（codex / claude / dsh），`verify:external-agent` 在 Windows 11 上通过：设置页探测、失效后端回退内置、后端与模型切换、Codex 与 DeepSeek Harness 的只读对话回合均正常。真实账号回合与真实 CLI（未安装）验证仍待。

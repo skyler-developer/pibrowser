@@ -29,6 +29,37 @@ async function until(label, predicate, timeoutMs = untilTimeoutMs) {
 
 /** A stand-in CLI that answers the probe and serves the scripted app server. */
 function writeFakeCodex(binDir) {
+  if (process.platform === "win32") {
+    // npm installs Codex as a `.cmd` shim on Windows, and the product starts it through cmd.exe.
+    const path = join(binDir, "codex.cmd");
+    writeFileSync(path, [
+      "@echo off",
+      "setlocal",
+      'if "%~1"=="--version" goto version',
+      'if "%~1"=="login" goto login',
+      'if "%~1"=="app-server" goto appserver',
+      "exit /b 1",
+      ":version",
+      '>>"%FAKE_CODEX_PROBES%" echo probe',
+      "echo codex-cli 0.179.0",
+      "exit /b 0",
+      ":login",
+      'if exist "%FAKE_CODEX_STATE%" (',
+      "  echo Logged in using ChatGPT",
+      "  exit /b 0",
+      ")",
+      'type nul > "%FAKE_CODEX_STATE%"',
+      "ping -n 6 127.0.0.1 >nul",
+      "echo Not logged in",
+      "exit /b 0",
+      ":appserver",
+      "set ELECTRON_RUN_AS_NODE=1",
+      `"${process.execPath}" "${FAKE_APP_SERVER}" %*`,
+      "exit /b %ERRORLEVEL%",
+      "",
+    ].join("\r\n"));
+    return path;
+  }
   const path = join(binDir, "codex");
   writeFileSync(path, [
     "#!/bin/sh",
@@ -50,6 +81,24 @@ function writeFakeCodex(binDir) {
 
 /** A stand-in Claude Code that is installed but signed out: the row lists it but must not offer it. */
 function writeSignedOutClaude(binDir) {
+  if (process.platform === "win32") {
+    const path = join(binDir, "claude.cmd");
+    writeFileSync(path, [
+      "@echo off",
+      "setlocal",
+      'if "%~1"=="--version" goto version',
+      'if "%~1"=="auth" goto auth',
+      "exit /b 1",
+      ":version",
+      "echo 2.1.335 ^(Claude Code^)",
+      "exit /b 0",
+      ":auth",
+      'echo {"loggedIn": false, "authMethod": "none"}',
+      "exit /b 0",
+      "",
+    ].join("\r\n"));
+    return path;
+  }
   const path = join(binDir, "claude");
   writeFileSync(path, [
     "#!/bin/sh",
@@ -66,6 +115,18 @@ function writeSignedOutClaude(binDir) {
 
 /** A stand-in DeepSeek Harness: it answers the probe and serves the scripted ACP agent. */
 function writeFakeDsh(binDir) {
+  if (process.platform === "win32") {
+    const path = join(binDir, "dsh.cmd");
+    writeFileSync(path, [
+      "@echo off",
+      "setlocal",
+      "set ELECTRON_RUN_AS_NODE=1",
+      `"${process.execPath}" "${FAKE_ACP_AGENT}" %*`,
+      "exit /b %ERRORLEVEL%",
+      "",
+    ].join("\r\n"));
+    return path;
+  }
   const path = join(binDir, "dsh");
   writeFileSync(path, [
     "#!/bin/sh",

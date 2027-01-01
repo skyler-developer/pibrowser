@@ -67,6 +67,36 @@ html[data-window-controls="overlay"] .top-tabs-slot {
 html[data-window-controls="overlay"][data-tab-layout="vertical"] .topbar {
   padding-right: calc(var(--window-controls-w) + 4px);
 }
+/* A narrow window in the vertical layout shares the top bar with the caption buttons, so the
+   address row runs out of room first on Windows: drop the Chat label, keep its icon, and tighten
+   the row so the omnibox and its actions still fit beside the controls. */
+@media (max-width: 720px) {
+  html[data-window-controls="overlay"][data-tab-layout="vertical"] .topbar {
+    gap: 4px;
+    padding-left: 8px;
+  }
+  html[data-window-controls="overlay"][data-tab-layout="vertical"] .topbar .address {
+    gap: 0;
+  }
+  html[data-window-controls="overlay"][data-tab-layout="vertical"] .topbar .address > .nav {
+    width: 26px;
+    height: 26px;
+  }
+  html[data-window-controls="overlay"][data-tab-layout="vertical"] .topbar .omnibox {
+    gap: 2px;
+    padding-right: 2px;
+  }
+  html[data-window-controls="overlay"][data-tab-layout="vertical"] .topbar .omnibox-actions {
+    gap: 2px;
+  }
+  html[data-window-controls="overlay"][data-tab-layout="vertical"] .topbar .chat-toggle {
+    margin-left: 0;
+    padding: 0 6px;
+  }
+  html[data-window-controls="overlay"][data-tab-layout="vertical"] .topbar .chat-toggle > span:not(.chat-toggle-icon) {
+    display: none;
+  }
+}
 /* The rail's top inset clears macOS traffic lights; Windows has none on that side and the caption
    buttons sit far right, so the list starts at the top edge instead of leaving a dead band. */
 html[data-window-controls="overlay"][data-tab-layout="vertical"] .rail {

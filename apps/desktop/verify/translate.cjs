@@ -537,6 +537,16 @@ async function main() {
       assert.equal(await bubbleClick("关闭"), true);
       await until("the selection toolbar options open", async () => bubbleJs(() =>
         document.querySelector('.translation-selection-options').getAttribute('aria-expanded') === 'true' && Boolean(document.querySelector('.translation-selection-menu'))));
+      // The menu is an in-flow sibling of the 42px button, so the native overlay must grow past
+      // 42px for the options to be visible and clickable on screen, not just present in the DOM.
+      // Allow 1px for fractional layout vs the integer offsetHeight reported to the host.
+      await until("the selection options menu fits inside the native overlay", () => {
+        const { width, height } = bubbleView().getBounds();
+        return bubbleJs(() => {
+          const menu = document.querySelector(".translation-selection-menu").getBoundingClientRect();
+          return menu.left >= -1 && menu.top >= -1 && menu.right <= innerWidth + 1 && menu.bottom <= innerHeight + 1;
+        }).then((fits) => fits && width >= 128 && height >= 42);
+      });
     };
     await openSelectionMenu();
     assert.equal(await bubbleClick("在此网站禁用"), true);

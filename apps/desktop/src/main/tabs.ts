@@ -228,12 +228,19 @@ export class TabManager {
 
   constructor(private readonly options: TabManagerOptions) {}
 
-  async create(url: string, options?: { atIndex?: number; activate?: boolean; useNewTabOverride?: boolean }): Promise<TabSummary> {
+  async create(url: string, options?: { atIndex?: number; activate?: boolean; useNewTabOverride?: boolean; onRegistered?: (tabId: string) => void }): Promise<TabSummary> {
     const initialUrl = url === HOME_URL && options?.useNewTabOverride !== false ? this.options.newTabOverride?.() ?? url : url;
     const view = new WebContentsView({ webPreferences: { partition: this.options.partition } });
     this.openingInBackground = options?.activate === false;
     const tab = this.register(view, initialUrl, options?.atIndex ?? this.order.length, false);
     this.openingInBackground = false;
+    // Right after the view is added to the window and before the load awaits: callers that keep
+    // keyboard focus elsewhere hook the view's focus here rather than after the load settles.
+    try {
+      options?.onRegistered?.(tab.id);
+    } catch (error) {
+      console.error("[tabs] onRegistered callback failed", error);
+    }
     await this.identify(tab);
     const loaded = this.loadUrl(tab, initialUrl);
     // Commit the internal URL before selecting it, so no blank tab is selected in between.

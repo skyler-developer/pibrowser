@@ -1,6 +1,6 @@
 # Windows 全仓兼容性审计与修复
 
-> 状态：进行中（2026-12-25 完成全仓平台审计与纯逻辑修复，macOS 侧验证全绿；Windows 实机验收——安装包、Window Controls Overlay、PowerShell、DPAPI 与 `viaCli` 场景——待 Windows 环境执行，见「验证记录」；named pipe 与 `.cmd` 启动器已于 2026-12-24 在 Windows 实机通过，见 [外部 Agent CLI 计划](2026-12-15-external-agent-cli.md) §13–14）。创建：2026-12-24。
+> 状态：已完成（2027-01-01 在 Windows 实机完成验收：安装包、Window Controls Overlay、PowerShell、DPAPI 与 `viaCli`；期间修复 Windows 键盘焦点回弹、划词翻译卡片尺寸、窄窗口竖栏顶栏布局，以及验证与评测脚本的 Windows 兼容问题）。创建：2026-12-24。
 
 ## 目标
 
@@ -48,9 +48,22 @@
 - 快捷键：Windows/Linux 使用 Ctrl+H 历史、Ctrl+J 下载、Alt+←/→ 后退/前进、Ctrl+PageUp/PageDown 邻标签、Ctrl+Shift+I 开发者工具、Ctrl+Shift+E 截图，移除 Ctrl+Y、Ctrl+方向键和 Ctrl+Alt+E 的冲突；macOS 不变。
 - CLI 启动器：`.cmd` 显式禁用延迟展开，覆盖路径中的 `!`；真实外部 CLI 验证脚本按实际目录查找带摘要的 Windows journal。
 - 文案：API Key 的存储提示改为跨平台「系统安全存储」，Chrome 在 macOS 的钥匙串授权说明保持平台专用。
+- 2027-01-01：在 Windows 实机完成验收并修复实测问题：
+  - 地址栏 Ctrl+Enter 打开后台标签时，新视图在 Windows 上延迟抢走原生焦点，focus 事件内的同步 `webContents.focus()` 会被覆盖，地址栏丢失键盘；改为事件内同步回焦、Windows 下一个 timer turn 再回焦一次，并处理焦点事件早于监听注册的情况（`apps/desktop/src/main/index.ts`）。
+  - 划词翻译：从 42×42 的选区工具切到 420 宽的翻译卡片时，渲染进程在旧视口下上报的尺寸把覆盖层固定成 42×42；主进程忽略与状态名义宽度不符的尺寸上报并等正确视口下的观察（`apps/desktop/src/main/translate-bubble.ts`）。
+  - Windows 竖栏 + 窄窗口（≤720px）时系统标题栏按钮占去顶栏右侧 138px，640px 下地址栏被压到 55px，收藏与翻译按钮挤进输入框不可点击；顶栏增加紧凑规则（对话切换只留图标、收紧间距与导航按钮），640px 下两个动作按钮完整可见可点（`apps/desktop/src/renderer/src/app.css`）。
+  - 验证脚本：`verify/external-agent.cjs` 在 Windows 写 `.cmd` 替身（codex / claude / dsh），让外部 Agent 后端端到端可在 Windows 实测。
+  - 评测台账：`evaluation/harness/ledger.mjs` 的跑次文件名改用 `basename`，避免 Windows 反斜杠绝对路径写进 `run` 列后比较找不到基线。
+  - `tools/chrome-import.test.mjs` 的「不存在 Chrome」断言显式传空 env，避免在本机装有 Chrome 的 Windows 主机上读到真实用户配置。
 
 ## 验证记录
 
 - Node `24.14.0`、pnpm `12.23.0`：`pnpm test` 501 项，498 通过、3 个 Windows 实机专项跳过；`pnpm test:evaluation` 24 项通过；`pnpm typecheck`、`pnpm lint`、`pnpm build` 全绿；`git diff --check` 通过。
 - macOS 真实 Electron：全量 `verify:ui`、`verify:images`、横条与竖栏 `verify:task-panel`、`verify:external-cli` 和 `verify:chrome-import` 均通过。模型选择器相关断言已更新为检查图标和可访问名称。
-- 未在当前 macOS 环境运行 Windows 安装包、Window Controls Overlay、PowerShell 进程执行、DPAPI 或 `viaCli` 场景实机测试；named pipe 与 `.cmd` 启动器已于 2026-12-24 在 Windows 实机通过（见 [外部 Agent CLI 计划](2026-12-15-external-agent-cli.md) §13–14 与 ADR 0039）。Windows 发布链路仍在 Windows runner 执行 `pnpm dist:win`；本轮纯逻辑已覆盖对应平台分支，实机验收不能由静态结果替代。
+- 未在当前 macOS 环境运行 Windows 安装包、Window Controls Overlay、PowerShell 进程执行、DPAPI 或 `viaCli` 场景实机测试；named pipe 与 `.cmd` 启动器已于 2026-12-24 在 Windows 实机通过（见 [外部 Agent CLI 计划](../active/2026-12-15-external-agent-cli.md) §13–14 与 ADR 0039）。Windows 发布链路仍在 Windows runner 执行 `pnpm dist:win`；本轮纯逻辑已覆盖对应平台分支，实机验收不能由静态结果替代。
+- 2027-01-01，Windows 11（10.0.26200）x64、Node 24.13.1、pnpm 12.23.0：
+  - `pnpm build`、`pnpm typecheck`、`pnpm lint`、`pnpm test`（774 项，771 通过、3 跳过、0 失败）、`pnpm test:evaluation`（26/26）全绿。
+  - 真实 Electron：`verify:ui`、`verify:images`、`verify:agent-error`、`verify:local-file-preview`、`verify:translate`、`verify:task-panel`（横栏与竖栏）、`verify:scheduled-tasks`、`verify:companion`、`verify:external-cli`（含 `viaCli` 与 Windows named pipe）、`verify:external-agent`、`verify:page-menu`、`verify:permission`、`verify:tab-close-unload`、`verify:external-url`、`verify:chrome-import`、`verify:extensions`、`verify:task-browser`、`verify:cdp`（9/9）、`verify:project-context` 全部通过；`verify:plugins` 按 PRD §10 第 87 项隐藏而打印 `VERIFY-SKIPPED`。
+  - 实机专项：本地模式真实 pi 会话声明并执行 `powershell` 工具（`bash` 已移除）、输出回传模型；真实 Windows DPAPI 包裹的 Chrome Cookie 密钥经 PowerShell `ProtectedData.Unprotect` 解开，并以 AES-256-GCM 解出合成 `v10` Cookie。
+  - `pnpm dist:win` 直连 GitHub（走代理会 `socket hang up`）产出 `apps/desktop/dist/PI-Browser-win-x64.exe`（NSIS）与 `PI-Browser-win-x64.zip`；解包后的 `PI 浏览器.exe` 用一次性 profile 启动冒烟通过（渲染壳加载、`window.piBrowser` 桥可用、WCO overlay、中文界面、新标签输入卡）。
+  - 未执行：`verify:pi`（本机无 `DEEPSEEK_API_KEY`）、`verify:external-agent-claude` / `verify:external-agent-dsh`（需本机真实 Claude Code / dsh，未安装）、`verify:extensions:store`（可选联网商店检查）。

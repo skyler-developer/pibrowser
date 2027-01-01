@@ -2092,26 +2092,57 @@ export class ShellApp {
       return;
     }
     if (disposition === "new-tab" || disposition === "foreground-tab") {
-      const created = await shell.tabs.create(url, { activate: disposition === "foreground-tab", atIndex: shell.tabs.indexOf(shell.tabs.activeTabId() ?? "") + 1 });
-      shell.backgroundOpen = disposition === "new-tab" ? { tabId: created.id, bounced: false } : undefined;
+      const created = await shell.tabs.create(url, {
+        activate: disposition === "foreground-tab",
+        atIndex: shell.tabs.indexOf(shell.tabs.activeTabId() ?? "") + 1,
+        onRegistered: disposition === "new-tab" ? (tabId) => this.keepOmniboxFocusOnBackgroundOpen(shell, tabId) : undefined,
+      });
+      if (disposition !== "new-tab") shell.backgroundOpen = undefined;
       if (disposition === "foreground-tab") this.grantPageKeyboard(shell, created.id);
-      else if (!shell.win.isDestroyed()) {
-        // Chromium hands the keyboard to the newly attached view even though this tab opens in the
-        // background, asynchronously at attach; return it straight back when that happens, while
-        // the tab stays in the background, so a later user activation of the tab keeps the
-        // keyboard. That bounce is also what the omnibox blur resolution answers "background" for.
-        const contents = shell.tabs.tab(created.id)?.view.webContents;
-        contents?.once("focus", () => {
-          if (shell.backgroundOpen?.tabId !== created.id) return;
-          shell.backgroundOpen.bounced = true;
-          if (!shell.win.isDestroyed() && shell.tabs.activeTabId() !== created.id) shell.win.webContents.focus();
-        });
-        shell.win.webContents.focus();
-      }
       return created;
     }
     shell.tabs.navigateUrl(url);
     this.grantPageKeyboard(shell, shell.tabs.activeTabId() ?? "");
+  }
+
+  /** Chromium hands the keyboard to a newly attached view even when its tab opens in the
+   * background, and does so asynchronously around registration and commit. Answer the address
+   * bar's blur resolution as a background open right away and hand the keyboard back whenever
+   * that view takes it, until the tab is activated, the window loses focus or the open settles. */
+  private keepOmniboxFocusOnBackgroundOpen(shell: Shell, tabId: string): void {
+    if (shell.win.isDestroyed()) return;
+    const contents = shell.tabs.tab(tabId)?.view.webContents;
+    if (!contents || contents.isDestroyed()) return;
+    shell.backgroundOpen = { tabId, bounced: true };
+    let stopped = false;
+    const restore = () => {
+      if (stopped) return;
+      if (shell.win.isDestroyed() || shell.win.webContents.isDestroyed() || shell.tabs.activeTabId() === tabId || !shell.win.isFocused()) {
+        stop();
+        return;
+      }
+      shell.win.webContents.focus();
+    };
+    const onFocus = () => {
+      if (stopped || shell.tabs.activeTabId() === tabId) { stop(); return; }
+      restore();
+      // Windows applies the attaching view's native focus after this event returns, so the
+      // synchronous call is overwritten; hand the keyboard back on the next timer turn too.
+      if (process.platform === "win32") setTimeout(restore, 0);
+    };
+    const stop = () => {
+      if (stopped) return;
+      stopped = true;
+      contents.off("focus", onFocus);
+      shell.win.off("blur", stop);
+      clearTimeout(timer);
+      if (shell.backgroundOpen?.tabId === tabId) shell.backgroundOpen = undefined;
+    };
+    const timer = setTimeout(stop, 2000);
+    contents.on("focus", onFocus);
+    shell.win.on("blur", stop);
+    restore();
+    if (process.platform === "win32") setTimeout(restore, 0);
   }
 
   /** Hands the keyboard to the page a navigation lands on. Until that page commits the tab shows

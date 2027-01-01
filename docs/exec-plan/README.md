@@ -45,21 +45,20 @@ exec-plan/
 进行中（`active/`）：
 
 
-- [外部 Agent 后端：面板会话连接本机 Codex / Claude Code](active/2026-12-27-external-agent-backend.md)：ADR 0040 已采纳；阶段 A–F 全部落地（`packages/external-agent` 契约与注册表、Codex 适配器、Claude Code 适配器 + 回环 MCP 网关、agent-core 接线、面板与设置页、通用 ACP 适配器 + dsh），阶段 G 进行中：各轮独立 CR 的问题除 §12 挂账的两项（全局焦点环 CSS 范围、重新加载按钮的悬停提示入口）外已修完，余项是真实账号回合、Windows 验收与评测复跑。
+- [外部 Agent 后端：面板会话连接本机 Codex / Claude Code](active/2026-12-27-external-agent-backend.md)：ADR 0040 已采纳；阶段 A–F 全部落地（`packages/external-agent` 契约与注册表、Codex 适配器、Claude Code 适配器 + 回环 MCP 网关、agent-core 接线、面板与设置页、通用 ACP 适配器 + dsh），阶段 G 进行中：各轮独立 CR 的问题除 §12 挂账的两项（全局焦点环 CSS 范围、重新加载按钮的悬停提示入口）外已修完，Windows 替身端到端验证已通过（真实外部 CLI 与账号回合仍待），余项是真实账号回合与评测复跑。
 - [外部 Agent 接入：CLI 与 Skill 分发](active/2026-12-15-external-agent-cli.md)：ADR 0028 已采纳；A–F 全部落地（协议、控制面、`packages/cli`、任务接线、Skill 包与设置开关），单测 250 全绿、`verify:external-cli` 端到端 PASS、真机外部 Agent 验收 10/10 pass；余项见计划 §12 待办遗留。
 - [壳层原生弹窗对 Agent 可见性](active/2026-12-20-native-prompts-agent-visibility.md)：ADR 0036 实施完成，两轮 CR 与提交完成；评测用例集复跑延后补跑（待评测实例空出）。
 - [界面语言跟随浏览器运行语言](active/2026-12-14-ui-language.md)：阶段 1 完成、阶段 2 基本完成（余 `AgentPanel.tsx` / `agent-entries.ts`），阶段 3（产品插件文案）、4（主进程剩余文案、矩阵与 PRD）待排期。
 - [任务标签页按会话分组（B-034）](active/2026-12-14-task-tab-group.md)：分组与组首页已落地（2026-12-15 任务组由 chip 胶囊改为普通样式的任务标签页），验证进行中。
 - [会话流展示对齐 Tabbit](active/2026-12-12-conversation-stream-tabbit-alignment.md)：ADR 0022 落地推进中；待办表第 1、2、4 行已完成，剩第 3（当前页条）行。
-- [Windows 全仓兼容性审计与修复](active/2026-12-24-windows-compatibility.md)：全仓平台审计与纯逻辑修复完成（PowerShell 工具、路径语义、快捷键、CLI 启动器）；Windows 实机验收（安装包、WCO、PowerShell、DPAPI）与 `viaCli` 场景待 Windows 环境执行（named pipe 与 `.cmd` 启动器已于 2026-12-24 实机通过，见外部 Agent CLI 计划 §13–14）。
 - [Tabbit 接口调研](active/research/2026-12-07-tabbit-ai-api-research.md)：主要结果已回写，剩余专项以该计划的剩余清单为准。
 
 待验收（`completed/`，页首有剩余验收条件）：
 
-- [本地文件路径链接与图片预览（对齐 Tabbit 2.2.29）](completed/2026-12-30-local-file-preview.md)：解析器、面板内模态预览、主进程只读图片、单元测试、真机验收脚本与文档回写全部完成（`verify:local-file-preview` PASS）；发版前两轮独立 CR 的阻塞项与重要项已修完并复验，随 v0.14.0 提交，剩 Windows 端验收。
+- [本地文件路径链接与图片预览（对齐 Tabbit 2.2.29）](completed/2026-12-30-local-file-preview.md)：解析器、面板内模态预览、主进程只读图片、单元测试、真机验收脚本与文档回写全部完成（`verify:local-file-preview` PASS）；发版前两轮独立 CR 的阻塞项与重要项已修完并复验，随 v0.14.0 提交，Windows 端 `verify:local-file-preview` 脚本已通过（2027-01-01），手动走查仍待。
 - [Agent 能力沉淀：提示词引导 + 内置 skill-creator / extension-creator](completed/2026-12-18-agent-capability-promotion.md)：实现与测试已提交（`239cc9a`，2026-12-18；内置技能、安装器、`LOCAL_PROMPT` 引导与文档回写）；剩真实模型与安装包验收。
 
-- [回执信号质量：控件事实、输入派发与页面噪音](completed/2026-12-26-receipt-signal-quality.md)：已提交（2026-12-26，三轮 CR 与真机 `verify:external-cli` 通过）；剩真实站点外部 Agent 复跑对照与 Windows `viaCli` 确认。
+- [回执信号质量：控件事实、输入派发与页面噪音](completed/2026-12-26-receipt-signal-quality.md)：已提交（2026-12-26，三轮 CR 与真机 `verify:external-cli` 通过）；剩真实站点外部 Agent 复跑对照（Windows `viaCli` 已由 `verify:external-cli` 在 2027-01-01 通过）。
 
 - [翻译交互对齐 Tabbit（2026-12-23）](completed/2026-12-14-page-translation.md)：已登录 Tabbit 2.1.42.0 真机复核网页翻译、划词、悬停和快译。Electron 使用本地流式模型验证入口、显示切换、规则优先级、动态补译、划词工具栏、语境解释、卡片拖动和快译语言记忆；页面模型翻译（P1 MVP）真实模型走查后的营销页 span 标题提取待用户复验，真实供应商的译文质量待走查。[PRD §10 第 79 项](../product/开源Agent浏览器-需求文档-v0.1.md#10-已确认决策)
 - [产品名与代码标识统一为 pibrowser](completed/2026-12-12-unified-pibrowser-identifier.md)：剩 `verify:ui` 焦点断言复跑、分区迁移真机确认与评测驱动真实模型跑一次。
@@ -81,7 +80,7 @@ exec-plan/
 - [Agent 面板 UI](completed/2026-11-29-agent-panel-ui-polish.md)：v2 观感复查、真机回弹观感与真实模型 benchmark 未登记。
 - [标签页接口日志](completed/2026-11-30-network-log.md)：真实模型排查提示词未实跑。
 
-已完成（`completed/`）：[会话中途切换模式](completed/2026-12-15-session-mode-switch.md)（ADR 0020 决策 2 修订：模式可在任务间隙切换并即时作用于下一条任务；2026-12-19 归档）、[任务页关闭免询问与视口改写（任务页 CDP）](completed/2026-12-15-task-page-close-unload.md)（宿主统一改写视口模拟并在任务域内免原生确认关闭；两轮 CR 通过，`verify:task-browser` 与 replay-check 全绿）、[外部 CLI P1/P2 稳定性与效率优化](completed/2026-12-16-cli-p1-p2-optimization.md)（隐藏任务页视口、popup `openerId`、`writeArtifact` 与动态 import、orphan rejection 防护、轻量 `diagnose`；CR 通过）、[源页 CDP 分段诊断与标签清单解队列](completed/2026-12-16-source-cdp-trace-and-inventory.md)（独立宿主清单、分段 trace 与两轮 CR 完成；后续压力复现已定位并修复逻辑连接缺少既有 Runtime execution context 的问题）、[AI 全功能 UI / 交互走查与 Tabbit 对齐](completed/2026-12-09-ai-full-walkthrough.md)、[旧数据兼容清理与设计债清理](completed/2026-12-20-legacy-compat-and-design-debt.md)（三批兼容删除与设计债重构、第二次审计清理完成，验证全绿、两轮 CR 通过；2026-12-29 归档）、[图片粘贴](completed/2026-12-06-composer-image-paste.md)、[扩展弹窗修复](completed/2026-12-05-extension-popup-invisible.md) 等；[面板 v1 设计](completed/2026-11-29-agent-panel-ui-polish-design.md) 和 [REPL 交接稿](completed/2026-12-07-local-mode-repl-handoff.md) 是历史附件。
+已完成（`completed/`）：[Windows 全仓兼容性审计与修复](completed/2026-12-24-windows-compatibility.md)（2027-01-01 Windows 实机完成安装包、WCO、PowerShell、DPAPI 与 `viaCli` 验收，并修复地址栏后台标签焦点回弹、划词翻译卡片尺寸、窄窗口竖栏顶栏布局及验证/评测脚本的 Windows 兼容问题）、[会话中途切换模式](completed/2026-12-15-session-mode-switch.md)（ADR 0020 决策 2 修订：模式可在任务间隙切换并即时作用于下一条任务；2026-12-19 归档）、[任务页关闭免询问与视口改写（任务页 CDP）](completed/2026-12-15-task-page-close-unload.md)（宿主统一改写视口模拟并在任务域内免原生确认关闭；两轮 CR 通过，`verify:task-browser` 与 replay-check 全绿）、[外部 CLI P1/P2 稳定性与效率优化](completed/2026-12-16-cli-p1-p2-optimization.md)（隐藏任务页视口、popup `openerId`、`writeArtifact` 与动态 import、orphan rejection 防护、轻量 `diagnose`；CR 通过）、[源页 CDP 分段诊断与标签清单解队列](completed/2026-12-16-source-cdp-trace-and-inventory.md)（独立宿主清单、分段 trace 与两轮 CR 完成；后续压力复现已定位并修复逻辑连接缺少既有 Runtime execution context 的问题）、[AI 全功能 UI / 交互走查与 Tabbit 对齐](completed/2026-12-09-ai-full-walkthrough.md)、[旧数据兼容清理与设计债清理](completed/2026-12-20-legacy-compat-and-design-debt.md)（三批兼容删除与设计债重构、第二次审计清理完成，验证全绿、两轮 CR 通过；2026-12-29 归档）、[图片粘贴](completed/2026-12-06-composer-image-paste.md)、[扩展弹窗修复](completed/2026-12-05-extension-popup-invisible.md) 等；[面板 v1 设计](completed/2026-11-29-agent-panel-ui-polish-design.md) 和 [REPL 交接稿](completed/2026-12-07-local-mode-repl-handoff.md) 是历史附件。
 
 ## 更新节奏
 

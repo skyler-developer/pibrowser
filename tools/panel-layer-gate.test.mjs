@@ -51,7 +51,7 @@ export function unapprovedFixedLayers(sources, allowed) {
   return findings;
 }
 
-const sources = sourceFiles(RENDERER).map((path) => ({ file: relative(RENDERER, path), text: readFileSync(path, "utf8") }));
+const sources = sourceFiles(RENDERER).map((path) => ({ file: relative(RENDERER, path).replaceAll("\\", "/"), text: readFileSync(path, "utf8") }));
 
 test("no layer in the renderer is positioned against the viewport without a listed reason", () => {
   assert.deepEqual(unapprovedFixedLayers(sources, ALLOWED), []);

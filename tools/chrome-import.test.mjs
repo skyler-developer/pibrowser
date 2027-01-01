@@ -89,7 +89,7 @@ test("profiles come from Local State and an absent Chrome is reported as not ins
   const dir = chromeDir();
   assert.deepEqual(reader.listChromeProfiles(dir), { profiles: [{ id: "Default", name: "用户 1" }, { id: "Profile 1", name: "工作" }], lastProfile: "Default" });
   assert.equal(reader.chromeUserDataDir(join(dir, "missing"), "darwin"), null);
-  assert.equal(reader.chromeUserDataDir(dir, "win32"), null);
+  assert.equal(reader.chromeUserDataDir(dir, "win32", {}), null);
 });
 
 test("Windows Chrome discovery follows a redirected LOCALAPPDATA directory", () => {
