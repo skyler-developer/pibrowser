@@ -36,7 +36,7 @@
     "verify:external-url": "electron verify/external-url.cjs",
     "verify:tab-close-unload": "electron verify/tab-close-unload.cjs",
     "verify:extensions": "node verify/extensions.cjs",
-    "verify:extension-updates": "electron verify/extension-updates.cjs",
+    "verify:extension-updates": "node verify/extension-updates.cjs",
     "verify:extensions:store": "node verify/store-extensions.cjs",
     "vendor": "node verify/vendor.mjs"
   },

@@ -1,13 +1,16 @@
 // Deterministic Electron update lifecycle: official-client seams feed local CRX-shaped bundles, so
 // approval, rollback and disabled-state checks never depend on store availability.
 const assert = require("node:assert/strict");
+const { execFile } = require("node:child_process");
 const { createHash } = require("node:crypto");
 const { mkdtemp, mkdir, cp, readFile, rm, writeFile } = require("node:fs/promises");
 const { tmpdir } = require("node:os");
 const { join } = require("node:path");
 const { pathToFileURL } = require("node:url");
 const { register } = require("node:module");
-const { app } = require("electron");
+const { promisify } = require("node:util");
+
+const execFileAsync = promisify(execFile);
 
 process.env.PI_BROWSER_DISABLE_EXTENSION_UPDATES = "1";
 process.env.PI_BROWSER_TEST_REAL_ELECTRON = "1";
@@ -17,9 +20,8 @@ const digest = createHash("sha256").update(Buffer.from(key, "base64")).digest();
 const id = [...digest.subarray(0, 16)].map((byte) => byte.toString(16).padStart(2, "0")).join("")
   .replace(/[0-9a-f]/g, (digit) => String.fromCharCode(97 + Number.parseInt(digit, 16)));
 
-async function main() {
-  const { BrowserWindow, WebContentsView, dialog, session } = require("electron");
-  const profile = await mkdtemp(join(tmpdir(), "pibrowser-extension-updates-"));
+async function main(profile) {
+  const { app, BrowserWindow, WebContentsView, dialog, session } = require("electron");
   const fixtures = join(profile, "fixtures");
   const partition = "persist:pibrowser-update-test";
   const windows = new Set();
@@ -155,8 +157,31 @@ async function main() {
   } finally {
     clearTimeout(watchdog);
     for (const window of BrowserWindow.getAllWindows()) window.destroy();
-    await rm(profile, { recursive: true, force: true, maxRetries: 3 });
   }
 }
 
-app.whenReady().then(() => main()).then(() => app.exit(0), (error) => { console.error(error); app.exit(1); });
+async function orchestrate() {
+  const electron = require("electron");
+  const profile = await mkdtemp(join(tmpdir(), "pibrowser-extension-updates-"));
+  try {
+    const { stdout, stderr } = await execFileAsync(electron, [__filename, "--profile", profile], {
+      timeout: 200_000,
+      maxBuffer: 4 * 1024 * 1024,
+      env: { ...process.env },
+    });
+    process.stdout.write(stdout);
+    process.stderr.write(stderr);
+  } finally {
+    // Chromium keeps performance databases locked until the Windows process exits.
+    await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  }
+}
+
+if (process.versions.electron) {
+  const { app } = require("electron");
+  const profile = process.argv[process.argv.indexOf("--profile") + 1];
+  assert(profile, "an Electron verification profile is required");
+  app.whenReady().then(() => main(profile)).then(() => app.exit(0), (error) => { console.error(error); app.exit(1); });
+} else {
+  orchestrate().catch((error) => { console.error(error); process.exitCode = 1; });
+}
