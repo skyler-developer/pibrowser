@@ -137,7 +137,7 @@
 /* ---- 我的项目 manager page (pibrowser://projects; Tabbit 2.1.39.0 live CDP alignment) ---- */
 .project-manager-page {
   position: absolute;
-  inset: var(--page-top) 0 0 var(--rail-w);
+  inset: var(--page-top) var(--panel-w, 0px) 0 var(--rail-w);
   display: flex;
   flex-direction: column;
   background: var(--bg);

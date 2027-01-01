@@ -5,9 +5,11 @@
 .schedule-content { flex: 1 0 auto; }
 .schedule-page .sidebar-toggle:hover { background: var(--hover); }
 .sidebar.new-tab-surface.workspace-navigation-layer { background: transparent; pointer-events: none; }
-.workspace-navigation-layer > .agent-panel { visibility: hidden; }
+.workspace-navigation-layer > .agent-panel { display: none; }
+.sidebar.workspace-navigation-layer[data-panel-visible="true"] > .agent-panel { position: absolute; inset: 0 0 0 auto; display: flex; width: var(--panel-w); pointer-events: auto; container-type: inline-size; container-name: panel; }
 .workspace-navigation-backdrop { position: absolute; inset: 0; pointer-events: auto; background: light-dark(rgb(0 0 0 / 10%), rgb(0 0 0 / 18%)); }
 .sidebar.new-tab-surface.workspace-navigation-layer .history-column { pointer-events: auto; background: var(--bg); }
+.sidebar.new-tab-surface.workspace-navigation-layer.panel-history .history-layer { left: auto; width: var(--panel-w); pointer-events: auto; }
 .schedule-toolbar { flex-wrap: wrap; gap: 8px; }
 .schedule-toolbar .project-tabs { flex-wrap: wrap; gap: 4px; }
 .schedule-toolbar .project-tab { flex: none; background: transparent; color: var(--muted); font-weight: 400; }

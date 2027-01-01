@@ -1,7 +1,7 @@
 import { t } from "./ui-text";
 import { IS_MAC, MOD_KEY } from "./platform";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { LAYOUT, type InternalPage } from "../../shared/ipc";
+import { internalPageForUrl, LAYOUT, type InternalPage } from "../../shared/ipc";
 import { safeDecodeURIComponent } from "../../shared/address";
 import { blockedTaskHost } from "../../shared/blocked-host";
 import { useSyncExternalStore, type CSSProperties } from "react";
@@ -98,7 +98,7 @@ export function App({ productPlugins, workbenchPages, pageContextActions }: { pr
   const activePage = active?.internalPage;
   const {
     sectionRequest, openSettings, openDownloads, openHistory, openExtensions,
-    openWorkbenchPage, openWorkspaceConversation, returnToWorkspace,
+    openWorkbenchPage, openWorkspaceTab, openWorkspaceConversation, returnToWorkspace,
   } = useInternalPages({ tabs, activePage, closeOverlay, setFindOpen, setPluginError });
   const activeTabId = active?.id ?? null;
   useTabConversationBinding({ tabs, activeTabId });
@@ -116,10 +116,6 @@ export function App({ productPlugins, workbenchPages, pageContextActions }: { pr
   const downloadsTabId = internalTabIds.downloads;
   const historyTabId = internalTabIds.history;
   const extensionsTabId = internalTabIds.extensions;
-  const sidebarVisible = panelVisible && !internalActive;
-  // The width actually drawn: the main process animates it between 0 and the panel width, so the
-  // sidebar and the page area move together instead of the panel popping in or out.
-  const sidebarWidth = internalActive ? 0 : panelSidebarWidth;
   // Horizontal Chrome-like strip by default; the vertical rail stays available from the View menu.
   const vertical = tabLayout === "vertical";
   const railWidth = vertical ? (railCollapsed ? LAYOUT.railCollapsedWidth : LAYOUT.railWidth) : 0;
@@ -134,9 +130,15 @@ export function App({ productPlugins, workbenchPages, pageContextActions }: { pr
   // Tabbit's new tab owns the whole page area, including its history drawer. The sidebar preference
   // still applies to ordinary web pages, but must never create a second composer beside this one.
   const newTabSurface = isNewTab && (overlay === "none" || overlay === "taskHistory");
-  const workbenchPageActive = workspacePages.some(({ page }) => page === activePage);
+  const activeWorkbenchPage = activePage ?? internalPageForUrl(active?.url ?? "");
+  const workbenchPageActive = workspacePages.some(({ page }) => page === activeWorkbenchPage);
+  const [panelHistory, setPanelHistory] = useState(false);
+  const sidebarVisible = panelVisible && (!internalActive || workbenchPageActive);
+  // The width actually drawn: the main process animates it between 0 and the panel width, so the
+  // sidebar and the page area move together instead of the panel popping in or out.
+  const sidebarWidth = internalActive && !workbenchPageActive ? 0 : panelSidebarWidth;
   /** A page whose sidebar entry keeps the column open (项目): no dimming backdrop over the page. */
-  const keepNavigationPage = workspacePages.some(({ page, keepNavigationOnOpen }) => page === activePage && keepNavigationOnOpen === true);
+  const keepNavigationPage = workspacePages.some(({ page, keepNavigationOnOpen }) => page === activeWorkbenchPage && keepNavigationOnOpen === true);
   const workbenchSurface = newTabSurface || workbenchPageActive;
   const showWorkbenchDrawer = workbenchSurface && (overlay === "taskHistory" || historyLeaving);
   useEffect(() => window.piBrowser.shell.onCaptureShortcut(() => {
@@ -160,7 +162,6 @@ export function App({ productPlugins, workbenchPages, pageContextActions }: { pr
     wasWorkbenchSurface.current = workbenchSurface;
   }, [workbenchSurface, closeOverlay, overlayRef]);
   const currentBookmark = active ? bookmarks.find((bookmark) => bookmark.kind === "bookmark" && bookmark.url === active.url) : undefined;
-
   useEffect(() => {
     const style = document.documentElement.style;
     // Header geometry for the host CSS: the vertical rail moves the top bar right, and Windows'
@@ -406,7 +407,7 @@ export function App({ productPlugins, workbenchPages, pageContextActions }: { pr
           {captureError && <button type="button" className="nav capture-trigger-error" title={captureError} aria-label={captureError}
             onClick={() => setCaptureError("")}><span role="alert">{captureError}</span><ToolbarIcon kind="close" /></button>}
           <DownloadFeedbackButton onOpen={openDownloads} />
-          {!newTabSurface && !internalActive ? <button
+          {!newTabSurface && (!internalActive || workbenchPageActive) ? <button
             ref={chatTrigger}
             type="button"
             className={`chat-toggle ${panelVisible ? "on" : ""}`}
@@ -438,7 +439,7 @@ export function App({ productPlugins, workbenchPages, pageContextActions }: { pr
         </span>
       </div>
       {bookmarksBarVisible ? <BookmarksBar bookmarks={bookmarks} railWidth={railWidth} top={stripTop + LAYOUT.stripHeight} /> : null}
-      {sidebarWidth > 0 && !newTabSurface ? (
+      {sidebarWidth > 0 && (!newTabSurface || workbenchPageActive) ? (
         <PanelResizer
           sidebarWidth={sidebarWidth}
           panelWidth={panelWidth}
@@ -452,22 +453,28 @@ export function App({ productPlugins, workbenchPages, pageContextActions }: { pr
         />
       ) : null}
       {/* Keep the task subscription alive even when the user collapses the panel. */}
-      <aside id="agent-sidebar" className={`sidebar ${workbenchSurface ? "new-tab-surface" : ""} ${workbenchPageActive ? "workspace-navigation-layer" : ""}`}
+      <aside id="agent-sidebar" className={`sidebar ${workbenchSurface ? "new-tab-surface" : ""} ${workbenchPageActive ? "workspace-navigation-layer" : ""} ${panelHistory ? "panel-history" : ""}`}
         hidden={sidebarWidth <= 0 && !newTabSurface && !showWorkbenchDrawer} aria-label={t("AI 助手", "AI assistant")}
+        data-panel-visible={sidebarVisible || undefined}
         style={workbenchSurface ? { "--history-column-width": `${historyColumnWidth}px` } as CSSProperties : { width: sidebarWidth }}>
-        <AgentPanel ref={panel} variant={newTabSurface ? "newTab" : "sidebar"} inert={(!sidebarVisible && !newTabSurface) || (overlay === "taskHistory" && !newTabSurface)} modelView={modelView} agentBackend={agentBackend} onModelSave={saveModelSelection} onOpenSettings={() => openSettings()} activeTab={internalActive ? undefined : active} historyOpen={overlay === "taskHistory"} onToggleHistory={(trigger) => { if (overlayRef.current === "taskHistory") closeOverlay(); else openOverlay("taskHistory", trigger); }} onPromptSent={() => { if (overlayRef.current === "taskHistory" && !newTabSurface) closeOverlay(false); }}
+        <AgentPanel ref={panel} variant={newTabSurface ? "newTab" : "sidebar"} inert={(!sidebarVisible && (!newTabSurface || workbenchPageActive)) || (overlay === "taskHistory" && !newTabSurface)} modelView={modelView} agentBackend={agentBackend} onModelSave={saveModelSelection} onOpenSettings={() => openSettings()} activeTab={internalActive && !workbenchPageActive ? undefined : active} historyOpen={overlay === "taskHistory"} onToggleHistory={(trigger) => {
+          const nextPanelHistory = workbenchPageActive;
+          setPanelHistory(nextPanelHistory);
+          if (overlayRef.current === "taskHistory" && panelHistory === nextPanelHistory) closeOverlay();
+          else openOverlay("taskHistory", trigger);
+        }} onPromptSent={() => { if (overlayRef.current === "taskHistory" && !newTabSurface) closeOverlay(false); }}
           pageContextActions={blockedTaskHost(active?.url ?? "", blockedSites) ? undefined : pageContextActions} />
-        {workbenchPageActive && !keepNavigationPage && overlay === "taskHistory" ? <button type="button" tabIndex={-1} className="workspace-navigation-backdrop" aria-label={t("收起侧边栏", "Collapse sidebar")}
+        {workbenchPageActive && !keepNavigationPage && overlay === "taskHistory" && !panelHistory ? <button type="button" tabIndex={-1} className="workspace-navigation-backdrop" aria-label={t("收起侧边栏", "Collapse sidebar")}
           onPointerDown={(event) => event.preventDefault()} onClick={() => closeOverlay()} /> : null}
         {(sidebarVisible || workbenchSurface) && (overlay === "taskHistory" || historyLeaving) ? (
           <HistoryDrawer
-            variant={workbenchSurface ? "column" : "overlay"}
+            variant={workbenchSurface && !panelHistory ? "column" : "overlay"}
             currentPageUrl={active?.url}
             closing={historyLeaving}
             live={liveConversations}
             onSwitchLive={(id) => {
               closeOverlay(false);
-              if (workbenchPageActive) void window.piBrowser.tabs.openWorkspace().then((tab) => {
+              if (workbenchPageActive && !panelHistory) void openWorkspaceTab().then((tab) => {
                 conversations.switchTab(tab.id);
                 panel.current?.showConversation(id);
               }).catch(() => setPluginError(t("无法打开会话", "Chat could not be opened")));
@@ -478,12 +485,12 @@ export function App({ productPlugins, workbenchPages, pageContextActions }: { pr
             onClose={() => closeOverlay()}
             navigation={!temporary ? workspacePages.map((destination) => (
               <button type="button" key={destination.page} className="history-nav-item" aria-current={destination.page === activePage ? "page" : undefined}
-                onClick={() => void openWorkbenchPage(destination)}><PanelIcon name={destination.icon} /><span>{destination.label}</span></button>
+                onClick={() => { setPanelHistory(false); void openWorkbenchPage(destination); }}><PanelIcon name={destination.icon} /><span>{destination.label}</span></button>
             )) : projectsDestination ? (
               // A temporary window keeps the 项目 entry (it only works on the shared project
               // registry); the other workbench destinations stay out of it.
               <button type="button" className="history-nav-item" aria-current={activePage === "projects" ? "page" : undefined}
-                onClick={() => void openWorkbenchPage(projectsDestination)}><PanelIcon name={projectsDestination.icon} /><span>{projectsDestination.label}</span></button>
+                onClick={() => { setPanelHistory(false); void openWorkbenchPage(projectsDestination); }}><PanelIcon name={projectsDestination.icon} /><span>{projectsDestination.label}</span></button>
             ) : null}
             actions={workbenchPageActive ? (
               <button className="nav" type="button" title={t("返回首页", "Back to home")} aria-label={t("返回首页", "Back to home")}
@@ -502,7 +509,7 @@ export function App({ productPlugins, workbenchPages, pageContextActions }: { pr
             activeDestination={workbenchPageActive}
             onHome={workbenchPageActive ? () => returnToWorkspace(keepNavigationPage) : undefined}
             onOpenConversation={(conversation) => {
-              if (workbenchPageActive) void window.piBrowser.tabs.openWorkspace().then((tab) => conversations.loadFromHistory(conversation, tab.id))
+              if (workbenchPageActive && !panelHistory) void openWorkspaceTab().then((tab) => conversations.loadFromHistory(conversation, tab.id))
                 .catch(() => setPluginError(t("无法打开会话", "Chat could not be opened")));
               else panel.current?.continueConversation(conversation);
               closeOverlay(false);
@@ -562,8 +569,8 @@ export function App({ productPlugins, workbenchPages, pageContextActions }: { pr
         const tabId = internalTabIds[page];
         const visible = activePage === page;
         return tabId ? <div key={tabId} data-workbench-tab={tabId} hidden={!visible}>
-          <View tabId={tabId} visible={visible} temporary={temporary} navigationOpen={visible && overlay === "taskHistory"}
-            navigationWidth={historyColumnWidth} onOpenNavigation={(trigger) => openOverlay("taskHistory", trigger)} onOpenConversation={openWorkspaceConversation} />
+          <View tabId={tabId} visible={visible} temporary={temporary} navigationOpen={visible && overlay === "taskHistory" && !panelHistory}
+            navigationWidth={historyColumnWidth} onOpenNavigation={(trigger) => { setPanelHistory(false); openOverlay("taskHistory", trigger); }} onOpenConversation={openWorkspaceConversation} />
         </div> : null;
       })}
       {standalonePages.flatMap(({ page, aliases, View }) =>

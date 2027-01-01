@@ -146,7 +146,7 @@ export const AgentPanel = forwardRef<
   const { localPreviewPath, setLocalPreviewPath, openLocalFile, closeLocalFile } = useLocalPreview({ inert, composerRef });
   const screenshotLabel = t("截图对话", "Screenshot Chat");
   const screenshotShortcut = CAPTURE_SHORTCUT.text;
-  const screenshotAvailable = variant === "sidebar" && !active.companionId && Boolean(activeTab && !activeTab.navigationError);
+  const screenshotAvailable = variant === "sidebar" && !active.companionId && Boolean(activeTab && !activeTab.internalPage && !activeTab.navigationError);
   const urlActionRef = useRef<HTMLButtonElement>(null);
   const bingActionRef = useRef<HTMLButtonElement>(null);
   const focusedSeq = useRef(0);

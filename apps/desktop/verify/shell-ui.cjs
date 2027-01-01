@@ -2794,10 +2794,60 @@ async function verifyProjectSelection(window, js, profile) {
     const sidebarOrigin = await js(async () => (await window.piBrowser.tabs.list()).find((tab) => tab.active)?.id);
     await js(() => [...document.querySelectorAll(".agent-panel:not(.new-tab) .project-switcher .settings-select-menu button")].find((button) => button.textContent.trim() === "管理项目")?.click());
     await until("管理项目 opens the 我的项目 page from the sidebar", () => js(() => document.querySelector(".project-manager-head h1")?.textContent === "我的项目"));
+    assert(await js(() => document.getElementById("agent-sidebar")?.dataset.panelVisible === "true" &&
+      document.querySelector(".agent-panel:not(.new-tab) .agent-page-title")?.textContent === "我的项目"),
+    "the right AI panel stays open on the project page and attaches the current workbench page");
+    assert(await js(() => {
+      const create = document.querySelector(".project-manager-create")?.getBoundingClientRect();
+      const panel = document.querySelector(".agent-panel:not(.new-tab)")?.getBoundingClientRect();
+      return Boolean(create && panel && create.right <= panel.left);
+    }), "the project create action stays inside the workbench column instead of under the right AI panel");
+    for (const width of [280, 360, 560]) {
+      await js((nextWidth) => window.piBrowser.shell.setPanelWidth(nextWidth), width);
+      await until(`the workbench AI panel is ${width}px wide`, () => js(async (nextWidth) =>
+        (await window.piBrowser.shell.layout()).panelSidebarWidth === nextWidth, width));
+      assert(await js((nextWidth) => {
+        const panel = document.querySelector(".agent-panel:not(.new-tab)");
+        const sessionBar = panel.querySelector(".session-bar");
+        const composer = panel.querySelector(".agent-input");
+        return Math.round(panel.getBoundingClientRect().width) === nextWidth &&
+          getComputedStyle(sessionBar).display === (nextWidth === 280 ? "grid" : "flex") &&
+          panel.scrollWidth <= panel.clientWidth + 1 && composer.scrollWidth <= composer.clientWidth + 1;
+      }, width), `the ${width}px workbench AI panel uses its own responsive container without horizontal overflow`);
+    }
+    await js(() => window.piBrowser.shell.setPanelWidth(360));
     assert.equal(await js(async (originId) => {
       const list = await window.piBrowser.tabs.list();
       return list.findIndex((tab) => tab.active) - list.findIndex((tab) => tab.id === originId);
     }, sidebarOrigin), 1, "the sidebar's 管理项目 opens its tab right after the tab it was opened from");
+    const workbenchPanelRoute = await js(async () => ({
+      id: (await window.piBrowser.tabs.list()).find((tab) => tab.active)?.id,
+      count: (await window.piBrowser.tabs.list()).length,
+    }));
+    await click(".project-manager-page .sidebar-toggle");
+    await until("the workbench navigation column is ready", () => js(() => Boolean(document.querySelector(".history-column"))));
+    await click(".history-nav-item:nth-child(2)");
+    await until("the workbench route keeps the right AI panel and tab identity", () => js(async (route) => {
+      const tabs = await window.piBrowser.tabs.list();
+      return tabs.length === route.count && tabs.find((tab) => tab.active)?.id === route.id &&
+        tabs.find((tab) => tab.active)?.internalPage === "scheduled-tasks" &&
+        document.getElementById("agent-sidebar")?.dataset.panelVisible === "true" &&
+        document.querySelector(".agent-panel:not(.new-tab) .agent-page-title")?.textContent === "定时任务";
+    }, workbenchPanelRoute));
+    await click('.agent-panel:not(.new-tab) .agent-head button[aria-label="历史会话"]');
+    await until("the right panel keeps its own history popover", () => js(() => Boolean(document.querySelector(".history-overlay")) &&
+      !document.querySelector(".history-overlay .history-nav") && !document.querySelector(".history-column")));
+    await js(() => document.querySelector(".history-backdrop").click());
+    await until("the right history popover closes", () => js(() => !document.querySelector(".history-overlay")));
+    await click(".schedule-page .sidebar-toggle");
+    await until("the workbench navigation column reopens", () => js(() => Boolean(document.querySelector(".history-column"))));
+    await click(".history-nav-item:last-child");
+    await until("the project route returns without replacing the right AI panel", () => js(async (route) => {
+      const tabs = await window.piBrowser.tabs.list();
+      return tabs.length === route.count && tabs.find((tab) => tab.active)?.id === route.id &&
+        tabs.find((tab) => tab.active)?.internalPage === "projects" &&
+        document.querySelector(".agent-panel:not(.new-tab) .agent-page-title")?.textContent === "我的项目";
+    }, workbenchPanelRoute));
     await js(async () => {
       const tab = (await window.piBrowser.tabs.list()).find((entry) => entry.internalPage === "projects");
       if (tab) await window.piBrowser.tabs.close(tab.id);
@@ -4403,12 +4453,37 @@ async function verifyShellUi(window, js) {
     return JSON.stringify(nav) === JSON.stringify(["对话", "定时任务", "项目"]) &&
       JSON.stringify(filters) === JSON.stringify([["本地", "true"], ["对话", "false"]]);
   }), "the history column puts 对话/定时任务/项目 on top, keeps only 本地/对话 filters and opens on 本地");
+  const workbenchRoute = await js(async () => ({
+    activeId: (await window.piBrowser.tabs.list()).find((tab) => tab.active)?.id,
+    count: (await window.piBrowser.tabs.list()).length,
+  }));
+  await until("an active tab before workbench navigation", async () => (await js(async () => (await window.piBrowser.tabs.list()).find((tab) => tab.active)?.id)) !== undefined);
   await click(".history-nav-item:last-child");
   await until("项目 opens the project page beside the still-open column", () => js(() =>
     document.querySelector(".history-nav-item:last-child")?.getAttribute("aria-current") === "page" &&
     document.querySelector(".project-manager-head h1")?.textContent === "我的项目" &&
     Boolean(document.querySelector(".history-column .history-filters")) &&
     !document.querySelector(".workspace-navigation-backdrop") && !document.querySelector(".project-manager-page .sidebar-toggle")));
+  assert(await js(async (route) => {
+    const tabs = await window.piBrowser.tabs.list();
+    return tabs.length === route.count && tabs.find((tab) => tab.active)?.id === route.activeId;
+  }, workbenchRoute), "项目 changes the default tab's route without opening another tab");
+  await click(".history-nav-item:nth-child(2)");
+  await until("定时任务 replaces the project route in the same tab", () => js(async (route) => {
+    const tabs = await window.piBrowser.tabs.list();
+    const active = tabs.find((tab) => tab.active);
+    return tabs.length === route.count && active?.id === route.activeId && active.internalPage === "scheduled-tasks" &&
+      document.querySelector(".schedule-page h1")?.textContent === "定时任务";
+  }, workbenchRoute));
+  await click(".schedule-page .sidebar-toggle");
+  await until("the workbench navigation column opens for the return route", () => js(() => Boolean(document.querySelector(".history-column"))));
+  await click(".history-nav-item:last-child");
+  await until("项目 returns in the same workbench tab", () => js(async (route) => {
+    const tabs = await window.piBrowser.tabs.list();
+    const active = tabs.find((tab) => tab.active);
+    return tabs.length === route.count && active?.id === route.activeId && active.internalPage === "projects" &&
+      document.querySelector(".project-manager-head h1")?.textContent === "我的项目";
+  }, workbenchRoute));
   await click(".history-nav-item:nth-child(1)");
   await until("对话 returns to the workspace with the column still open", async () => {
     const active = await js(async () => (await window.piBrowser.tabs.list()).find((tab) => tab.active));
@@ -4416,6 +4491,11 @@ async function verifyShellUi(window, js) {
       document.querySelector(".history-nav-item:nth-child(1)")?.getAttribute("aria-current") === "page" &&
       Boolean(document.querySelector(".history-column .history-filters")));
   });
+  assert(await js(async (route) => {
+    const tabs = await window.piBrowser.tabs.list();
+    const active = tabs.find((tab) => tab.active);
+    return tabs.length === route.count && active?.id === route.activeId && active.internalPage === undefined && active.url === "about:blank";
+  }, workbenchRoute), "对话 returns to the workspace in the same tab");
   await js(async () => {
     const projects = (await window.piBrowser.tabs.list()).find((tab) => tab.internalPage === "projects");
     if (projects) await window.piBrowser.tabs.close(projects.id);

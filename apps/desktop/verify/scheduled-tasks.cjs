@@ -101,10 +101,14 @@ async function main() {
   const activeTab = () => js(async () => (await window.piBrowser.tabs.list()).find(({ active }) => active));
   const readTask = (id) => JSON.parse(readFileSync(join(profile, "tasks", id, "task.json"), "utf8"));
 
+  const workbenchStart = await activeTab();
+  const workbenchTabCount = (await js(() => window.piBrowser.tabs.list())).length;
   await click("展开历史会话");
   await click("定时任务", ".history-nav-item");
   await until("scheduled tasks tab", async () => (await activeTab())?.internalPage === "scheduled-tasks");
   const pageId = (await activeTab()).id;
+  assert.equal(pageId, workbenchStart.id, "the workbench destination reuses the default tab");
+  assert.equal((await js(() => window.piBrowser.tabs.list())).length, workbenchTabCount, "opening scheduled tasks adds no tab");
   await click("展开侧边栏", ".schedule-page button");
   await until("module selected in the sidebar", () => js(() => document.querySelector('.history-nav-item[aria-current="page"]')?.textContent === "定时任务"));
   await click("收起侧边栏");
@@ -171,14 +175,19 @@ async function main() {
   nativeTheme.themeSource = "light";
   await click("任务操作：第二个定时任务");
   await click("运行记录", '[role="menuitem"]');
+  const beforeConversationTabCount = (await js(() => window.piBrowser.tabs.list())).length;
   await click("查看会话");
-  await until("persisted conversation opens on its own tab", () => js(() => document.querySelector(".agent-log")?.textContent.includes("schedule-fixture-complete")));
-  assert.notEqual((await activeTab()).id, pageId);
-  await js((id) => window.piBrowser.tabs.activate(id), pageId);
+  await until("persisted conversation opens in the workbench tab", () => js(() => document.querySelector(".agent-log")?.textContent.includes("schedule-fixture-complete")));
+  assert.equal((await activeTab()).id, pageId, "a run conversation replaces the workbench route instead of adding a workspace tab");
+  assert.equal((await js(() => window.piBrowser.tabs.list())).length, beforeConversationTabCount, "opening the run conversation adds no tab");
+  await click("展开侧边栏");
+  await click("定时任务", ".history-nav-item");
+  await until("the scheduled route returns in the same tab", async () => (await activeTab()).id === pageId && (await activeTab()).internalPage === "scheduled-tasks");
   await click("任务操作：第二个定时任务");
   await click("删除", '[role="menuitem"]');
   await click("删除", '.schedule-dialog button');
   await until("confirmed deletion persisted", async () => (await schedules()).length === 1);
+  await click("搜索定时任务");
   await fill(".schedule-search input", "首个");
   await click("任务操作：首个定时任务");
   await click("编辑", '[role="menuitem"]');

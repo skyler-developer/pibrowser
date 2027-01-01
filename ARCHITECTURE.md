@@ -123,7 +123,8 @@ apps/desktop/            Electron shell
                          shell-settings.ts (settings and bookmarks snapshots with retry), shell-overlay.ts (the
                          shell's own popover and its focus hand-off), shell-layout.tsx (layout state, the panel's
                          edge drag and the PanelResizer component), shell-pages.ts (internal-page and workbench
-                         openers)
+                         openers; workbench destinations replace the current tab's route, while the project
+                         picker's 管理项目 alone opens a new adjacent tab)
     BrowserMenu.tsx      right-hand toolbar menu, keyboard navigation and the extensions list
     AgentPanel.tsx       conversation, task events, shared session-bar toolbar (reference, mode pills, project, model); mirrors the composer draft and sends it; Markdown.tsx renders safe Markdown, and markdown-table.ts parses table rows (a pipe inside inline code or written `\|` stays in its cell; a row wider than the header folds into its columns); panel layers are positioned inside the panel — the expanded table dialog is portalled to `.agent-panel` and the image chip preview (`chip-popup.ts`) is clamped to the sidebar — because the page view covers the renderer outside it (`tools/panel-layer-gate.test.mjs`)
     agent-panel-*.ts(x)  the panel split into focused modules: agent-panel-entry-view.tsx (how one conversation row
@@ -164,10 +165,11 @@ apps/desktop/            Electron shell
                          ends) and no unbind row (the pill's × clears the selection);
                          locked once the conversation's first prompt is sent (PRD §10 第 36、95 项);
                          ConversationStore fixes the project per conversation
-    ProjectManagerPage.tsx workbench 我的项目 page (`pibrowser://projects`), opened beside the history column
-                         from the sidebar's 项目 entry or in a new tab from the picker's 管理项目: card grid with
-                         local task counts, search, seven-way persisted sort (default by latest task activity),
-                         pinned section, open / new local task, remove with confirmation
+    ProjectManagerPage.tsx workbench 我的项目 page (`pibrowser://projects`), routed in the current tab beside
+                         the history column from the sidebar's 项目 entry, or opened in a new adjacent tab from
+                         the picker's 管理项目: card grid with local task counts, search, seven-way persisted sort
+                         (default by latest task activity), pinned section, open / new local task, remove with
+                         confirmation; an open right AI panel stays visible and attaches the current workbench page
     project-manager-sort.ts, project-manager-card.tsx, project-manager-dialogs.tsx  the manager split: the persisted
                          sort model, one project card, and the sort menu / remove confirmation with their focus moves
     ProjectTrustDialog.tsx 信任此文件夹吗？ modal shared by every project-creation entry
@@ -214,7 +216,8 @@ apps/desktop/            Electron shell
     product-plugin-host/ bundled provider selection, slot mounting, workbench contributions and desktop-to-SDK adapter
     product-plugins/     static registration lists for tab providers and trusted workbench pages, including
                          Scheduled Tasks and the trusted PageElementAction element-picking contribution
-    ScheduledTasksPage.tsx, ScheduledTaskForm.tsx  the scheduled-tasks workbench contribution with an injected local scheduling capability
+    ScheduledTasksPage.tsx, ScheduledTaskForm.tsx  the scheduled-tasks workbench contribution with an injected local scheduling capability;
+                         sidebar navigation reuses the current tab, and an open right AI panel stays beside the page
     installed-plugin-ui/ settings UI and subscriptions for sandboxed third-party plugins
     ui-text.ts           renderer UI text in the UI language: t(zh, en); reads window.piBrowserUiLanguage at load
     platform.ts          host-platform facts for the renderer (shortcut hints and OS-specific labels) over
@@ -652,7 +655,7 @@ Run these commands from the repository root after [setting up the development en
 | `pnpm verify:extensions:store` | Opt-in network check against the real Chrome Web Store (store markup, versions and remote rules can change; kept separate from the deterministic suite) |
 | `pnpm verify:ui` | Built shell in Electron with a disposable profile and local pages: tab visuals, shell surfaces and the panel (stubs the model catalog and never starts the agent) |
 | `pnpm verify:task-panel` | Built shell in Electron: the Agent sidebar keeps the user's own open/closed state while task tabs come to the front, while a task ends on a task page and after it ended; only the user's toggle changes it (PRD §10 第 88 项); `TASK_PANEL_LAYOUT=vertical` runs it with the vertical rail and `TASK_PANEL_MODEL=real` drives the real configured model instead of the local fixture server |
-| `pnpm verify:scheduled-tasks` | Built shell in Electron with a disposable profile and a local fake model: create, pause/resume, edit, run now, stop and delete schedules on the `pibrowser://scheduled-tasks` workbench page; a due schedule runs in the background while queuing the next one without taking the foreground tab; run history opens the run's conversation; temporary windows are refused |
+| `pnpm verify:scheduled-tasks` | Built shell in Electron with a disposable profile and a local fake model: create, pause/resume, edit, run now, stop and delete schedules on the `pibrowser://scheduled-tasks` workbench page; sidebar navigation and run history reuse the current tab; a due schedule runs in the background while queuing the next one without taking the foreground tab; temporary windows are refused |
 | `pnpm verify:external-url` | Built shell in Electron: a URL another application hands over (`open-url` before the first window exists, then `second-instance`) opens as the active tab of the main window; `mailto:` is ignored |
 | `pnpm verify:tab-close-unload` | Built shell with a disposable profile and a beforeunload-guarded loopback page: a user tab close asks the blocking unload dialog; 留在本页 keeps the tab with no Reopen Closed Tab entry, 离开 closes it and Shift-Cmd-T reopens it |
 | `pnpm --filter @pibrowser/desktop verify:permission` | Built shell in Electron with a disposable profile and loopback pages: the omnibox permission chip and the bubble in its own view under it (E4) — focus with no default button, Escape closes the bubble and keeps the request behind the chip, a decision turns the chip into a confirmation, and a block stored for the site applies to the next request without a prompt |
