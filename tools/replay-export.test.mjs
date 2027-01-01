@@ -90,9 +90,8 @@ test("the document is self-contained, escaped and carries the turn as the replay
   assert.match(html, /<img src="data:image\/png;base64,iVBORw0KGgo=" alt="shot.png">/);
   assert.match(html, /<a href="https:\/\/example\.test\/sales" rel="noopener noreferrer">Sales Q4<\/a>/);
   assert.match(html, /<code>\/tmp\/reports\/raw<\/code>/);
-  // The step's label comes from the panel's tool table, which is Chinese in every UI language for now;
-  // the export's own words (state, duration) follow the UI language.
-  assert.match(html, /<span class="label">运行终端命令<\/span><span class="status">Done<\/span><span class="duration">3\.2 s<\/span><span class="exit">exit 0<\/span>/);
+  // Tool labels and the export's own words (state, duration) follow the UI language.
+  assert.match(html, /<span class="label">Run terminal command<\/span><span class="status">Done<\/span><span class="duration">3\.2 s<\/span><span class="exit">exit 0<\/span>/);
   assert.match(html, /<pre class="cmd">ls -la<\/pre><pre class="out">total 0\n&lt;script&gt;alert\(1\)&lt;\/script&gt;<\/pre>/);
   assert.match(html, /<code class="path">\/tmp\/reports\/out\/report\.docx<\/code>/);
   assert.match(html, /<details class="thinking"><summary>Thinking<\/summary><pre>Plan the summary first\.<\/pre><\/details>/);

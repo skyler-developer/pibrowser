@@ -15,7 +15,7 @@ register("./ts-resolve.mjs", import.meta.url);
 // test feeds the events itself and the store never depends on a preload being present.
 const listeners = [];
 const remoteStarts = [];
-globalThis.window = { piBrowser: {
+globalThis.window = { piBrowserUiLanguage: "zh", piBrowser: {
   agent: { onEvent: (listener) => { listeners.push(listener); return () => {}; } },
   history: { onCompanionTask: (listener) => { remoteStarts.push(listener); return () => {}; } },
 } };

@@ -114,10 +114,10 @@ export class ChromeExtensionHost {
           const requested = [...(permissions.permissions ?? []), ...(permissions.origins ?? [])];
           const { response } = await dialog.showMessageBox(owner, {
             type: "warning",
-            buttons: ["拒绝", "允许"],
+            buttons: [t("拒绝", "Deny"), t("允许", "Allow")],
             defaultId: 0,
             cancelId: 0,
-            message: `允许“${extension.name}”使用额外权限？`,
+            message: t(`允许“${extension.name}”使用额外权限？`, `Allow ${extension.name} to use additional permissions?`),
             detail: permissionDetails(requested),
           });
           return response === 1;
@@ -224,7 +224,7 @@ export class ChromeExtensionHost {
       return {
         id: record.id,
         name: extension?.name ?? manifest?.name ?? record.id,
-        version: extension?.version ?? manifest?.version ?? "未知版本",
+        version: extension?.version ?? manifest?.version ?? t("未知版本", "Unknown version"),
         description: manifest?.description ?? "",
         manifestVersion: manifest?.manifest_version ?? 0,
         source: record.source,
@@ -320,7 +320,7 @@ export class ChromeExtensionHost {
     const update = this.availableUpdates.get(id);
     if (!record || record.source !== "store" || !update) return false;
     const currentManifest = await this.manifestForRecord(record);
-    if (!currentManifest?.version) throw new Error("无法读取当前扩展版本，请重新安装");
+    if (!currentManifest?.version) throw new Error(t("无法读取当前扩展版本，请重新安装", "The current extension version could not be read. Reinstall the extension."));
     if (compareExtensionVersions(currentManifest.version, update.version) >= 0) {
       this.availableUpdates.delete(id);
       this.publishChange();
@@ -333,10 +333,10 @@ export class ChromeExtensionHost {
     try {
       const staged = await this.downloadStoreExtension(id, staging);
       const name = basename(staged);
-      if (!STORE_VERSION_DIRECTORY.test(name) || staged !== join(staging, id, name)) throw new Error("商店扩展更新路径无效");
+      if (!STORE_VERSION_DIRECTORY.test(name) || staged !== join(staging, id, name)) throw new Error(t("商店扩展更新路径无效", "The store extension update path is invalid"));
       const manifest = await localizeManifest(await readManifest(staged), staged);
       validateManifest(manifest);
-      if (manifest.manifest_version !== 3 || !manifest.version) throw new Error("商店扩展更新必须使用 Manifest V3");
+      if (manifest.manifest_version !== 3 || !manifest.version) throw new Error(t("商店扩展更新必须使用 Manifest V3", "Store extension updates must use Manifest V3"));
       if (compareExtensionVersions(currentManifest.version, manifest.version) >= 0) return false;
       const currentPermissions = manifestPermissions(currentManifest);
       const nextPermissions = manifestPermissions(manifest);
@@ -402,7 +402,7 @@ export class ChromeExtensionHost {
     const source = await realpath(sourcePath);
     const destination = join(this.localPath, createHash("sha256").update(source).digest("hex"));
     if ([...this.records.values()].some((record) => record.path === destination)) {
-      throw new Error("该扩展已安装；请先卸载现有版本");
+      throw new Error(t("该扩展已安装；请先卸载现有版本", "This extension is already installed. Uninstall the existing version first."));
     }
     await this.checkManagedDirectory(this.extensionsPath);
     await this.checkManagedDirectory(this.localPath);
@@ -415,7 +415,7 @@ export class ChromeExtensionHost {
         recursive: true, errorOnExist: true, force: false,
         filter: async (path) => {
           const item = await lstat(path);
-          if (!item.isDirectory() && !item.isFile()) throw new Error("本地扩展目录只能包含普通文件和目录");
+          if (!item.isDirectory() && !item.isFile()) throw new Error(t("本地扩展目录只能包含普通文件和目录", "Unpacked extension directories may contain only regular files and directories"));
           return true;
         },
       });
@@ -423,13 +423,13 @@ export class ChromeExtensionHost {
       validateManifest(manifest);
       const id = extensionIdFromHash(manifest.key ? Buffer.from(manifest.key, "base64") : destination);
       const isDuplicate = () => this.records.has(id) || Boolean(this.browserSession.extensions.getExtension(id));
-      if (isDuplicate()) throw new Error("该扩展已安装；请先卸载现有版本");
+      if (isDuplicate()) throw new Error(t("该扩展已安装；请先卸载现有版本", "This extension is already installed. Uninstall the existing version first."));
       if (!await this.confirmInstall(owner, manifest.name!, manifestPermissions(manifest))) return false;
-      if (isDuplicate()) throw new Error("该扩展已安装；请先卸载现有版本");
+      if (isDuplicate()) throw new Error(t("该扩展已安装；请先卸载现有版本", "This extension is already installed. Uninstall the existing version first."));
       await rename(staging, destination);
       destinationCreated = true;
       loaded = await this.browserSession.extensions.loadExtension(destination);
-      if (loaded.path !== destination || this.records.has(loaded.id)) throw new Error("该扩展已安装；请先卸载现有版本");
+      if (loaded.path !== destination || this.records.has(loaded.id)) throw new Error(t("该扩展已安装；请先卸载现有版本", "This extension is already installed. Uninstall the existing version first."));
       await this.commitRecord(loaded.id, { id: loaded.id, source: "unpacked", path: destination, enabled: true });
     } catch (error) {
       if (loaded?.path === destination) this.browserSession.extensions.removeExtension(loaded.id);
@@ -484,11 +484,11 @@ export class ChromeExtensionHost {
     if (owner.isDestroyed() || !stillAllowed()) return false;
     const { response } = await dialog.showMessageBox(owner, {
       type: "warning",
-      buttons: ["取消", "移除扩展"],
+      buttons: [t("取消", "Cancel"), t("移除扩展", "Remove extension")],
       defaultId: 0,
       cancelId: 0,
-      message: `移除“${name}”？`,
-      detail: "扩展将被停用，其本地扩展数据也可能被删除。此操作无法撤销。",
+      message: t(`移除“${name}”？`, `Remove ${name}?`),
+      detail: t("扩展将被停用，其本地扩展数据也可能被删除。此操作无法撤销。", "The extension will be disabled and its local extension data may also be deleted. This cannot be undone."),
     });
     if (response !== 1 || owner.isDestroyed() || !stillAllowed()) return false;
     // Make the disabled state durable before unloading or touching bundle files. If cleanup
@@ -513,12 +513,12 @@ export class ChromeExtensionHost {
   async openOptions(idValue: unknown, windowId: number): Promise<void> {
     const id = validId(idValue);
     const extension = this.browserSession.extensions.getExtension(id);
-    if (!extension || !this.records.get(id)?.enabled) throw new Error("请先启用扩展");
+    if (!extension || !this.records.get(id)?.enabled) throw new Error(t("请先启用扩展", "Enable the extension first"));
     const manifest = extension.manifest as ExtensionManifest;
     const page = manifest.options_ui?.page ?? manifest.options_page;
-    if (!page) throw new Error("该扩展没有选项页");
+    if (!page) throw new Error(t("该扩展没有选项页", "This extension has no options page"));
     const url = new URL(page, extension.url);
-    if (url.protocol !== "chrome-extension:" || url.hostname !== id) throw new Error("扩展选项页地址无效");
+    if (url.protocol !== "chrome-extension:" || url.hostname !== id) throw new Error(t("扩展选项页地址无效", "The extension options page URL is invalid"));
     await this.options.createTab({ url: url.href, active: true, windowId });
   }
 
@@ -549,14 +549,14 @@ export class ChromeExtensionHost {
     const extension = await this.browserSession.extensions.loadExtension(path);
     if (extension.id !== record.id || extension.path !== path) {
       if (extension.path === path) this.browserSession.extensions.removeExtension(extension.id);
-      throw new Error("扩展文件与已确认的安装记录不匹配，请重新安装");
+      throw new Error(t("扩展文件与已确认的安装记录不匹配，请重新安装", "The extension files do not match the approved installation record. Reinstall the extension."));
     }
     return extension;
   }
 
   private async installStore(id: string, owner: BrowserWindow, stillOnStore: () => boolean): Promise<boolean> {
     if (this.records.has(id) || this.browserSession.extensions.getExtension(id)) {
-      throw new Error("该扩展已安装；请前往设置管理扩展");
+      throw new Error(t("该扩展已安装；请前往设置管理扩展", "This extension is already installed. Manage it in Settings."));
     }
     await this.checkManagedDirectory(this.extensionsPath);
     const staging = join(this.extensionsPath, `.installing-${randomUUID()}`);
@@ -566,10 +566,10 @@ export class ChromeExtensionHost {
     try {
       const staged = await this.downloadStoreExtension(id, staging);
       const name = basename(staged);
-      if (!STORE_VERSION_DIRECTORY.test(name) || staged !== join(staging, id, name)) throw new Error("商店扩展安装路径无效");
+      if (!STORE_VERSION_DIRECTORY.test(name) || staged !== join(staging, id, name)) throw new Error(t("商店扩展安装路径无效", "The store extension installation path is invalid"));
       const manifest = await localizeManifest(await readManifest(staged), staged);
       validateManifest(manifest);
-      if (manifest.manifest_version !== 3) throw new Error("商店扩展必须使用 Manifest V3");
+      if (manifest.manifest_version !== 3) throw new Error(t("商店扩展必须使用 Manifest V3", "Store extensions must use Manifest V3"));
       if (!stillOnStore() || !await this.confirmInstall(owner, manifest.name!, manifestPermissions(manifest)) || !stillOnStore()) return false;
       await this.checkManagedDirectory(this.extensionsPath);
       await mkdir(root, { recursive: true });
@@ -662,7 +662,7 @@ export class ChromeExtensionHost {
 
   private requiredRecord(id: string): ExtensionRecord {
     const record = this.records.get(id);
-    if (!record) throw new Error("扩展不存在或已被移除");
+    if (!record) throw new Error(t("扩展不存在或已被移除", "The extension does not exist or has been removed"));
     return record;
   }
 
@@ -672,7 +672,7 @@ export class ChromeExtensionHost {
       this.ownedLocalPath(record.path);
       await this.checkManagedDirectory(this.localPath);
     } else {
-      if (!this.isStorePath(record.id, record.path)) throw new Error("商店扩展安装路径无效");
+      if (!this.isStorePath(record.id, record.path)) throw new Error(t("商店扩展安装路径无效", "The store extension installation path is invalid"));
       await this.checkManagedDirectory(join(this.extensionsPath, record.id));
     }
     await this.checkManagedDirectory(record.path);
@@ -695,19 +695,19 @@ export class ChromeExtensionHost {
 
   private ownedLocalPath(path: string): string {
     const name = basename(path);
-    if (!LOCAL_DIRECTORY.test(name) || path !== join(this.localPath, name)) throw new Error("本地扩展安装路径无效");
+    if (!LOCAL_DIRECTORY.test(name) || path !== join(this.localPath, name)) throw new Error(t("本地扩展安装路径无效", "The unpacked extension installation path is invalid"));
     return path;
   }
 
   /** Call from parent to child to reject symlinks at every level of the managed tree. */
   private async checkManagedDirectory(path: string, { allowMissing = false } = {}): Promise<boolean> {
     try {
-      if (!(await lstat(path)).isDirectory()) throw new Error("扩展安装目录必须是普通目录，不能使用符号链接");
+      if (!(await lstat(path)).isDirectory()) throw new Error(t("扩展安装目录必须是普通目录，不能使用符号链接", "The extension installation directory must be a regular directory, not a symbolic link"));
       return true;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
       if (allowMissing) return false;
-      throw new Error("扩展文件不存在，请重新安装");
+      throw new Error(t("扩展文件不存在，请重新安装", "The extension files are missing. Reinstall the extension."));
     }
   }
 
@@ -715,10 +715,10 @@ export class ChromeExtensionHost {
     if (owner.isDestroyed()) return false;
     const { response } = await dialog.showMessageBox(owner, {
       type: "warning",
-      buttons: ["取消", "添加扩展"],
+      buttons: [t("取消", "Cancel"), t("添加扩展", "Add extension")],
       defaultId: 0,
       cancelId: 0,
-      message: `添加“${name}”？`,
+      message: t(`添加“${name}”？`, `Add ${name}?`),
       detail: permissionDetails(permissions),
     });
     return response === 1 && !owner.isDestroyed();
@@ -731,7 +731,7 @@ export class ChromeExtensionHost {
 
 async function readManifest(path: string): Promise<ExtensionManifest> {
   const info = await stat(path);
-  if (!info.isDirectory()) throw new Error("请选择包含 manifest.json 的扩展目录");
+  if (!info.isDirectory()) throw new Error(t("请选择包含 manifest.json 的扩展目录", "Select an extension directory containing manifest.json"));
   return JSON.parse(await readFile(join(path, "manifest.json"), "utf8")) as ExtensionManifest;
 }
 
@@ -753,12 +753,12 @@ async function localizeManifest(manifest: ExtensionManifest, path: string): Prom
 function validateManifest(manifest: ExtensionManifest): void {
   if (!manifest || !MANIFEST_VERSIONS.has(manifest.manifest_version ?? 0) || typeof manifest.name !== "string" || !manifest.name.trim() ||
     typeof manifest.version !== "string" || !manifest.version.trim() || (manifest.key !== undefined && typeof manifest.key !== "string")) {
-    throw new Error("manifest.json 无效：需要 Manifest V2/V3、名称和版本");
+    throw new Error(t("manifest.json 无效：需要 Manifest V2/V3、名称和版本", "Invalid manifest.json: Manifest V2/V3, a name and a version are required"));
   }
 }
 
 function validId(value: unknown): string {
-  if (typeof value !== "string" || !EXTENSION_ID.test(value)) throw new Error("无效的扩展 ID");
+  if (typeof value !== "string" || !EXTENSION_ID.test(value)) throw new Error(t("无效的扩展 ID", "Invalid extension ID"));
   return value;
 }
 
@@ -778,37 +778,38 @@ function manifestPermissions(manifest: ExtensionManifest): string[] {
 
 function permissionDetails(permissions: string[]): string {
   const unique = [...new Set(permissions)];
-  return unique.length
-    ? `此扩展请求以下权限：\n\n${unique.map((permission) => `• ${permissionLabel(permission)}`).join("\n")}\n\n仅安装你信任的扩展。`
-    : "此扩展未声明特殊权限。仅安装你信任的扩展。";
+  if (!unique.length) return t("此扩展未声明特殊权限。仅安装你信任的扩展。", "This extension declares no special permissions. Install only extensions you trust.");
+  const details = unique.map((permission) => `• ${permissionLabel(permission)}`).join("\n");
+  return `${t("此扩展请求以下权限：", "This extension requests the following permissions:")}\n\n${details}\n\n${t("仅安装你信任的扩展。", "Install only extensions you trust.")}`;
 }
 
-const PERMISSION_LABELS: Record<string, string> = {
-  activeTab: "临时访问当前标签页",
-  tabs: "读取所有标签页的网址和标题",
-  cookies: "读取和修改网站 Cookie",
-  storage: "在本地保存扩展数据",
-  unlimitedStorage: "不受限制地使用本地存储",
-  contextMenus: "添加快捷菜单",
-  scripting: "向网站注入脚本",
-  webNavigation: "观察网页导航",
-  webRequest: "观察和分析网络请求",
-  declarativeNetRequest: "拦截或修改网络请求",
-  declarativeNetRequestWithHostAccess: "在授权网站上拦截或修改网络请求",
-  downloads: "管理下载",
-  history: "读取和修改浏览历史",
-  bookmarks: "读取和修改书签",
-  notifications: "显示系统通知",
-  clipboardRead: "读取剪贴板",
-  clipboardWrite: "写入剪贴板",
-  nativeMessaging: "与本地应用通信",
-  debugger: "使用浏览器调试接口",
-  "<all_urls>": "访问所有网站的数据",
+const PERMISSION_LABELS: Record<string, [string, string]> = {
+  activeTab: ["临时访问当前标签页", "Temporarily access the active tab"],
+  tabs: ["读取所有标签页的网址和标题", "Read the URLs and titles of all tabs"],
+  cookies: ["读取和修改网站 Cookie", "Read and modify site cookies"],
+  storage: ["在本地保存扩展数据", "Store extension data locally"],
+  unlimitedStorage: ["不受限制地使用本地存储", "Use unlimited local storage"],
+  contextMenus: ["添加快捷菜单", "Add context menu items"],
+  scripting: ["向网站注入脚本", "Inject scripts into websites"],
+  webNavigation: ["观察网页导航", "Observe web navigation"],
+  webRequest: ["观察和分析网络请求", "Observe and analyze network requests"],
+  declarativeNetRequest: ["拦截或修改网络请求", "Block or modify network requests"],
+  declarativeNetRequestWithHostAccess: ["在授权网站上拦截或修改网络请求", "Block or modify network requests on permitted sites"],
+  downloads: ["管理下载", "Manage downloads"],
+  history: ["读取和修改浏览历史", "Read and modify browsing history"],
+  bookmarks: ["读取和修改书签", "Read and modify bookmarks"],
+  notifications: ["显示系统通知", "Show system notifications"],
+  clipboardRead: ["读取剪贴板", "Read the clipboard"],
+  clipboardWrite: ["写入剪贴板", "Write to the clipboard"],
+  nativeMessaging: ["与本地应用通信", "Communicate with native applications"],
+  debugger: ["使用浏览器调试接口", "Use browser debugging interfaces"],
+  "<all_urls>": ["访问所有网站的数据", "Access data on all websites"],
 };
 
 function permissionLabel(permission: string): string {
-  if (PERMISSION_LABELS[permission]) return `${PERMISSION_LABELS[permission]}（${permission}）`;
-  if (permission.includes("://")) return `访问网站：${permission}`;
+  const label = PERMISSION_LABELS[permission];
+  if (label) return `${t(label[0], label[1])} (${permission})`;
+  if (permission.includes("://")) return t(`访问网站：${permission}`, `Access site: ${permission}`);
   return permission;
 }
 

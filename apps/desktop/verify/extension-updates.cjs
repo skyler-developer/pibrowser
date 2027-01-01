@@ -33,8 +33,9 @@ async function main(profile) {
   const watchdog = setTimeout(() => { console.error("extension update verification timed out"); app.exit(1); }, 180_000);
   app.on("before-quit", (event) => event.preventDefault());
   app.setPath("userData", profile);
+  app.getLocale = () => "en-US";
   dialog.showMessageBox = async (_owner, options) => {
-    prompts.push({ message: options.message, detail: options.detail, defaultId: options.defaultId, cancelId: options.cancelId });
+    prompts.push({ message: options.message, detail: options.detail, buttons: options.buttons, defaultId: options.defaultId, cancelId: options.cancelId });
     return { response: accept ? 1 : 0 };
   };
   try {
@@ -100,6 +101,9 @@ async function main(profile) {
     };
 
     assert.equal(await host.installFromStore(owner, id), true);
+    assert.equal(prompts[0].message, "Add PIB Update Fixture?");
+    assert.deepEqual(prompts[0].buttons, ["Cancel", "Add extension"]);
+    assert.match(prompts[0].detail, /Store extension data locally \(storage\)/);
     assert.equal((await entry()).version, "1.0.0");
     assert.equal(await optionVersion(), "1.0.0");
 
@@ -121,6 +125,9 @@ async function main(profile) {
     assert.equal((await entry()).version, "1.1.0");
     assert.equal(prompts.at(-1).defaultId, 0);
     assert.match(prompts.at(-1).detail, /notifications/);
+    assert.equal(prompts.at(-1).message, "Update PIB Update Fixture to 1.2.0?");
+    assert.match(prompts.at(-1).detail, /Show system notifications \(notifications\)/);
+    assert.deepEqual(prompts.at(-1).buttons, ["Cancel", "Review and update"]);
     accept = true;
     assert.equal(await host.updateFromStore(owner, id), true);
     assert.equal((await entry()).version, "1.2.0");
@@ -143,6 +150,8 @@ async function main(profile) {
     failCheck = false;
 
     assert.equal(await host.uninstall(owner, id), true);
+    assert.equal(prompts.at(-1).message, "Remove PIB Update Fixture?");
+    assert.deepEqual(prompts.at(-1).buttons, ["Cancel", "Remove extension"]);
     assert.deepEqual((await host.view(true)).entries, []);
     assert.deepEqual((await registry()).extensions, []);
     const report = {

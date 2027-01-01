@@ -13,9 +13,9 @@ import type { PageContextActionContribution } from "./product-plugin-host/Produc
 
 // Tabbit 2.1.39 侧栏推荐胶囊的原文（2026-12-19 CDP 实测，推荐接口与内置文案）；换行保留，单行预览里按空白折叠。
 const CHAT_SUGGESTIONS = [
-{ label: "总结", icon: "summary", prompt: "请阅读当前网页内容，扮演一位高效的信息分析师进行总结。\n请输出：\n1. 核心主旨：用一句话概括这篇文章/页面讲了什么。\n2. 关键要点：提取 3-5 个最重要的信息点，使用无序列表展示。\n3. 结论/建议：如果有，简述作者的结论或对读者的建议。\n要求：语言精炼、客观中立，便于我快速获取信息。" },
-{ label: "解释", icon: "explain", prompt: "请用通俗易懂、简单直白的语言解释当前选中的内容（如果未选中文本，则解释当前页面的核心概念）。\n要求：\n1. 拆解术语：避免堆砌专业词汇，将复杂概念转化为大白话。\n2. 举例说明：如果概念抽象，请使用生活中的类比或具体例子辅助说明。\n3. 背景补充：简要说明这个概念通常用在什么场景下。" },
-{ label: "润色", icon: "polish", prompt: "你是一位专业的文字编辑。请对我输入的这段文本进行润色和优化。\n请执行以下操作：\n1. 纠错：修正错别字、标点符号及语法错误。\n2. 优化：调整句子结构，使其朗朗上口，逻辑更通顺，表达更清晰。\n3. 风格：保持原意不变，提升文字的专业感和可读性。请直接输出润色后的最终版本。" },
+{ label: t("总结", "Summarize"), icon: "summary", description: t("阅读当前网页，提炼核心主旨、3–5 个关键要点与结论或建议。", "Read the current page and summarize its main idea, 3–5 key points, and any conclusions or recommendations."), prompt: "请阅读当前网页内容，扮演一位高效的信息分析师进行总结。\n请输出：\n1. 核心主旨：用一句话概括这篇文章/页面讲了什么。\n2. 关键要点：提取 3-5 个最重要的信息点，使用无序列表展示。\n3. 结论/建议：如果有，简述作者的结论或对读者的建议。\n要求：语言精炼、客观中立，便于我快速获取信息。" }, // not-ui-text: the suggestion prompt is model input and stored with the task
+{ label: t("解释", "Explain"), icon: "explain", description: t("用通俗语言解释当前选区或页面，拆解术语、举例并补充背景。", "Explain the current selection or page in plain language, clarify its terms, give examples, and add useful background."), prompt: "请用通俗易懂、简单直白的语言解释当前选中的内容（如果未选中文本，则解释当前页面的核心概念）。\n要求：\n1. 拆解术语：避免堆砌专业词汇，将复杂概念转化为大白话。\n2. 举例说明：如果概念抽象，请使用生活中的类比或具体例子辅助说明。\n3. 背景补充：简要说明这个概念通常用在什么场景下。" }, // not-ui-text: the suggestion prompt is model input and stored with the task
+{ label: t("润色", "Polish"), icon: "polish", description: t("纠正错别字、标点和语法，优化结构与表达，同时保持原意。", "Correct typos, punctuation, and grammar, improve structure and readability, and preserve the original meaning."), prompt: "你是一位专业的文字编辑。请对我输入的这段文本进行润色和优化。\n请执行以下操作：\n1. 纠错：修正错别字、标点符号及语法错误。\n2. 优化：调整句子结构，使其朗朗上口，逻辑更通顺，表达更清晰。\n3. 风格：保持原意不变，提升文字的专业感和可读性。请直接输出润色后的最终版本。" }, // not-ui-text: the suggestion prompt is model input and stored with the task
 ] as const;
 
 export type ChatSuggestion = (typeof CHAT_SUGGESTIONS)[number];
@@ -43,7 +43,7 @@ export function PanelHead({ variant, newTabEmpty, historyOpen, onToggleHistory, 
       {variant === "newTab" && !newTabEmpty && !historyOpen ? (
         // The session surface has no page header: one control in the corner reveals the sidebar,
         // and the conversation's own actions live inside it.
-        <button className="sidebar-toggle" aria-label="展开侧边栏" aria-expanded={historyOpen} onClick={(event) => onToggleHistory(event.currentTarget)}>
+        <button className="sidebar-toggle" aria-label={t("展开侧边栏", "Expand sidebar")} aria-expanded={historyOpen} onClick={(event) => onToggleHistory(event.currentTarget)}>
           <PanelIcon name="panelLeft" />
         </button>
       ) : null}
@@ -54,21 +54,21 @@ export function PanelHead({ variant, newTabEmpty, historyOpen, onToggleHistory, 
           <span className="head-actions">
             {variant === "newTab" ? (
               // Tabbit-shaped: the new-tab surface keeps history in a left column behind one toggle.
-              <button className={`nav ${historyOpen ? "on" : ""}`} aria-label={historyOpen ? "收起历史会话" : "展开历史会话"} aria-expanded={historyOpen} aria-pressed={historyOpen} onClick={(event) => onToggleHistory(event.currentTarget)}>
+              <button className={`nav ${historyOpen ? "on" : ""}`} aria-label={historyOpen ? t("收起历史会话", "Collapse conversation history") : t("展开历史会话", "Expand conversation history")} aria-expanded={historyOpen} aria-pressed={historyOpen} onClick={(event) => onToggleHistory(event.currentTarget)}>
                 <PanelIcon name="panelLeft" />
               </button>
             ) : null}
             {variant === "sidebar" && !floating && hasConversation ? (
               // Tabbit's right panel shows 新对话 in the top bar only once a session exists; the
               // new-tab surface keeps its conversation actions in the sidebar lists instead.
-              <button className="nav" aria-label="新对话" onClick={() => onNewConversation()}>
+              <button className="nav" aria-label={t("新对话", "New chat")} onClick={() => onNewConversation()}>
                 <PanelIcon name="new" />
               </button>
             ) : null}
-            {variant === "sidebar" ? <button className="nav" title="历史会话" aria-label="历史会话" onClick={(event) => onToggleHistory(event.currentTarget)}>
+            {variant === "sidebar" ? <button className="nav" title={t("历史会话", "Conversation history")} aria-label={t("历史会话", "Conversation history")} onClick={(event) => onToggleHistory(event.currentTarget)}>
               <PanelIcon name="history" />
             </button> : null}
-            {!newTabEmpty ? <button ref={searchTriggerRef} className={`nav ${searchOpen ? "on" : ""}`} aria-label="搜索对话" aria-expanded={searchOpen} onClick={() => {
+            {!newTabEmpty ? <button ref={searchTriggerRef} className={`nav ${searchOpen ? "on" : ""}`} aria-label={t("搜索对话", "Search conversation")} aria-expanded={searchOpen} onClick={() => {
               if (searchOpen) onCloseSearch();
               else onOpenSearch();
             }}>
@@ -115,13 +115,13 @@ export function PanelSearch({ query, onQueryChange, matchCount, inputRef, onClos
           ref={inputRef}
           value={query}
           onChange={(event) => onQueryChange(event.target.value)}
-          placeholder="搜索对话内容"
-          aria-label="搜索对话内容"
+          placeholder={t("搜索对话内容", "Search conversation content")}
+          aria-label={t("搜索对话内容", "Search conversation content")}
           spellCheck={false}
         />
       </label>
       <span className="hint" aria-live="polite">
-        {matchCount === null ? "" : `${matchCount} 条匹配`}
+        {matchCount === null ? "" : t(`${matchCount} 条匹配`, `${matchCount} matches`)}
       </span>
     </div>
   );
@@ -130,7 +130,7 @@ export function PanelSearch({ query, onQueryChange, matchCount, inputRef, onClos
 /** A blank chat's suggested page actions; choosing one sends its prompt as a capsule. */
 export function ChatSuggestions({ onChoose }: { onChoose(suggestion: ChatSuggestion): void }) {
   return (
-    <div className="agent-suggestions" aria-label="页面操作建议">
+    <div className="agent-suggestions" aria-label={t("页面操作建议", "Page action suggestions")}>
       {CHAT_SUGGESTIONS.map((suggestion) => (
         <button
           key={suggestion.label}
@@ -143,12 +143,12 @@ export function ChatSuggestions({ onChoose }: { onChoose(suggestion: ChatSuggest
         >
           <PanelIcon name={suggestion.icon} />
           <span className="agent-suggestion-label">{suggestion.label}</span>
-          <span className="agent-suggestion-prompt">{suggestion.prompt}</span>
-          <span className="agent-suggestion-badge" aria-hidden="true">荐</span>
+          <span className="agent-suggestion-prompt">{suggestion.description}</span>
+          <span className="agent-suggestion-badge" aria-hidden="true">{t("荐", "AI")}</span>
           {/* Tabbit's hover card: the full prompt above the row after a 500ms dwell. */}
           <span className="agent-suggestion-card" id={`suggestion-${suggestion.icon}`} role="tooltip">
             <span className="agent-suggestion-card-title">{suggestion.label}</span>
-            <span className="agent-suggestion-card-prompt">{suggestion.prompt}</span>
+            <span className="agent-suggestion-card-prompt">{suggestion.description}</span>
           </span>
         </button>
       ))}
@@ -243,8 +243,8 @@ export function PageAttachment({ page, title, detached, onToggleDetached, status
         <button
           type="button"
           className="agent-page-link"
-          aria-label={detached ? "恢复引用" : "取消引用"}
-          title={detached ? "恢复引用" : "取消引用"}
+          aria-label={detached ? t("恢复引用", "Restore reference") : t("取消引用", "Remove reference")}
+          title={detached ? t("恢复引用", "Restore reference") : t("取消引用", "Remove reference")}
           onClick={(event) => { event.stopPropagation(); onToggleDetached(); }}
         >
           <PanelIcon name="link" />

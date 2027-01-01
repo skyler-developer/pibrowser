@@ -59,11 +59,11 @@ export function useTurnActions({ active, activeId, mode, backendSelection, mount
     try {
       const forked = await window.piBrowser.history.fork(sessionFile, { taskId });
       if (!mounted.current || conversations.activeId() !== activeId) return;
-      if (!forked) throw new Error("找不到会话记录。");
-      switchDraft(conversations.loadFromHistory(forked), "已从此处分叉为新会话");
+      if (!forked) throw new Error(t("找不到会话记录。", "The conversation record could not be found."));
+      switchDraft(conversations.loadFromHistory(forked), t("已从此处分叉为新会话", "Forked into a new conversation from here"));
       focusComposer();
     } catch {
-      if (mounted.current && conversations.activeId() === activeId) setActionError("分叉会话失败，请刷新历史后重试。");
+      if (mounted.current && conversations.activeId() === activeId) setActionError(t("分叉会话失败，请刷新历史后重试。", "Couldn't fork the conversation. Refresh history and try again."));
     } finally {
       forkLockRef.current = false;
     }
@@ -76,7 +76,7 @@ export function useTurnActions({ active, activeId, mode, backendSelection, mount
     if (!sessionFile || !prompt?.taskId || !canRegenerate(prompt) || forkLockRef.current || actionLockRef.current) return;
     const { draftImages, images } = turnImages(turn);
     if (!turn.text.trim() && !images.length && !prompt.references?.length) {
-      setActionError("无法重新回答：这一轮没有可重发的内容。");
+      setActionError(t("无法重新回答：这一轮没有可重发的内容。", "Can't answer again: this turn has no content to resend."));
       return;
     }
     // An external Agent reads its images from a task directory, which only Local mode has.
@@ -90,9 +90,9 @@ export function useTurnActions({ active, activeId, mode, backendSelection, mount
     try {
       const forked = prompt.sessionStartId === null ? null : await window.piBrowser.history.fork(sessionFile, { taskId: prompt.taskId, before: true });
       if (!mounted.current || conversations.activeId() !== activeId) return;
-      if (prompt.sessionStartId !== null && !forked?.sessionFile) throw new Error("找不到会话记录。");
+      if (prompt.sessionStartId !== null && !forked?.sessionFile) throw new Error(t("找不到会话记录。", "The conversation record could not be found."));
       conversationId = forked ? conversations.loadFromHistory(forked) : conversations.startDraft(active.project);
-      switchDraft(conversationId, "正在重新回答…");
+      switchDraft(conversationId, t("正在重新回答…", "Regenerating…"));
       focusComposer();
       const promptMode = prompt.mode ?? mode;
       const { references, htmlContent, sourceDetached } = prompt;
@@ -118,7 +118,7 @@ export function useTurnActions({ active, activeId, mode, backendSelection, mount
       if (mounted.current && conversations.activeId() === (conversationId ?? activeId)) {
         setActionError(error instanceof Error && error.message.includes(ELEMENT_REFERENCE_STALE)
           ? t("原来引用的元素已失效。请回到原网页，重新点选后发送。", "The original element is stale. Return to its page, pick it again, and send a new message.")
-          : "重新回答失败，请重试。");
+          : t("重新回答失败，请重试。", "Couldn't regenerate the answer. Try again."));
       }
     } finally {
       forkLockRef.current = false;

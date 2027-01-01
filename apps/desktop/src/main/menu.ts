@@ -59,7 +59,7 @@ export function buildAppMenu(actions: MenuActions): Menu {
     label: app.getName(),
     submenu: [
       { role: "about" },
-      { label: "设置…", accelerator: "CmdOrCtrl+,", click: actions.onOpenSettings },
+      { label: t("设置…", "Settings…"), accelerator: "CmdOrCtrl+,", click: actions.onOpenSettings },
       { type: "separator" },
       // Chrome hides this option in its app menu. Chrome's press-and-hold confirm cannot be
       // reproduced with Electron (it needs raw NSEvent monitoring), so the setting drives a

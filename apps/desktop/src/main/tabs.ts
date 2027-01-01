@@ -1480,12 +1480,12 @@ export class TabManager {
     // A malformed id segment (e.g. a stray `%`) must not reject the whole snapshot, so the decode is
     // fail-soft: an undecodable id simply leaves the group name to fall back below.
     const taskGroupId = page === "task-group" ? safeDecodeURIComponent(url.split("/").pop() ?? "") ?? undefined : undefined;
-    const internalTitle = page === "task-group" && taskGroupId ? this.options.taskGroupName?.(taskGroupId) ?? INTERNAL_PAGES["task-group"].title :
-      page === "translation" ? t(INTERNAL_PAGES.translation.title, "Translation options") :
-      page === "quick-translate" ? t(INTERNAL_PAGES["quick-translate"].title, "Quick translate") : internal?.title;
+    const internalTitle = page === "task-group" && taskGroupId
+      ? this.options.taskGroupName?.(taskGroupId) ?? t(INTERNAL_PAGES["task-group"].title, INTERNAL_PAGES["task-group"].titleEn)
+      : internal ? t(internal.title, internal.titleEn) : undefined;
     // The in-shell new-tab surface uses the same URL as the renderer, even before commit.
     const newTab = !tab.fromPage && isNewTabPage(url);
-    const newTabTitle = newTab ? tab.titleOverride ?? "新标签页" : undefined;
+    const newTabTitle = newTab ? tab.titleOverride ?? t("新标签页", "New Tab") : undefined;
     return {
       id: tab.id,
       webContentsId: webContents.id,
@@ -1493,7 +1493,7 @@ export class TabManager {
       // home, whose id segment is load-bearing.
       url: internal && !tab.pendingUrl && page !== "task-group" && !translationSectionForUrl(url) ? internal.url : url,
       ...(page ? { internalPage: page } : {}),
-      title: newTabTitle ?? internalTitle ?? (tab.navigationError ? hostOf(tab.navigationError.url) || "无法访问此网站" : webContents.getTitle()),
+      title: newTabTitle ?? internalTitle ?? (tab.navigationError ? hostOf(tab.navigationError.url) || t("无法访问此网站", "Site can't be reached") : webContents.getTitle()),
       active: tab.id === this.activeId,
       canGoBack: history.canGoBack(),
       canGoForward: history.canGoForward(),
@@ -1505,7 +1505,7 @@ export class TabManager {
       pinned: tab.pinned,
       ...(tab.taskRole ? { taskRole: tab.taskRole } : {}),
       // Tabbit names a task's strip group 任务：<conversation title>; keep that form verbatim.
-      ...(tab.taskGroupId ? { taskGroup: { id: tab.taskGroupId, name: this.options.taskGroupName?.(tab.taskGroupId) ?? "任务" } } : {}),
+      ...(tab.taskGroupId ? { taskGroup: { id: tab.taskGroupId, name: this.options.taskGroupName?.(tab.taskGroupId) ?? t("任务", "Task") } } : {}),
       ...(tab.releaseTask || tab.borrowedForTask ? { taskOperating: true } : {}),
       fromPage: tab.fromPage,
       zoomPercent: Math.round(Math.pow(1.2, webContents.getZoomLevel()) * 100),
@@ -1519,7 +1519,7 @@ export class TabManager {
     // listener has not run yet): there is no summary to read without a webContents.
     if (!tab?.view.webContents) return null;
     const { title, url } = this.summary(tab);
-    return title || url || "新标签页";
+    return title || url || t("新标签页", "New Tab");
   }
 
   private notify(): void {

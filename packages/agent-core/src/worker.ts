@@ -734,7 +734,7 @@ function answerDiscover(ctx: WorkerContext, requestId: number, request: Discover
  *  that arrives afterwards finds nothing to abort. */
 function answerTranslate(ctx: WorkerContext, request: AgentTranslateBatch): void {
   if (ctx.pendingTranslations.has(request.requestId)) {
-    send(ctx, { type: "translate.batch.result", requestId: request.requestId, ok: false, error: "该翻译请求正在处理中" });
+    send(ctx, { type: "translate.batch.result", requestId: request.requestId, ok: false, error: request.uiLanguage === "en" ? "This translation request is already running" : "该翻译请求正在处理中" });
     return;
   }
   const controller = new AbortController();

@@ -38,6 +38,7 @@ export interface TranslateBatchOptions {
 /** One parsed `translate.batch` message. */
 interface BatchRequest {
   requestId: string;
+  uiLanguage: "zh" | "en";
   providerId?: string;
   modelId?: string;
   sourceLanguage?: string;
@@ -65,38 +66,41 @@ const CANCELLED = "cancelled";
  * malformed message; `error` is user-readable and never contains the API key. */
 export async function translateBatch(input: unknown, options: TranslateBatchOptions): Promise<AgentTranslateBatchResult> {
   const raw = input as Partial<AgentTranslateBatch> | null | undefined;
+  const language = raw?.uiLanguage === "en" ? "en" : "zh";
+  const text = (zh: string, en: string) => language === "en" ? en : zh;
   const requestId = typeof raw?.requestId === "string" ? raw.requestId : "";
   const fail = (error: string): AgentTranslateBatchResult => ({ type: "translate.batch.result", requestId, ok: false, error });
   const request = readRequest(input);
-  if (!request) return fail("翻译请求格式无效");
+  if (!request) return fail(text("翻译请求格式无效", "Invalid translation request"));
   if (request.items.length === 0) return { type: "translate.batch.result", requestId, ok: true, translations: [] };
 
   const limit = options.timeoutMs ?? TRANSLATE_TIMEOUT_MS;
   const timeout = AbortSignal.timeout(limit);
   const signal = options.signal ? AbortSignal.any([timeout, options.signal]) : timeout;
   // Which signal ended the call decides the message: the user cancelled, or the batch ran out of time.
-  const aborted = (): string | null => (options.signal?.aborted ? CANCELLED : timeout.aborted ? timeoutError(limit) : null);
+  const aborted = (): string | null => (options.signal?.aborted ? CANCELLED : timeout.aborted ? timeoutError(limit, request.uiLanguage) : null);
   const settings = options.settings;
   const secrets = settings?.apiKey ? [settings.apiKey] : [];
 
   try {
-    if (!settings?.provider?.id) return fail("尚未配置模型：请先在设置页选择提供商并填写 API Key");
+    if (!settings?.provider?.id) return fail(text("尚未配置模型：请先在设置页选择提供商并填写 API Key", "No model is configured. Select a provider and enter its API key in Settings first."));
     // The host keeps one provider and one key; a batch may pick another model of that provider, not
     // another provider.
     if (request.providerId !== undefined && request.providerId !== settings.provider.id) {
-      return fail(`提供商 ${request.providerId} 未配置 API Key：请先在设置页配置，或不指定提供商以使用默认模型`);
+      return fail(text(`提供商 ${request.providerId} 未配置 API Key：请先在设置页配置，或不指定提供商以使用默认模型`, `Provider ${request.providerId} has no API key configured. Configure it in Settings first, or omit the provider to use the default model.`));
     }
-    if (!settings.apiKey && !settings.provider.custom) return fail("尚未配置 API Key：请先在设置页填写");
-    const complete = options.complete ?? (await defaultComplete(settings, request.modelId ?? settings.provider.model, options.onProgress));
+    if (!settings.apiKey && !settings.provider.custom) return fail(text("尚未配置 API Key：请先在设置页填写", "No API key is configured. Enter one in Settings first."));
+    const complete = options.complete ?? (await defaultComplete(settings, request.modelId ?? settings.provider.model, options.onProgress, request.uiLanguage));
     return await translateWith(complete, request, { signal, timeoutMs: limit, aborted }, secrets);
   } catch (error) {
-    return fail(aborted() ?? `翻译失败：${redact(errorText(error), secrets)}`);
+    return fail(aborted() ?? text(`翻译失败：${redact(errorText(error, language), secrets, language)}`, `Translation failed: ${redact(errorText(error, language), secrets, language)}`));
   }
 }
 
 /** Runs the first attempt and, when the reply is not a usable array, one repair attempt. A reply that
  *  fails at the provider is reported at once; only the reply's content gets a second chance. */
 async function translateWith(complete: TranslateComplete, request: BatchRequest, call: { signal: AbortSignal; timeoutMs: number; aborted(): string | null }, secrets: string[]): Promise<AgentTranslateBatchResult> {
+  const localize = (zh: string, en: string) => request.uiLanguage === "en" ? en : zh;
   const done = (translations: string[]): AgentTranslateBatchResult => ({ type: "translate.batch.result", requestId: request.requestId, ok: true, translations });
   const fail = (error: string): AgentTranslateBatchResult => ({ type: "translate.batch.result", requestId: request.requestId, ok: false, error });
   const paragraphs = `Paragraphs to translate (JSON array):\n${JSON.stringify(request.items)}`;
@@ -116,12 +120,12 @@ async function translateWith(complete: TranslateComplete, request: BatchRequest,
         : SYSTEM_PROMPT;
       reply = await complete({ systemPrompt, messages: userMessages(messages) }, { signal: call.signal, timeoutMs: call.timeoutMs });
     } catch (error) {
-      return fail(call.aborted() ?? `模型请求失败：${redact(errorText(error), secrets)}`);
+      return fail(call.aborted() ?? localize(`模型请求失败：${redact(errorText(error, request.uiLanguage), secrets, request.uiLanguage)}`, `Model request failed: ${redact(errorText(error, request.uiLanguage), secrets, request.uiLanguage)}`));
     }
     const text = replyText(reply);
     // pi reports an aborted request as its own error when the socket drops first; the cancel still wins.
-    if (reply.stopReason === "error") return fail(call.aborted() ?? `模型请求失败：${redact(reply.errorMessage || "提供商返回错误", secrets)}`);
-    if (reply.stopReason === "aborted") return fail(call.aborted() ?? "翻译已中止，请重试");
+    if (reply.stopReason === "error") return fail(call.aborted() ?? localize(`模型请求失败：${redact(reply.errorMessage || "提供商返回错误", secrets, request.uiLanguage)}`, `Model request failed: ${redact(reply.errorMessage || "The provider returned an error", secrets, request.uiLanguage)}`));
+    if (reply.stopReason === "aborted") return fail(call.aborted() ?? localize("翻译已中止，请重试", "Translation was interrupted. Try again."));
     const translations = reply.stopReason === "length" ? "the reply was cut off at the model's output limit before the array was complete" : parseTranslations(text);
     if (typeof translations !== "string" && translations.length === request.items.length) return done(translations);
     problem = typeof translations === "string" ? translations : `it has ${translations.length} entries but the input has ${request.items.length}`;
@@ -130,12 +134,12 @@ async function translateWith(complete: TranslateComplete, request: BatchRequest,
       `Your previous reply could not be used: ${problem}. It was:\n${excerpt(text)}\nReply again with only the JSON array: exactly ${request.items.length} strings, one per input paragraph, in input order.\n${paragraphs}`,
     );
   }
-  return fail(`模型返回的译文无法使用（${problem}），请重试`);
+  return fail(localize(`模型返回的译文无法使用（${problem}），请重试`, `The model returned an unusable translation (${problem}). Try again.`));
 }
 
 /** The real model call: the host's provider and key resolved offline, strict on the model id. */
-async function defaultComplete(settings: AgentSettings, modelId: string, onProgress?: (translations: string[]) => void): Promise<TranslateComplete> {
-  const { modelRuntime, model } = await resolveModelRuntime({ ...settings.provider, model: modelId }, settings.apiKey);
+async function defaultComplete(settings: AgentSettings, modelId: string, onProgress: ((translations: string[]) => void) | undefined, uiLanguage: "zh" | "en"): Promise<TranslateComplete> {
+  const { modelRuntime, model } = await resolveModelRuntime({ ...settings.provider, model: modelId }, settings.apiKey, uiLanguage);
   if (!onProgress) return (context, callOptions) => modelRuntime.completeSimple(model, context, callOptions);
   return async (context, callOptions) => {
     const stream = modelRuntime.streamSimple(model, context, callOptions);
@@ -180,7 +184,8 @@ export function partialTranslationStrings(text: string): string[] {
 function readRequest(input: unknown): BatchRequest | null {
   if (typeof input !== "object" || input === null) return null;
   const raw = input as Record<string, unknown>;
-  const { requestId, providerId, modelId, sourceLanguage, targetLanguage, page, items, explanation, glossary } = raw;
+  const { requestId, uiLanguage = "zh", providerId, modelId, sourceLanguage, targetLanguage, page, items, explanation, glossary } = raw;
+  if (uiLanguage !== "zh" && uiLanguage !== "en") return null;
   if (typeof requestId !== "string" || !requestId) return null;
   if (providerId !== undefined && (typeof providerId !== "string" || !providerId)) return null;
   if (modelId !== undefined && (typeof modelId !== "string" || !modelId)) return null;
@@ -197,6 +202,7 @@ function readRequest(input: unknown): BatchRequest | null {
   }) : undefined;
   return {
     requestId,
+    uiLanguage,
     ...(providerId === undefined ? {} : { providerId }),
     ...(modelId === undefined ? {} : { modelId }),
     ...(sourceLanguage === undefined ? {} : { sourceLanguage }),
@@ -253,18 +259,18 @@ function excerpt(text: string): string {
   return trimmed.length > REPLY_EXCERPT_LIMIT ? `${trimmed.slice(0, REPLY_EXCERPT_LIMIT)}…` : trimmed;
 }
 
-function errorText(error: unknown): string {
+function errorText(error: unknown, language: "zh" | "en"): string {
   const message = error instanceof Error ? error.message : String(error ?? "");
-  return message || "未知错误";
+  return message || (language === "en" ? "Unknown error" : "未知错误");
 }
 
-function timeoutError(limit: number): string {
-  return `翻译超时（${Math.round(limit / 1000)} 秒内未返回），请重试`;
+function timeoutError(limit: number, language: "zh" | "en"): string {
+  return language === "en" ? `Translation timed out after ${Math.round(limit / 1000)} seconds. Try again.` : `翻译超时（${Math.round(limit / 1000)} 秒内未返回），请重试`;
 }
 
 /** Removes every occurrence of the key from a message and caps its length. */
-function redact(text: string, secrets: string[]): string {
+function redact(text: string, secrets: string[], language: "zh" | "en"): string {
   let safe = text;
-  for (const secret of secrets) safe = safe.split(secret).join("[已隐藏]");
+  for (const secret of secrets) safe = safe.split(secret).join(language === "en" ? "[redacted]" : "[已隐藏]");
   return safe.length > ERROR_TEXT_LIMIT ? `${safe.slice(0, ERROR_TEXT_LIMIT)}…` : safe;
 }

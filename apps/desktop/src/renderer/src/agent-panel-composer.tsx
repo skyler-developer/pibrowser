@@ -56,7 +56,7 @@ export function ComposerBar({ companion, tabPicker, referenceLabel, referencePan
         >
           {tabPicker ? <PanelIcon name="close" /> : <span className="bar-at" aria-hidden>@</span>}
         </button> : null}
-        <div className="mode-pills" role="group" aria-label={companion ? t("手机会话模式", "Mobile chat mode") : "权限模式"} data-mode={mode}>
+        <div className="mode-pills" role="group" aria-label={companion ? t("手机会话模式", "Mobile chat mode") : t("权限模式", "Permission mode")} data-mode={mode}>
           {(["local", "chat"] as const).map((value) => {
             // The pills say which mode this conversation runs in next. While a task runs (or the
             // state is still loading) they are truly disabled — no focus, no click; the running
@@ -69,7 +69,7 @@ export function ComposerBar({ companion, tabPicker, referenceLabel, referencePan
                 aria-pressed={mode === value}
                 disabled={locked}
                 className="bar-pill"
-                title={running ? "任务运行中不能切换模式" : busy ? "正在读取状态或切换项目，稍后再切换模式" : companion && value === "chat" ? t("手机会话的对话模式仅支持纯文本", "Chat mode in mobile conversations uses text only") : value === "chat" ? "对话" : "本地任务"}
+                title={running ? t("任务运行中不能切换模式", "You can't switch modes while a task is running") : busy ? t("正在读取状态或切换项目，稍后再切换模式", "Wait while the state loads or the project changes, then switch modes") : companion && value === "chat" ? t("手机会话的对话模式仅支持纯文本", "Chat mode in mobile conversations uses text only") : value === "chat" ? t("对话", "Chat") : t("本地任务", "Local task")}
                 aria-label={MODE_LABEL[value]}
                 onClick={() => { if (!locked) onChooseMode(value); }}
               >
@@ -133,7 +133,7 @@ export function ComposerBar({ companion, tabPicker, referenceLabel, referencePan
         </button>
       ) : null}
       {running ? (
-        <button className="stop" title={stopPending ? "等待 Agent 确认停止" : "停止当前任务"} aria-label={stopPending ? "正在停止，等待确认" : "停止当前任务"} aria-disabled={stopPending} onClick={onStop}>
+        <button className="stop" title={stopPending ? t("等待 Agent 确认停止", "Waiting for the Agent to confirm it stopped") : t("停止当前任务", "Stop current task")} aria-label={stopPending ? t("正在停止，等待确认", "Stopping; waiting for confirmation") : t("停止当前任务", "Stop current task")} aria-disabled={stopPending} onClick={onStop}>
           <PanelIcon name="stop" />
         </button>
       ) : (
@@ -164,32 +164,32 @@ export function ComposerActions({ draft, draftIsUrl, suggestions, busy, actionPe
   onFocusComposer: () => void;
 }) {
   return (
-    <div className="composer-actions" role="group" aria-label="输入操作" onKeyDown={onKeyDown}>
+    <div className="composer-actions" role="group" aria-label={t("输入操作", "Input actions")} onKeyDown={onKeyDown}>
       {draftIsUrl ? (
         <button type="button" className="composer-action" ref={urlActionRef} disabled={actionPending} onClick={() => { onFocusComposer(); onOpenUrl(); }}>
           <PanelIcon name="globe" />
           <span className="composer-action-query">{draft}</span>
-          <span className="composer-action-label">打开网址</span>
+          <span className="composer-action-label">{t("打开网址", "Open URL")}</span>
           <kbd aria-hidden="true">↵</kbd>
         </button>
       ) : null}
       <button type="button" className="composer-action" disabled={busy} onClick={() => { onFocusComposer(); onSubmit(); }}>
         <PanelIcon name="chat" />
         <span className="composer-action-query">{draft}</span>
-        <span className="composer-action-label">发送对话</span>
+        <span className="composer-action-label">{t("发送对话", "Send chat")}</span>
         {draftIsUrl ? null : <kbd aria-hidden="true">↵</kbd>}
       </button>
       <button type="button" className="composer-action" ref={bingActionRef} disabled={actionPending} onClick={() => { onFocusComposer(); onSearch(); }}>
         <PanelIcon name="search" />
         <span className="composer-action-query">{draft}</span>
-        <span className="composer-action-label">Microsoft Bing 搜索</span>
+        <span className="composer-action-label">{t("Microsoft Bing 搜索", "Microsoft Bing Search")}</span>
         <kbd aria-hidden="true">{searchModifier === "Meta" ? "⌘ + ↵" : "Ctrl + ↵"}</kbd>
       </button>
       {suggestions.map((term) => (
         <button key={term} type="button" className="composer-action composer-suggestion" disabled={actionPending} onClick={() => { onFocusComposer(); onSearch(term); }}>
           <PanelIcon name="search" />
           <span className="composer-action-query">{term}</span>
-          <span className="composer-action-label">Microsoft Bing 搜索</span>
+          <span className="composer-action-label">{t("Microsoft Bing 搜索", "Microsoft Bing Search")}</span>
         </button>
       ))}
     </div>

@@ -33,7 +33,7 @@ const SEARCH_MODIFIER = navigator.platform.startsWith("Mac") ? "Meta" : "Control
 const SEARCH_SUGGEST_DELAY_MS = 250;
 /** How long the chat-mode "still generating" hint stays in the status row (Tabbit's transient toast). */
 const BUSY_HINT_MS = 3_000;
-const BUSY_HINT_TEXT = "正在生成中，请稍后尝试";
+const BUSY_HINT_TEXT = t("正在生成中，请稍后尝试", "Still generating. Try again shortly.");
 const NEW_TAB_PLACEHOLDER: Record<AgentMode, string> = {
   local: t("描述要处理的网页或本地任务", "Describe the web page or local task to handle"),
   chat: t("与选中的模型对话", "Chat with the selected model"),
@@ -126,9 +126,10 @@ export const AgentPanel = forwardRef<
   const { usage, contextUsage } = active;
   const contextFill = contextUsage ? contextUsage.tokens / contextUsage.contextWindow : 0;
   const contextText = contextUsage
-    ? `${t("上下文已用 ", "Context usage ")}${(contextFill * 100).toFixed(1)}%${t(" · 已用 ", " · ")}${formatTokensExact(contextUsage.tokens)} / ${formatTokensExact(contextUsage.contextWindow)}${t(" 词元", " tokens")}`
+    ? t(`上下文已用 ${(contextFill * 100).toFixed(1)}% · 已用 ${formatTokensExact(contextUsage.tokens)} / ${formatTokensExact(contextUsage.contextWindow)} 词元`, `Context usage ${(contextFill * 100).toFixed(1)}% · ${formatTokensExact(contextUsage.tokens)} / ${formatTokensExact(contextUsage.contextWindow)} tokens`)
     : t("暂无上下文用量", "Context usage unavailable");
-  const tokenUsageText = `${contextText}\n${t("本对话累计 token：", "Conversation token totals: ")}${formatTokensExact(usage.input)} in / ${formatTokensExact(usage.output)} out`;
+  const tokenTotals = t(`本对话累计 token：${formatTokensExact(usage.input)} in / ${formatTokensExact(usage.output)} out`, `Conversation token totals: ${formatTokensExact(usage.input)} in / ${formatTokensExact(usage.output)} out`);
+  const tokenUsageText = `${contextText}\n${tokenTotals}`;
   const catalog = useModelCatalog();
   // Footer placeholder before a task announces its actual model: the current default selection.
   const defaultModelName = modelView ? resolveModelName(catalog.providers, modelView.customProviders, modelView.selectedModel) : "";
@@ -308,7 +309,7 @@ export const AgentPanel = forwardRef<
     continueConversation(conversation) {
       conversations.loadFromHistory(conversation);
       const outcome = conversation.turns.at(-1)?.outcome;
-      switchDraft(conversations.activeId(), outcome ? OUTCOME_LABEL[outcome] : "历史会话 · 未完成");
+      switchDraft(conversations.activeId(), outcome ? OUTCOME_LABEL[outcome] : t("历史会话 · 未完成", "Saved conversation · unfinished"));
       requestComposerFocus();
     },
     /** Shows a conversation that is still in memory, typically one running in the background. */
@@ -322,7 +323,7 @@ export const AgentPanel = forwardRef<
     /** The conversation on screen (or in a tab) was deleted from history: fall back to a fresh draft. */
     dropSession(sessionFile) {
       conversations.dropSession(sessionFile);
-      switchDraft(conversations.activeId(), "会话已删除");
+      switchDraft(conversations.activeId(), t("会话已删除", "Conversation deleted"));
     },
     retitle(sessionFile, title) {
       conversations.retitle(sessionFile, title);
@@ -392,16 +393,16 @@ export const AgentPanel = forwardRef<
   useEffect(() => { setPageDetached(false); }, [tabId]);
   const suggests = showComposerActions && !inert && !composerComposing && actionPending === null;
   const suggestions = !composerComposing && completions?.tabId === tabId && completions?.draft === draft ? completions.rows : [];
-  const statusText = stopPending ? "正在停止 · 等待确认"
-    : actionPending === "submit" ? "正在提交"
-    : actionPending === "reset" ? "正在新建对话"
-    : actionPending === "mode" ? "正在切换模式"
-    : actionPending === "search" ? "正在打开搜索结果"
-    : actionPending === "open" ? "正在打开网址"
-    : projectPending ? "正在切换项目"
-    : !active.projectReady ? "正在读取项目"
+  const statusText = stopPending ? t("正在停止 · 等待确认", "Stopping · waiting for confirmation")
+    : actionPending === "submit" ? t("正在提交", "Submitting")
+    : actionPending === "reset" ? t("正在新建对话", "Starting a new conversation")
+    : actionPending === "mode" ? t("正在切换模式", "Switching modes")
+    : actionPending === "search" ? t("正在打开搜索结果", "Opening search results")
+    : actionPending === "open" ? t("正在打开网址", "Opening URL")
+    : projectPending ? t("正在切换项目", "Switching projects")
+    : !active.projectReady ? t("正在读取项目", "Loading project")
     : running ? status || runningStatusLabel(active.browserReceipts.values())
-    : state === null || !modeReady ? (actionError ? "状态读取失败" : "正在读取状态与模式")
+    : state === null || !modeReady ? (actionError ? t("状态读取失败", "Couldn't read the state") : t("正在读取状态与模式", "Loading state and mode"))
     : null;
   const showRunningDot = statusText === TASK_RUNNING_LABEL || statusText === BROWSER_RUNNING_LABEL;
   useEffect(() => {
@@ -506,7 +507,7 @@ export const AgentPanel = forwardRef<
   // The store's title is the first prompt, or the name the user gave the conversation in history; a
   // failed first prompt leaves the title behind without a user row, which keeps the plain title.
   const firstPrompt = entries.find((entry) => entry.kind === "user");
-  const conversationTitle = (firstPrompt && active.title) || firstPrompt?.text || "新对话";
+  const conversationTitle = (firstPrompt && active.title) || firstPrompt?.text || t("新对话", "New chat");
 
   const replyPrompts = useMemo(() => taskReplies(entries), [entries]);
   const errorTurns = useMemo(() => errorPrompts(entries), [entries]);
@@ -658,7 +659,7 @@ export const AgentPanel = forwardRef<
         ) : null}
         {actionError ? <p className="agent-action-error" role="alert">{actionError}</p> : null}
         {actionError && (state === null || !modeReady) ? (
-          <button className="chip" onClick={() => { setActionError(""); setInitialRetry((seq) => seq + 1); }}>重试读取状态</button>
+          <button className="chip" onClick={() => { setActionError(""); setInitialRetry((seq) => seq + 1); }}>{t("重试读取状态", "Retry reading state")}</button>
         ) : null}
         <QueuedFollowUps queue={active.queue} onSteer={steerQueued} onRemove={removeQueued} />
         <div className="agent-input">
@@ -701,16 +702,16 @@ export const AgentPanel = forwardRef<
           ) : null}
           <Composer
             ref={composerRef}
-            placeholder={running ? "执行中…可先写下来" : variant === "newTab" ? (newTabEmpty ? NEW_TAB_PLACEHOLDER[promptModeNow] : "继续提问") : screenshotAvailable ? t("在页面划词，或截图提问", "Select text on the page, or ask with a screenshot") : "输入任务，或问问当前页面"}
+            placeholder={running ? t("执行中…可先写下来", "Running… you can write your next message now") : variant === "newTab" ? (newTabEmpty ? NEW_TAB_PLACEHOLDER[promptModeNow] : t("继续提问", "Ask a follow-up")) : screenshotAvailable ? t("在页面划词，或截图提问", "Select text on the page, or ask with a screenshot") : t("输入任务，或问问当前页面", "Enter a task, or ask about the current page")}
             placeholderCycle={variant === "newTab" && newTabEmpty && !running ? NEW_TAB_PLACEHOLDERS[promptModeNow] : undefined}
             ariaKeyshortcuts={variant === "newTab" ? `Enter ${SEARCH_MODIFIER}+Enter` : "Enter"}
             onChange={composerChange}
             onPasteFilePaths={(paths) => setPastedFilePaths((previous) => new Set([...previous, ...paths]))}
             onEnter={composerEnter}
             onKeyDown={composerKeyDown}
-            onOverflow={(count) => setActionError(`一次最多发送 9 张图片，其余 ${count} 张未添加。`)}
-            onReadFailure={() => setActionError("读取粘贴的图片失败，请重新粘贴。")}
-            onTooLarge={(limitMb) => setActionError(`图片超过 ${limitMb} MB，未添加。`)}
+            onOverflow={(count) => setActionError(t(`一次最多发送 9 张图片，其余 ${count} 张未添加。`, `You can send up to 9 images at once. The other ${count} were not added.`))}
+            onReadFailure={() => setActionError(t("读取粘贴的图片失败，请重新粘贴。", "Couldn't read the pasted image. Paste it again."))}
+            onTooLarge={(limitMb) => setActionError(t(`图片超过 ${limitMb} MB，未添加。`, `The image exceeds ${limitMb} MB and was not added.`))}
             onFocus={() => setComposerActionsDismissed(false)}
             onBlur={() => setComposerComposing(false)}
             onCompositionStart={() => {

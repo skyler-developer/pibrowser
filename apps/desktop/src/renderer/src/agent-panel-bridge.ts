@@ -8,6 +8,7 @@ import { conversations, type Snapshot } from "./conversations";
 import type { ComposerHandle } from "./Composer";
 import type { DraftSegments } from "./agent-panel-draft";
 import { markStaleReferences, staleElementText } from "./agent-panel-send";
+import { t } from "./ui-text";
 
 /** The page a selection came from, as the quote chip's origin label. */
 function hostOf(url: string): string {
@@ -61,7 +62,7 @@ export function useAgentBridge({ composerRef, mountedRef, inertRef, activeTabIdR
     });
     void window.piBrowser.agent.state().then(
       (next) => { if (!cancelled && !stateReceived) setState(next); },
-      () => { if (!cancelled) setActionError("无法读取 Agent 状态，请重试读取。"); },
+      () => { if (!cancelled) setActionError(t("无法读取 Agent 状态，请重试读取。", "Couldn't read the Agent state. Try reading it again.")); },
     );
     void window.piBrowser.agent.mode().then(
       (next) => {
@@ -70,7 +71,7 @@ export function useAgentBridge({ composerRef, mountedRef, inertRef, activeTabIdR
           setModeReady(true);
         }
       },
-      () => { if (!cancelled) setActionError("无法读取权限模式，请重试读取。"); },
+      () => { if (!cancelled) setActionError(t("无法读取权限模式，请重试读取。", "Couldn't read the permission mode. Try reading it again.")); },
     );
     // Entries are recorded by the conversation store for every conversation; the panel only reacts
     // to the conversation on screen (ADR 0020).
@@ -93,7 +94,7 @@ export function useAgentBridge({ composerRef, mountedRef, inertRef, activeTabIdR
           const snapshot = conversations.get(draft.conversationId);
           if (snapshot?.sessionFile === event.sessionFile && !snapshot.queue.some((item) => item.id === id)) queuedElementDrafts.current.delete(id);
         }
-        if (conversations.owns(taskId)) setActionError("任务已停止，排队中的消息未发送。");
+        if (conversations.owns(taskId)) setActionError(t("任务已停止，排队中的消息未发送。", "The task stopped. Queued messages were not sent."));
       }
     });
     // Selection on the active tab's page mirrors into the composer's one live quote chip (F1): a
@@ -152,7 +153,7 @@ export function useModeSwitch({ active, activeId, mode, busy, running, actionLoc
       // its sticky mode unless it is re-pointed here (ADR 0020 决策 2 修订).
       conversations.switchMode(conversationId, next);
     }
-    catch { if (mountedRef.current) setActionError("切换模式失败，请重试。当前模式未变更。"); }
+    catch { if (mountedRef.current) setActionError(t("切换模式失败，请重试。当前模式未变更。", "Couldn't switch modes. Try again. The current mode is unchanged.")); }
     finally {
       actionLockRef.current = false;
       if (mountedRef.current) setActionPending(null);

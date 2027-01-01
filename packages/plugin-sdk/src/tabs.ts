@@ -1,3 +1,5 @@
+import type { ProductUiLanguage } from "./product-ui.js";
+
 /** Display-only snapshot of one tab in the current window, in canonical tab order. */
 export interface ProductTab {
   readonly id: string;
@@ -29,6 +31,7 @@ export interface ProductTab {
 
 /** Capabilities injected by the host into trusted product UI providers. */
 export interface ProductTabs {
+  readonly language?: ProductUiLanguage;
   readonly items: readonly ProductTab[];
   /** Opens a new tab; with an address (a link dropped on the strip) it opens after the active tab. */
   create(url?: string): Promise<ProductTab>;

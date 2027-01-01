@@ -1,21 +1,21 @@
 import { useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent } from "react";
-import { TabFavicon, TabIcon, TabTransitions, tabLabel, useActiveTabReveal, type ProductMenuItem, type ProductTabs, type ProductUiRegions } from "@pibrowser/plugin-sdk";
+import { t, TabFavicon, TabIcon, TabTransitions, tabLabel, useActiveTabReveal, type ProductMenuItem, type ProductTabs, type ProductUiLanguage, type ProductUiRegions } from "@pibrowser/plugin-sdk";
 
 type Props = ProductUiRegions["window.topTabs" | "window.verticalTabs"];
 type Tab = ProductTabs["items"][number];
 type GroupColor = "grey" | "blue" | "red" | "yellow" | "green" | "pink" | "purple" | "cyan" | "orange";
 type Group = { id: string; name: string; color: GroupColor; collapsed: boolean; members: readonly string[] };
 
-const COLORS: readonly { id: GroupColor; label: string; light: string; dark: string }[] = [
-  { id: "grey", label: "灰色", light: "#5f6368", dark: "#9aa0a6" },
-  { id: "blue", label: "蓝色", light: "#1a73e8", dark: "#8ab4f8" },
-  { id: "red", label: "红色", light: "#d93025", dark: "#f28b82" },
-  { id: "yellow", label: "黄色", light: "#b06000", dark: "#fdd663" },
-  { id: "green", label: "绿色", light: "#188038", dark: "#81c995" },
-  { id: "pink", label: "粉色", light: "#d01884", dark: "#ff8bcb" },
-  { id: "purple", label: "紫色", light: "#9334e6", dark: "#d7aefb" },
-  { id: "cyan", label: "青色", light: "#007b83", dark: "#78d9ec" },
-  { id: "orange", label: "橙色", light: "#c4530a", dark: "#fcad70" },
+const COLORS: readonly { id: GroupColor; label: (language: ProductUiLanguage | undefined) => string; light: string; dark: string }[] = [
+  { id: "grey", label: (language) => t(language, "灰色", "Grey"), light: "#5f6368", dark: "#9aa0a6" },
+  { id: "blue", label: (language) => t(language, "蓝色", "Blue"), light: "#1a73e8", dark: "#8ab4f8" },
+  { id: "red", label: (language) => t(language, "红色", "Red"), light: "#d93025", dark: "#f28b82" },
+  { id: "yellow", label: (language) => t(language, "黄色", "Yellow"), light: "#b06000", dark: "#fdd663" },
+  { id: "green", label: (language) => t(language, "绿色", "Green"), light: "#188038", dark: "#81c995" },
+  { id: "pink", label: (language) => t(language, "粉色", "Pink"), light: "#d01884", dark: "#ff8bcb" },
+  { id: "purple", label: (language) => t(language, "紫色", "Purple"), light: "#9334e6", dark: "#d7aefb" },
+  { id: "cyan", label: (language) => t(language, "青色", "Cyan"), light: "#007b83", dark: "#78d9ec" },
+  { id: "orange", label: (language) => t(language, "橙色", "Orange"), light: "#c4530a", dark: "#fcad70" },
 ];
 
 /** Chrome-style tab groups: a colored header owns an inline run of tabs. The host still owns
@@ -108,9 +108,9 @@ export function GroupedTabs(props: Props) {
   function groupMenuLabel(group: Group): string {
     if (group.name) return group.name;
     const first = tabs.items.find(({ id }) => group.members.includes(id));
-    const title = first ? tabLabel(first) : "New Tab";
+    const title = first ? tabLabel(first, tabs.language) : t(tabs.language, "新标签页", "New Tab");
     const short = title.length > 20 ? `${title.slice(0, 20)}…` : title;
-    return group.members.length > 1 ? `"${short}" and ${group.members.length - 1} other tabs` : `"${short}"`;
+    return group.members.length > 1 ? t(tabs.language, `“${short}”和另外 ${group.members.length - 1} 个标签页`, `"${short}" and ${group.members.length - 1} other tabs`) : `"${short}"`;
   }
 
   async function showTabMenu(tab: Tab) {
@@ -119,19 +119,19 @@ export function GroupedTabs(props: Props) {
     const items: ProductMenuItem[] = [];
     if (!tab.pinned) {
       if (otherGroups.length === 0) {
-        items.push({ id: "tab-groups:new", label: "Add to a New Group" });
+        items.push({ id: "tab-groups:new", label: t(tabs.language, "添加到新分组", "Add to a New Group") });
       } else {
         items.push({
           id: "tab-groups:add",
-          label: "Add Tab to Group",
+          label: t(tabs.language, "添加标签页到分组", "Add Tab to Group"),
           submenu: [
-            { id: "tab-groups:new", label: "New Group" },
+            { id: "tab-groups:new", label: t(tabs.language, "新分组", "New Group") },
             { type: "separator" },
             ...otherGroups.map((group) => ({ id: `tab-groups:join:${group.id}`, label: groupMenuLabel(group) })),
           ],
         });
       }
-      if (currentGroup) items.push({ id: "tab-groups:remove", label: "Remove from Group" });
+      if (currentGroup) items.push({ id: "tab-groups:remove", label: t(tabs.language, "从分组中移除", "Remove from Group") });
     }
     const selection = await tabs.openContextMenu(tab.id, items);
     if (selection === "tab-groups:new") await addTabToNewGroup(tab.id);
@@ -202,8 +202,8 @@ export function GroupedTabs(props: Props) {
   async function showGroupMenu(group: Group, anchor: HTMLElement, point?: { x: number; y: number }) {
     const rect = anchor.getBoundingClientRect();
     const items: ProductMenuItem[] = [
-      { id: "toggle", label: group.collapsed ? "展开分组" : "折叠分组" },
-      { id: "ungroup", label: "取消分组" },
+      { id: "toggle", label: group.collapsed ? t(tabs.language, "展开分组", "Expand Group") : t(tabs.language, "折叠分组", "Collapse Group") },
+      { id: "ungroup", label: t(tabs.language, "取消分组", "Ungroup") },
     ];
     const selection = await tabs.openMenu({
       x: point?.x ?? Math.round(rect.left),
@@ -229,6 +229,7 @@ export function GroupedTabs(props: Props) {
 
   function renderTab(tab: Tab) {
     const groupId = byTab.get(tab.id);
+    const label = tabLabel(tab, tabs.language);
     return <div
       key={tab.id}
       className={`grouped-tab ${tab.pinned ? "pinned" : ""} ${dragId === tab.id ? "dragging" : ""}`}
@@ -243,9 +244,9 @@ export function GroupedTabs(props: Props) {
         role="tab"
         tabIndex={tab.active ? 0 : -1}
         aria-selected={tab.active}
-        title={slim || tab.pinned ? tabLabel(tab) : undefined}
-        data-tooltip-overflow={!slim && !tab.pinned ? tabLabel(tab) : undefined}
-        aria-label={`${tabLabel(tab)}${tab.muted ? "，已静音" : tab.audible ? "，正在播放音频" : ""}`}
+        title={slim || tab.pinned ? label : undefined}
+        data-tooltip-overflow={!slim && !tab.pinned ? label : undefined}
+        aria-label={`${label}${tab.muted ? t(tabs.language, "，已静音", ", Muted") : tab.audible ? t(tabs.language, "，正在播放音频", ", Playing audio") : ""}`}
         draggable={!tab.pinned}
         onDragStart={(event) => {
           setDragId(tab.id);
@@ -267,13 +268,13 @@ export function GroupedTabs(props: Props) {
           }
         }}
       >
-        {tab.loading ? <span className="spinner" aria-label="加载中" /> : tab.favicon
+        {tab.loading ? <span className="spinner" aria-label={t(tabs.language, "加载中", "Loading")} /> : tab.favicon
           ? <TabFavicon className="favicon" src={tab.favicon} />
           : <span className="favicon fallback" aria-hidden><TabIcon name="page" size={16} /></span>}
-        {!slim && !tab.pinned && <span className="grouped-label" data-tooltip-label>{tabLabel(tab)}</span>}
+        {!slim && !tab.pinned && <span className="grouped-label" data-tooltip-label>{label}</span>}
         {!slim && !tab.pinned && (tab.audible || tab.muted) && <span className="audio" aria-hidden><TabIcon name={tab.muted ? "muted" : "audio"} size={16} /></span>}
       </button>
-      {!tab.pinned && !slim && <button type="button" className="grouped-close" aria-label={`关闭 ${tabLabel(tab)}`} onClick={() => void tabs.close(tab.id)}><TabIcon name="close" size={16} /></button>}
+      {!tab.pinned && !slim && <button type="button" className="grouped-close" aria-label={t(tabs.language, `关闭 ${label}`, `Close ${label}`)} onClick={() => void tabs.close(tab.id)}><TabIcon name="close" size={16} /></button>}
     </div>;
   }
 
@@ -293,6 +294,7 @@ export function GroupedTabs(props: Props) {
 
   function renderGroup(group: Group) {
     const color = COLORS.find(({ id }) => id === group.color) ?? COLORS[0]!;
+    const groupName = group.name || t(tabs.language, "未命名分组", "Unnamed group");
     const style = { "--group-color": `light-dark(${color.light}, ${color.dark})` } as CSSProperties;
     const members = tabs.items.filter(({ id }) => group.members.includes(id));
     return <section
@@ -304,7 +306,7 @@ export function GroupedTabs(props: Props) {
       data-collapsed={group.collapsed || undefined}
       style={style}
       role="group"
-      aria-label={group.name || "未命名分组"}
+      aria-label={groupName}
     >
       {editingId === group.id && !slim ? <form className="grouped-edit" onSubmit={(event) => {
         event.preventDefault();
@@ -315,7 +317,7 @@ export function GroupedTabs(props: Props) {
         if (event.relatedTarget instanceof Node && !event.currentTarget.contains(event.relatedTarget)) setEditingId(null);
       }}>
         <span className="grouped-dot" aria-hidden />
-        <input autoFocus aria-label="分组名称" placeholder="分组名称" value={draftName} maxLength={48} onChange={(event) => {
+        <input autoFocus aria-label={t(tabs.language, "分组名称", "Group name")} placeholder={t(tabs.language, "分组名称", "Group name")} value={draftName} maxLength={48} onChange={(event) => {
           const name = event.target.value;
           setDraftName(name);
           setGroups(liveGroups.map((item) => item.id === group.id ? { ...item, name } : item));
@@ -329,24 +331,24 @@ export function GroupedTabs(props: Props) {
               requestAnimationFrame(() => section?.querySelector<HTMLElement>(".grouped-heading")?.focus());
             }
           }} />
-        <div className="grouped-colors" role="group" aria-label="分组颜色">
+        <div className="grouped-colors" role="group" aria-label={t(tabs.language, "分组颜色", "Group color")}>
           {COLORS.map((color) => <button
             key={color.id}
             type="button"
             className="grouped-color"
-            aria-label={color.label}
+            aria-label={color.label(tabs.language)}
             aria-pressed={group.color === color.id}
-            title={color.label}
+            title={color.label(tabs.language)}
             style={{ "--swatch-color": `light-dark(${color.light}, ${color.dark})` } as CSSProperties}
             onClick={() => setGroups(liveGroups.map((item) => item.id === group.id ? { ...item, color: color.id } : item))}
           />)}
         </div>
-        <button type="submit" aria-label="完成分组编辑" title="完成"><TabIcon name="check" size={16} /></button>
+        <button type="submit" aria-label={t(tabs.language, "完成分组编辑", "Finish editing group")} title={t(tabs.language, "完成", "Done")}><TabIcon name="check" size={16} /></button>
       </form> : <button
         type="button"
         className="grouped-heading"
-        title={`${group.name || "未命名分组"}：点击编辑名称和颜色，右键管理分组`}
-        aria-label={`${group.name || "未命名分组"}，${group.members.length} 个标签页，${group.collapsed ? "已折叠" : "已展开"}`}
+        title={t(tabs.language, `${groupName}：点击编辑名称和颜色，右键管理分组`, `${groupName}: click to edit its name and color; right-click to manage the group`)}
+        aria-label={t(tabs.language, `${groupName}，${group.members.length} 个标签页，${group.collapsed ? "已折叠" : "已展开"}`, `${groupName}, ${group.members.length} tabs, ${group.collapsed ? "collapsed" : "expanded"}`)}
         aria-expanded={!group.collapsed}
         aria-current={group.collapsed && group.members.includes(active?.id ?? "") || undefined}
         data-active={group.members.includes(active?.id ?? "") || undefined}
@@ -365,10 +367,10 @@ export function GroupedTabs(props: Props) {
       >
         {orientation === "vertical" && !slim && <span className="grouped-chevron" aria-hidden><TabIcon name="chevron-down" size={16} /></span>}
         <span className="grouped-dot" aria-hidden />
-        <span className="grouped-label">{slim ? group.members.length : group.name || (orientation === "vertical" ? "未命名分组" : "")}</span>
+        <span className="grouped-label">{slim ? group.members.length : group.name || (orientation === "vertical" ? t(tabs.language, "未命名分组", "Unnamed group") : "")}</span>
         {!slim && <span className="grouped-count">{group.members.length}</span>}
       </button>}
-      {!group.collapsed && <div className="grouped-members" aria-label={`${group.name || "未命名分组"}的标签`}>
+      {!group.collapsed && <div className="grouped-members" aria-label={t(tabs.language, `${groupName}的标签`, `Tabs in ${groupName}`)}>
         {members.map(renderTab)}
       </div>}
     </section>;
@@ -386,12 +388,12 @@ export function GroupedTabs(props: Props) {
     }
   }
 
-  return <section className="grouped-tabs" data-pibrowser-tab-view data-orientation={orientation} data-compact={slim || undefined} aria-label="标签页分组">
+  return <section className="grouped-tabs" data-pibrowser-tab-view data-orientation={orientation} data-compact={slim || undefined} aria-label={t(tabs.language, "标签页分组", "Tab Groups")}>
     <div
       className="grouped-list"
       ref={list}
       role="tablist"
-      aria-label="标签页"
+      aria-label={t(tabs.language, "标签页", "Tabs")}
       aria-orientation={orientation}
       onKeyDown={navigateTabs}
       onDragOver={(event) => {
@@ -414,8 +416,8 @@ export function GroupedTabs(props: Props) {
     </div>
     <TabTransitions items={tabs.items} listRef={list} />
     <div className="grouped-actions">
-      <button type="button" className="grouped-new-tab" aria-label="新建标签页" onClick={() => void tabs.create()}>
-        <TabIcon name="plus" size={16} />{!slim && orientation === "vertical" && <span>新标签页</span>}
+      <button type="button" className="grouped-new-tab" aria-label={t(tabs.language, "新建标签页", "New Tab")} onClick={() => void tabs.create()}>
+        <TabIcon name="plus" size={16} />{!slim && orientation === "vertical" && <span>{t(tabs.language, "新标签页", "New Tab")}</span>}
       </button>
     </div>
   </section>;

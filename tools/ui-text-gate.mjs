@@ -31,7 +31,7 @@ function textNodes(sourceFile) {
     let inTextCall = false;
     for (let ancestor = node; ancestor.parent; ancestor = ancestor.parent) {
       const call = ancestor.parent;
-      if (ts.isCallExpression(call) && call.expression.getText(sourceFile) === "t" && call.arguments[0] === ancestor) inTextCall = true;
+      if (ts.isCallExpression(call) && call.expression.getText(sourceFile) === "t" && call.arguments.includes(ancestor)) inTextCall = true;
     }
     if (ts.isJsxText(node)) {
       const text = node.getText(sourceFile);
@@ -43,7 +43,7 @@ function textNodes(sourceFile) {
         found.push({ kind: attribute ? "jsx-attribute" : "string", key: node.text, start: node.getStart(sourceFile), end: node.getEnd(), node });
       }
     } else if (ts.isTemplateExpression(node)) {
-      const text = node.getText(sourceFile);
+      const text = [node.head.text, ...node.templateSpans.map((span) => span.literal.text)].join("");
       if (hasZh(text) && !inTextCall) found.push({ kind: "template", key: text, start: node.getStart(sourceFile), end: node.getEnd(), node });
     }
     // A JSX element whose children are only text and {expressions} reads as one sentence.
@@ -68,17 +68,24 @@ function textNodes(sourceFile) {
 
 /** The Chinese texts of the renderer that are not written through t(): "file:line text", for the files
  * not listed in `pending`. */
-export function untranslated(pending = []) {
+export function untranslated(pending = [], directories = [join(root, "apps/desktop/src/renderer/src")]) {
   const failures = [];
-  for (const path of sources()) {
-    if (pending.some((name) => path.endsWith(name))) continue;
-    const source = readFileSync(path, "utf8");
-    const file = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true, path.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
-    const lines = source.split("\n");
-    for (const entry of textNodes(file)) {
-      const line = source.slice(0, entry.start).split("\n").length;
-      if (!lines[line - 1].includes("not-ui-text:")) failures.push(`${relative(root, path)}:${line} ${entry.key}`);
+  for (const directory of directories) {
+    for (const path of sources(directory)) {
+      if (pending.some((name) => path.endsWith(name))) continue;
+      const source = readFileSync(path, "utf8");
+      const file = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true, path.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+      const lines = source.split("\n");
+      for (const entry of textNodes(file)) {
+        const line = source.slice(0, entry.start).split("\n").length;
+        if (!lines[line - 1].includes("not-ui-text:")) failures.push(`${relative(root, path)}:${line} ${entry.key}`);
+      }
     }
   }
   return failures;
+}
+
+/** Bundled product plugins use the same bilingual-call contract through the SDK's t(language, zh, en). */
+export function untranslatedProductText() {
+  return untranslated([], ["plugin-sdk", "plugin-top-tabs", "plugin-vertical-tabs", "plugin-tab-groups"].map((name) => join(root, "packages", name, "src")));
 }

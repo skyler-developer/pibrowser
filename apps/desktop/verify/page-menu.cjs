@@ -56,13 +56,54 @@ async function main() {
       offeredName = basename(options.defaultPath);
       return { canceled: false, filePath: saveTarget };
     };
+    const requestedLocale = process.env.PI_BROWSER_VERIFY_UI_LANGUAGE;
+    if (requestedLocale) app.getLocale = () => requestedLocale;
     await import("../out/main/index.js");
     await until("browser shell", () => BrowserWindow.getAllWindows().length > 0);
     const window = BrowserWindow.getAllWindows()[0];
     const js = (fn, ...args) => window.webContents.executeJavaScript(`(${fn})(...${JSON.stringify(args)})`);
+    const launchZh = app.getLocale().toLowerCase().startsWith("zh");
+    const expected = launchZh
+      ? { tab: "新标签页", newTab: "新建标签页", tabs: "标签页", history: "历史记录", permission: "权限模式", modes: ["本地", "对话"], goal: "目标模式", send: "发送", suggestionLabels: ["总结", "解释", "润色"], suggestions: ["阅读当前网页，提炼核心主旨、3–5 个关键要点与结论或建议。", "用通俗语言解释当前选区或页面，拆解术语、举例并补充背景。", "纠正错别字、标点和语法，优化结构与表达，同时保持原意。"] }
+      : { tab: "New Tab", newTab: "New Tab", tabs: "Tabs", history: "History", permission: "Permission mode", modes: ["Local", "Chat"], goal: "Goal mode", send: "Send", suggestionLabels: ["Summarize", "Explain", "Polish"], suggestions: ["Read the current page and summarize its main idea, 3–5 key points, and any conclusions or recommendations.", "Explain the current selection or page in plain language, clarify its terms, give examples, and add useful background.", "Correct typos, punctuation, and grammar, improve structure and readability, and preserve the original meaning."] };
+    await until("localized tab strip and new-tab title", async () => {
+      const view = await js(() => ({
+        title: document.querySelector('[role="tab"]')?.getAttribute("aria-label"),
+        newTab: document.querySelector(".tab-new")?.getAttribute("aria-label"),
+        tabs: document.querySelector(".tabstrip")?.getAttribute("aria-label"),
+        permission: document.querySelector(".mode-pills")?.getAttribute("aria-label"),
+        modes: [...document.querySelectorAll(".mode-pills button")].map((button) => button.getAttribute("aria-label")),
+        goal: document.querySelector(".goal-pill")?.getAttribute("aria-label"),
+        send: document.querySelector(".send")?.getAttribute("aria-label"),
+      }));
+      return view.title === expected.tab && view.newTab === expected.newTab && view.tabs === expected.tabs
+        && view.permission === expected.permission && JSON.stringify(view.modes) === JSON.stringify(expected.modes)
+        && view.goal === expected.goal && view.send === expected.send;
+    });
+    const history = await js(() => window.piBrowser.tabs.create("pibrowser://history"));
+    await until("localized internal-page title", async () => {
+      const titles = await js(() => window.piBrowser.tabs.list());
+      return titles.find((tab) => tab.id === history.id)?.title === expected.history;
+    });
+    await js((id) => window.piBrowser.tabs.close(id), history.id);
     const tab = await js((target) => window.piBrowser.tabs.create(target), url);
     await until("fixture page loads", () => webContents.getAllWebContents().some((contents) => contents.getURL() === url && !contents.isLoadingMainFrame()));
     const contents = webContents.getAllWebContents().find((candidate) => candidate.getURL() === url);
+    await js(() => {
+      if (document.querySelector("#agent-sidebar")?.hidden) return window.piBrowser.shell.togglePanel(false);
+      return undefined;
+    });
+    await js(() => window.piBrowser.agent.setMode("chat"));
+    await until("localized chat suggestion labels and previews", async () => {
+      const suggestions = await js(() => ({
+        labels: [...document.querySelectorAll(".agent-suggestion-label")].map((node) => node.textContent),
+        previews: [...document.querySelectorAll(".agent-suggestion-prompt")].map((node) => node.textContent),
+        cards: [...document.querySelectorAll(".agent-suggestion-card-prompt")].map((node) => node.textContent),
+      }));
+      return JSON.stringify(suggestions.labels) === JSON.stringify(expected.suggestionLabels)
+        && JSON.stringify(suggestions.previews) === JSON.stringify(expected.suggestions)
+        && JSON.stringify(suggestions.cards) === JSON.stringify(expected.suggestions);
+    });
 
     /** A real right-click at a point of the fixture; returns the menu it opened, as "items / | / items". */
     const rightClick = async (x, y, expectedId) => {
@@ -94,7 +135,6 @@ async function main() {
     // The items in both UI languages: the browser's locale decides which one is shown.
         // The application menu is built once, at launch, in the locale the browser runs in.
     const launchLabels = Menu.getApplicationMenu().items.map((item) => item.label);
-    const launchZh = originalGetLocale.call(app).toLowerCase().startsWith("zh");
     for (const name of launchZh ? ["文件", "编辑", "查看", "历史记录", "书签", "窗口"] : ["File", "Edit", "View", "History", "Bookmarks", "Window"]) {
       assert(launchLabels.includes(name), `the application menu follows the browser locale`);
     }
@@ -157,7 +197,7 @@ async function main() {
     click((await rightClick(500, 400, "")).menu, "Inspect");
     await until("Inspect opens the page's devtools", () => contents.isDevToolsOpened());
     contents.closeDevTools();
-    console.log("page menu verification passed");
+    console.log(`page menu verification passed (${launchZh ? "zh-CN" : "en-US"} startup)`);
   } finally {
     app.getLocale = originalGetLocale;
     Menu.prototype.popup = originalPopup;

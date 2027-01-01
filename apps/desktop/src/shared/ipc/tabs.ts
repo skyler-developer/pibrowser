@@ -4,15 +4,15 @@
 import { translationSectionForUrl } from "../translation";
 
 export const INTERNAL_PAGES = {
-  settings: { url: "pibrowser://settings", title: "设置" },
-  downloads: { url: "pibrowser://downloads", title: "下载记录" },
-  history: { url: "pibrowser://history", title: "历史记录" },
-  extensions: { url: "pibrowser://extensions", title: "Chrome 扩展" },
-  "task-group": { url: "pibrowser://task-group", title: "任务组" },
-  projects: { url: "pibrowser://projects", title: "我的项目" },
-  "scheduled-tasks": { url: "pibrowser://scheduled-tasks", title: "定时任务" },
-  translation: { url: "pibrowser://translation", title: "翻译选项" },
-  "quick-translate": { url: "pibrowser://quick-translate", title: "快速翻译" },
+  settings: { url: "pibrowser://settings", title: "设置", titleEn: "Settings" },
+  downloads: { url: "pibrowser://downloads", title: "下载记录", titleEn: "Downloads" },
+  history: { url: "pibrowser://history", title: "历史记录", titleEn: "History" },
+  extensions: { url: "pibrowser://extensions", title: "Chrome 扩展", titleEn: "Chrome Extensions" },
+  "task-group": { url: "pibrowser://task-group", title: "任务组", titleEn: "Task Group" },
+  projects: { url: "pibrowser://projects", title: "我的项目", titleEn: "My Projects" },
+  "scheduled-tasks": { url: "pibrowser://scheduled-tasks", title: "定时任务", titleEn: "Scheduled Tasks" },
+  translation: { url: "pibrowser://translation", title: "翻译选项", titleEn: "Translation options" },
+  "quick-translate": { url: "pibrowser://quick-translate", title: "快速翻译", titleEn: "Quick translate" },
 } as const;
 
 export type InternalPage = keyof typeof INTERNAL_PAGES;

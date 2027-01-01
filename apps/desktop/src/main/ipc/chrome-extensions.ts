@@ -8,6 +8,7 @@ import { IPC } from "../../shared/ipc";
 import { type Shell } from "../shell";
 import { perWindowFor, mainFrameShell } from "./window";
 import type { ShellApp } from "../index";
+import { t } from "../ui-text";
 
 /** What this channel group needs from the shell. */
 export type ChromeExtensionsIpcHost = Pick<ShellApp, "readyExtensionHost" | "shellFor">;
@@ -17,7 +18,7 @@ export function registerChromeExtensionsIpc(shellApp: ChromeExtensionsIpcHost): 
   const pluginWindow = (event: Electron.IpcMainInvokeEvent) => mainFrameShell(shellApp, event);
   const extensionWindow = (event: Electron.IpcMainInvokeEvent): Shell => {
     const owner = pluginWindow(event);
-    if (owner.temporary) throw new Error("临时窗口不加载或管理 Chrome 扩展");
+    if (owner.temporary) throw new Error(t("临时窗口不加载或管理 Chrome 扩展", "Temporary windows do not load or manage Chrome extensions"));
     return owner;
   };
   ipcMain.handle(IPC.CHROME_EXTENSIONS_VIEW, async (event) => {
@@ -29,7 +30,7 @@ export function registerChromeExtensionsIpc(shellApp: ChromeExtensionsIpcHost): 
   ipcMain.handle(IPC.CHROME_EXTENSIONS_INSTALL, async (event) => {
     const owner = extensionWindow(event);
     const selected = await dialog.showOpenDialog(owner.win, {
-      title: "安装 Chrome 扩展：选择包含 manifest.json 的目录",
+      title: t("安装 Chrome 扩展：选择包含 manifest.json 的目录", "Install Chrome extension: select a directory containing manifest.json"),
       properties: ["openDirectory"],
     });
     const path = selected.filePaths[0];
@@ -40,7 +41,7 @@ export function registerChromeExtensionsIpc(shellApp: ChromeExtensionsIpcHost): 
   });
   ipcMain.handle(IPC.CHROME_EXTENSIONS_ENABLE, async (event, id: unknown, enabled: unknown) => {
     extensionWindow(event);
-    if (typeof enabled !== "boolean") throw new Error("扩展启用状态必须是布尔值");
+    if (typeof enabled !== "boolean") throw new Error(t("扩展启用状态必须是布尔值", "The extension enabled state must be a boolean"));
     const host = await shellApp.readyExtensionHost();
     await host.setEnabled(id, enabled);
     return host.view(true);

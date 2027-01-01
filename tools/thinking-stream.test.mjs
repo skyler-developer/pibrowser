@@ -13,7 +13,7 @@ register("./ts-resolve.mjs", import.meta.url);
 // conversations.ts subscribes to window.piBrowser.agent.onEvent at module scope; stub the surface so
 // the test feeds the events itself and the store never depends on a preload being present.
 const listeners = [];
-globalThis.window = { piBrowser: { agent: { onEvent: (listener) => { listeners.push(listener); return () => {}; } } } };
+globalThis.window = { piBrowserUiLanguage: "zh", piBrowser: { agent: { onEvent: (listener) => { listeners.push(listener); return () => {}; } } } };
 
 const { ConversationStore } = await import("../apps/desktop/src/renderer/src/conversations.ts");
 const { entriesFor, replayEntries } = await import("../apps/desktop/src/renderer/src/agent-entries.ts");
