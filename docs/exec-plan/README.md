@@ -45,7 +45,6 @@ exec-plan/
 进行中（`active/`）：
 
 
-- [Chrome 扩展 Top 20、双端商店验收与安全更新](active/2027-01-01-chrome-extension-readiness.md)：20 个真实 MV3 条目在 macOS 已完成安装、探针、重启与卸载；权限不变的自动更新、权限扩大复核、失败回滚与停用更新已实现并通过确定性回归。Windows 双端 CI 已建立，待执行。
 - [外部 Agent 后端：面板会话连接本机 Codex / Claude Code](active/2026-12-27-external-agent-backend.md)：ADR 0040 已采纳；阶段 A–F 全部落地（`packages/external-agent` 契约与注册表、Codex 适配器、Claude Code 适配器 + 回环 MCP 网关、agent-core 接线、面板与设置页、通用 ACP 适配器 + dsh），阶段 G 进行中：各轮独立 CR 的问题除 §12 挂账的两项（全局焦点环 CSS 范围、重新加载按钮的悬停提示入口）外已修完，Windows 替身端到端验证已通过（真实外部 CLI 与账号回合仍待），余项是真实账号回合与评测复跑。
 - [外部 Agent 接入：CLI 与 Skill 分发](active/2026-12-15-external-agent-cli.md)：ADR 0028 已采纳；A–F 全部落地（协议、控制面、`packages/cli`、任务接线、Skill 包与设置开关），单测 250 全绿、`verify:external-cli` 端到端 PASS、真机外部 Agent 验收 10/10 pass；余项见计划 §12 待办遗留。
 - [壳层原生弹窗对 Agent 可见性](active/2026-12-20-native-prompts-agent-visibility.md)：ADR 0036 实施完成，两轮 CR 与提交完成；评测用例集复跑延后补跑（待评测实例空出）。
@@ -82,6 +81,8 @@ exec-plan/
 - [标签页接口日志](completed/2026-11-30-network-log.md)：真实模型排查提示词未实跑。
 
 已完成（`completed/`）：[Windows 全仓兼容性审计与修复](completed/2026-12-24-windows-compatibility.md)（2027-01-01 Windows 实机完成安装包、WCO、PowerShell、DPAPI 与 `viaCli` 验收，并修复地址栏后台标签焦点回弹、划词翻译卡片尺寸、窄窗口竖栏顶栏布局及验证/评测脚本的 Windows 兼容问题）、[会话中途切换模式](completed/2026-12-15-session-mode-switch.md)（ADR 0020 决策 2 修订：模式可在任务间隙切换并即时作用于下一条任务；2026-12-19 归档）、[任务页关闭免询问与视口改写（任务页 CDP）](completed/2026-12-15-task-page-close-unload.md)（宿主统一改写视口模拟并在任务域内免原生确认关闭；两轮 CR 通过，`verify:task-browser` 与 replay-check 全绿）、[外部 CLI P1/P2 稳定性与效率优化](completed/2026-12-16-cli-p1-p2-optimization.md)（隐藏任务页视口、popup `openerId`、`writeArtifact` 与动态 import、orphan rejection 防护、轻量 `diagnose`；CR 通过）、[源页 CDP 分段诊断与标签清单解队列](completed/2026-12-16-source-cdp-trace-and-inventory.md)（独立宿主清单、分段 trace 与两轮 CR 完成；后续压力复现已定位并修复逻辑连接缺少既有 Runtime execution context 的问题）、[AI 全功能 UI / 交互走查与 Tabbit 对齐](completed/2026-12-09-ai-full-walkthrough.md)、[旧数据兼容清理与设计债清理](completed/2026-12-20-legacy-compat-and-design-debt.md)（三批兼容删除与设计债重构、第二次审计清理完成，验证全绿、两轮 CR 通过；2026-12-29 归档）、[图片粘贴](completed/2026-12-06-composer-image-paste.md)、[扩展弹窗修复](completed/2026-12-05-extension-popup-invisible.md) 等；[面板 v1 设计](completed/2026-11-29-agent-panel-ui-polish-design.md) 和 [REPL 交接稿](completed/2026-12-07-local-mode-repl-handoff.md) 是历史附件。
+
+- [Chrome 扩展 Top 20、双端商店验收与安全更新](completed/2027-01-01-chrome-extension-readiness.md)：macOS 与 Windows 20/20 通过，自动更新与权限复核、失败回滚及停用边界完成；2027-01-01 归档。
 
 ## 更新节奏
 

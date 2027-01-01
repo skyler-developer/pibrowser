@@ -21,7 +21,7 @@
 
 ## 实测记录
 
-以下结果来自 macOS 上的官方 Chrome 应用商店和本地测试网页。验证从「三点菜单 → 扩展 → 管理 Chrome 扩展」打开商店，安装走与 Chrome 导入相同的官方 CRX 下载与权限确认路径；每个扩展还经过统一重启恢复和卸载。Windows 使用同一驱动，尚待实机或 CI 实测。
+以下结果来自 macOS 与 Windows 上的官方 Chrome 应用商店和本地测试网页。验证从「三点菜单 → 扩展 → 管理 Chrome 扩展」打开商店，安装走与 Chrome 导入相同的官方 CRX 下载与权限确认路径；每个扩展还经过统一重启恢复和卸载。macOS 使用本机与 CI，Windows 使用 GitHub Actions 同一驱动验收（[CI run 53173055291](https://github.com/skyler-developer/pibrowser/actions/runs/53173055291)），两端均为 20/20 通过。
 
 | 扩展 | 本次版本 | 已验证的核心路径 |
 |---|---|---|
@@ -56,7 +56,7 @@
 - 上游兼容层不是完整 Chromium。快捷键分发、原生消息、侧边栏、开发者工具面板、部分用户脚本与密码管理器能力需要逐项验证。
 - 真实扩展可能打印未知权限或 CSP 警告。只有核心路径通过时才记录为对应能力可用，警告本身不被隐藏或视为全量兼容。
 - 从 Chrome 导入扩展列表已实现（2026-12-13，[ADR 0026](../adr/0026-chrome-import-and-bookmark-folders.md)）：商店扩展按 ID 重新下载安装，本地目录中的扩展复制安装，每个扩展安装前仍显示与手动安装相同的权限确认；Chrome 内置、由组织管理、已停用、Manifest V2 和找不到文件的扩展不导入，导入报告逐条说明原因。扩展的设置与数据不随扩展迁移。
-- 尚未实现 Chrome 密码导入、云同步和多 profile。Top 20 已完成 macOS 真实验收；Windows 同组验收尚待执行。
+- 尚未实现 Chrome 密码导入、云同步和多 profile。Top 20 已完成 macOS 与 Windows 真实验收；通过范围仍以上述固定探针为限。
 - 扩展弹窗在 Electron 上可能收不到首选尺寸事件，兼容补丁会在事件未到达时测量内容并显示弹窗。商店验证覆盖 Dark Reader 在 macOS 上从三点菜单打开弹窗的路径。见 [弹窗修复归档](../exec-plan/completed/2026-12-05-extension-popup-invisible.md)。
 
 ## 验证

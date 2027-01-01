@@ -1,6 +1,6 @@
 # Chrome 扩展 Top 20、双端商店验收与安全更新
 
-- 状态：进行中（2027-01-01 立项）
+- 状态：已完成（2027-01-01；双端 Top 20、自动更新与独立 CR 均完成）
 - 对应范围：PRD §5.6 的 Top 20 首版验收，以及源码地图中「保留审批与回滚后再启用自动更新」的边界
 
 ## 目标
@@ -36,3 +36,11 @@
 - `verify:extensions` 保持确定性夹具通过，新增更新场景验证不停用旧包直到新包可用。
 - `verify:extensions:store` 产出 20 个条目的独立结果；任一失败明确报告，不把跳过计为通过。
 - 两端记录实际版本与探针结果，报告不含 Cookie、登录态或用户私有数据。
+
+## 结果与复盘
+
+- 20 个真实 MV3 扩展在 macOS 本机与 Windows CI 均完成安装、逐项探针、统一重启恢复和卸载；Windows 报告为 20/20，`restartRestored`、`storeUninstall` 均为 true（CI run 53173055291）。
+- 自动更新只在实际 manifest 未新增权限时提交；权限扩大复核在重复检查后仍保留，旧版加载 / 写盘失败回滚与停用不运行均有确定性回归。
+- Windows 首次验收暴露 Chromium 退出前清理 profile 的文件锁，已改为父进程等待 Electron 退出后清理。商店 action 探针保留失败诊断，不把重试或跳过算作通过。
+- Node 24 全量 793 项测试（790 通过、3 平台跳过）、typecheck、lint、离线扩展、更新事务、完整 UI 与双端商店验收通过；提交前独立 CR 的阻塞与重要问题均已修复并复审。
+- 长期事实已回写 `ARCHITECTURE.md`、`DESIGN.md`、PRD §5.6 / §10 第 103 项、ADR 0043 与 `docs/reference/chrome-extensions.md`；后续按需从 `ci.yml` 手动复跑双端验收集。
