@@ -20,7 +20,7 @@ class TabbitCapture:
                     "id": flow.id,
                     "method": flow.request.method,
                     "url": flow.request.pretty_url[:300],
-                    "body": flow.request.get_text(strict=False)[:200000],
+                    "body": flow.request.get_text(strict=False)[:1000000],
                 })
             else:
                 _log("req", {"id": flow.id, "method": flow.request.method, "url": flow.request.pretty_url[:300]})
@@ -32,7 +32,7 @@ class TabbitCapture:
             mime = flow.response.headers.get("content-type", "")
             body = None
             if "local-agent-runtime" in flow.request.pretty_url or "event-stream" in mime:
-                body = flow.response.get_text(strict=False)[:200000]
+                body = flow.response.get_text(strict=False)[:1000000]
             _log("resp", {
                 "id": flow.id,
                 "status": flow.response.status_code,
