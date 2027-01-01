@@ -179,8 +179,9 @@ async function orchestrate() {
 
 if (process.versions.electron) {
   const { app } = require("electron");
-  const profile = process.argv[process.argv.indexOf("--profile") + 1];
-  assert(profile, "an Electron verification profile is required");
+  const profileIndex = process.argv.indexOf("--profile");
+  assert(profileIndex > 0 && process.argv[profileIndex + 1], "an Electron verification profile is required");
+  const profile = process.argv[profileIndex + 1];
   app.whenReady().then(() => main(profile)).then(() => app.exit(0), (error) => { console.error(error); app.exit(1); });
 } else {
   orchestrate().catch((error) => { console.error(error); process.exitCode = 1; });

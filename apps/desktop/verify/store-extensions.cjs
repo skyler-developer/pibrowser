@@ -271,7 +271,18 @@ async function runStage(stage, profile, baseUrl) {
 
       const menu = await openExtensionsMenu(darkPage);
       const selector = `[data-extension-action="${EXTENSIONS.darkReader}"]`;
-      await until("Dark Reader menu action", () => menu.executeJavaScript(`Boolean(document.querySelector(${JSON.stringify(selector)}))`));
+      try {
+        await until("Dark Reader menu action", () => menu.executeJavaScript(`Boolean(document.querySelector(${JSON.stringify(selector)}))`));
+      } catch (error) {
+        const installed = await entry(EXTENSIONS.darkReader);
+        const state = await menu.executeJavaScript(`(async () => ({
+          text: document.body.innerText,
+          bridge: typeof globalThis.browserAction,
+          state: await globalThis.browserAction?.getState("persist:pibrowser-main").catch((error) => String(error)),
+        })())`).catch((diagnosticError) => String(diagnosticError));
+        console.error("Dark Reader action diagnostics:", JSON.stringify({ installed, state }));
+        throw error;
+      }
       await clickMenuItem(menu, selector);
       await until("Dark Reader native popup", () => BrowserWindow.getAllWindows().some((win) =>
         win.webContents.getURL().startsWith(`chrome-extension://${EXTENSIONS.darkReader}/`) && win.isVisible()));
