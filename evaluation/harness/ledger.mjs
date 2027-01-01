@@ -8,7 +8,7 @@
 // --against is compared with that baseline's run file, and the verdict is computed and printed.
 import { execSync } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { aggregateRun, compareRuns, compareStatistics, readRunFile, unresolvedBlocks } from "./lib.mjs";
 
 const EVAL = join(import.meta.dirname, "..");
@@ -92,7 +92,7 @@ if (command === "add" && target) {
     id: `L-${String(existing.length + 1).padStart(3, "0")}`,
     at: new Date().toISOString(),
     commit,
-    run: target.split("/").pop(),
+    run: basename(target),
     repeats: summary.minRepeats,
     passes: summary.passes,
     runs: summary.runs,
