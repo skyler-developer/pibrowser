@@ -365,6 +365,24 @@ test("a live iframe whose Service Worker bypass fails still gives the task page 
   }
 });
 
+test("a task page whose task finishes while it is being created is closed, not left blank", async () => {
+  let finishCreate;
+  const calls = [];
+  const tabs = {
+    tab: () => undefined,
+    createTaskTab: () => new Promise((resolve) => { finishCreate = resolve; }),
+    releaseTaskTab: (id) => calls.push(["release", id]),
+    closeTaskPage: (id) => calls.push(["close", id]),
+  };
+  const browser = new TaskBrowser(tabs, null, () => [], () => () => {});
+  const opening = browser.openInitialPage();
+  assert.equal(typeof finishCreate, "function", "the page creation started");
+  browser.finish();
+  finishCreate({ id: "tab-9" });
+  await opening;
+  assert.deepEqual(calls, [["close", "tab-9"]], "the blank page is closed instead of handed to the user");
+});
+
 test("a source connection refused while the original tab loads is not poisoned", async () => {
   // The worker keeps one connection for the whole run, so a setup refusal must not be replayed
   // to every later command: the first browser_js may arrive while the user's page is still loading.

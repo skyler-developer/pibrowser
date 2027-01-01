@@ -45,6 +45,11 @@ function claimTabId(claim: string): string | undefined {
   return match ? `tab-${match[1]}` : undefined;
 }
 
+/** The text of a thrown value, so a rejection that is not an Error still names the failure. */
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
 /** Public CDP subset for Playwright, rooted in WebContents already owned by this task. No browser
  * socket is forwarded: commands not explicitly handled at the root cannot reach Chromium. */
 export class TaskBrowser {
@@ -342,7 +347,7 @@ export class TaskBrowser {
       reply({ result });
     } catch (error) {
       if (active.scope === "source") this.trace({ stage: "host.command", phase: "error", commandId: command.id, method: command.method, durationMs: Date.now() - startedAt });
-      reply({ error: { message: (error as Error).message } });
+      reply({ error: { message: errorMessage(error) } });
     }
   }
 
@@ -923,7 +928,7 @@ export class TaskBrowser {
         contents.debugger.attach("1.3");
       } catch (error) {
         cleanup();
-        throw new Error(`The task page could not be attached for its browser policy: ${(error as Error).message}`);
+        throw new Error(`The task page could not be attached for its browser policy: ${errorMessage(error)}`);
       }
     }
     const release = () => {
@@ -993,7 +998,7 @@ export class TaskBrowser {
           claimed.push({ claim, tabId, url: this.tabs.tab(tabId)?.view.webContents?.getURL() ?? "" });
         }
       } catch (error) {
-        refused.push({ claim, reason: (error as Error).message });
+        refused.push({ claim, reason: errorMessage(error) });
       }
     }
     if (claimed.length > 0) this.implicitPageDeferred = true;
@@ -1015,7 +1020,9 @@ export class TaskBrowser {
     // know its conversation yet, bindConversation stamps those pages once it lands.
     if (this.conversation) this.tabs.setTaskGroup(tab.id, this.conversation);
     if (this.released) {
-      this.tabs.releaseTaskTab(tab.id);
+      // The page was not yet in `targets` when the task finished, so finish() could not close it:
+      // a blank page left behind is a tab the user can neither claim nor use.
+      this.tabs.closeTaskPage(tab.id);
       throw new Error("Task browser has finished");
     }
     const registered = this.tabs.tab(tab.id);

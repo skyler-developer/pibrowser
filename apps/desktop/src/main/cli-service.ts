@@ -120,14 +120,17 @@ export class CliService {
       this.rejectOversizedFrame(state);
       return;
     }
+    let start = 0;
     let index: number;
-    while ((index = state.buffer.indexOf("\n")) >= 0) {
-      if (index > MAX_FRAME_CHARS) {
+    while ((index = state.buffer.indexOf("\n", start)) >= 0) {
+      if (index - start > MAX_FRAME_CHARS) {
         this.rejectOversizedFrame(state);
         return;
       }
-      const line = state.buffer.slice(0, index);
-      state.buffer = state.buffer.slice(index + 1);
+      const line = state.buffer.slice(start, index);
+      // One offset for the whole chunk: dropping each frame with a fresh slice would copy the
+      // rest of the buffer once per frame.
+      start = index + 1;
       if (!line.trim()) continue;
       let frame: CliFrame;
       try {
@@ -142,6 +145,7 @@ export class CliService {
       }
       this.dispatch(state, frame);
     }
+    state.buffer = state.buffer.slice(start);
     if (state.buffer.length > MAX_FRAME_CHARS) this.rejectOversizedFrame(state);
   }
 
@@ -193,7 +197,7 @@ export class CliService {
       if ("claims" in frame) validateClaims(frame.claims);
       if (frame.command === "nodejs") validateEffect(frame.effect, frame.requestId);
     } catch (error) {
-      this.write(state, { type: "response", id: frame.id, ok: false, error: "CLI_INVALID_ARGUMENT", message: (error as Error).message });
+      this.write(state, { type: "response", id: frame.id, ok: false, error: "CLI_INVALID_ARGUMENT", message: error instanceof Error ? error.message : String(error) });
       return;
     }
     void this.options.delegate

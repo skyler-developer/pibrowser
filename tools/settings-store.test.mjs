@@ -13,7 +13,7 @@ import { test } from "node:test";
 // settings.ts imports the shared history-column module extensionless (the app bundler resolves it);
 // plain Node needs the hook to retry with a .ts suffix, so this import stays dynamic.
 register("./ts-resolve.mjs", import.meta.url);
-const { SettingsStore, resolveAgentProvider } = await import("../apps/desktop/src/main/settings.ts");
+const { SettingsStore, loadDevEnv, resolveAgentProvider } = await import("../apps/desktop/src/main/settings.ts");
 
 /** Base64 stand-in for keychain encryption: reversible and enough to prove isolation. */
 const fakeEncryption = {
@@ -362,4 +362,18 @@ test("a save that expects a different stored Agent backend is refused instead of
   // A malformed expectation is refused before anything is written.
   assert.throws(() => store.update(other, { agentBackend: "" }, { agentBackend: "codex --yolo" }), /无效的 Agent 后端/u);
   assert.equal(store.load().agentBackend, "dsh");
+});
+
+test("the repo .env is read by a development run only, never by a packaged build", () => {
+  const dir = mkdtempSync(join(tmpdir(), "pibrowser-dev-env-"));
+  writeFileSync(join(dir, ".env"), "PIBROWSER_DEV_ENV_PROBE=from-file\n");
+  try {
+    loadDevEnv({ getAppPath: () => dir, isPackaged: true });
+    assert.equal(process.env.PIBROWSER_DEV_ENV_PROBE, undefined, "a packaged build ignores a .env beside its resources");
+    loadDevEnv({ getAppPath: () => dir, isPackaged: false });
+    assert.equal(process.env.PIBROWSER_DEV_ENV_PROBE, "from-file", "a development run reads the repo .env");
+  } finally {
+    delete process.env.PIBROWSER_DEV_ENV_PROBE;
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

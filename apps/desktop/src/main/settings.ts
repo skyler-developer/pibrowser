@@ -505,8 +505,11 @@ export class SettingsStore {
   }
 }
 
-/** Development convenience: the repo's .env, so `pnpm dev` works before the settings page is visited. */
-export function loadDevEnv(app: { getAppPath(): string }): void {
+/** Development convenience: the repo's .env, so `pnpm dev` works before the settings page is visited.
+ * A packaged build skips it: there the app path sits inside the bundle, where a `.env` beside the
+ * resources would let any local file inject environment such as API keys into the main process. */
+export function loadDevEnv(app: { getAppPath(): string; isPackaged: boolean }): void {
+  if (app.isPackaged) return;
   const candidates = [join(app.getAppPath(), ".env"), join(app.getAppPath(), "../../.env")];
   for (const file of candidates) {
     if (existsSync(file)) {

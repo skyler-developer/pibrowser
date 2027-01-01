@@ -572,7 +572,7 @@ export class BrowserRepl {
         }
       });
     } catch (error) {
-      return { ...emptyBrowserEvidence(), status: "error", message: (error as Error).message };
+      return { ...emptyBrowserEvidence(), status: "error", message: error instanceof Error ? error.message : String(error) };
     }
   }
 

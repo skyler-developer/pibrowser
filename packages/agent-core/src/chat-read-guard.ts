@@ -3,8 +3,9 @@
 // (ADR 0008, ADR 0025). Without this guard a page-injected prompt could read local files and send
 // them out through a navigation URL. Only files under the window's two log directories are opened.
 
+import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, join, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ExtensionFactory } from "@earendil-works/pi-coding-agent";
 
@@ -40,6 +41,26 @@ function comparisonKey(path: string): string {
   return process.platform === "win32" ? resolved.toLowerCase() : resolved;
 }
 
+/** Resolves a path through the symlinks of its existing prefix: a link inside the log directory
+ * cannot point the read tool at a file outside it, and a file that does not exist yet is judged
+ * where its directory really is. */
+function canonicalPath(path: string): string {
+  let current = resolve(path);
+  const tail: string[] = [];
+  for (;;) {
+    try {
+      const real = realpathSync(current);
+      return tail.length > 0 ? join(real, ...tail.reverse()) : real;
+    } catch {
+      // Nothing exists past the parent, so the names below it decide where the path lands.
+      const parent = dirname(current);
+      if (parent === current) return resolve(path);
+      tail.push(basename(current));
+      current = parent;
+    }
+  }
+}
+
 /** True when `file` is `dir` or inside it. */
 export function isInsideDirectory(dir: string, file: string): boolean {
   const root = comparisonKey(dir);
@@ -63,7 +84,9 @@ export function createChatReadGuard(options: ChatReadGuardOptions): ExtensionFac
       const raw: unknown = event.input.path;
       if (typeof raw !== "string") return WITHHELD;
       const target = resolveReadTarget(raw, options.cwd());
-      if (options.allowedDirs().some((dir) => isInsideDirectory(dir, target))) return undefined;
+      // Compare where the paths really lead, not only their names: pi's read follows a symlink
+      // placed inside a log directory to whatever file it names.
+      if (options.allowedDirs().some((dir) => isInsideDirectory(canonicalPath(dir), canonicalPath(target)))) return undefined;
       return WITHHELD;
     });
   };

@@ -89,12 +89,14 @@ function fakeProvider(behaviour = {}) {
         },
         async steer(text) {
           state.steers.push(text);
+          if (behaviour.steerThrow) throw new Error("steer failed");
           return behaviour.steerRefuse !== true;
         },
         async interrupt() {
           state.interrupts += 1;
           pending?.();
           pending = null;
+          if (behaviour.interruptThrow) throw new Error("interrupt failed");
         },
         resumeCursor: () => cursor,
         async dispose() {
@@ -144,6 +146,21 @@ function promptMessage(overrides = {}) {
 
 function eventsOf(events, kind) {
   return events.map((entry) => entry.event).filter((event) => event.kind === kind);
+}
+
+/** Runs `body` behind an unhandled-rejection listener so a rejection that escapes the runner fails
+ * the test's own assertion instead of crashing the file. */
+async function rejectionsFrom(body) {
+  const rejections = [];
+  const onRejection = (reason) => rejections.push(reason);
+  process.on("unhandledRejection", onRejection);
+  try {
+    await body();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  } finally {
+    process.off("unhandledRejection", onRejection);
+  }
+  return rejections;
 }
 
 test("host: streams map onto panel events and the turn's answer settles last", () => {
@@ -515,6 +532,97 @@ test("runner: a follow-up steers the running turn or is refused", async () => {
     assert.equal(runner.steer({ type: "steer", requestId: 8, promptId: 1, queueId: "q2", conversation: sessionFile, text: "too late" }), true);
     assert.equal(sent.find((message) => message.type === "steer.result" && message.requestId === 8).ok, false);
     assert.equal(runner.steer({ type: "steer", requestId: 9, promptId: 1, queueId: "q3", conversation: join(deps.agentDir, "nope.jsonl"), text: "x" }), false);
+  } finally {
+    unregisterProvider("fake");
+  }
+});
+
+test("runner: a steer the backend refuses with an error is reported as not taken", async (t) => {
+  const warn = t.mock.method(console, "warn", () => {});
+  const { adapter } = fakeProvider({ hang: true, steerThrow: true });
+  registerProvider(adapter);
+  const { sent, events, deps } = runnerDeps();
+  const runner = createExternalSessionRunner(deps);
+  try {
+    const running = runner.prompt(promptMessage());
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    const sessionFile = eventsOf(events, "session")[0].sessionFile;
+    assert.equal(runner.steer({ type: "steer", requestId: 21, promptId: 1, queueId: "q", conversation: sessionFile, text: "again" }), true);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.deepEqual(sent.find((message) => message.type === "steer.result" && message.requestId === 21), { type: "steer.result", requestId: 21, ok: false, error: "这条消息没有加入当前轮次" });
+    assert.equal(eventsOf(events, "steered").length, 0, "a refused follow-up never shows as steered");
+    assert.equal(warn.mock.callCount(), 1, "the backend's error is logged");
+    runner.cancel(1);
+    await running;
+  } finally {
+    unregisterProvider("fake");
+  }
+});
+
+test("runner: a steer result that cannot reach a closed host rejects nothing", async (t) => {
+  const warn = t.mock.method(console, "warn", () => {});
+  const { adapter } = fakeProvider({ hang: true });
+  registerProvider(adapter);
+  const { events, deps } = runnerDeps({ send: (message) => { if (message.type === "steer.result") throw new Error("host gone"); } });
+  const runner = createExternalSessionRunner(deps);
+  try {
+    const rejections = await rejectionsFrom(async () => {
+      const running = runner.prompt(promptMessage());
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      const sessionFile = eventsOf(events, "session")[0].sessionFile;
+      assert.equal(runner.steer({ type: "steer", requestId: 22, promptId: 1, queueId: "q", conversation: sessionFile, text: "again" }), true);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      assert.equal(eventsOf(events, "steered").length, 1, "the follow-up still reaches the running turn");
+      assert.equal(warn.mock.callCount(), 1, "the undelivered result is logged");
+      runner.cancel(1);
+      await running;
+    });
+    assert.deepEqual(rejections, [], "the undelivered result never rejects unhandled");
+  } finally {
+    unregisterProvider("fake");
+  }
+});
+
+test("runner: a failing interrupt settles the turn instead of rejecting unhandled", async (t) => {
+  const warn = t.mock.method(console, "warn", () => {});
+  const { adapter } = fakeProvider({ hang: true, interruptThrow: true });
+  registerProvider(adapter);
+  const { cancelled, events, deps } = runnerDeps();
+  const runner = createExternalSessionRunner(deps);
+  try {
+    const rejections = await rejectionsFrom(async () => {
+      const running = runner.prompt(promptMessage());
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      cancelled.add(1);
+      runner.cancel(1);
+      await running;
+    });
+    assert.equal(eventsOf(events, "cancelled").length, 1, "the turn still settles as cancelled");
+    assert.equal(warn.mock.callCount(), 1, "the failed interrupt is logged");
+    assert.deepEqual(rejections, [], "the failed interrupt does not escape as an unhandled rejection");
+  } finally {
+    unregisterProvider("fake");
+  }
+});
+
+test("runner: a release notice that cannot reach a closed host rejects nothing", async (t) => {
+  const warn = t.mock.method(console, "warn", () => {});
+  const { adapter, state } = fakeProvider({ hang: true });
+  registerProvider(adapter);
+  let version = 0;
+  const { deps } = runnerDeps({ configVersion: () => version, send: (message) => { if (message.type === "conversations.released") throw new Error("host gone"); } });
+  const runner = createExternalSessionRunner(deps);
+  try {
+    const rejections = await rejectionsFrom(async () => {
+      const running = runner.prompt(promptMessage());
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      version = 1;
+      runner.cancel(1);
+      await running;
+    });
+    assert.equal(state.disposed, 1, "the conversation still disposes after the notice fails");
+    assert.equal(warn.mock.callCount(), 1, "the undelivered notice is logged");
+    assert.deepEqual(rejections, [], "the undelivered notice never rejects unhandled");
   } finally {
     unregisterProvider("fake");
   }

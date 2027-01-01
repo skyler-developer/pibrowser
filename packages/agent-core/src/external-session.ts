@@ -127,7 +127,13 @@ export function createExternalSessionRunner(deps: ExternalSessionDeps): External
   const disposeConversation = async (conversation: ExternalConversation, notify: boolean) => {
     conversations.delete(conversation.sessionFile);
     await conversation.session.dispose().catch(() => {});
-    if (notify && conversation.sessionFile) deps.send({ type: "conversations.released", sessionFiles: [conversation.sessionFile] });
+    if (!notify || !conversation.sessionFile) return;
+    try {
+      deps.send({ type: "conversations.released", sessionFiles: [conversation.sessionFile] });
+    } catch {
+      // The host is gone: the release notice has nowhere to go.
+      console.warn("[external-session] could not announce the released conversation: the host is gone");
+    }
   };
 
   const open = async (backendId: string, mode: AgentMode, conversationFile: string | undefined, projectPath: string | undefined, model?: string, effort?: string): Promise<ExternalConversation> => {
@@ -364,17 +370,34 @@ export function createExternalSessionRunner(deps: ExternalSessionDeps): External
     const conversation = conversations.get(request.conversation);
     if (!conversation) return false;
     if (conversation.promptId !== request.promptId || deps.isCancelled(request.promptId)) {
-      deps.send({ type: "steer.result", requestId: request.requestId, ok: false, error: "任务已结束，无法追加到当前轮次。" });
+      try {
+        deps.send({ type: "steer.result", requestId: request.requestId, ok: false, error: "任务已结束，无法追加到当前轮次。" });
+      } catch (error) {
+        // The host is gone: the refusal has nowhere to go.
+        console.warn("[external-session] could not deliver the steer refusal:", error);
+      }
       return true;
     }
     void (async () => {
-      const accepted = await conversation.session.steer(request.text);
-      if (!accepted) {
-        deps.send({ type: "steer.result", requestId: request.requestId, ok: false, error: "这条消息没有加入当前轮次" });
-        return;
+      let accepted: boolean;
+      try {
+        accepted = await conversation.session.steer(request.text);
+      } catch (error) {
+        console.warn("[external-session] the backend refused the follow-up:", error);
+        accepted = false;
       }
-      deps.emit({ kind: "steered", queueId: request.queueId, text: request.text, ...(request.htmlContent ? { htmlContent: request.htmlContent } : {}) }, request.promptId);
-      deps.send({ type: "steer.result", requestId: request.requestId, ok: true });
+      try {
+        if (!accepted) {
+          deps.send({ type: "steer.result", requestId: request.requestId, ok: false, error: "这条消息没有加入当前轮次" });
+          return;
+        }
+        deps.emit({ kind: "steered", queueId: request.queueId, text: request.text, ...(request.htmlContent ? { htmlContent: request.htmlContent } : {}) }, request.promptId);
+        deps.send({ type: "steer.result", requestId: request.requestId, ok: true });
+      } catch (error) {
+        // The host is gone: its emit or send throws, and neither a result nor a refusal has
+        // anywhere to go. No refusal is sent in place of an accepted steer.
+        console.warn("[external-session] could not deliver the steer result:", error);
+      }
     })();
     return true;
   };
@@ -384,7 +407,9 @@ export function createExternalSessionRunner(deps: ExternalSessionDeps): External
     steer,
     cancel(promptId) {
       for (const conversation of conversations.values()) {
-        if (conversation.promptId === promptId) void conversation.session.interrupt();
+        if (conversation.promptId === promptId) {
+          void conversation.session.interrupt().catch((error: unknown) => console.warn("[external-session] could not interrupt the turn:", error));
+        }
       }
     },
     releaseIdle() {

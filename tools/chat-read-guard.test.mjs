@@ -2,7 +2,8 @@
 // outside them (home expansion, relative to cwd, file URL, sibling prefix) is withheld. Run: pnpm test
 
 import assert from "node:assert/strict";
-import { homedir } from "node:os";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { createChatReadGuard, isInsideDirectory } from "../packages/agent-core/src/chat-read-guard.ts";
@@ -57,6 +58,38 @@ test("chat read guard ignores every other tool and resolves relative paths again
   assert.equal(onToolCall({ toolName: "browser", input: { action: "read" } }), undefined);
   assert.equal(onToolCall({ toolName: "read", input: { path: "tab-3/index.jsonl" } }), undefined, "relative to the chat cwd inside the logs");
   assert.equal(onToolCall({ toolName: "read", input: { path: "/data/console/w-1/tab-3" } }), undefined);
+});
+
+test("chat read follows symlinks before deciding: a link inside a log directory cannot reach outside it", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "pibrowser-chat-read-"));
+  try {
+    const logs = join(root, "network", "w-1");
+    mkdirSync(join(logs, "tab-1"), { recursive: true });
+    writeFileSync(join(logs, "tab-1", "index.jsonl"), "{}\n");
+    writeFileSync(join(root, "secret.txt"), "secret\n");
+    try {
+      symlinkSync(join(root, "secret.txt"), join(logs, "tab-1", "secret-link"));
+      symlinkSync(root, join(logs, "escape"), "junction");
+    } catch (error) {
+      if (error?.code === "EPERM" || error?.code === "EACCES" || error?.code === "ENOSYS") {
+        t.skip("creating symlinks needs a privilege this platform session does not have");
+        return;
+      }
+      throw error;
+    }
+    let onToolCall;
+    createChatReadGuard({ allowedDirs: () => [logs], cwd: () => root })({
+      on: (event, handler) => {
+        if (event === "tool_call") onToolCall = handler;
+      },
+    });
+    assert.equal(onToolCall({ toolName: "read", input: { path: join(logs, "tab-1", "index.jsonl") } }), undefined, "a log file under the directory is opened");
+    assert.equal(onToolCall({ toolName: "read", input: { path: join(logs, "tab-1", "secret-link") } })?.block, true, "a link to a file outside the logs is withheld");
+    assert.equal(onToolCall({ toolName: "read", input: { path: join(logs, "escape", "secret.txt") } })?.block, true, "a directory link out of the logs is withheld");
+    assert.equal(onToolCall({ toolName: "read", input: { path: join(logs, "tab-1", "missing.jsonl") } }), undefined, "a log file not written yet stays reachable under the logs");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("isInsideDirectory compares path segments, not string prefixes", () => {

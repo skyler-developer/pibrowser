@@ -69,7 +69,13 @@ export class DownloadManager {
       savePath: "",
       startedAt: new Date().toISOString(),
     };
-    mkdirSync(dirname(target), { recursive: true });
+    try {
+      mkdirSync(dirname(target), { recursive: true });
+    } catch (error) {
+      // A save folder that cannot be created must not throw out of the will-download listener: the
+      // item keeps its path and shows up as an interrupted download in the list below.
+      console.warn(`[downloads] could not create ${dirname(target)}:`, error);
+    }
     item.setSavePath(target);
     row.savePath = target;
     this.rows.set(id, row);

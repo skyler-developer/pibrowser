@@ -978,7 +978,7 @@ export class AgentProcess {
           ? { status: "ok", tabs: browser.inventory(msg.scope) }
           : { status: "error", message: "No active local browser task." };
       } catch (error) {
-        result = { status: "error", message: (error as Error).message };
+        result = { status: "error", message: error instanceof Error ? error.message : String(error) };
       }
       this.port?.postMessage({ type: "task.browser.inventoryResult", requestId: msg.requestId, result });
     } else if (msg.type === "task.browser.close") this.taskBrowsers.get(msg.id)?.closeConnection(msg.connection);
