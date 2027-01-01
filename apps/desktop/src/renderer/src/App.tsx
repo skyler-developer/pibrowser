@@ -566,9 +566,11 @@ export function App({ productPlugins, workbenchPages, pageContextActions }: { pr
       {settingsTabId ? (
         <SettingsPage key={settingsTabId} tabId={settingsTabId} visible={settingsActive} temporary={temporary} onOpenExtensions={openExtensions}
         sectionRequest={sectionRequest?.tabId === settingsTabId ? { sequence: sectionRequest.sequence, section: sectionRequest.section } : undefined}
-          productPluginOptions={productPlugins.flatMap((plugin) => plugin.optional ? [{
-            id: plugin.id, ...plugin.optional, enabled: enabledProductPlugins.has(plugin.id), toggle: () => toggleProductPlugin(plugin),
-          }] : [])} />
+          productPluginOptions={productPlugins.flatMap((plugin) => {
+            if (!plugin.optional) return [];
+            const details = typeof plugin.optional === "function" ? plugin.optional(window.piBrowserUiLanguage) : plugin.optional;
+            return [{ id: plugin.id, ...details, enabled: enabledProductPlugins.has(plugin.id), toggle: () => toggleProductPlugin(plugin) }];
+          })} />
       ) : null}
       {historyTabId ? <HistoryPage key={historyTabId} tabId={historyTabId} visible={historyActive} /> : null}
       {downloadsTabId ? <DownloadsPage key={downloadsTabId} tabId={downloadsTabId} visible={downloadsActive} /> : null}

@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useState, type Dispatch, type RefObject, type SetStateAction } from "react";
 import { copyText } from "./Markdown";
 import type { Entry } from "./agent-entries";
+import { t } from "./ui-text";
 
 type Overrides = ReadonlyMap<number, boolean>;
 
@@ -82,7 +83,7 @@ export function useEntryViewState({ entries, mounted, setActionError }: {
         if (mounted.current) setCopiedKey((current) => current === entry.key ? null : current);
       }, 1200);
     } catch {
-      if (mounted.current) setActionError("复制回答失败，请允许剪贴板访问后重试。");
+      if (mounted.current) setActionError(t("复制回答失败，请允许剪贴板访问后重试。", "Couldn't copy the answer. Allow clipboard access and try again."));
     }
   };
 

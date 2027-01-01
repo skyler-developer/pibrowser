@@ -13,6 +13,7 @@ function toProductTab({ id, url, title, active, pinned, loading, favicon, audibl
 /** Adapt the shell bridge without passing it to the plugin. App owns the window snapshot. */
 export function bindProductTabs(items: readonly TabSummary[]): ProductTabs {
   return {
+    language: window.piBrowserUiLanguage,
     items: items.map(toProductTab),
     // A dropped address may be a search term, so it goes through the omnibox's resolution.
     create: async (url) => {

@@ -114,31 +114,31 @@ export function errorPrompts(entries: readonly Entry[]): Map<number, Entry> {
   return prompts;
 }
 
-export const MODE_LABEL: Record<AgentMode, string> = { chat: "对话", local: "本地" };
+export const MODE_LABEL: Record<AgentMode, string> = { chat: t("对话", "Chat"), local: t("本地", "Local") };
 export const OUTCOME_LABEL: Record<TaskOutcome, string> = {
-  done: "完成",
-  "done-warnings": "完成但有警告",
-  "needs-handoff": "需要接管",
-  "needs-review": "结果待核对",
-  cancelled: "已暂停生成",
-  failed: "失败",
+  done: t("完成", "Done"),
+  "done-warnings": t("完成但有警告", "Done with warnings"),
+  "needs-handoff": t("需要接管", "Needs handoff"),
+  "needs-review": t("结果待核对", "Review needed"),
+  cancelled: t("已暂停生成", "Stopped"),
+  failed: t("失败", "Failed"),
 };
 
 /** The browser-receipt agent event, as a type alias so the renderer speaks the contract's shape. */
 export type BrowserReceiptEvent = Extract<AgentEvent, { kind: "browser-receipt" }>;
 export type BrowserReceiptStatus = BrowserReceiptEvent["status"];
 
-/** Chinese status labels for the browser step rows. */
+/** Localized status labels for the browser step rows. */
 export const RECEIPT_STATUS_LABEL: Record<BrowserReceiptStatus, string> = {
-  queued: "等待执行",
-  running: "运行中",
-  ok: "完成",
-  error: "失败",
-  uncertain: "结果待核对",
+  queued: t("等待执行", "Queued"),
+  running: t("运行中", "Running"),
+  ok: t("完成", "Done"),
+  error: t("失败", "Failed"),
+  uncertain: t("结果待核对", "Review needed"),
 };
 
-export const BROWSER_RUNNING_LABEL = "进行中";
-export const TASK_RUNNING_LABEL = "执行中";
+export const BROWSER_RUNNING_LABEL = t("进行中", "In progress");
+export const TASK_RUNNING_LABEL = t("执行中", "Running");
 
 /** The server's message inside a provider error body: `message` first (the field Tabbit shows),
  * then the OpenAI SDK's `error.message` / `error` string. A hint appended on a later line (the
@@ -216,46 +216,46 @@ export function agentErrorText(raw: string, provider = false): string {
 export function runningStatusLabel(statuses: Iterable<BrowserReceiptStatus>): string {
   const current = new Set(statuses);
   if (current.has("running")) return BROWSER_RUNNING_LABEL;
-  if (current.has("queued")) return "浏览器任务等待执行";
+  if (current.has("queued")) return t("浏览器任务等待执行", "Browser task queued");
   return TASK_RUNNING_LABEL;
 }
 
 /** Friendly one-line titles for the execution nodes: the node header reads as a sentence, so a raw
  * tool name only shows when it has no title yet. */
 export const TOOL_LABEL: Record<string, string> = {
-  bash: "运行终端命令",
-  powershell: "运行 PowerShell 命令",
-  read: "读取文件",
-  write: "写入文件",
-  edit: "修改文件",
-  browser: "浏览网页",
-  browser_js: "执行浏览器脚本",
-  list_tabs: "查看标签页",
-  page_goto: "打开网页",
-  page_click: "点击页面元素",
-  page_click_link: "点击链接",
-  page_fill: "填写内容",
-  page_type: "输入内容",
-  page_press: "按键",
-  page_select_option: "选择选项",
-  page_hover: "悬停元素",
-  page_scroll: "滚动页面",
-  page_scroll_into_view: "滚动到元素",
-  page_keyboard_type: "键盘输入",
-  page_key_press: "键盘按键",
-  page_inner_text: "读取元素文本",
-  page_read: "读取页面内容",
-  page_markdown: "读取页面 Markdown",
-  page_wait_for: "等待页面状态",
-  page_screenshot: "网页截图",
-  page_evaluate: "执行页面脚本",
-  web_search: "网页搜索",
-  browser_navigate: "打开网页",
-  browser_click: "点击页面元素",
-  browser_type: "填写内容",
-  browser_extract_text: "读取网页内容",
-  browser_screenshot: "网页截图",
-  update_goal: "更新目标状态",
+  bash: t("运行终端命令", "Run terminal command"),
+  powershell: t("运行 PowerShell 命令", "Run PowerShell command"),
+  read: t("读取文件", "Read file"),
+  write: t("写入文件", "Write file"),
+  edit: t("修改文件", "Edit file"),
+  browser: t("浏览网页", "Browse web"),
+  browser_js: t("执行浏览器脚本", "Run browser script"),
+  list_tabs: t("查看标签页", "List tabs"),
+  page_goto: t("打开网页", "Open page"),
+  page_click: t("点击页面元素", "Click page element"),
+  page_click_link: t("点击链接", "Click link"),
+  page_fill: t("填写内容", "Fill content"),
+  page_type: t("输入内容", "Enter text"),
+  page_press: t("按键", "Press key"),
+  page_select_option: t("选择选项", "Select option"),
+  page_hover: t("悬停元素", "Hover over element"),
+  page_scroll: t("滚动页面", "Scroll page"),
+  page_scroll_into_view: t("滚动到元素", "Scroll element into view"),
+  page_keyboard_type: t("键盘输入", "Type on keyboard"),
+  page_key_press: t("键盘按键", "Press keyboard key"),
+  page_inner_text: t("读取元素文本", "Read element text"),
+  page_read: t("读取页面内容", "Read page"),
+  page_markdown: t("读取页面 Markdown", "Read page Markdown"),
+  page_wait_for: t("等待页面状态", "Wait for page state"),
+  page_screenshot: t("网页截图", "Take page screenshot"),
+  page_evaluate: t("执行页面脚本", "Run page script"),
+  web_search: t("网页搜索", "Search web"),
+  browser_navigate: t("打开网页", "Open page"),
+  browser_click: t("点击页面元素", "Click page element"),
+  browser_type: t("填写内容", "Enter text"),
+  browser_extract_text: t("读取网页内容", "Read page content"),
+  browser_screenshot: t("网页截图", "Take page screenshot"),
+  update_goal: t("更新目标状态", "Update goal status"),
 };
 
 /** The goal row's text: progress while the goal runs, and how it ended when it stops. */
@@ -303,17 +303,17 @@ export function toolCommand(input: string | undefined): string {
 
 /** The node header's state word; the dot and the colours stay the panel's business. */
 export function toolStatusLabel(entry: Pick<Entry, "running" | "incomplete" | "error">): string {
-  if (entry.running) return "执行中";
-  if (entry.incomplete) return "未收到完成结果";
-  if (entry.error) return "失败";
-  return "已完成";
+  if (entry.running) return t("执行中", "Running");
+  if (entry.incomplete) return t("未收到完成结果", "No completion result received");
+  if (entry.error) return t("失败", "Failed");
+  return t("已完成", "Done");
 }
 
 /** Elapsed time as the node header shows it: sub-second runs read as "<1 秒" instead of "0.0 秒". */
 export function formatDuration(ms: number): string {
-  if (ms < 1000) return "<1 秒";
-  if (ms < 60_000) return `${(ms / 1000).toFixed(1)} 秒`;
-  return `${Math.floor(ms / 60_000)} 分 ${Math.round((ms % 60_000) / 1000)} 秒`;
+  if (ms < 1000) return t("<1 秒", "<1s");
+  if (ms < 60_000) return t(`${(ms / 1000).toFixed(1)} 秒`, `${(ms / 1000).toFixed(1)}s`);
+  return t(`${Math.floor(ms / 60_000)} 分 ${Math.round((ms % 60_000) / 1000)} 秒`, `${Math.floor(ms / 60_000)}m ${Math.round((ms % 60_000) / 1000)}s`);
 }
 
 /** The time under a message, as the reference panel writes it: 今天 21:38 / 昨天 09:05 / 3月2日 21:38. */
@@ -322,10 +322,10 @@ export function formatClock(at: number): string {
   const clock = `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
   const today = new Date();
   const sameDay = date.toDateString() === today.toDateString();
-  if (sameDay) return `今天 ${clock}`;
+  if (sameDay) return t(`今天 ${clock}`, `Today ${clock}`);
   const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
-  if (date.toDateString() === yesterday.toDateString()) return `昨天 ${clock}`;
-  return `${date.getMonth() + 1}月${date.getDate()}日 ${clock}`;
+  if (date.toDateString() === yesterday.toDateString()) return t(`昨天 ${clock}`, `Yesterday ${clock}`);
+  return t(`${date.getMonth() + 1}月${date.getDate()}日 ${clock}`, `${date.toLocaleDateString("en-US", { month: "short", day: "numeric" })} ${clock}`);
 }
 
 /** How much of a return a node shows before the reader asks for more: its last lines, capped by
@@ -356,20 +356,20 @@ export function stepKind(entry: Pick<Entry, "kind" | "tool">): StepKind {
 
 /** A stage's one-line summary, written only from what its steps actually did. */
 export const STAGE_LABEL: Record<StepKind, string> = {
-  browse: "浏览了网页",
-  command: "运行了命令",
-  read: "读取了文件",
-  write: "修改了文件",
-  search: "搜索了网页",
-  other: "执行了操作",
+  browse: t("浏览了网页", "Browsed the web"),
+  command: t("运行了命令", "Ran commands"),
+  read: t("读取了文件", "Read files"),
+  write: t("修改了文件", "Modified files"),
+  search: t("搜索了网页", "Searched the web"),
+  other: t("执行了操作", "Performed actions"),
 };
 
 /** A stage's state word from its steps. A failed, unconfirmed or unended step states that on its own
  * row only, so a stage holding one gets no state word; a stage whose steps all ended well reads 已完成. */
 export function stageStatusLabel(entries: readonly Entry[]): string {
-  if (entries.some((entry) => entry.running)) return "执行中";
+  if (entries.some((entry) => entry.running)) return t("执行中", "Running");
   if (entries.some((entry) => entry.error || entry.incomplete || entry.receiptAttention || entry.receiptStatus === "uncertain")) return "";
-  return "已完成";
+  return t("已完成", "Done");
 }
 
 /** Consecutive entries that share a bucket form one run, so repeated calls read as one line. */
@@ -518,7 +518,7 @@ export function conversationRows(entries: readonly Entry[], running: boolean): C
 
 /** A run's title: what the repeated call is, plus how many times it ran. */
 export function runLabel(bucket: string, count: number): string {
-  const name = bucket === "browser" ? "浏览器任务" : TOOL_LABEL[bucket] ?? bucket;
+  const name = bucket === "browser" ? t("浏览器任务", "Browser task") : TOOL_LABEL[bucket] ?? bucket;
   return count > 1 ? `${name} ×${count}` : name;
 }
 
@@ -581,7 +581,7 @@ export function fileBaseName(path: string): string {
 export function entriesFor(event: AgentEvent, key: { current: number }, task: TaskClock): Entry[] {
   switch (event.kind) {
     case "blocked":
-      return [{ key: ++key.current, kind: "blocked", text: `${event.host} 在「AI 不可访问的网站」名单里，已拒绝。` }];
+      return [{ key: ++key.current, kind: "blocked", text: t(`${event.host} 在「AI 不可访问的网站」名单里，已拒绝。`, `${event.host} is on the AI blocked-sites list and was refused.`) }];
     case "notice":
       return [{ key: ++key.current, kind: "notice", text: event.text, tone: event.tone }];
     case "file":
@@ -791,14 +791,14 @@ export function replayEntries(conversation: ConversationDetail) {
       text: [
         MODE_LABEL[turn.mode],
         turn.modelName,
-        outcome ? OUTCOME_LABEL[outcome] : "未完成",
+        outcome ? OUTCOME_LABEL[outcome] : t("未完成", "Unfinished"),
         new Date(turn.startedAt).toLocaleString(),
       ].filter(Boolean).join(" · "),
     });
     if (turnModel) model = turnModel;
   }
   if (!conversation.sessionFile && !conversation.runningTaskId) {
-    entries.push({ key: ++key.current, kind: "mode", text: "该任务没有保存会话记录，新的提问会开启新对话。" });
+    entries.push({ key: ++key.current, kind: "mode", text: t("该任务没有保存会话记录，新的提问会开启新对话。", "This task has no saved conversation. A new message will start a new chat.") });
   }
   return { entries, usage, contextUsage, lastKey: key.current, model };
 }

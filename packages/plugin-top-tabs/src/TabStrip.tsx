@@ -1,5 +1,5 @@
 import { Fragment, useRef, useState, type DragEvent as ReactDragEvent, type MouseEvent as ReactMouseEvent } from "react";
-import { draggedAddress, stripEntries, TabIcon, TabItem, TabTaskRow, TabTransitions, tabDropIndex, TAB_DRAG_TYPE, TAB_TEAR_OFF_DISTANCE, useActiveTabReveal, useTaskGroupCollapse, type ProductTab, type ProductUiRegions } from "@pibrowser/plugin-sdk";
+import { draggedAddress, stripEntries, t, TabIcon, TabItem, TabTaskRow, TabTransitions, tabDropIndex, TAB_DRAG_TYPE, TAB_TEAR_OFF_DISTANCE, useActiveTabReveal, useTaskGroupCollapse, type ProductTab, type ProductUiRegions } from "@pibrowser/plugin-sdk";
 
 // The horizontal tab strip (Chrome's default placement, and what Tabbit shows): favicon or
 // loading spinner, title, audio indicator and close button per tab; pinned tabs collapse to
@@ -51,7 +51,7 @@ export function TopTabs({ tabs }: ProductUiRegions["window.topTabs"]) {
       className="tabstrip"
       data-pibrowser-tab-view
       role="tablist"
-      aria-label="标签页"
+      aria-label={t(tabs.language, "标签页", "Tabs")}
       aria-orientation="horizontal"
       onDoubleClick={onDoubleClick}
       onDragOver={(event) => {
@@ -99,7 +99,7 @@ export function TopTabs({ tabs }: ProductUiRegions["window.topTabs"]) {
             // normal tab, the members as the normal tabs right after it. Collapsed, the members
             // leave the strip and only the task tab stays.
             return <Fragment key={entry.group.id}>
-              <TabTaskRow group={entry.group} memberCount={entry.tabs.length} operating={entry.tabs.some(({ tab }) => tab.taskOperating)} collapsed={collapsed} current={collapsed && activeGroupId === entry.group.id} variant="strip" onToggle={toggleGroup} />
+              <TabTaskRow group={entry.group} memberCount={entry.tabs.length} operating={entry.tabs.some(({ tab }) => tab.taskOperating)} collapsed={collapsed} current={collapsed && activeGroupId === entry.group.id} variant="strip" language={tabs.language} onToggle={toggleGroup} />
               {!collapsed && entry.tabs.map((item) => <TabItem key={item.tab.id} tab={item.tab} index={item.index} itemCount={tabs.items.length} variant="strip" showTitle dragId={dragId} dropTarget={dropTarget} tabs={tabs} onDragStart={onDragStart} onDragEnd={onDragEnd} />)}
             </Fragment>;
           }
@@ -107,7 +107,7 @@ export function TopTabs({ tabs }: ProductUiRegions["window.topTabs"]) {
         })}
       </div>
       <TabTransitions items={tabs.items} listRef={listRef} />
-      <button className="tab-new" aria-label="新建标签页" onClick={() => void tabs.create()}>
+      <button className="tab-new" aria-label={t(tabs.language, "新建标签页", "New Tab")} onClick={() => void tabs.create()}>
         <TabIcon name="plus" size={16} />
       </button>
     </header>

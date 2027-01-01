@@ -905,10 +905,10 @@ export class AgentProcess {
   async translateBatch(request: TranslateBatchRequest, options?: { signal?: AbortSignal; progress?: (translations: string[]) => void }): Promise<TranslateBatchOutcome> {
     const signal = options?.signal;
     if (signal?.aborted) return { ok: false, error: "cancelled" };
-    try { await this.start(); } catch { return { ok: false, error: "agent process unavailable" }; }
+    try { await this.start(); } catch { return { ok: false, error: t("Agent 进程不可用", "Agent process unavailable") }; }
     if (signal?.aborted) return { ok: false, error: "cancelled" };
     const port = this.port;
-    if (!port) return { ok: false, error: "agent process unavailable" };
+    if (!port) return { ok: false, error: t("Agent 进程不可用", "Agent process unavailable") };
     const requestId = request.requestId;
     return new Promise((resolve) => {
       const stop = (error: string) => {
@@ -921,13 +921,13 @@ export class AgentProcess {
         signal?.removeEventListener("abort", abort);
         this.pendingTranslates.delete(requestId);
         if (message.ok && message.translations) resolve({ ok: true, translations: message.translations });
-        else resolve({ ok: false, error: message.error ?? "翻译失败" });
+        else resolve({ ok: false, error: message.error ?? t("翻译失败", "Translation failed") });
       };
-      const timer = setTimeout(() => stop(`翻译请求超时（${TRANSLATE_TIMEOUT_MS / 1000} 秒）`), TRANSLATE_TIMEOUT_MS);
+      const timer = setTimeout(() => stop(t(`翻译请求超时（${TRANSLATE_TIMEOUT_MS / 1000} 秒）`, `Translation request timed out after ${TRANSLATE_TIMEOUT_MS / 1000} seconds`)), TRANSLATE_TIMEOUT_MS);
       timer.unref();
       this.pendingTranslates.set(requestId, { settle, progress: options?.progress });
       signal?.addEventListener("abort", abort, { once: true });
-      try { port.postMessage(request); } catch { settle({ type: "translate.batch.result", requestId, ok: false, error: "agent process unavailable" }); }
+      try { port.postMessage(request); } catch { settle({ type: "translate.batch.result", requestId, ok: false, error: t("Agent 进程不可用", "Agent process unavailable") }); }
     });
   }
 

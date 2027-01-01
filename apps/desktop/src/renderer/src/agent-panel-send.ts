@@ -104,7 +104,7 @@ export function usePromptSender({ active, activeId, mode, variant, backendSelect
       stopLockRef.current = false;
       if (mountedRef.current) {
         setStopPending(false);
-        setActionError("停止请求发送失败，请再次点击停止。任务可能仍在运行。");
+        setActionError(t("停止请求发送失败，请再次点击停止。任务可能仍在运行。", "Couldn't send the stop request. Click Stop again; the task may still be running."));
       }
     }
     // Resolution is only an IPC acknowledgement. Terminal events/state clear pending.
@@ -119,7 +119,7 @@ export function usePromptSender({ active, activeId, mode, variant, backendSelect
         reason.includes(ELEMENT_REFERENCE_STALE) ? staleElementText() : detachedElementText());
       return;
     }
-    if (mountedRef.current && reason.includes("上一轮任务已停止")) {
+    if (mountedRef.current && reason.includes("上一轮任务已停止")) { // not-ui-text: matches the host's error sentinel
       composer.restoreDraft(conversationId, snapshot, t("上一轮任务已停止，输入已保留。", "The previous task stopped. Your draft was kept."));
       return;
     }
@@ -132,17 +132,17 @@ export function usePromptSender({ active, activeId, mode, variant, backendSelect
       const separator = sent.length && kept.length ? [{ type: "linebreak" as const }, { type: "linebreak" as const }] : [];
       editor.restore([...sent, ...separator, ...kept]);
     }
-    const projectFailed = project && error instanceof Error && error.message.includes("项目");
+    const projectFailed = project && error instanceof Error && error.message.includes("项目"); // not-ui-text: matches the host's error reason
     // The cross-window refusal names its cause; the generic text would hide it.
-    const elsewhere = error instanceof Error && error.message.includes("另一个窗口");
-    const mobileChanged = error instanceof Error && (error.message.includes("手机会话已更新") || error.message.includes("mobile chat has changed"));
-    const mobileBusy = error instanceof Error && (error.message.includes("手机会话正在回复") || error.message.includes("mobile chat is replying"));
+    const elsewhere = error instanceof Error && error.message.includes("另一个窗口"); // not-ui-text: matches the host's error reason
+    const mobileChanged = error instanceof Error && (error.message.includes("手机会话已更新") || error.message.includes("mobile chat has changed")); // not-ui-text: matches host error reasons in both languages
+    const mobileBusy = error instanceof Error && (error.message.includes("手机会话正在回复") || error.message.includes("mobile chat is replying")); // not-ui-text: matches host error reasons in both languages
     setActionError(mobileChanged ? t("手机会话已更新，请从历史记录重新打开。输入已保留。", "The mobile chat has changed. Reopen it from history. Your draft was kept.")
       : mobileBusy ? t("该手机会话正在回复，请稍候。输入已保留。", "The mobile chat is replying. Try again shortly. Your draft was kept.")
       : projectFailed
-      ? "项目目录不可用，输入已保留。请重新选择项目或不关联项目后再发送。"
+      ? t("项目目录不可用，输入已保留。请重新选择项目或不关联项目后再发送。", "The project folder is unavailable. Your input was kept. Select the project again or detach it before sending.")
       : elsewhere
-        ? "该会话已在另一个窗口中打开。请在那个窗口继续使用它；要在这里使用，请在那边关闭该窗口或删除该会话后再试。"
+        ? t("该会话已在另一个窗口中打开。请在那个窗口继续使用它；要在这里使用，请在那边关闭该窗口或删除该会话后再试。", "This conversation is open in another window. Continue there; to use it here, close that window or delete the conversation there, then try again.")
         : fallback);
   };
 
@@ -162,11 +162,11 @@ export function usePromptSender({ active, activeId, mode, variant, backendSelect
     const text = typed || (attachments.length ? imageOnlyText(attachments.map((image) => image.name)) : "");
     if (!text || busy || actionLockRef.current || pageActionRef.current) return;
     if (conversations.sessionRunningElsewhere(active.sessionFile)) {
-      setActionError("该会话正在另一个标签中执行任务，请等待完成或先停止后再发送。输入已保留。");
+      setActionError(t("该会话正在另一个标签中执行任务，请等待完成或先停止后再发送。输入已保留。", "This conversation is running a task in another tab. Wait for it to finish or stop it before sending. Your input was kept."));
       return;
     }
     if (!backendSelection && attachments.length && modelView && modelAcceptsImages(providers, modelView.customProviders, modelView.selectedModel) === false) {
-      setActionError("当前模型不支持图片输入，请切换到支持图片的模型，或移除图片后再发送。输入已保留。");
+      setActionError(t("当前模型不支持图片输入，请切换到支持图片的模型，或移除图片后再发送。输入已保留。", "The current model does not accept images. Switch to a model that does or remove the images before sending. Your input was kept."));
       return;
     }
     // A conversation with a file continues it (with the history note only on its first prompt after
@@ -246,7 +246,7 @@ export function usePromptSender({ active, activeId, mode, variant, backendSelect
         .catch((error) => {
           queuedElementDrafts.current.delete(queueId);
           conversations.dropQueueItem(conversationId, queueId);
-          restoreFailedDraft(conversationId, snapshot, project, error, "消息未能加入待发送列表，输入已保留，请重试。");
+          restoreFailedDraft(conversationId, snapshot, project, error, t("消息未能加入待发送列表，输入已保留，请重试。", "Couldn't add the message to the queue. Your input was kept; try again."));
         })
         .finally(() => { actionLockRef.current = false; });
       return;
@@ -272,7 +272,7 @@ export function usePromptSender({ active, activeId, mode, variant, backendSelect
       .then((taskId) => { setGoalMode(false); if (taskId !== "queued") conversations.attach(conversationId, taskId); })
       .catch((error) => {
         conversations.failPrompt(conversationId);
-        restoreFailedDraft(conversationId, snapshot, project, error, "任务提交失败，输入已保留，请重试。");
+        restoreFailedDraft(conversationId, snapshot, project, error, t("任务提交失败，输入已保留，请重试。", "Couldn't submit the task. Your input was kept; try again."));
       })
       .finally(() => {
         actionLockRef.current = false;
@@ -292,7 +292,7 @@ export function usePromptSender({ active, activeId, mode, variant, backendSelect
       queuedElementDrafts.current.delete(item.id);
       conversations.dropQueueItem(conversationId, item.id);
     }).catch(() => {
-      if (mountedRef.current) setActionError("删除待发送消息失败，请重试。");
+      if (mountedRef.current) setActionError(t("删除待发送消息失败，请重试。", "Couldn't delete the queued message. Try again."));
     });
   };
 
@@ -311,11 +311,11 @@ export function usePromptSender({ active, activeId, mode, variant, backendSelect
       if (message.includes(ELEMENT_REFERENCE_STALE)) return;
       // A second click while the first request is in flight tells the user nothing new; the
       // spinner belongs to that request and must stay until it settles.
-      if (message.includes("请稍候")) return;
+      if (message.includes("请稍候")) return; // not-ui-text: matches the host's in-flight error reason
       conversations.setQueueSteering(conversationId, item.id, false);
-      setActionError(message.includes("任务已结束")
-        ? "任务已结束，无法追加到当前轮次；消息仍在待发送列表。"
-        : "立即追问失败，消息仍在待发送列表，请重试。");
+      setActionError(message.includes("任务已结束") // not-ui-text: matches the host's completed-task error reason
+        ? t("任务已结束，无法追加到当前轮次；消息仍在待发送列表。", "The task has ended, so the message can't join this turn. It is still in the queue.")
+        : t("立即追问失败，消息仍在待发送列表，请重试。", "Couldn't ask the follow-up now. The message is still in the queue; try again."));
     });
   };
 
@@ -328,7 +328,7 @@ export function usePromptSender({ active, activeId, mode, variant, backendSelect
     void window.piBrowser.tabs.navigate(url).then(() => {
       if (mountedRef.current && composer.inputRef.current.trim() === draft) composer.setDraftText("");
     }).catch(() => {
-      if (mountedRef.current) setActionError("无法打开该网址，输入已保留，请重试。");
+      if (mountedRef.current) setActionError(t("无法打开该网址，输入已保留，请重试。", "Couldn't open the URL. Your input was kept; try again."));
     }).finally(() => {
       actionLockRef.current = false;
       if (mountedRef.current) setActionPending(null);
@@ -345,7 +345,7 @@ export function usePromptSender({ active, activeId, mode, variant, backendSelect
     void window.piBrowser.tabs.navigate(url.href).then(() => {
       if (mountedRef.current && composer.inputRef.current.trim() === draft) composer.setDraftText("");
     }).catch(() => {
-      if (mountedRef.current) setActionError("无法打开搜索结果，输入已保留，请重试。");
+      if (mountedRef.current) setActionError(t("无法打开搜索结果，输入已保留，请重试。", "Couldn't open the search results. Your input was kept; try again."));
     }).finally(() => {
       actionLockRef.current = false;
       if (mountedRef.current) setActionPending(null);

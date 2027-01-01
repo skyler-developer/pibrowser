@@ -540,7 +540,7 @@ export class ShellApp {
     target.protocol.handle("pibrowser", ({ url }) => {
       const page = internalPageForUrl(url);
       if (!page) return new Response(null, { status: 404 });
-      return new Response(`<!doctype html><meta charset=utf-8><title>${INTERNAL_PAGES[page].title}</title>`, {
+      return new Response(`<!doctype html><meta charset=utf-8><title>${t(INTERNAL_PAGES[page].title, INTERNAL_PAGES[page].titleEn)}</title>`, {
         headers: { "Content-Type": "text/html; charset=utf-8", "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'" },
       });
     });
@@ -1397,10 +1397,10 @@ export class ShellApp {
       // Tabbit names the group 任务：<conversation title>; without a title the strips fall back.
       taskGroupName: (conversation) => {
         const title = this.tasks.titleForSession(conversation);
-        if (title) return `任务：${title}`;
+        if (title) return t(`任务：${title}`, `Task: ${title}`);
         // An external CLI task's group is keyed by its task name (ADR 0028, B-075); the name stays
         // resolvable past finish for the pages the task left behind in the group.
-        return shellRecord.agent && shellRecord.agent.cliGroupedTask(conversation) ? `任务：${conversation}` : undefined;
+        return shellRecord.agent && shellRecord.agent.cliGroupedTask(conversation) ? t(`任务：${conversation}`, `Task: ${conversation}`) : undefined;
       },
       bounds: () => this.contentBounds(shellRecord),
       onLayout: () => {

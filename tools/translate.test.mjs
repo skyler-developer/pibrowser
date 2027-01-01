@@ -234,6 +234,30 @@ test("a provider error fails the batch without a repair attempt and without the 
   });
 });
 
+test("translation setup and model failures follow the requested UI language", async () => {
+  await withModel(async (fake, config) => {
+    const malformed = await translateBatch({ ...BATCH, uiLanguage: "en", items: "not an array" }, { settings: config });
+    assert.deepEqual(malformed, { type: "translate.batch.result", requestId: "r1", ok: false, error: "Invalid translation request" });
+
+    const noProvider = await translateBatch({ ...BATCH, uiLanguage: "en" }, { settings: { ...config, provider: { id: "", name: "", model: "" } } });
+    assert.match(noProvider.error, /^No model is configured/u);
+
+    const noKey = await translateBatch({ ...BATCH, uiLanguage: "en" }, { settings: { ...config, apiKey: "", provider: { id: "deepseek", name: "DeepSeek", model: "deepseek-flash" } } });
+    assert.equal(noKey.error, "No API key is configured. Enter one in Settings first.");
+
+    const unknown = await translateBatch({ ...BATCH, uiLanguage: "en", modelId: "no-such-model" }, { settings: config });
+    assert.match(unknown.error, /^Translation failed: Model no-such-model is not in provider custom-fake's model list/u);
+
+    fake.script.push((res) => {
+      res.writeHead(401, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: { message: `Incorrect API key provided: ${KEY}` } }));
+    });
+    const failed = await translateBatch({ ...BATCH, uiLanguage: "en" }, { settings: config });
+    assert.match(failed.error, /^Model request failed: .*Incorrect API key provided: \[redacted\]/u);
+    assert.ok(!JSON.stringify(failed).includes(KEY));
+  });
+});
+
 test("an empty batch succeeds without a model call", async () => {
   await withModel(async (fake, config) => {
     const result = await translateBatch({ ...BATCH, items: [] }, { settings: config });

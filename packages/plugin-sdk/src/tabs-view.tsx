@@ -4,6 +4,7 @@
 // here, next to the ProductTab snapshot contract it renders.
 import { Component, createRef, useLayoutEffect, useState, type DragEvent as ReactDragEvent, type ReactNode, type RefObject } from "react";
 import type { ProductTab, ProductTabs } from "./tabs.js";
+import { t, type ProductUiLanguage } from "./product-ui.js";
 
 /** The icon names the tab views share; `chevron-left`/`chevron-right` point sideways (group
  * collapse in the strip and rail), `chevron-down` points down (the grouped view's header). */
@@ -37,20 +38,21 @@ export function TabFavicon({ src, className, fallback }: { src: string; classNam
 /** The tab's label. The in-shell new-tab page has no document title, so Chrome's "New Tab" label
  * wins there — but the page's own title (a session names its tab after its conversation, matrix
  * N7) wins over the fallback; any other untitled tab falls back to its address. */
-export function tabLabel(tab: Pick<ProductTab, "url" | "title">): string {
-  if (tab.url === "about:blank" || tab.url === "") return tab.title || "新标签页";
+export function tabLabel(tab: Pick<ProductTab, "url" | "title">, language: ProductUiLanguage = "zh"): string {
+  if (tab.url === "about:blank" || tab.url === "") return tab.title || t(language, "新标签页", "New Tab");
   return tab.title || tab.url;
 }
 
 /** The mark a tab's hover tooltip carries while a task operates it. It is the only place the
  * strips name the agent: the tab itself keeps its ordinary look while the task holds it. */
-const AGENT_OPERATING_MARK = "Agent 使用中";
+const agentOperatingMark = (language: ProductUiLanguage | undefined) => t(language, "Agent 使用中", "Agent in use");
 
 /** The tab's hover tooltip: its label, followed by what the strip must say about it — the task
  * group it belongs to, and the agent mark while a task operates it. */
-function tabTooltip(tab: Pick<ProductTab, "taskGroup" | "taskOperating">, label: string): string {
-  const notes = [tab.taskGroup?.name, tab.taskOperating ? AGENT_OPERATING_MARK : undefined].filter((note): note is string => Boolean(note));
-  return notes.length ? `${label}（${notes.join("，")}）` : label;
+function tabTooltip(tab: Pick<ProductTab, "taskGroup" | "taskOperating">, label: string, language: ProductUiLanguage | undefined): string {
+  const notes = [tab.taskGroup?.name, tab.taskOperating ? agentOperatingMark(language) : undefined].filter((note): note is string => Boolean(note));
+  const joined = notes.join(t(language, "，", ", "));
+  return notes.length ? `${label}${t(language, `（${joined}）`, ` (${joined})`)}` : label;
 }
 
 /** One entry of the strip/rail render order: a plain tab at its canonical index, or a task group
@@ -219,16 +221,18 @@ export function useTaskGroupCollapse(active: ProductTab | undefined) {
  * operates any member tab, the dot breathes and its hover tooltip carries the agent mark, so a
  * collapsed group still says so. The chevron takes the close button's slot and shows on hover, like
  * a tab's close button. */
-export function TabTaskRow({ group, memberCount, operating, collapsed, current, variant, onToggle }: {
+export function TabTaskRow({ group, memberCount, operating, collapsed, current, variant, language, onToggle }: {
   group: { id: string; name: string };
   memberCount: number;
   operating: boolean;
   collapsed: boolean;
   current?: boolean;
   variant: "strip" | "rail";
+  language?: ProductUiLanguage;
   onToggle: (id: string) => void;
 }) {
-  const action = `${collapsed ? "展开" : "折叠"} ${group.name}（${memberCount} 个标签页）`;
+  const action = t(language, `${collapsed ? "展开" : "折叠"} ${group.name}（${memberCount} 个标签页）`, `${collapsed ? "Expand" : "Collapse"} ${group.name} (${memberCount} tabs)`);
+  const operatingMark = agentOperatingMark(language);
   return <div
     className={`${variant}-task`}
     data-group-id={group.id}
@@ -237,7 +241,7 @@ export function TabTaskRow({ group, memberCount, operating, collapsed, current, 
     aria-expanded={!collapsed}
     aria-current={current || undefined}
     aria-label={action}
-    title={operating ? `${action}，${AGENT_OPERATING_MARK}` : action}
+    title={operating ? `${action}${t(language, `，${operatingMark}`, `, ${operatingMark}`)}` : action}
     onClick={() => onToggle(group.id)}
     onKeyDown={(event) => {
       if (event.nativeEvent.isComposing || event.keyCode === 229) return;
@@ -273,9 +277,9 @@ export function TabItem({ tab, index, itemCount, variant, showTitle, dragId, dro
     ? dropTarget === index ? "drop-before" : dropTarget === itemCount && index === itemCount - 1 ? "drop-after" : ""
     : "";
   const horizontal = variant === "strip";
-  const label = tabLabel(tab);
+  const label = tabLabel(tab, tabs.language);
   const showsLabel = !tab.pinned && showTitle;
-  const tooltip = tabTooltip(tab, label);
+  const tooltip = tabTooltip(tab, label, tabs.language);
   // A title shows on every hover; the overflow attribute only when the label is clipped. A tab the
   // agent operates must say so on any hover, so it takes the title.
   const titled = !showsLabel || Boolean(tab.taskGroup) || tab.taskOperating === true;
@@ -287,7 +291,7 @@ export function TabItem({ tab, index, itemCount, variant, showTitle, dragId, dro
     role="tab"
     tabIndex={0}
     aria-selected={tab.active}
-    aria-label={`${label}${tab.pinned ? "，已固定" : ""}${tab.muted ? "，已静音" : tab.audible ? "，正在播放音频" : ""}${tab.taskGroup ? `，属于${tab.taskGroup.name}` : ""}`}
+    aria-label={`${label}${tab.pinned ? t(tabs.language, "，已固定", ", Pinned") : ""}${tab.muted ? t(tabs.language, "，已静音", ", Muted") : tab.audible ? t(tabs.language, "，正在播放音频", ", Playing audio") : ""}${tab.taskGroup ? t(tabs.language, `，属于${tab.taskGroup.name}`, `, in ${tab.taskGroup.name}`) : ""}`}
     onKeyDown={(event) => {
       if (event.target !== event.currentTarget || event.nativeEvent.isComposing || event.keyCode === 229) return;
       if (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey)) {
@@ -331,7 +335,7 @@ export function TabItem({ tab, index, itemCount, variant, showTitle, dragId, dro
     onDragEnd={(event) => onDragEnd(tab, event)}
   >
     {tab.loading ? (
-      <span className="spinner" aria-label="加载中" />
+      <span className="spinner" aria-label={t(tabs.language, "加载中", "Loading")} />
     ) : tab.favicon ? (
       <TabFavicon className="favicon" src={tab.favicon} />
     ) : (
@@ -348,7 +352,7 @@ export function TabItem({ tab, index, itemCount, variant, showTitle, dragId, dro
         {/* An empty title prevents the close button from inheriting the tab's tooltip. */}
         <button
           className="close"
-          aria-label="关闭标签页"
+          aria-label={t(tabs.language, "关闭标签页", "Close tab")}
           title=""
           onClick={(event) => {
             event.stopPropagation();

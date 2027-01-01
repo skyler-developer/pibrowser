@@ -1,5 +1,5 @@
 import { Fragment, useRef, useState, type DragEvent as ReactDragEvent } from "react";
-import { draggedAddress, stripEntries, TabIcon, TabItem, TabTaskRow, TabTransitions, tabDropIndex, TAB_DRAG_TYPE, TAB_TEAR_OFF_DISTANCE, useActiveTabReveal, useTaskGroupCollapse, type ProductTab, type ProductUiRegions } from "@pibrowser/plugin-sdk";
+import { draggedAddress, stripEntries, t, TabIcon, TabItem, TabTaskRow, TabTransitions, tabDropIndex, TAB_DRAG_TYPE, TAB_TEAR_OFF_DISTANCE, useActiveTabReveal, useTaskGroupCollapse, type ProductTab, type ProductUiRegions } from "@pibrowser/plugin-sdk";
 
 // The vertical tab rail (matrix C1): favicon (spinner while loading), audio indicator,
 // pinned tabs as a top block, right-click for Chrome's native tab menu, middle-click to close,
@@ -38,12 +38,12 @@ export function TabRail({ tabs, collapsed }: ProductUiRegions["window.verticalTa
   };
 
   return (
-    <nav className="rail" data-pibrowser-tab-view data-orientation="vertical" data-collapsed={collapsed || undefined} aria-label="标签页侧栏">
+    <nav className="rail" data-pibrowser-tab-view data-orientation="vertical" data-collapsed={collapsed || undefined} aria-label={t(tabs.language, "标签页侧栏", "Tab sidebar")}>
       <div
         className="rail-scroll"
         ref={scroll}
         role="tablist"
-        aria-label="标签页"
+        aria-label={t(tabs.language, "标签页", "Tabs")}
         aria-orientation="vertical"
         onDragOver={(event) => {
           // A link dragged from a page opens as a tab when it is dropped here.
@@ -88,7 +88,7 @@ export function TabRail({ tabs, collapsed }: ProductUiRegions["window.verticalTa
               // normal tab, the members as the normal tabs right after it. Collapsed, the members
               // leave the rail and only the task row stays.
               return <Fragment key={entry.group.id}>
-                <TabTaskRow group={entry.group} memberCount={entry.tabs.length} operating={entry.tabs.some(({ tab }) => tab.taskOperating)} collapsed={groupCollapsed} current={groupCollapsed && activeGroupId === entry.group.id} variant="rail" onToggle={toggleGroup} />
+                <TabTaskRow group={entry.group} memberCount={entry.tabs.length} operating={entry.tabs.some(({ tab }) => tab.taskOperating)} collapsed={groupCollapsed} current={groupCollapsed && activeGroupId === entry.group.id} variant="rail" language={tabs.language} onToggle={toggleGroup} />
                 {!groupCollapsed && entry.tabs.map((item) => <TabItem key={item.tab.id} tab={item.tab} index={item.index} itemCount={tabs.items.length} variant="rail" showTitle dragId={dragId} dropTarget={dropTarget} tabs={tabs} onDragStart={onDragStart} onDragEnd={onDragEnd} />)}
               </Fragment>;
             }
@@ -96,9 +96,9 @@ export function TabRail({ tabs, collapsed }: ProductUiRegions["window.verticalTa
           })}
       </div>
       <TabTransitions items={tabs.items} listRef={scroll} />
-      <button className={collapsed ? "new icon-only" : "new"} aria-label="新建标签页" onClick={() => void tabs.create()}>
+      <button className={collapsed ? "new icon-only" : "new"} aria-label={t(tabs.language, "新建标签页", "New Tab")} onClick={() => void tabs.create()}>
         <TabIcon name="plus" size={16} />
-        {!collapsed && <span className="new-label">新建标签页</span>}
+        {!collapsed && <span className="new-label">{t(tabs.language, "新建标签页", "New Tab")}</span>}
       </button>
     </nav>
   );

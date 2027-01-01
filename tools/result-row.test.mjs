@@ -10,6 +10,7 @@ import { register } from "node:module";
 // agent-core/desktop sources use .js specifiers for their .ts files; plain Node needs the hook.
 register("./ts-resolve.mjs", import.meta.url);
 
+globalThis.window = { piBrowserUiLanguage: "zh" };
 const { entriesFor, formatElapsed, resultLabel, stepKind, taskResults, TOOL_LABEL } = await import("../apps/desktop/src/renderer/src/agent-entries.ts");
 
 const resultText = (event, startedAt) => entriesFor(event, { current: 0 }, { startedAt })[0]?.text;

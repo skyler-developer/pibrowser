@@ -67,7 +67,7 @@ function userCapsulesView(chips: UserChip[], text: string) {
 /** 11px file badge: the extension (or a generic glyph) instead of an emoji icon. */
 function fileBadge(name: string): string {
   const ext = /\.([a-z0-9]{1,5})$/i.exec(name)?.[1];
-  return ext ? ext.toUpperCase().slice(0, 4) : "文件";
+  return ext ? ext.toUpperCase().slice(0, 4) : t("文件", "FILE");
 }
 
 /** The glyph a node's toggle leads with, by what the call does; anything unknown reads as a page. */
@@ -219,7 +219,7 @@ export function renderConversationEntry(entry: Entry, view: EntryView, groupKey?
             </div>
             <div className="user-meta">
               {entry.at ? <time className="message-time" dateTime={new Date(entry.at).toISOString()}>{formatClock(entry.at)}</time> : null}
-              <button className="message-action" title={copiedKey === entry.key ? "已复制" : ""} aria-label={copiedKey === entry.key ? "已复制" : "复制这条消息"} onClick={() => void copyAnswer(entry)}>
+              <button className="message-action" title={copiedKey === entry.key ? t("已复制", "Copied") : ""} aria-label={copiedKey === entry.key ? t("已复制", "Copied") : t("复制这条消息", "Copy this message")} onClick={() => void copyAnswer(entry)}>
                 <PanelIcon name={copiedKey === entry.key ? "check" : "copy"} />
               </button>
             </div>
@@ -228,7 +228,7 @@ export function renderConversationEntry(entry: Entry, view: EntryView, groupKey?
       );
     }
     case "agent": {
-      const model = (entry.model ?? conversationModel)?.modelName ?? (defaultModelName || "未配置模型");
+      const model = (entry.model ?? conversationModel)?.modelName ?? (defaultModelName || t("未配置模型", "No model configured"));
       const process = groupKey !== undefined || entry.phase === "commentary";
       const turn = groupKey === undefined ? replyPrompts.get(entry.key) : undefined;
       const canForkTurn = canFork(turn?.prompt);
@@ -252,7 +252,7 @@ export function renderConversationEntry(entry: Entry, view: EntryView, groupKey?
             const sources = entry.sources;
             if (!sources?.length) return null;
             return (
-              <div className="source-row" aria-label="来源">
+              <div className="source-row" aria-label={t("来源", "Sources")}>
                 {sources.map((source) => (
                   <a
                     key={source.url}
@@ -273,7 +273,7 @@ export function renderConversationEntry(entry: Entry, view: EntryView, groupKey?
           })()}
           {turn && turn !== runningPrompt ? (
             <div className="message-footer">
-              <button className="message-action" title={copiedKey === entry.key ? "已复制" : ""} aria-label={copiedKey === entry.key ? "已复制" : "复制回答"} onClick={() => void copyAnswer(entry)}>
+              <button className="message-action" title={copiedKey === entry.key ? t("已复制", "Copied") : ""} aria-label={copiedKey === entry.key ? t("已复制", "Copied") : t("复制回答", "Copy answer")} onClick={() => void copyAnswer(entry)}>
                 <PanelIcon name={copiedKey === entry.key ? "check" : "copy"} />
               </button>
               {/* The model lives in this control's accessible name and in the menu behind it, which
@@ -285,8 +285,8 @@ export function renderConversationEntry(entry: Entry, view: EntryView, groupKey?
                 aria-haspopup={canRegenerateTurn ? "menu" : undefined}
                 aria-expanded={canRegenerateTurn ? regenMenuKey === entry.key : undefined}
                 aria-disabled={!canRegenerateTurn}
-                title={canRegenerateTurn ? (backendSelection ? "重新回答" : "重新或换模型回答") : "会话保存后才能重新回答"}
-                aria-label={canRegenerateTurn ? `重新回答（当前模型：${model}）` : `当前模型：${model}（会话保存后才能重新回答）`}
+                title={canRegenerateTurn ? (backendSelection ? t("重新回答", "Regenerate") : t("重新或换模型回答", "Regenerate or use another model")) : t("会话保存后才能重新回答", "Save the conversation before regenerating")}
+                aria-label={canRegenerateTurn ? t(`重新回答（当前模型：${model}）`, `Regenerate (current model: ${model})`) : t(`当前模型：${model}（会话保存后才能重新回答）`, `Current model: ${model} (save the conversation before regenerating)`)}
                 onClick={(event) => {
                   if (!canRegenerateTurn) return;
                   regenTriggerRef.current = event.currentTarget;
@@ -302,7 +302,7 @@ export function renderConversationEntry(entry: Entry, view: EntryView, groupKey?
                 <PanelIcon name="down" />
               </button>
               {canForkTurn ? (
-                <button className="message-action" title="分叉新会话" aria-label={`从回复「${entry.text.slice(0, 30)}」后分叉新会话`} onClick={() => void forkFromReply(turn)}>
+                <button className="message-action" title={t("分叉新会话", "Fork into a new conversation")} aria-label={t(`从回复「${entry.text.slice(0, 30)}」后分叉新会话`, `Fork into a new conversation after the reply “${entry.text.slice(0, 30)}”`)} onClick={() => void forkFromReply(turn)}>
                   <PanelIcon name="fork" />
                 </button>
               ) : null}
@@ -319,17 +319,17 @@ export function renderConversationEntry(entry: Entry, view: EntryView, groupKey?
                 </span>
               ) : null}
               {turn && canRegenerateTurn && regenMenuKey === entry.key ? (
-                <div ref={regenMenuRef} className={`regen-menu${regenMenuView === "models" ? " models" : ""}${regenMenuUp ? " up" : ""}`} data-pointer-open={regenMenuPointer ? "" : undefined} style={regenMenuMaxH === null ? undefined : { maxHeight: regenMenuMaxH }} role="menu" aria-label="重新回答或切换模型" tabIndex={-1} onKeyDown={onRegenMenuKeyDown}>
+                <div ref={regenMenuRef} className={`regen-menu${regenMenuView === "models" ? " models" : ""}${regenMenuUp ? " up" : ""}`} data-pointer-open={regenMenuPointer ? "" : undefined} style={regenMenuMaxH === null ? undefined : { maxHeight: regenMenuMaxH }} role="menu" aria-label={t("重新回答或切换模型", "Regenerate or switch models")} tabIndex={-1} onKeyDown={onRegenMenuKeyDown}>
                   {regenMenuView === "main" ? (
                     <>
                       <button type="button" role="menuitem" tabIndex={-1} className="regen-option" onClick={() => { closeRegenMenu(true); void regenerateFromReply(turn); }}>
-                        重新回答
+                        {t("重新回答", "Regenerate")}
                       </button>
                       {/* An external backend runs its own models, so the pi model list would
                           change nothing here; the row is left out instead of pretending. */}
                       {backendSelection ? null : (
-                        <button type="button" role="menuitem" tabIndex={-1} className="regen-option" disabled={regenOptions.length === 0} title={regenOptions.length === 0 ? "没有可切换的模型，请先在设置中添加模型" : undefined} onClick={(event) => { setRegenMenuPointer(event.detail > 0); openRegenModels(); }}>
-                          切换模型
+                        <button type="button" role="menuitem" tabIndex={-1} className="regen-option" disabled={regenOptions.length === 0} title={regenOptions.length === 0 ? t("没有可切换的模型，请先在设置中添加模型", "No alternative models. Add a model in Settings first.") : undefined} onClick={(event) => { setRegenMenuPointer(event.detail > 0); openRegenModels(); }}>
+                          {t("切换模型", "Switch model")}
                         </button>
                       )}
                     </>
@@ -362,14 +362,14 @@ export function renderConversationEntry(entry: Entry, view: EntryView, groupKey?
         <div key={entry.key} className={`entry thinking ${entry.streaming ? "streaming" : ""}`} aria-busy={entry.streaming || undefined}>
           <button type="button" className="tool-toggle" onClick={() => toggleNode(entry.key, open)} aria-expanded={open}>
             <span className="tool-toggle-main">
-              <span className="thinking-title">思考过程</span>
-              {entry.streaming ? <span className="tool-state">思考中…</span> : null}
+              <span className="thinking-title">{t("思考过程", "Thinking")}</span>
+              {entry.streaming ? <span className="tool-state">{t("思考中…", "Thinking…")}</span> : null}
             </span>
             <PanelIcon name="down" />
           </button>
           {open ? (
             <div className="tool-node">
-              <pre className="thinking-text" aria-label="思考过程" tabIndex={0}>{entry.text}</pre>
+              <pre className="thinking-text" aria-label={t("思考过程", "Thinking")} tabIndex={0}>{entry.text}</pre>
             </div>
           ) : null}
         </div>
@@ -390,14 +390,14 @@ export function renderConversationEntry(entry: Entry, view: EntryView, groupKey?
     case "blocked":
       return (
         <div key={entry.key} className="entry blocked">
-          <span className="entry-tag">已拦截</span>
+          <span className="entry-tag">{t("已拦截", "Blocked")}</span>
           <span>{entry.text}</span>
         </div>
       );
     case "notice":
       return (
         <div key={entry.key} className={`entry notice ${entry.tone ?? "info"}`}>
-          <span className="entry-tag">{entry.tone === "warning" ? "注意" : "提示"}</span>
+          <span className="entry-tag">{entry.tone === "warning" ? t("注意", "Warning") : t("提示", "Notice")}</span>
           <span>{entry.text}</span>
         </div>
       );
@@ -415,7 +415,7 @@ export function renderConversationEntry(entry: Entry, view: EntryView, groupKey?
         <div key={entry.key} className={`entry browser ${entry.error ? "error" : ""}`} data-receipt-status={entry.receiptStatus}>
           <span className="browser-head">
             <span className={`dot ${entry.running ? "spin" : entry.error ? "fail" : entry.receiptStatus === "ok" && !entry.incomplete ? "ok" : entry.receiptStatus === "uncertain" || entry.incomplete ? "review" : ""}`} aria-hidden />
-            <span className="browser-text">{`浏览器任务 · ${entry.incomplete ? "已结束" : entry.text}`}</span>
+            <span className="browser-text">{t(`浏览器任务 · ${entry.incomplete ? "已结束" : entry.text}`, `Browser task · ${entry.incomplete ? "Ended" : entry.text}`)}</span>
           </span>
         </div>
       );
@@ -441,7 +441,7 @@ export function renderToolStep(entry: Entry, view: StepView, autoOpen: boolean) 
       <div key={entry.key} className={`entry tool browser-step ${entry.error ? "error" : ""} ${entry.running ? "running" : ""}`} data-receipt-status={entry.receiptStatus}>
         <div className="tool-block browser-step-head">
           <span className={`dot ${entry.running ? "spin" : entry.error ? "fail" : entry.receiptAttention || entry.receiptStatus === "uncertain" || entry.incomplete ? "review" : "ok"}`} aria-hidden />
-          <span className="tool-text">{`浏览器任务 · ${entry.incomplete ? "已结束" : entry.text}`}</span>
+          <span className="tool-text">{t(`浏览器任务 · ${entry.incomplete ? "已结束" : entry.text}`, `Browser task · ${entry.incomplete ? "Ended" : entry.text}`)}</span>
         </div>
       </div>
     );
@@ -449,7 +449,7 @@ export function renderToolStep(entry: Entry, view: StepView, autoOpen: boolean) 
   // The chat stream opens a running command. Local tasks keep the command details on demand.
   const open = nodeOverrides.get(entry.key) ?? (autoOpen && Boolean(entry.running));
   const command = toolCommand(entry.input);
-  const returned = entry.running ? "等待命令返回…" : entry.output || (entry.incomplete ? "（未收到返回）" : "（无返回）");
+  const returned = entry.running ? t("等待命令返回…", "Waiting for the command to return…") : entry.output || (entry.incomplete ? t("（未收到返回）", "(No result received)") : t("（无返回）", "(No output)"));
   const elapsed = entry.running ? now - (entry.startedAt ?? now) : entry.durationMs ?? 0;
   const recent = recentOutput(returned);
   const trimmed = recent !== returned;
@@ -468,14 +468,14 @@ export function renderToolStep(entry: Entry, view: StepView, autoOpen: boolean) 
       </button>
       {open ? (
         <div className="tool-node">
-          <pre className="tool-command" aria-label="命令内容" tabIndex={0}>{command || "（无参数）"}</pre>
-          <pre className="tool-output" aria-label="命令返回" tabIndex={0}>{showFull ? returned : recent}</pre>
+          <pre className="tool-command" aria-label={t("命令内容", "Command")} tabIndex={0}>{command || t("（无参数）", "(No arguments)")}</pre>
+          <pre className="tool-output" aria-label={t("命令返回", "Command output")} tabIndex={0}>{showFull ? returned : recent}</pre>
           {trimmed ? (
             <button type="button" className="tool-more" aria-expanded={showFull} onClick={() => toggleFullOutput(entry.key)}>
-              {showFull ? "仅显示最近输出" : "展开更多输出"}
+              {showFull ? t("仅显示最近输出", "Show recent output only") : t("展开更多输出", "Show more output")}
             </button>
           ) : null}
-          {entry.exitCode === undefined ? null : <p className="tool-exit">{`退出码 ${entry.exitCode}`}</p>}
+          {entry.exitCode === undefined ? null : <p className="tool-exit">{t(`退出码 ${entry.exitCode}`, `Exit code ${entry.exitCode}`)}</p>}
         </div>
       ) : null}
     </div>
@@ -506,7 +506,7 @@ export function renderToolStage(stage: StageRow, view: StepView) {
   });
   const open = stageOverrides.get(stage.key) ?? (autoOpen && stage.entries.some((entry) => entry.running));
   const kinds = [...new Set(stage.entries.map(stepKind))];
-  const title = kinds.map((kind) => STAGE_LABEL[kind]).join("、");
+  const title = kinds.map((kind) => STAGE_LABEL[kind]).join(t("、", ", "));
   const state = stageStatusLabel(stage.entries);
   return (
     <div key={`stage-${stage.key}`} className="tool-stage">

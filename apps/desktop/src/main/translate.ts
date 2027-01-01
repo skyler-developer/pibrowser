@@ -853,6 +853,7 @@ export class TranslateManager {
     if (cached && !signal.aborted) return { ok: true, translations: JSON.parse(cached) as string[] };
     const result = await this.options.agent.translateBatch({
       type: "translate.batch", requestId: `translate-${++this.seq}`, items, page,
+      uiLanguage: uiLanguage(),
       sourceLanguage: language.source === "auto" ? undefined : translationLanguageName(language.source),
       targetLanguage: translationLanguageName(language.target), stream: progress ? true : undefined,
       ...(glossary.length ? { glossary } : {}), ...(options?.explanation === undefined ? {} : { explanation: { context: options.explanation } }),

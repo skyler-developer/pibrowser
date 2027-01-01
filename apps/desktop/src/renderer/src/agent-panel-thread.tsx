@@ -7,6 +7,7 @@ import { formatDuration, type ConversationRow } from "./agent-entries";
 import { ChatSuggestions, type ChatSuggestion } from "./agent-panel-parts";
 import { flip, renderConversationEntry, renderToolStage, type EntryView, type OverrideSetter, type StepView } from "./agent-panel-entry-view";
 import { PanelIcon } from "./PanelIcon";
+import { t } from "./ui-text";
 
 export function AgentThread({ taskId, listRef, onScroll, matches, hasEntries, showSuggestions, onChooseSuggestion, rows, groupIsOpen, entryView, stepView, now, setGroupOverrides, searchOpen, atBottom, onJumpToBottom, onClearSearch }: {
   taskId: string | undefined;
@@ -30,11 +31,11 @@ export function AgentThread({ taskId, listRef, onScroll, matches, hasEntries, sh
 }) {
   return (
     <div className="agent-thread" data-task-id={taskId}>
-      <div className="agent-log" role="region" aria-label="对话内容" tabIndex={0} ref={listRef} onScroll={onScroll}>
+      <div className="agent-log" role="region" aria-label={t("对话内容", "Conversation")} tabIndex={0} ref={listRef} onScroll={onScroll}>
         {matches?.size === 0 ? (
           <div className="agent-no-match">
-            <p>没有匹配的对话内容</p>
-            <button className="chip" onClick={onClearSearch}>清除搜索</button>
+            <p>{t("没有匹配的对话内容", "No matching conversation content")}</p>
+            <button className="chip" onClick={onClearSearch}>{t("清除搜索", "Clear search")}</button>
           </div>
         ) : null}
         {showSuggestions ? <ChatSuggestions onChoose={onChooseSuggestion} /> : null}
@@ -48,10 +49,10 @@ export function AgentThread({ taskId, listRef, onScroll, matches, hasEntries, sh
           return (
             <div key={`group-${row.key}`} className="tool-group">
               <button type="button" className="tool-toggle tool-group-head" onClick={() => flip(setGroupOverrides, row.key, open)} aria-expanded={open}>
-                <span className="tool-group-title">执行步骤</span>
-                {row.running ? <span className="tool-state">执行中</span> : null}
+                <span className="tool-group-title">{t("执行步骤", "Execution steps")}</span>
+                {row.running ? <span className="tool-state">{t("执行中", "Running")}</span> : null}
                 <PanelIcon name="down" />
-                {elapsed === undefined ? null : <span className="tool-group-duration" aria-live="off">{`用时 ${formatDuration(elapsed)}`}</span>}
+                {elapsed === undefined ? null : <span className="tool-group-duration" aria-live="off">{t(`用时 ${formatDuration(elapsed)}`, `Duration: ${formatDuration(elapsed)}`)}</span>}
               </button>
             </div>
           );
@@ -60,7 +61,7 @@ export function AgentThread({ taskId, listRef, onScroll, matches, hasEntries, sh
         {hasEntries ? <div className="agent-tail" aria-hidden /> : null}
       </div>
       {!searchOpen && !atBottom && hasEntries ? (
-        <button className="jump-bottom" aria-label="回到底部" onClick={onJumpToBottom}>
+        <button className="jump-bottom" aria-label={t("回到底部", "Back to bottom")} onClick={onJumpToBottom}>
           <PanelIcon name="down" />
         </button>
       ) : null}

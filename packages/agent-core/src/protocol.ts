@@ -395,6 +395,8 @@ export interface AgentCancel {
 export interface AgentTranslateBatch {
   type: "translate.batch";
   requestId: string;
+  /** Language of the shell surface that displays a failure; omitting it keeps the original Chinese copy. */
+  uiLanguage?: "zh" | "en";
   providerId?: string;
   modelId?: string;
   sourceLanguage?: string;
