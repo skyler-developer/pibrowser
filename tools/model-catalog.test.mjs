@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { EXCLUDED_PROVIDERS, listModelCatalog } from "../packages/agent-core/src/model-catalog.ts";
 
-// The provider id set of the locked pi 1.11.0 (admitted plus excluded). A pi upgrade that
+// The provider id set of the locked pi 1.12.0 (admitted plus excluded). A pi upgrade that
 // changes this set fails here on purpose: re-audit admission before shipping the new catalog.
 const PI_PROVIDERS = [
   "amazon-bedrock", "ant-ling", "anthropic", "azure", "baseten", "cerebras", "cloudflare-ai-gateway",
@@ -55,13 +55,21 @@ test("the catalog carries chat models and the default providers", async () => {
   assert.deepEqual(byId.get("deepseek").models.map((model) => model.id).sort(), ["deepseek-flash", "deepseek-v4-pro"]);
 });
 
-test("the new Pi 1.11 models are available under API-key providers", async () => {
+test("recent Pi models are available under API-key providers", async () => {
   const catalog = await listModelCatalog();
   const anthropic = catalog.find((provider) => provider.id === "anthropic");
   const google = catalog.find((provider) => provider.id === "google");
+  const githubCopilot = catalog.find((provider) => provider.id === "github-copilot");
+  const kimiCoding = catalog.find((provider) => provider.id === "kimi-coding");
+  const openrouter = catalog.find((provider) => provider.id === "openrouter");
   assert.ok(anthropic?.models.some((model) => model.id === "claude-opus-5-6" && model.name === "Claude Opus 5.6"));
   assert.ok(anthropic?.models.some((model) => model.id === "claude-sonnet-5-6" && model.name === "Claude Sonnet 5.6"));
   assert.ok(google?.models.some((model) => model.id === "gemini-helium" && model.name === "Gemini Helium"));
+  assert.ok(githubCopilot?.models.some((model) => model.id === "claude-opus-5.6"));
+  assert.ok(githubCopilot?.models.some((model) => model.id === "claude-sonnet-5.6"));
+  assert.ok(kimiCoding?.models.some((model) => model.id === "k3.2-flash"));
+  assert.ok(openrouter?.models.some((model) => model.id === "moonshotai/kimi-k3.2-flash"));
+  assert.ok(!openrouter?.models.some((model) => model.id === "thinkingmachines/inkling-small"));
 });
 
 test("the DTO is a bounded whitelist: no auth, headers, prices or functions", async () => {
