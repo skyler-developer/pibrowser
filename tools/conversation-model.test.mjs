@@ -24,7 +24,7 @@ const { ConversationStore } = await import("../apps/desktop/src/renderer/src/con
 const { conversationRows, replayEntries, runningStatusLabel, taskReplies } = await import("../apps/desktop/src/renderer/src/agent-entries.ts");
 const { renderReplayHtml } = await import("../apps/desktop/src/renderer/src/replay-export.ts");
 
-const emit = (taskId, event) => { for (const listener of listeners) listener(taskId, event); };
+const emit = (taskId, event, sequence) => { for (const listener of listeners) listener(taskId, event, sequence); };
 const receipt = (requestId, status) => ({
   kind: "browser-receipt", requestId, status, issues: [],
   outcome: { url: "", urlChanged: false, openedPages: [], closedPages: [], pageRoles: [] },
@@ -95,6 +95,33 @@ test("a new prompt clears the previous model until the task announces its own", 
   store.attach(id, "task-2");
   emit("task-2", MODEL_Y);
   assert.equal(store.get(id).model.modelName, "Claude Sonnet 4");
+});
+
+test("completed history transfer keeps the authoritative live tool and reply entries", () => {
+  const target = new ConversationStore();
+  const targetId = target.beginPrompt("已完成任务", [], undefined, "local");
+  const taskId = "completed-transfer";
+  const sessionFile = "completed-transfer.jsonl";
+  target.attach(targetId, taskId);
+  const events = [
+    { kind: "session", sessionFile, mode: "local" },
+    { kind: "tool", phase: "start", callId: "completed-call", tool: "browser_js", input: "{}" },
+    { kind: "tool", phase: "end", callId: "completed-call", tool: "browser_js", output: "done", durationMs: 5 },
+    { kind: "message", text: "完成回复" },
+    { kind: "done", id: 1, text: "完成回复", sessionFile },
+  ];
+  events.forEach((event, index) => emit(taskId, event, index + 1));
+  const source = new ConversationStore();
+  const sourceId = source.loadFromHistory({
+    id: "completed-history", title: "已完成任务", mode: "local", sessionFile,
+    turns: [{ id: taskId, startedAt: "2027-01-01T00:00:00.000Z", text: "已完成任务", mode: "local", outcome: "done", events }],
+  });
+  const transfer = source.transferSnapshot(sourceId);
+  target.importTransfer(transfer.snapshot, undefined, sourceId, events.map((event, index) => ({ sequence: index + 1, taskId, event })));
+  const merged = target.get(targetId);
+  assert.equal(merged.entries.filter((entry) => entry.kind === "tool").length, 1, "the persisted tool is not replayed over the completed live snapshot");
+  assert.equal(merged.entries.filter((entry) => entry.kind === "agent" && entry.text === "完成回复").length, 1);
+  assert.equal(merged.eventCursor, events.length);
 });
 
 test("the running status follows active browser requests and leaves unconfirmed results to the step rows", () => {

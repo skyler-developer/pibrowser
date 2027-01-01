@@ -15,7 +15,7 @@ import { perWindowFor } from "./window";
 import type { ShellApp } from "../index";
 
 /** What this channel group needs from the shell. */
-export type ShellIpcHost = Pick<ShellApp, "areaCapture" | "captureArea" | "historyColumnWidthSaveTimer" | "layoutState" | "panelMaxWidth" | "panelWidthSaveTimer" | "popupBrowserMenu" | "popupProductMenu" | "popupTabMenu" | "settings" | "settingsStore" | "settingsUpdates" | "shellFor" | "shells" | "togglePanel">;
+export type ShellIpcHost = Pick<ShellApp, "areaCapture" | "captureArea" | "floatingPanelTransfer" | "floatingPanels" | "hideTooltipFor" | "historyColumnWidthSaveTimer" | "layoutState" | "openFloatingPanel" | "panelMaxWidth" | "panelWidthSaveTimer" | "popupBrowserMenu" | "popupProductMenu" | "popupTabMenu" | "settleFloatingPanel" | "settings" | "settingsStore" | "settingsUpdates" | "shellFor" | "shells" | "showTooltipFor" | "togglePanel">;
 
 export function registerShellIpc(shellApp: ShellIpcHost): void {
   const perWindow = perWindowFor(shellApp);
@@ -46,12 +46,14 @@ export function registerShellIpc(shellApp: ShellIpcHost): void {
   }));
   ipcMain.handle(IPC.SHELL_CAPTURE_AREA, (event, tabId: unknown) => {
     if (event.senderFrame !== event.sender.mainFrame) return { kind: "unavailable" };
-    return shellApp.captureArea(shellApp.shellFor(event.sender.id), tabId);
+    return shellApp.captureArea(shellApp.shellFor(event.sender.id), tabId, shellApp.floatingPanels.has(event.sender.id));
   });
   ipcMain.handle(IPC.SHELL_PICK_PAGE_ELEMENT, (event, tabId: unknown, requestId: unknown) => {
     if (event.senderFrame !== event.sender.mainFrame || typeof tabId !== "string" || !isElementPickId(requestId)) return { kind: "unavailable" };
     const owner = shellApp.shellFor(event.sender.id);
-    if (!owner.panelVisible || !owner.win.isFocused() || shellApp.areaCapture.isOpen || !owner.elementPicker) return { kind: "unavailable" };
+    const floating = shellApp.floatingPanels.get(event.sender.id);
+    const ownerHasFocus = owner.win.isFocused() || floating?.record.win.isFocused();
+    if ((!owner.panelVisible && !floating) || !ownerHasFocus || shellApp.areaCapture.isOpen || !owner.elementPicker) return { kind: "unavailable" };
     owner.browserMenu?.close();
     owner.statusBubble?.hide();
     owner.tooltip?.hide();
@@ -62,12 +64,12 @@ export function registerShellIpc(shellApp: ShellIpcHost): void {
     if (event.senderFrame !== event.sender.mainFrame || !isElementPickId(requestId)) return;
     shellApp.shells.get(event.sender.id)?.elementPicker?.cancel(requestId, restoreFocus === true);
   });
-  ipcMain.handle(IPC.SHELL_TOOLTIP_SHOW, perWindow((s, input) => {
+  ipcMain.handle(IPC.SHELL_TOOLTIP_SHOW, (event, input) => {
     const state = parseShellTooltipState(input);
     if (!state) console.error("shell tooltip: invalid state from the shell renderer");
-    return state ? (s.tooltip?.show(state) ?? false) : false;
-  }));
-  ipcMain.on(IPC.SHELL_TOOLTIP_HIDE, perWindow((s) => { s.tooltip?.hide(); }));
+    return state ? shellApp.showTooltipFor(event.sender.id, state) : false;
+  });
+  ipcMain.on(IPC.SHELL_TOOLTIP_HIDE, (event) => { shellApp.hideTooltipFor(event.sender.id); });
   ipcMain.handle(IPC.SHELL_SET_TAB_TITLE, perWindow((s, tabId, title) => {
     if (typeof tabId === "string" && (typeof title === "string" || title === null)) s.tabs.setSessionTitle(tabId, title);
   }));
@@ -112,6 +114,10 @@ export function registerShellIpc(shellApp: ShellIpcHost): void {
     }
   }));
   ipcMain.handle(IPC.SHELL_TOGGLE_PANEL, perWindow((s, animate) => shellApp.togglePanel(s, animate !== false)));
+  ipcMain.handle(IPC.SHELL_OPEN_FLOATING_PANEL, perWindow((s, transfer) => shellApp.openFloatingPanel(s, transfer)));
+  ipcMain.handle(IPC.SHELL_FLOATING_PANEL_STATE, (event) => shellApp.floatingPanelTransfer(event.sender.id));
+  ipcMain.handle(IPC.SHELL_ATTACH_FLOATING_PANEL, (event, transfer) => shellApp.settleFloatingPanel(event.sender.id, transfer, true));
+  ipcMain.handle(IPC.SHELL_CLOSE_FLOATING_PANEL, (event, transfer) => shellApp.settleFloatingPanel(event.sender.id, transfer, false));
   ipcMain.handle(IPC.SHELL_SET_HISTORY_COLUMN_WIDTH, perWindow((_s, width) => {
     shellApp.settings.historyColumnWidth = clampHistoryColumnWidth(width);
     if (shellApp.historyColumnWidthSaveTimer) clearTimeout(shellApp.historyColumnWidthSaveTimer);

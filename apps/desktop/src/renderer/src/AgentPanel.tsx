@@ -1,5 +1,5 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent } from "react";
-import { DEFAULT_AGENT_MODE, type AgentMode, type AgentState, type ConversationDetail, type ModelSelectionUpdate, type TabSummary } from "../../shared/ipc";
+import { DEFAULT_AGENT_MODE, type AgentMode, type AgentPanelTransfer, type AgentState, type ConversationDetail, type ModelSelectionUpdate, type TabSummary } from "../../shared/ipc";
 import { t } from "./ui-text";
 import { CAPTURE_SHORTCUT } from "./platform";
 import { resolveInput } from "../../shared/address";
@@ -73,13 +73,16 @@ export interface AgentPanelHandle {
   newConversation(): void;
   /** Opens the in-conversation search; the session surface keeps this action inside its sidebar. */
   openSearch(): void;
+  /** Carries this surface's live conversation and unsubmitted editor content to the other surface. */
+  transferState(): AgentPanelTransfer | null;
+  restoreTransfer(transfer: AgentPanelTransfer, focus?: boolean): void;
 }
 
 // The sidebar follows the conversation tail only while the reader is at the bottom.
 export const AgentPanel = forwardRef<
   AgentPanelHandle,
-  { activeTab?: TabSummary; modelView: ModelSelectionView | null; agentBackend?: { id: string; model: string } | null; onModelSave: (patch: ModelSelectionUpdate) => Promise<void>; onOpenSettings: () => void; variant?: "sidebar" | "newTab"; historyOpen: boolean; onToggleHistory: (trigger: HTMLButtonElement) => void; onPromptSent: () => void; inert?: boolean; pageContextActions?: readonly PageContextActionContribution[] }
->(function AgentPanel({ activeTab, modelView, agentBackend, onModelSave, onOpenSettings, variant = "sidebar", historyOpen, onToggleHistory, onPromptSent, inert = false, pageContextActions }, ref) {
+  { activeTab?: TabSummary; modelView: ModelSelectionView | null; agentBackend?: { id: string; model: string } | null; onModelSave: (patch: ModelSelectionUpdate) => Promise<void>; onOpenSettings: () => void; variant?: "sidebar" | "newTab"; historyOpen: boolean; onToggleHistory: (trigger: HTMLButtonElement) => void; onPromptSent: () => void; inert?: boolean; pageContextActions?: readonly PageContextActionContribution[]; floating?: boolean; onSwitchFloating?: () => void; onCloseFloating?: () => void }
+>(function AgentPanel({ activeTab, modelView, agentBackend, onModelSave, onOpenSettings, variant = "sidebar", historyOpen, onToggleHistory, onPromptSent, inert = false, pageContextActions, floating = false, onSwitchFloating, onCloseFloating }, ref) {
   // Entries and usage come from the conversation on screen; other conversations keep recording
   // in the store while the panel shows this one (ADR 0020).
   const active = useSyncExternalStore(conversations.subscribe, conversations.active);
@@ -326,6 +329,27 @@ export const AgentPanel = forwardRef<
     },
     newConversation() { newConversation(); },
     openSearch() { openSearch(); },
+    transferState() {
+      const transfer = conversations.transferSnapshot(activeId);
+      if (transfer.snapshot.running && !transfer.snapshot.taskId) return null;
+      return {
+        snapshot: transfer.snapshot,
+        draft: composerRef.current?.snapshot() ?? draftFor(activeId) ?? [],
+        conversationId: activeId,
+        eventCursor: transfer.eventCursor,
+        pageDetached,
+        goalMode,
+        ...(activeTab?.id ? { sourceTabId: activeTab.id } : {}),
+      };
+    },
+    restoreTransfer(transfer, focus = true) {
+      const id = conversations.importTransfer(transfer.snapshot, transfer.sourceTabId, transfer.conversationId, transfer.eventsAfterCursor);
+      saveDraft(id, transfer.draft as ReturnType<ComposerHandle["snapshot"]>);
+      switchDraft(id, "");
+      setPageDetached(transfer.pageDetached);
+      setGoalMode(transfer.goalMode);
+      if (focus) requestComposerFocus();
+    },
   }));
 
   // A conversation that stopped (finished, cancelled or failed) while buffered events were replayed
@@ -574,7 +598,7 @@ export const AgentPanel = forwardRef<
   };
 
   return (
-    <div className={`agent-panel ${promptModeNow === "local" ? "local" : ""} ${variant === "newTab" ? "new-tab" : ""} ${newTabEmpty ? "empty" : ""} ${variant === "newTab" && historyOpen ? "history-column-open" : ""}`} inert={inert}>
+    <div className={`agent-panel ${promptModeNow === "local" ? "local" : ""} ${variant === "newTab" ? "new-tab" : ""} ${newTabEmpty ? "empty" : ""} ${variant === "newTab" && historyOpen ? "history-column-open" : ""} ${floating ? "floating" : ""}`} data-panel-mode={floating ? "floating" : "docked"} inert={inert}>
       <PanelHead
         variant={variant}
         newTabEmpty={newTabEmpty}
@@ -587,6 +611,10 @@ export const AgentPanel = forwardRef<
         onCloseSearch={closeSearch}
         searchTriggerRef={searchTriggerRef}
         conversationTitle={conversationTitle}
+        floating={floating}
+        transferDisabled={active.running && !active.taskId}
+        onSwitchFloating={onSwitchFloating}
+        onCloseFloating={onCloseFloating}
       />
       {searchOpen ? (
         <PanelSearch

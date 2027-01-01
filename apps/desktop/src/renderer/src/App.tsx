@@ -1,5 +1,5 @@
 import { t } from "./ui-text";
-import { IS_MAC, MOD_KEY } from "./platform";
+import { IS_MAC } from "./platform";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { internalPageForUrl, LAYOUT, type InternalPage } from "../../shared/ipc";
 import { safeDecodeURIComponent } from "../../shared/address";
@@ -89,10 +89,14 @@ export function App({ productPlugins, workbenchPages, pageContextActions }: { pr
   const { tabs, internalTabIds } = useShellTabs();
   const { bookmarks, modelView, agentBackend, importPrompt, setImportPrompt, blockedSites, saveModelSelection } = useShellSettings();
   const { overlay, overlayRef, returnFocus, restoreFocus, historyLeaving, openOverlay, closeOverlay } = useShellOverlay();
+  useEffect(() => window.piBrowser.shell.onFloatingPanelTransfer((transfer, attach) => {
+    closeOverlay(false);
+    panel.current?.restoreTransfer(transfer, attach);
+  }), [closeOverlay]);
   const {
     temporary, tabLayout, railCollapsed, showFullUrls, showBookmarksBar, fullScreen, windowControlsOverlay,
     historyColumnWidth, setHistoryColumnWidth, panelMaxWidth, panelWidth, panelMinWidth, panelSidebarWidth,
-    panelVisible, panelVisibleRef, panelDragging, setPanelDragging, drag, setPanelWidth, finishPanelDrag,
+    panelVisible, panelFloating, panelVisibleRef, panelDragging, setPanelDragging, drag, setPanelWidth, finishPanelDrag,
   } = useShellLayout({ closeOverlay, chatTriggerRef: chatTrigger, overlayRef });
   const active = tabs.find((tab) => tab.active);
   const activePage = active?.internalPage;
@@ -399,7 +403,7 @@ export function App({ productPlugins, workbenchPages, pageContextActions }: { pr
             // navigation away from the new-tab surface dismisses the Agent panel; the session
             // stays in history. The panel folds on the submit intent, not on the navigation's
             // outcome, and agent-driven navigation keeps the panel.
-            if (isNewTab && panelVisibleRef.current) void window.piBrowser.shell.togglePanel();
+            if (isNewTab && (panelVisibleRef.current || panelFloating)) void window.piBrowser.shell.togglePanel();
           }} />
         <span className="strip-actions">
           {pluginError && <button type="button" className="nav plugin-error" title={pluginError} aria-label={t(`插件：${pluginError}，点击关闭`, `Plugins: ${pluginError}. Click to dismiss`)}
@@ -410,11 +414,10 @@ export function App({ productPlugins, workbenchPages, pageContextActions }: { pr
           {!newTabSurface && (!internalActive || workbenchPageActive) ? <button
             ref={chatTrigger}
             type="button"
-            className={`chat-toggle ${panelVisible ? "on" : ""}`}
-            title={t(`显示 / 隐藏 AI 助手（${MOD_KEY}\\）`, `Show / hide AI assistant (${MOD_KEY}\\)`)}
+            className={`chat-toggle ${panelVisible || panelFloating ? "on" : ""}`}
             aria-label={t("对话：显示或隐藏 AI 助手", "Chat: show or hide the AI assistant")}
-            aria-controls="agent-sidebar"
-            aria-pressed={panelVisible}
+            aria-controls={panelFloating ? "agent-floating-panel" : "agent-sidebar"}
+            aria-pressed={panelVisible || panelFloating}
             onClick={() => void window.piBrowser.shell.togglePanel(!window.matchMedia("(prefers-reduced-motion: reduce)").matches)}
           >
             {/* Tabbit's states: the product mark while the panel is closed, the collapse glyph once
@@ -457,7 +460,13 @@ export function App({ productPlugins, workbenchPages, pageContextActions }: { pr
         hidden={sidebarWidth <= 0 && !newTabSurface && !showWorkbenchDrawer} aria-label={t("AI 助手", "AI assistant")}
         data-panel-visible={sidebarVisible || undefined}
         style={workbenchSurface ? { "--history-column-width": `${historyColumnWidth}px` } as CSSProperties : { width: sidebarWidth }}>
-        <AgentPanel ref={panel} variant={newTabSurface ? "newTab" : "sidebar"} inert={(!sidebarVisible && (!newTabSurface || workbenchPageActive)) || (overlay === "taskHistory" && !newTabSurface)} modelView={modelView} agentBackend={agentBackend} onModelSave={saveModelSelection} onOpenSettings={() => openSettings()} activeTab={internalActive && !workbenchPageActive ? undefined : active} historyOpen={overlay === "taskHistory"} onToggleHistory={(trigger) => {
+        <AgentPanel ref={panel} variant={newTabSurface ? "newTab" : "sidebar"} inert={(!sidebarVisible && (!newTabSurface || workbenchPageActive)) || (overlay === "taskHistory" && !newTabSurface)} modelView={modelView} agentBackend={agentBackend} onModelSave={saveModelSelection} onOpenSettings={() => openSettings()} activeTab={internalActive && !workbenchPageActive ? undefined : active} historyOpen={overlay === "taskHistory"} onSwitchFloating={newTabSurface ? undefined : () => {
+          const transfer = panel.current?.transferState();
+          if (!transfer) return;
+          const rect = chatTrigger.current?.getBoundingClientRect();
+          if (rect) transfer.anchor = { x: window.screenX + rect.left, y: window.screenY + rect.bottom };
+          void window.piBrowser.shell.openFloatingPanel(transfer).catch(() => setPluginError(t("无法切换到浮窗模式", "The panel could not be floated")));
+        }} onToggleHistory={(trigger) => {
           const nextPanelHistory = workbenchPageActive;
           setPanelHistory(nextPanelHistory);
           if (overlayRef.current === "taskHistory" && panelHistory === nextPanelHistory) closeOverlay();

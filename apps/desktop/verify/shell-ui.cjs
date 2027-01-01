@@ -5073,7 +5073,7 @@ async function verifyShellUi(window, js) {
     return parseFloat(S(sidebar).borderLeftWidth) === 0 &&
       S(panel).backgroundColor === (dark ? "rgb(35, 35, 36)" : "rgb(244, 244, 246)") &&
       Math.round(head.getBoundingClientRect().height) === 32 &&
-      buttons.length === 2 && buttons.every((button) => Math.round(button.getBoundingClientRect().width) === 28 && Math.round(button.getBoundingClientRect().height) === 28 &&
+      buttons.length === 3 && buttons.every((button) => Math.round(button.getBoundingClientRect().width) === 28 && Math.round(button.getBoundingClientRect().height) === 28 &&
         S(button).borderRadius === "50%" && S(button).color === (dark ? "rgba(255, 255, 255, 0.6)" : "rgba(0, 0, 0, 0.65)")) &&
       Math.abs(card.getBoundingClientRect().width - panel.getBoundingClientRect().width) <= 1 &&
       S(card).borderRadius === "14px 14px 12px 12px" && S(card).borderTopWidth === "0px" &&
@@ -5100,9 +5100,9 @@ async function verifyShellUi(window, js) {
   await until("Agent search returns focus", () => focused(search));
   // The wide-view shortcut was removed; resizing remains available through the drag/keyboard path.
   // Tabbit's right panel shows 新对话 only while a conversation exists; the blank panel keeps
-  // 历史会话 / 搜索对话 and has no wide-view action.
+  // 历史会话 / 搜索对话 / 切换到浮窗模式.
   assert.deepEqual(await js(() => [...document.querySelectorAll(".agent-head .head-actions button")].map((button) => button.getAttribute("aria-label"))),
-    ["历史会话", "搜索对话"], "the blank sidebar header has no 新对话 or wide-view action");
+    ["历史会话", "搜索对话", "切换到浮窗模式"], "the blank sidebar header has no 新对话");
   // A conversation puts 新对话 back at the left of the action group; using it returns the panel to
   // the blank two-action header (Tabbit 2.1.39: the action exists only while a conversation exists).
   ipcMain.removeHandler("agent:prompt");
@@ -5115,7 +5115,7 @@ async function verifyShellUi(window, js) {
     window.webContents.send("agent:event", "sidebar-new-chat", { kind: "done", id: 1, text: "侧栏回复", sessionFile: "sidebar-new-chat.jsonl" });
     await until("the sidebar conversation renders", () => js(() => document.querySelector(".agent-log")?.textContent.includes("侧栏回复")));
     assert.deepEqual(await js(() => [...document.querySelectorAll(".agent-head .head-actions button")].map((button) => button.getAttribute("aria-label"))),
-      ["新对话", "历史会话", "搜索对话"], "a sidebar conversation shows 新对话 at the left of the action group");
+      ["新对话", "历史会话", "搜索对话", "切换到浮窗模式"], "a sidebar conversation shows 新对话 at the left of the action group");
     assert(await js(() => {
       const button = document.querySelector('.agent-head button[aria-label="新对话"]');
       const next = document.querySelector('.agent-head button[aria-label="历史会话"]').getBoundingClientRect();
@@ -5123,7 +5123,7 @@ async function verifyShellUi(window, js) {
     }), "the sidebar 新对话 is enabled and sits left of 历史会话");
     await click('.agent-head button[aria-label="新对话"]');
     await until("新对话 returns the sidebar to its blank header", () => js(() =>
-      [...document.querySelectorAll(".agent-head .head-actions button")].map((button) => button.getAttribute("aria-label")).join(",") === "历史会话,搜索对话" &&
+      [...document.querySelectorAll(".agent-head .head-actions button")].map((button) => button.getAttribute("aria-label")).join(",") === "历史会话,搜索对话,切换到浮窗模式" &&
       document.querySelectorAll(".agent-thread .entry").length === 0));
   } finally {
     ipcMain.removeHandler("agent:prompt");

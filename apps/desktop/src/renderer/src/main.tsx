@@ -11,6 +11,7 @@ import { PermissionPromptView } from "./PermissionPromptView";
 import { ShellTooltipView } from "./ShellTooltipView";
 import { StatusBubble } from "./StatusBubble";
 import { TranslateBubble } from "./TranslateBubble";
+import { FloatingAgentPanel } from "./FloatingAgentPanel";
 import { pageContextActions, productPlugins, workbenchPages } from "./product-plugins";
 
 const root = document.getElementById("root");
@@ -23,6 +24,7 @@ const statusBubble = window.piBrowserStatusBubble;
 const shellTooltip = window.piBrowserShellTooltip;
 const translateBubble = window.piBrowserTranslateBubble;
 const permissionPopup = window.piBrowserPermissionPopup;
+const floatingPanel = window.piBrowserFloatingPanel;
 const params = new URLSearchParams(window.location.search);
 if (browserMenu) document.body.classList.add("browser-menu-view");
 // The status bubble is painted over the page, so its view must stay transparent wherever the bubble is not.
@@ -33,6 +35,7 @@ if (translateBubble) document.body.classList.add("translate-bubble-view");
 if (shellTooltip) document.body.classList.add("shell-tooltip-view");
 // And for the permission bubble, whose view shows only the bubble's card.
 if (permissionPopup) document.body.classList.add("permission-popup-view");
+if (floatingPanel) document.body.classList.add("agent-floating-view");
 createRoot(root).render(
   <StrictMode>
     {areaCapture ? <AreaCaptureView api={areaCapture} />
@@ -43,6 +46,7 @@ createRoot(root).render(
       : shellTooltip ? <ShellTooltipView />
       : translateBubble ? <TranslateBubble />
       : permissionPopup ? <PermissionPromptView />
+      : floatingPanel ? <FloatingAgentPanel api={floatingPanel} workbenchPages={workbenchPages} pageContextActions={pageContextActions} />
       : <App productPlugins={productPlugins} workbenchPages={workbenchPages} pageContextActions={pageContextActions} />}
   </StrictMode>,
 );

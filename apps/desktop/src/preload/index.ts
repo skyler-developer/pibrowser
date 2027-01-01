@@ -2,7 +2,7 @@
 
 import { contextBridge, ipcRenderer, webUtils } from "electron";
 import { injectBrowserAction } from "electron-chrome-extensions/browser-action";
-import { IPC, type AgentApi, type AgentEvent, type AgentMode, type AgentState, type BookmarksApi, type BrowserHistoryApi, type ChromeExtensionsApi, type ChromeImportApi, type DownloadsApi, type HistoryApi, type OmniboxApi, type OmniboxPopupApi, type AuthApi, type PermissionPopupApi, type PermissionsApi, type ProjectsApi, type SettingsApi, type ShellApi, type ShellTooltipApi, type StatusBubbleApi, type TabsApi, type TranslateBubbleApi } from "../shared/ipc";
+import { IPC, type AgentApi, type AgentEvent, type AgentMode, type AgentState, type BookmarksApi, type BrowserHistoryApi, type ChromeExtensionsApi, type ChromeImportApi, type DownloadsApi, type FloatingPanelApi, type HistoryApi, type OmniboxApi, type OmniboxPopupApi, type AuthApi, type PermissionPopupApi, type PermissionsApi, type ProjectsApi, type SettingsApi, type ShellApi, type ShellTooltipApi, type StatusBubbleApi, type TabsApi, type TranslateBubbleApi } from "../shared/ipc";
 
 import type { PluginsApi } from "../shared/plugins";
 import type { ScheduledTasksApi } from "../shared/scheduled-tasks";
@@ -12,13 +12,6 @@ import type { CompanionSettingsApi } from "../shared/companion";
 
 function on<T>(channel: string, listener: (value: T) => void): () => void {
   const handler = (_event: unknown, value: T) => listener(value);
-  ipcRenderer.on(channel, handler);
-  return () => ipcRenderer.removeListener(channel, handler);
-}
-
-/** Like `on`, for channels that carry a routing key (task id) before the payload. */
-function onKeyed<K, T>(channel: string, listener: (key: K, value: T) => void): () => void {
-  const handler = (_event: unknown, key: K, value: T) => listener(key, value);
   ipcRenderer.on(channel, handler);
   return () => ipcRenderer.removeListener(channel, handler);
 }
@@ -97,7 +90,7 @@ const agent: AgentApi = {
   cancel: (taskId) => ipcRenderer.invoke(IPC.AGENT_CANCEL, taskId),
   dequeue: (conversation, queueId) => ipcRenderer.invoke(IPC.AGENT_DEQUEUE, conversation, queueId),
   steer: (conversation, queueId) => ipcRenderer.invoke(IPC.AGENT_STEER, conversation, queueId),
-  onEvent: (listener) => onKeyed<string | null, AgentEvent>(IPC.AGENT_EVENT, listener),
+  onEvent: (listener) => onArgs<[string | null, AgentEvent, number?]>(IPC.AGENT_EVENT, listener),
   onState: (listener) => on<AgentState>(IPC.AGENT_STATE_CHANGED, listener),
   onMode: (listener) => on<AgentMode>(IPC.AGENT_MODE_CHANGED, listener),
   reveal: (path) => ipcRenderer.invoke(IPC.AGENT_REVEAL, path),
@@ -269,6 +262,8 @@ const shell: ShellApi = {
   setPanelWidth: (width) => ipcRenderer.invoke(IPC.SHELL_SET_PANEL_WIDTH, width),
   setHistoryColumnWidth: (width) => ipcRenderer.invoke(IPC.SHELL_SET_HISTORY_COLUMN_WIDTH, width),
   togglePanel: (animate) => ipcRenderer.invoke(IPC.SHELL_TOGGLE_PANEL, animate),
+  openFloatingPanel: (transfer) => ipcRenderer.invoke(IPC.SHELL_OPEN_FLOATING_PANEL, transfer),
+  onFloatingPanelTransfer: (listener) => onArgs(IPC.SHELL_FLOATING_PANEL_TRANSFER, listener),
 };
 
 const plugins: PluginsApi = {
@@ -371,6 +366,15 @@ if (process.argv.includes("--pibrowser-area-capture")) {
     action: (token, kind, value) => ipcRenderer.invoke(IPC.TRANSLATE_BUBBLE_ACTION, token, kind, value),
   };
   contextBridge.exposeInMainWorld("piBrowserTranslateBubble", translateBubble);
+} else if (process.argv.includes("--pibrowser-agent-floating")) {
+  const floatingPanel: FloatingPanelApi = {
+    state: () => ipcRenderer.invoke(IPC.SHELL_FLOATING_PANEL_STATE),
+    onCloseRequested: (listener) => on(IPC.SHELL_FLOATING_PANEL_CLOSE_REQUEST, listener),
+    attach: (transfer) => ipcRenderer.invoke(IPC.SHELL_ATTACH_FLOATING_PANEL, transfer),
+    close: (transfer) => ipcRenderer.invoke(IPC.SHELL_CLOSE_FLOATING_PANEL, transfer),
+  };
+  contextBridge.exposeInMainWorld("piBrowserFloatingPanel", floatingPanel);
+  contextBridge.exposeInMainWorld("piBrowser", { tabs, omnibox, agent, history, browserHistory, bookmarks, downloads, permissions, auth, settings, companion, projects, scheduledTasks, shell, plugins, chromeExtensions, chromeImport, translation });
 } else {
 contextBridge.exposeInMainWorld("piBrowser", { tabs, omnibox, agent, history, browserHistory, bookmarks, downloads, permissions, auth, settings, companion, projects, scheduledTasks, shell, plugins, chromeExtensions, chromeImport, translation });
 }

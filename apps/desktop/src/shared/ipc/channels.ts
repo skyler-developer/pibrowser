@@ -241,6 +241,12 @@ export const IPC = {
   SHELL_FIND_PREVIOUS: "shell:find-previous",
   SHELL_SET_PANEL_WIDTH: "shell:set-panel-width",
   SHELL_TOGGLE_PANEL: "shell:toggle-panel",
+  SHELL_OPEN_FLOATING_PANEL: "shell:open-floating-panel",
+  SHELL_FLOATING_PANEL_STATE: "shell:floating-panel-state",
+  SHELL_ATTACH_FLOATING_PANEL: "shell:attach-floating-panel",
+  SHELL_CLOSE_FLOATING_PANEL: "shell:close-floating-panel",
+  SHELL_FLOATING_PANEL_CLOSE_REQUEST: "shell:floating-panel-close-request",
+  SHELL_FLOATING_PANEL_TRANSFER: "shell:floating-panel-transfer",
   SHELL_WINDOW_CONTROL: "shell:window-control",
   SHELL_SET_HISTORY_COLUMN_WIDTH: "shell:set-history-column-width",
 } as const;

@@ -30,6 +30,7 @@
     "verify:translate": "electron verify/translate.cjs",
     "verify:permission": "electron verify/permission-prompt.cjs",
     "verify:task-panel": "electron verify/task-panel.cjs",
+    "verify:floating-panel": "electron verify/floating-panel.cjs",
     "verify:scheduled-tasks": "electron verify/scheduled-tasks.cjs",
     "verify:companion": "electron verify/companion.cjs",
     "verify:external-url": "electron verify/external-url.cjs",

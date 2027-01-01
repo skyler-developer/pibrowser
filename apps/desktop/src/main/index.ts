@@ -17,6 +17,8 @@ import {
   internalPageForUrl,
   maxPanelWidth,
   type AgentState,
+  type AgentPanelTransfer,
+  type SequencedAgentEvent,
   type AppSettingsView,
   type AreaCaptureResult,
   type BookmarkEntry,
@@ -32,6 +34,7 @@ import {
   type PermissionKind,
   type ProjectRef,
   type ProjectsView,
+  type ShellTooltipState,
   type SiteInfoPopupState,
   type TabSummary,
 } from "../shared/ipc";
@@ -75,6 +78,7 @@ import { buildAppMenu } from "./menu";
 import { NetworkLog } from "./network-log";
 import { ConsoleLog } from "./console-log";
 import { loadOverlayView } from "./overlay-view";
+import { createFloatingPanel, floatingPanelBounds, parseAgentPanelTransfer, type FloatingPanelRecord } from "./floating-panel";
 import { ENGINE_SEARCH_NAMES, fetchSuggestions } from "./search";
 import { ZoomStore } from "./zoom-store";
 import { PluginHost } from "./plugin-host";
@@ -123,6 +127,7 @@ const INTERNAL_PAGE_RELOAD: Partial<Record<InternalPage, string>> = {
 /** Sidebar show/hide transition: one eased width sweep, re-laid out at roughly display rate. */
 const PANEL_TOGGLE_MS = 220;
 const PANEL_TOGGLE_FRAME_MS = 16;
+const AGENT_EVENT_TRANSFER_LIMIT = 2_000;
 // Must run before whenReady: Electron derives the userData path from this name.
 app.setName(APP_NAME);
 const SHELL_USER_AGENT = app.userAgentFallback;
@@ -202,6 +207,11 @@ const pinnedDebugPort = Number.isInteger(pinnedDebugPortEnv) && pinnedDebugPortE
 
 export class ShellApp {
   readonly shells = new Map<number, Shell>();
+  /** Floating renderer webContents id -> its owning shell and native window. The primary `shells`
+   * map stays unique so window-wide commands never run twice for a floating alias. */
+  readonly floatingPanels = new Map<number, { owner: Shell; record: FloatingPanelRecord }>();
+  private readonly floatingPanelOpens = new Map<Shell, Promise<void>>();
+  private readonly agentEventFeeds = new Map<Shell, { cursor: number; recent: SequencedAgentEvent[] }>();
   readonly translationCache = new Map<string, string>();
   readonly areaCapture = new AreaCapture();
   private lastFocusedShell?: Shell;
@@ -269,9 +279,7 @@ export class ShellApp {
       },
       activeAgent: (taskId) => [...this.shells.values()].find(({ win, temporary, agent }) => !temporary && !win.isDestroyed() && agent.runningTaskIds().has(taskId))?.agent,
       onChange: (view) => {
-        for (const { win, temporary } of this.shells.values()) {
-          if (!temporary && !win.isDestroyed() && !win.webContents.isDestroyed()) win.webContents.send(IPC.COMPANION_CHANGED, view);
-        }
+        for (const shell of this.shells.values()) if (!shell.temporary) this.publishToShell(shell, IPC.COMPANION_CHANGED, view);
       },
     });
     this.scheduledTasks = new ScheduledTasks(userData, {
@@ -285,9 +293,7 @@ export class ShellApp {
       },
       taskOutcome: (taskId) => this.tasks.outcome(taskId),
       changed: () => {
-        for (const { win, temporary } of this.shells.values()) {
-          if (!temporary && !win.isDestroyed()) win.webContents.send(IPC.SCHEDULED_TASKS_CHANGED);
-        }
+        for (const shell of this.shells.values()) if (!shell.temporary) this.publishToShell(shell, IPC.SCHEDULED_TASKS_CHANGED);
       },
     });
     this.history = new HistoryStore(userData);
@@ -368,7 +374,7 @@ export class ShellApp {
     // Downloads and permission prompts are per-session (main profile plus every temporary window).
     app.on("session-created", (created) => this.attachSession(created));
     this.downloads.onChange(() => {
-      for (const shell of this.shells.values()) shell.win.webContents.send(IPC.DOWNLOADS_CHANGED, this.downloads.list());
+      for (const shell of this.shells.values()) this.publishToShell(shell, IPC.DOWNLOADS_CHANGED, this.downloads.list());
     });
     this.bookmarks.onChange(() => {
       for (const shell of this.shells.values()) {
@@ -825,7 +831,12 @@ export class ShellApp {
 
   /** Shows or hides the sidebar with a width transition (A6): the page area and the renderer sidebar
    * move together, so the panel never snaps in or out. */
-  togglePanel(shell: Shell, animate = true): void {
+  togglePanel(shell: Shell, animate = true, fromFloating = false): void {
+    const floating = [...this.floatingPanels].find(([, candidate]) => candidate.owner === shell);
+    if (!fromFloating && floating) {
+      floating[1].record.win.close();
+      return;
+    }
     // Read the current width before flipping visibility: the resting width depends on that flag.
     // Keeping the in-flight value also makes a quick reversal continue from the visible frame.
     const from = this.panelSidebarWidth(shell);
@@ -868,7 +879,7 @@ export class ShellApp {
     if (target && !target.win.isDestroyed()) target.win.webContents.send(IPC.SHELL_CAPTURE_SHORTCUT);
   }
 
-  async captureArea(owner: Shell, tabId: unknown): Promise<AreaCaptureResult> {
+  async captureArea(owner: Shell, tabId: unknown, fromFloating = false): Promise<AreaCaptureResult> {
     const { win, tabs } = owner;
     const tab = tabs.list().find((item) => item.active);
     if (!tab || tab.internalPage || tab.navigationError) return { kind: "unavailable" };
@@ -885,7 +896,7 @@ export class ShellApp {
     if (!current || current.id !== tab.id || current.url !== tab.url) return { kind: "cancelled" };
     if (blockedTaskHost(current.url, this.settings.blockedSites)) return { kind: "blocked" };
     const isNewTab = !current.fromPage && (current.url === "" || current.url === HOME_URL);
-    if (!isNewTab && !owner.panelVisible) this.togglePanel(owner, false);
+    if (!isNewTab && !owner.panelVisible && !fromFloating) this.togglePanel(owner, false);
     return result;
   }
 
@@ -912,6 +923,7 @@ export class ShellApp {
       showFullUrls: this.settings.alwaysShowFullUrls,
       showBookmarksBar: this.settings.showBookmarksBar,
       panelVisible: shell.panelVisible,
+      panelFloating: [...this.floatingPanels.values()].some(({ owner }) => owner === shell),
       panelWidth: clampPanelWidth(this.settings.panelWidth, panelMaxWidth),
       panelSidebarWidth: this.panelSidebarWidth(shell),
       panelMaxWidth,
@@ -919,6 +931,111 @@ export class ShellApp {
       windowControlsOverlay: IS_WINDOWS,
       historyColumnWidth: this.settings.historyColumnWidth,
     };
+  }
+
+  /** Opens the independent native panel and hides the docked surface without touching the agent
+   * process. The floating renderer asks for its transfer once it mounts. */
+  openFloatingPanel(owner: Shell, input: unknown): Promise<void> {
+    const previous = this.floatingPanelOpens.get(owner) ?? Promise.resolve();
+    const next = previous.catch(() => {}).then(() => this.openFloatingPanelNow(owner, input));
+    this.floatingPanelOpens.set(owner, next);
+    const settled = () => {
+      if (this.floatingPanelOpens.get(owner) === next) this.floatingPanelOpens.delete(owner);
+    };
+    void next.then(settled, settled);
+    return next;
+  }
+
+  private async openFloatingPanelNow(owner: Shell, input: unknown): Promise<void> {
+    const transfer = parseAgentPanelTransfer(input);
+    if (!transfer) throw new Error(t("无法切换到浮窗模式", "The panel could not be floated"));
+    const existing = [...this.floatingPanels.values()].find((candidate) => candidate.owner === owner);
+    if (existing?.record.settling && !existing.record.win.isDestroyed()) {
+      // A fast attach→detach can ask for the next float while the previous native close is still
+      // in flight. Do not focus that dying window; continue after its close has completed.
+      await new Promise<void>((resolve) => existing.record.win.once("closed", resolve));
+    }
+    if (existing && !existing.record.settling && !existing.record.win.isDestroyed()) {
+      existing.record.win.focus();
+      return;
+    }
+    const reopenOnFailure = owner.panelVisible;
+    if (owner.panelVisible) this.togglePanel(owner, false);
+    const record = createFloatingPanel({
+      transfer,
+      bounds: floatingPanelBounds(transfer.anchor, owner.floatingBounds),
+      onBounds: (bounds) => { owner.floatingBounds = bounds; },
+      onClosed: () => {
+        this.floatingPanels.delete(record.id);
+        if (!owner.win.isDestroyed() && !owner.win.webContents.isDestroyed()) owner.win.webContents.send(IPC.SHELL_LAYOUT_CHANGED, this.layoutState(owner));
+      },
+    });
+    const id = record.win.webContents.id;
+    this.floatingPanels.set(id, { owner, record });
+    owner.win.webContents.send(IPC.SHELL_LAYOUT_CHANGED, this.layoutState(owner));
+    record.win.on("focus", () => {
+      this.lastFocusedShell = owner;
+      this.rebuildMenu();
+    });
+    if (!await record.ready) {
+      this.floatingPanels.delete(id);
+      if (reopenOnFailure && !owner.panelVisible && !owner.win.isDestroyed()) this.togglePanel(owner, false);
+      throw new Error(t("无法切换到浮窗模式", "The panel could not be floated"));
+    }
+  }
+
+  floatingPanelTransfer(senderId: number): AgentPanelTransfer | null {
+    const found = this.floatingPanels.get(senderId);
+    return found ? this.withAgentEventsAfterCursor(found.owner, found.record.transfer) : null;
+  }
+
+  private withAgentEventsAfterCursor(owner: Shell, transfer: AgentPanelTransfer): AgentPanelTransfer {
+    const feed = this.agentEventFeeds.get(owner);
+    const cursor = transfer.eventCursor;
+    if (!feed || cursor === undefined) return transfer;
+    const eventsAfterCursor = feed.recent.filter(({ sequence }) => sequence > cursor);
+    return { ...transfer, eventsAfterCursor };
+  }
+
+  /** Attach returns the same conversation to its source tab; close leaves the docked panel closed. */
+  settleFloatingPanel(senderId: number, input: unknown, attach: boolean): void {
+    const found = this.floatingPanels.get(senderId);
+    if (!found || found.record.settling) return;
+    const { owner, record } = found;
+    record.settling = true;
+    const transfer = parseAgentPanelTransfer(input) ?? record.transfer;
+    if (!owner.win.isDestroyed() && !owner.win.webContents.isDestroyed()) owner.win.webContents.send(IPC.SHELL_FLOATING_PANEL_TRANSFER, this.withAgentEventsAfterCursor(owner, transfer), attach);
+    if (attach) {
+      if (transfer.sourceTabId && owner.tabs.list().some(({ id }) => id === transfer.sourceTabId)) owner.tabs.activate(transfer.sourceTabId);
+      if (!owner.panelVisible) {
+        this.togglePanel(owner, true, true);
+      } else {
+        owner.tabs.layout();
+        owner.win.webContents.send(IPC.SHELL_LAYOUT_CHANGED, this.layoutState(owner));
+      }
+      owner.win.focus();
+    }
+    if (!record.win.isDestroyed()) record.win.close();
+  }
+
+  private publishToShell(owner: Shell, channel: string, ...args: unknown[]): void {
+    if (!owner.win.isDestroyed() && !owner.win.webContents.isDestroyed()) owner.win.webContents.send(channel, ...args);
+    for (const floating of this.floatingPanels.values()) {
+      if (floating.owner !== owner || floating.record.win.isDestroyed() || floating.record.win.webContents.isDestroyed()) continue;
+      floating.record.win.webContents.send(channel, ...args);
+    }
+  }
+
+  showTooltipFor(senderId: number, state: ShellTooltipState): boolean {
+    const floating = this.floatingPanels.get(senderId);
+    if (floating) return floating.record.tooltip.show(state);
+    return this.shellFor(senderId).tooltip?.show(state) ?? false;
+  }
+
+  hideTooltipFor(senderId: number): void {
+    const floating = this.floatingPanels.get(senderId);
+    if (floating) floating.record.tooltip.hide();
+    else this.shellFor(senderId).tooltip?.hide();
   }
 
   /**
@@ -957,6 +1074,8 @@ export class ShellApp {
     const windowTitle = () => (temporary ? `${APP_NAME} — ${t("临时窗口", "Temporary Window")}` : APP_NAME);
     win.setTitle(windowTitle());
     const shellRecord: Shell = { win, tabs: null as unknown as TabManager, agent: null as unknown as AgentProcess, railCollapsed: false, panelVisible: true, fullScreen: false, temporary, partition: options.partition };
+    const agentEventFeed = { cursor: 0, recent: [] as SequencedAgentEvent[] };
+    this.agentEventFeeds.set(shellRecord, agentEventFeed);
     // Native accelerators may be taken by another app. Handle the focused shell and page too.
     const onCaptureKey = (event: Electron.Event, input: Electron.Input) => {
       if (!isCaptureShortcut(input)) return false;
@@ -980,6 +1099,10 @@ export class ShellApp {
     const sendToShell = (channel: string, ...args: unknown[]) => {
       // Agent events can arrive after closing the last tab has destroyed the window.
       if (!win.isDestroyed() && !win.webContents.isDestroyed()) win.webContents.send(channel, ...args);
+      for (const floating of this.floatingPanels.values()) {
+        if (floating.owner !== shellRecord || floating.record.win.isDestroyed() || floating.record.win.webContents.isDestroyed()) continue;
+        floating.record.win.webContents.send(channel, ...args);
+      }
     };
     shellRecord.statusBubble = new StatusBubble({
       win,
@@ -1087,7 +1210,7 @@ export class ShellApp {
     win.webContents.on("will-frame-navigate", (event) => event.preventDefault());
     win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
     const windowId = win.webContents.id;
-    const agent = this.createShellAgent(shellRecord, { win, tabs, networkLog, consoleLog, elementPicker, sendToShell, temporary, windowId });
+    const agent = this.createShellAgent(shellRecord, { win, tabs, networkLog, consoleLog, elementPicker, sendToShell, temporary, windowId, agentEventFeed });
     this.shells.set(windowId, shellRecord);
     if (!this.lastFocusedShell || win.isFocused()) this.lastFocusedShell = shellRecord;
     win.on("focus", () => {
@@ -1095,6 +1218,12 @@ export class ShellApp {
       this.rebuildMenu();
     });
     win.on("closed", () => {
+      this.agentEventFeeds.delete(shellRecord);
+      for (const [id, floating] of this.floatingPanels) {
+        if (floating.owner !== shellRecord) continue;
+        floating.record.win.destroy();
+        this.floatingPanels.delete(id);
+      }
       shellRecord.browserMenu?.close();
       shellRecord.siteInfo?.close();
       shellRecord.statusBubble?.destroy();
@@ -1160,11 +1289,12 @@ export class ShellApp {
     consoleLog: ConsoleLog;
     elementPicker: PageElementPicker;
     sendToShell: (channel: string, ...args: unknown[]) => void;
+    agentEventFeed: { cursor: number; recent: SequencedAgentEvent[] };
     temporary: boolean;
     /** This window's webContents id: the agent claims its conversations by it. */
     windowId: number;
   }): AgentProcess {
-    const { win, tabs, networkLog, consoleLog, elementPicker, sendToShell, temporary, windowId } = ctx;
+    const { win, tabs, networkLog, consoleLog, elementPicker, sendToShell, temporary, windowId, agentEventFeed } = ctx;
     const agent = new AgentProcess({
       debuggingPort: this.debuggingPort,
       temporary,
@@ -1198,7 +1328,10 @@ export class ShellApp {
       },
       onEvent: (taskId, event) => {
         this.companion.taskEvent(taskId, event);
-        sendToShell(IPC.AGENT_EVENT, taskId, event);
+        const sequenced = { sequence: ++agentEventFeed.cursor, taskId, event };
+        agentEventFeed.recent.push(sequenced);
+        if (agentEventFeed.recent.length > AGENT_EVENT_TRANSFER_LIMIT) agentEventFeed.recent.splice(0, agentEventFeed.recent.length - AGENT_EVENT_TRANSFER_LIMIT);
+        sendToShell(IPC.AGENT_EVENT, taskId, event, sequenced.sequence);
       },
       onCompanionTaskStarted: (deviceId, conversationId, task, remote) => {
         this.companion.taskStarted(deviceId, conversationId, task, remote);
@@ -1794,7 +1927,7 @@ export class ShellApp {
   }
 
   shellFor(senderId: number): Shell {
-    const found = this.shells.get(senderId);
+    const found = this.shells.get(senderId) ?? this.floatingPanels.get(senderId)?.owner;
     if (!found) throw new Error("unknown window");
     return found;
   }
@@ -2367,7 +2500,7 @@ export class ShellApp {
 
   publishProjects(): ProjectsView {
     const view = this.projectsView();
-    for (const { win } of this.shells.values()) win.webContents.send(IPC.PROJECTS_CHANGED, view);
+    for (const shell of this.shells.values()) this.publishToShell(shell, IPC.PROJECTS_CHANGED, view);
     return view;
   }
 
@@ -2477,9 +2610,7 @@ export class ShellApp {
   }
 
   publishSettingsChange(): void {
-    for (const { win } of this.shells.values()) {
-      if (!win.isDestroyed()) win.webContents.send(IPC.SETTINGS_CHANGED);
-    }
+    for (const shell of this.shells.values()) this.publishToShell(shell, IPC.SETTINGS_CHANGED);
   }
 
   updateTranslationPreferences(update: (current: TranslationPreferences) => unknown) {

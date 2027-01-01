@@ -21,7 +21,7 @@ export class ShellTooltip {
   }) {}
 
   /** Creates, attaches and loads the view. Nothing is shown until the shell places a tooltip. */
-  load(): void {
+  load(): Promise<boolean> {
     const view = new WebContentsView({ webPreferences: {
       preload: this.options.preload,
       sandbox: true,
@@ -48,11 +48,15 @@ export class ShellTooltip {
     });
     this.view = view;
     this.options.contentView.addChildView(view);
-    void this.options.load(contents).then(() => {
+    return this.options.load(contents).then(() => {
       this.ready = true;
+      return true;
     }, (error: unknown) => {
-      console.error("shell tooltip view failed to load; tooltips fall back to the native title", error);
+      // Closing a window while its tooltip is still loading rejects the load with ERR_FAILED. That
+      // is ordinary teardown, not a tooltip failure worth surfacing over the user's current task.
+      if (this.view && !this.view.webContents.isDestroyed()) console.error("shell tooltip view failed to load; tooltips fall back to the native title", error);
       this.destroy();
+      return false;
     });
   }
 

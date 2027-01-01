@@ -4,7 +4,7 @@
 import type { ProductMenuItem, ProductMenuRequest } from "@pibrowser/plugin-sdk";
 import type { NavigateDisposition, TabLayout } from "./tabs";
 import type { OmniboxPopupState } from "./omnibox";
-import type { PageElementReference, PromptImage } from "./agent";
+import type { PageElementReference, PromptImage, SequencedAgentEvent } from "./agent";
 import type { ReplaySaveResult } from "./conversations";
 
 /** How the status bubble sits against the window edge: docked, slid down with every corner rounded,
@@ -136,6 +136,8 @@ export interface LayoutState {
   historyColumnWidth: number;
   /** The agent sidebar (A1/A6) is visible; hidden means the page area widens. */
   panelVisible: boolean;
+  /** The same panel currently lives in an independent native floating window. */
+  panelFloating: boolean;
   /** Effective Agent sidebar width for this window, in CSS pixels; mirrors contentBounds. */
   panelWidth: number;
   /** Sidebar width applied right now: equals `panelWidth` when shown and 0 when hidden, and moves
@@ -143,6 +145,35 @@ export interface LayoutState {
   panelSidebarWidth: number;
   /** Current drag limit, derived from this window's content width. */
   panelMaxWidth: number;
+}
+
+/** Opaque handoff between the docked and floating renderers of one trusted shell. The main process
+ * only transports it; each renderer validates the snapshot and editor segments it produced. */
+export interface AgentPanelTransfer {
+  snapshot: unknown;
+  draft: unknown[];
+  /** Stable renderer-local conversation id, reused when the same conversation comes back. */
+  conversationId?: string;
+  /** Last main-process event sequence applied by the source store when the snapshot was captured. */
+  eventCursor?: number;
+  /** Main-process events after that cursor, including events emitted while the new surface loaded. */
+  eventsAfterCursor?: SequencedAgentEvent[];
+  pageDetached: boolean;
+  goalMode: boolean;
+  sourceTabId?: string;
+  /** Screen-space left/bottom of the toolbar's chat trigger, used for the first float position. */
+  anchor?: { x: number; y: number };
+}
+
+export interface FloatingPanelApi {
+  /** The conversation and composer state carried from the docked surface. */
+  state(): Promise<AgentPanelTransfer | null>;
+  /** Native close (Cmd+W / the window frame) asks the surface to hand off before closing. */
+  onCloseRequested(listener: () => void): () => void;
+  /** Returns this surface to the source tab and closes the floating window. */
+  attach(transfer: AgentPanelTransfer): Promise<void>;
+  /** Closes only the floating surface; the source tab stays open. */
+  close(transfer: AgentPanelTransfer): Promise<void>;
 }
 
 export interface SiteInfoPopupState {
@@ -283,4 +314,8 @@ export interface ShellApi {
   setHistoryColumnWidth(width: number): Promise<void>;
   /** Cmd-\ or the View menu: show/hide the agent sidebar (A6). `animate: false` snaps (reduced motion). */
   togglePanel(animate?: boolean): Promise<void>;
+  /** Moves the panel into an independent native window, preserving the live conversation. */
+  openFloatingPanel(transfer: AgentPanelTransfer): Promise<void>;
+  /** Applies the floating surface's state before it attaches or closes. */
+  onFloatingPanelTransfer(listener: (transfer: AgentPanelTransfer, attach: boolean) => void): () => void;
 }

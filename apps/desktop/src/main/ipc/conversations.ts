@@ -24,7 +24,7 @@ export function registerConversationsIpc(shellApp: ConversationsIpcHost): void {
     const owner = shellApp.shellFor(event.sender.id);
     if (owner.temporary) return detail.companion ? null : detail;
     const running = owner.agent.runningTaskIds();
-    const runningTaskId = detail.turns.findLast((task) => running.has(task.id) && (detail.companion || shellApp.tasks.isRemoteCompanionTask(task.id)))?.id;
+    const runningTaskId = detail.turns.findLast((task) => running.has(task.id))?.id;
     return runningTaskId ? { ...detail, runningTaskId } : detail;
   });
   ipcMain.handle(IPC.HISTORY_SET_STARRED, (_e, id: unknown, starred: unknown) => {

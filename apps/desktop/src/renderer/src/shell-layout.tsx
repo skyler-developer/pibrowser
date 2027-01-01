@@ -28,6 +28,7 @@ export function useShellLayout({ closeOverlay, chatTriggerRef, overlayRef }: {
   const [panelMaxWidth, setPanelMaxWidth] = useState(() => maxPanelWidth(window.innerWidth, 0));
   const [historyColumnWidth, setHistoryColumnWidth] = useState(300);
   const [panelVisible, setPanelVisible] = useState(true);
+  const [panelFloating, setPanelFloating] = useState(false);
   /** Sidebar width the main process currently applies (0 while hidden); animated on show/hide. */
   const [panelSidebarWidth, setPanelSidebarWidth] = useState<number>(LAYOUT.sidebarWidth);
   const [panelDragging, setPanelDragging] = useState(false);
@@ -56,6 +57,7 @@ export function useShellLayout({ closeOverlay, chatTriggerRef, overlayRef }: {
       }
       panelVisibleRef.current = state.panelVisible;
       setPanelVisible(state.panelVisible);
+      setPanelFloating(state.panelFloating);
     };
     const off = window.piBrowser.shell.onLayoutChanged((state) => { useInitial = false; sync(state); });
     void window.piBrowser.shell.layout().then((state) => { if (useInitial) sync(state); });
@@ -85,7 +87,7 @@ export function useShellLayout({ closeOverlay, chatTriggerRef, overlayRef }: {
   return {
     temporary, tabLayout, railCollapsed, showFullUrls, showBookmarksBar, fullScreen, windowControlsOverlay,
     historyColumnWidth, setHistoryColumnWidth, panelMaxWidth, panelWidth, panelMinWidth, panelSidebarWidth,
-    panelVisible, panelVisibleRef, panelDragging, setPanelDragging, drag, setPanelWidth, finishPanelDrag,
+    panelVisible, panelFloating, panelVisibleRef, panelDragging, setPanelDragging, drag, setPanelWidth, finishPanelDrag,
   };
 }
 

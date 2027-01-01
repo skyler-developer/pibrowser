@@ -3,7 +3,7 @@
 // recording background conversations while the panel is hidden or another one is active.
 // Each tab shows its own conversation (ADR 0020): switching tabs swaps the conversation on screen,
 // and a tab that never sent one starts on a fresh draft instead of another tab's conversation.
-import type { AgentEvent, AgentMode, ConversationDetail, ProjectRef, TaskMeta, TaskOutcome } from "../../shared/ipc";
+import type { AgentEvent, AgentMode, ConversationDetail, ProjectRef, SequencedAgentEvent, TaskMeta, TaskOutcome } from "../../shared/ipc";
 import type { BrowserSource, ContextUsage } from "@pibrowser/agent-core";
 import { applyBrowserReceipt, entriesFor, finishToolEntry, replayEntries, settleEntry, type BrowserReceiptStatus, type Entry, type TaskClock, type TaskModelInfo } from "./agent-entries";
 
@@ -30,6 +30,8 @@ export interface QueuedPrompt {
 
 export interface Snapshot {
   entries: Entry[];
+  /** Last shell-wide main-process event sequence reduced into this snapshot. */
+  eventCursor: number;
   /** Entry keys are unique within a conversation. */
   lastKey: number;
   /** Key of the running tool row for each open call id, so the end event updates it in place. */
@@ -77,6 +79,7 @@ const UNROUTED_LIMIT = 2_000;
 
 const fresh = (project: ProjectRef | null = null, projectReady = false, projectExplicit = false): Snapshot => ({
   entries: [],
+  eventCursor: 0,
   lastKey: 0,
   pendingStarts: new Map(),
   streamingKey: null,
@@ -285,7 +288,8 @@ export class ConversationStore {
   private readonly snapshots = new Map<string, Snapshot>();
   /** task id -> conversation id. */
   private readonly routes = new Map<string, string>();
-  private readonly unrouted = new Map<string, Array<[string | null, AgentEvent]>>();
+  private readonly unrouted = new Map<string, Array<[string | null, AgentEvent, number | undefined]>>();
+  private eventCursor = 0;
   private readonly unseenMobileTasks = new Set<string>();
   private readonly listeners = new Set<() => void>();
   private current: string;
@@ -303,8 +307,8 @@ export class ConversationStore {
     this.current = "draft";
     this.snapshots.set(this.current, fresh());
     // The renderer bundle also boots in surfaces without the preload (the site information popup).
-    const agent = (window as unknown as { piBrowser?: { agent?: { onEvent(listener: (taskId: string | null, event: AgentEvent) => void): () => void } } }).piBrowser?.agent;
-    agent?.onEvent((taskId, event) => this.apply(taskId, event));
+    const agent = (window as unknown as { piBrowser?: { agent?: { onEvent(listener: (taskId: string | null, event: AgentEvent, sequence?: number) => void): () => void } } }).piBrowser?.agent;
+    agent?.onEvent((taskId, event, sequence) => this.apply(taskId, event, sequence));
     if (typeof window !== "undefined") window.piBrowser?.history?.onCompanionTask?.((id, task, remote) => {
       if (remote) this.startCompanionPrompt(id, task);
     });
@@ -318,6 +322,10 @@ export class ConversationStore {
   activeId = (): string => this.current;
   active = (): Snapshot => this.snapshots.get(this.current)!;
   get = (id: string): Snapshot | undefined => this.snapshots.get(id);
+  transferSnapshot = (id = this.current): { snapshot: Snapshot; eventCursor: number } => ({
+    snapshot: this.snapshots.get(id)!,
+    eventCursor: this.eventCursor,
+  });
   /** Session file of the conversation on screen, for the sidebar's 项目 group: the project holding
    * it opens by itself. A primitive, so useSyncExternalStore sees a stable snapshot. */
   activeSessionFile = (): string | null => this.active().sessionFile;
@@ -451,6 +459,73 @@ export class ConversationStore {
     if (!this.snapshots.has(id)) return;
     this.show(id);
     this.emit();
+  };
+
+  /** Imports the active snapshot from the other surface of the same shell. Both renderers continue
+   * receiving agent events; routing the running task here lets the newly shown surface reduce them
+   * without replaying or resubmitting the prompt. */
+  importTransfer = (input: unknown, tabId?: string, conversationId?: string, eventsAfterCursor: SequencedAgentEvent[] = []): string => {
+    const source = input as Snapshot;
+    const snapshot: Snapshot = {
+      ...source,
+      entries: Array.isArray(source.entries) ? source.entries : [],
+      eventCursor: typeof source.eventCursor === "number" ? source.eventCursor : 0,
+      pendingStarts: new Map(source.pendingStarts ?? []),
+      browserReceipts: new Map(source.browserReceipts ?? []),
+      queue: Array.isArray(source.queue) ? source.queue : [],
+    };
+    // The other surface is another rendering of this same conversation, not a new session. Reuse
+    // its id so running history, sessionRunningElsewhere and later transfers never fork a second
+    // running snapshot for one task. Fallback matching also covers older transfers without an id.
+    const routedId = snapshot.taskId
+      ? [...this.snapshots].find(([, candidate]) => candidate.taskId === snapshot.taskId)?.[0]
+      : snapshot.sessionFile
+        ? [...this.snapshots].find(([, candidate]) => candidate.sessionFile === snapshot.sessionFile)?.[0]
+        : undefined;
+    const id = routedId ?? conversationId ?? `t${this.snapshots.size + 1}-${Date.now().toString(36)}`;
+    // `loadFromHistory` may have assigned a different local id to the same session on the other
+    // surface. The authoritative incoming snapshot replaces every alias, never a second running one.
+    for (const [otherId, candidate] of this.snapshots) {
+      if (otherId === id) continue;
+      const duplicate = snapshot.taskId ? candidate.taskId === snapshot.taskId : snapshot.sessionFile && candidate.sessionFile === snapshot.sessionFile;
+      if (!duplicate) continue;
+      this.snapshots.delete(otherId);
+      for (const [tab, bound] of this.tabs) if (bound === otherId) this.tabs.set(tab, id);
+    }
+    const live = this.snapshots.get(id);
+    const sameTask = live?.taskId && live.taskId === snapshot.taskId;
+    const sameSession = live?.sessionFile && live.sessionFile === snapshot.sessionFile;
+    if (live && (sameTask || sameSession) && live.eventCursor >= snapshot.eventCursor) {
+      const queue = snapshot.queue;
+      const mode = snapshot.mode;
+      const project = snapshot.project;
+      const projectReady = snapshot.projectReady;
+      const projectExplicit = snapshot.projectExplicit;
+      Object.assign(snapshot, live, { queue, mode, project, projectReady, projectExplicit });
+    }
+    this.snapshots.set(id, snapshot);
+    const transferredTasks = new Set<string>();
+    if (snapshot.taskId) transferredTasks.add(snapshot.taskId);
+    for (const entry of snapshot.entries) if (entry.prompt?.taskId) transferredTasks.add(entry.prompt.taskId);
+    for (const taskId of transferredTasks) this.routes.set(taskId, id);
+    if (tabId) {
+      this.activeTabId = tabId;
+      this.tabs.set(tabId, id);
+    }
+    this.show(id);
+    const pending: Array<{ sequence?: number; taskId: string | null; event: AgentEvent }> = eventsAfterCursor.filter(({ taskId }) => taskId !== null && transferredTasks.has(taskId));
+    for (const taskId of transferredTasks) {
+      const buffered = this.unrouted.get(taskId) ?? [];
+      this.unrouted.delete(taskId);
+      for (const [bufferedTaskId, event, sequence] of buffered) {
+        if (sequence !== undefined && pending.some((candidate) => candidate.sequence === sequence)) continue;
+        pending.push({ sequence, taskId: bufferedTaskId, event });
+      }
+    }
+    pending.sort((left, right) => (left.sequence ?? Number.MAX_SAFE_INTEGER) - (right.sequence ?? Number.MAX_SAFE_INTEGER));
+    for (const { taskId, event, sequence } of pending) this.apply(taskId, event, sequence);
+    this.emit();
+    return id;
   };
 
   /** Replays a saved conversation and makes it current; the next prompt continues its file. */
@@ -712,7 +787,8 @@ export class ConversationStore {
     return [...this.snapshots].some(([id, snapshot]) => id !== this.current && snapshot.sessionFile === sessionFile && snapshot.running);
   };
 
-  private apply(taskId: string | null, event: AgentEvent): void {
+  private apply(taskId: string | null, event: AgentEvent, sequence?: number): void {
+    if (sequence !== undefined) this.eventCursor = Math.max(this.eventCursor, sequence);
     if (event.kind === "queued-element-stale") {
       const owner = [...this.snapshots].find(([, snapshot]) => snapshot.sessionFile === event.sessionFile && snapshot.queue.some((item) => item.id === event.queueId))?.[0];
       if (owner) this.dropQueueItem(owner, event.queueId);
@@ -731,7 +807,11 @@ export class ConversationStore {
     }
     // Events raised outside any prompt belong to the conversation on screen.
     if (taskId === null) {
-      this.snapshots.set(this.current, reduce(this.snapshots.get(this.current)!, event));
+      const current = this.snapshots.get(this.current)!;
+      if (sequence !== undefined && sequence <= current.eventCursor) return;
+      const snapshot = reduce(current, event);
+      if (sequence !== undefined) snapshot.eventCursor = sequence;
+      this.snapshots.set(this.current, snapshot);
       this.emit();
       return;
     }
@@ -749,11 +829,15 @@ export class ConversationStore {
         return;
       }
       const buffered = this.unrouted.get(taskId) ?? [];
-      if (buffered.length < UNROUTED_LIMIT) buffered.push([taskId, event]);
+      if (buffered.length < UNROUTED_LIMIT) buffered.push([taskId, event, sequence]);
       this.unrouted.set(taskId, buffered);
       return;
     }
-    this.snapshots.set(id, reduce(this.snapshots.get(id)!, event));
+    const current = this.snapshots.get(id)!;
+    if (sequence !== undefined && sequence <= current.eventCursor) return;
+    const snapshot = reduce(current, event);
+    if (sequence !== undefined) snapshot.eventCursor = sequence;
+    this.snapshots.set(id, snapshot);
     this.emit();
   }
 

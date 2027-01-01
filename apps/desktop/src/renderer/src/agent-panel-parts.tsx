@@ -21,7 +21,7 @@ const CHAT_SUGGESTIONS = [
 export type ChatSuggestion = (typeof CHAT_SUGGESTIONS)[number];
 
 /** The panel's head: the sidebar toggle of the session surface, then the actions and the title. */
-export function PanelHead({ variant, newTabEmpty, historyOpen, onToggleHistory, hasConversation, onNewConversation, searchOpen, onOpenSearch, onCloseSearch, searchTriggerRef, conversationTitle }: {
+export function PanelHead({ variant, newTabEmpty, historyOpen, onToggleHistory, hasConversation, onNewConversation, searchOpen, onOpenSearch, onCloseSearch, searchTriggerRef, conversationTitle, floating, transferDisabled, onSwitchFloating, onCloseFloating }: {
   variant: "sidebar" | "newTab";
   newTabEmpty: boolean;
   historyOpen: boolean;
@@ -33,6 +33,10 @@ export function PanelHead({ variant, newTabEmpty, historyOpen, onToggleHistory, 
   onCloseSearch(): void;
   searchTriggerRef: RefObject<HTMLButtonElement | null>;
   conversationTitle: string;
+  floating: boolean;
+  transferDisabled: boolean;
+  onSwitchFloating?(): void;
+  onCloseFloating?(): void;
 }) {
   return (
     <>
@@ -44,7 +48,7 @@ export function PanelHead({ variant, newTabEmpty, historyOpen, onToggleHistory, 
         </button>
       ) : null}
       {variant === "sidebar" || newTabEmpty ? (
-        <div className="agent-head">
+        <div className={`agent-head ${floating ? "floating-head" : ""}`}>
           {/* The new-tab surface keeps its actions in the top-left corner in every state, so they come
               before the conversation title rather than being pushed to the right. */}
           <span className="head-actions">
@@ -54,7 +58,7 @@ export function PanelHead({ variant, newTabEmpty, historyOpen, onToggleHistory, 
                 <PanelIcon name="panelLeft" />
               </button>
             ) : null}
-            {variant === "sidebar" && hasConversation ? (
+            {variant === "sidebar" && !floating && hasConversation ? (
               // Tabbit's right panel shows 新对话 in the top bar only once a session exists; the
               // new-tab surface keeps its conversation actions in the sidebar lists instead.
               <button className="nav" aria-label="新对话" onClick={() => onNewConversation()}>
@@ -70,8 +74,19 @@ export function PanelHead({ variant, newTabEmpty, historyOpen, onToggleHistory, 
             }}>
               <PanelIcon name="search" />
             </button> : null}
+            {!floating && onSwitchFloating ? <button className="nav" title={t("切换到浮窗模式", "Switch to floating mode")} aria-label={t("切换到浮窗模式", "Switch to floating mode")} disabled={transferDisabled} onClick={onSwitchFloating}>
+              <PanelIcon name="float" />
+            </button> : null}
           </span>
           {variant === "newTab" && !newTabEmpty ? <h1 className="new-tab-title" data-tooltip-overflow={conversationTitle}>{conversationTitle}</h1> : null}
+          {floating ? <span className="floating-window-actions">
+            {onSwitchFloating ? <button className="nav" title={t("切换到侧边栏模式", "Switch to sidebar mode")} aria-label={t("切换到侧边栏模式", "Switch to sidebar mode")} disabled={transferDisabled} onClick={onSwitchFloating}>
+              <PanelIcon name="panelRight" />
+            </button> : null}
+            {onCloseFloating ? <button className="nav" title={t("关闭", "Close")} aria-label={t("关闭", "Close")} disabled={transferDisabled} onClick={onCloseFloating}>
+              <PanelIcon name="close" />
+            </button> : null}
+          </span> : null}
         </div>
       ) : null}
     </>

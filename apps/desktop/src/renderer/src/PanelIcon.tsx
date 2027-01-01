@@ -15,6 +15,10 @@ export const ICON_PATH = {
   grid: ["M3 4a1 1 0 0 1 1-1h5a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1Z", "M14 4a1 1 0 0 1 1-1h5a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1h-5a1 1 0 0 1-1-1Z", "M3 15a1 1 0 0 1 1-1h5a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1Z", "M14 15a1 1 0 0 1 1-1h5a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1h-5a1 1 0 0 1-1-1Z"],
   /** Lucide `panel-left`. */
   panelLeft: [RECT_18, "M9 3v18"],
+  /** Lucide `panel-right`, used when a floating panel returns to the sidebar. */
+  panelRight: [RECT_18, "M15 3v18"],
+  /** Tabbit's detach glyph: a small window inside the full page's lower-right corner. */
+  float: [RECT_18, "M12 12h6a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-6a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2Z"],
   /** Lucide `search`. */
   search: ["m21 21-4.34-4.34", "M19 11a8 8 0 1 0-16 0 8 8 0 0 0 16 0Z"],
   /** Lucide `maximize-2`. */

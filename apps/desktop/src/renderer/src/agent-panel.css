@@ -1149,6 +1149,10 @@ its icon with no × to show. */
 }
 .agent-panel:not(.new-tab) .agent-head { min-height: var(--agent-head-h); padding: 2px 0 2px 8px; gap: 4px; }
 .agent-panel:not(.new-tab) .agent-head .head-actions { gap: 4px; }
+.agent-panel.floating .agent-head { padding-inline: 4px; -webkit-app-region: drag; }
+.agent-panel.floating .agent-head .head-actions { margin-left: 0; }
+.agent-panel.floating .agent-head .nav { -webkit-app-region: no-drag; }
+.floating-window-actions { display: flex; flex: none; align-items: center; gap: 4px; margin-left: auto; }
 .agent-panel:not(.new-tab) .agent-head .nav { width: 28px; height: 28px; border-radius: 50%; color: var(--agent-suggestion-text); }
 .agent-panel:not(.new-tab) .agent-head .nav .panel-icon { width: 16px; height: 16px; }
 .agent-panel:not(.new-tab) .agent-head .nav:not(:disabled):hover { background: var(--agent-hover); color: var(--agent-suggestion-text); }
@@ -1210,6 +1214,37 @@ its icon with no × to show. */
 @media (prefers-reduced-motion: reduce) {
   .agent-panel *, .history *, .history { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
   .dot.spin { border-top-color: var(--agent-accent); }
+}
+
+/* The native floating window keeps a transparent 9px frame for its shadow and resize hit area.
+ * The content therefore measures 302×462 at Chromium's default 320×480 outer size. */
+body.agent-floating-view { background: transparent; }
+body.agent-floating-view #root { box-sizing: border-box; height: 100%; padding: 9px; }
+.sidebar.floating-panel-window {
+  position: relative;
+  inset: auto;
+  width: 100%;
+  height: 100%;
+  border: 1px solid light-dark(rgb(0 0 0 / 10%), rgb(255 255 255 / 10%));
+  border-radius: 12px;
+  background: var(--agent-bg);
+  box-shadow: 0 12px 36px rgb(0 0 0 / 24%), 0 2px 10px rgb(0 0 0 / 14%);
+  overflow: clip;
+}
+.sidebar.floating-panel-window .agent-panel { border-radius: inherit; }
+.floating-panel-error {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  left: 12px;
+  z-index: 80;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--agent-popover);
+  box-shadow: var(--shadow-pop);
+  color: var(--agent-error-text);
+  font-size: 13px;
+  line-height: 18px;
 }
 
 /* Streaming reply caret: appended to the last rendered block while text is still arriving. */

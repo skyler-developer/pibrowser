@@ -53,6 +53,8 @@ export interface Shell {
   /** Agent sidebar visibility (A6); the user's own switch (Cmd-\, the View menu, the toolbar button).
    * Task tabs never change it: nothing closes it for a task page and nothing reopens it afterwards. */
   panelVisible: boolean;
+  /** Last native floating-window bounds, reused by the next detach in this browser session. */
+  floatingBounds?: Electron.Rectangle;
   /** In-flight show/hide transition of the sidebar: the width currently applied and its timer. */
   panelAnim?: { from: number; to: number; current: number; start: number; timer: NodeJS.Timeout } | null;
   /** Native fullscreen is published only once the title and traffic-light state have been updated. */

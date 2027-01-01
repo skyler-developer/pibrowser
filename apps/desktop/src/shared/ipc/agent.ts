@@ -107,11 +107,17 @@ export interface AgentApi {
    * already ended or pi refused; the message then stays in the queue. */
   steer(conversation: string, queueId: string): Promise<void>;
   /** `taskId` is null only for events raised outside any prompt. */
-  onEvent(listener: (taskId: string | null, event: AgentEvent) => void): () => void;
+  onEvent(listener: (taskId: string | null, event: AgentEvent, sequence?: number) => void): () => void;
   onState(listener: (state: AgentState) => void): () => void;
   onMode(listener: (mode: AgentMode) => void): () => void;
   /** Reveals a produced file in the system file manager. */
   reveal(path: string): Promise<void>;
   /** Reads one image inside the deliverables or project directories, for the panel's preview. */
   previewFile(path: string): Promise<LocalFilePreview>;
+}
+
+export interface SequencedAgentEvent {
+  sequence: number;
+  taskId: string | null;
+  event: AgentEvent;
 }

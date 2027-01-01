@@ -18,6 +18,9 @@ apps/desktop/            Electron shell
                          declares `registerXxxIpc(shellApp)` and the narrow `Pick<ShellApp, ...>` host it needs
     overlay-view.ts      loads one overlay view's renderer bundle with its view= query (status bubble, translate
                          bubble, shell tooltip, browser menu, site info, omnibox popup, area capture, permission prompt)
+    floating-panel.ts    native Agent float: independent frameless window, default/minimum 320×480 bounds,
+                         placement, always-on-top behavior and renderer load lifecycle; macOS uses transparency,
+                         Windows uses an opaque resizable native surface to keep native resizing working
     task-page-url.ts     task-page URL classification shared by tabs.ts and task-browser.ts without an import cycle
     permission-decision.ts  the permission-decision key set shared by the permission prompt and the shell
     area-capture.ts     native screen selection window, capture permission, export and cropped image result
@@ -114,12 +117,16 @@ apps/desktop/            Electron shell
                          plugins,chromeExtensions,chromeImport,translation}; window.piBrowserUiLanguage carries the UI language to the renderer once
                          (synchronous `ui:language`); standalone globals (window.piBrowserBrowserMenu, window.piBrowserSiteInfo,
                          window.piBrowserOmniboxPopup, window.piBrowserStatusBubble, window.piBrowserShellTooltip,
-                         window.piBrowserTranslateBubble, window.piBrowserPermissionPopup, window.piBrowserAreaCapture) feed
+                         window.piBrowserTranslateBubble, window.piBrowserPermissionPopup, window.piBrowserAreaCapture,
+                         window.piBrowserFloatingPanel) feed
                          the browser menu, site-info panel, omnibox suggestions, the status bubble, the shell tooltip, the
-                         translation bubble, the permission bubble and the screenshot capture window; extension-compat.ts aligns browser.*
+                         translation bubble, the permission bubble, the screenshot capture window and the Agent float; extension-compat.ts aligns browser.*
                          with the enhanced chrome.* APIs
   src/renderer/src/      React shell and UI composition
     main.tsx, App.tsx     app assembly, window snapshot, slot geometry and capability injection
+    FloatingAgentPanel.tsx the Agent float's second renderer surface; composes AgentPanel and HistoryDrawer against the
+                         same owning Shell, receiving tab, settings and Agent events and transferring the live snapshot
+                         and Lexical draft in either direction without resubmitting a prompt
     shell-*.ts(x)         the shell split out of App.tsx: shell-tabs.ts (tab registry and per-tab conversation binding),
                          shell-settings.ts (settings and bookmarks snapshots with retry), shell-overlay.ts (the
                          shell's own popover and its focus hand-off), shell-layout.tsx (layout state, the panel's
@@ -140,7 +147,7 @@ apps/desktop/            Electron shell
                          (Screenshot Chat capture), agent-panel-preview.ts (local file preview), agent-panel-mark.ts
                          (the blank new tab's idle mark), agent-panel-thread.tsx (the message log), agent-panel-composer.tsx
                          (the composer toolbar and the new-tab draft actions)
-    conversations.ts     ConversationStore (ADR 0020): one snapshot per conversation, pure reducer over task events; routes task-less queued-dropped events by session file
+    conversations.ts     ConversationStore (ADR 0020): one snapshot per conversation, pure reducer over task events; routes task-less queued-dropped events by session file; importTransfer carries the active snapshot and running-task route between the docked and floating renderers
     agent-entries.ts     builds entries from live and recorded events and projects each turn's execution timeline for the panel and export
     markdown-parse.ts    the Markdown block and inline parser Markdown.tsx renders from; a pure module so the replay export can render a reply the same way without React
     LocalFilePreview.tsx  the panel's own modal preview of a local image a local-mode reply linked to:
@@ -658,6 +665,7 @@ Run these commands from the repository root after [setting up the development en
 | `pnpm verify:extensions:store` | Opt-in network check against the real Chrome Web Store (store markup, versions and remote rules can change; kept separate from the deterministic suite) |
 | `pnpm verify:ui` | Built shell in Electron with a disposable profile and local pages: tab visuals, shell surfaces and the panel (stubs the model catalog and never starts the agent) |
 | `pnpm verify:task-panel` | Built shell in Electron: the Agent sidebar keeps the user's own open/closed state while task tabs come to the front, while a task ends on a task page and after it ended; only the user's toggle changes it (PRD §10 第 88 项); `TASK_PANEL_LAYOUT=vertical` runs it with the vertical rail and `TASK_PANEL_MODEL=real` drives the real configured model instead of the local fixture server |
+| `pnpm verify:floating-panel` | Built shell in Electron with a disposable profile and a streaming fixture model: docked ↔ floating transfer of draft and running task, 320×480 default/minimum geometry and 9px frame, native resize/move, remembered bounds, attach and independent close (PRD §10 第 102 项); `PI_BROWSER_FLOATING_PANEL_PREVIEW=1` keeps the second float open for interactive native and theme checks; Windows native behavior remains a real-machine acceptance item |
 | `pnpm verify:scheduled-tasks` | Built shell in Electron with a disposable profile and a local fake model: create, pause/resume, edit, run now, stop and delete schedules on the `pibrowser://scheduled-tasks` workbench page; sidebar navigation and run history reuse the current tab; a due schedule runs in the background while queuing the next one without taking the foreground tab; temporary windows are refused |
 | `pnpm verify:external-url` | Built shell in Electron: a URL another application hands over (`open-url` before the first window exists, then `second-instance`) opens as the active tab of the main window; `mailto:` is ignored |
 | `pnpm verify:tab-close-unload` | Built shell with a disposable profile and a beforeunload-guarded loopback page: a user tab close asks the blocking unload dialog; 留在本页 keeps the tab with no Reopen Closed Tab entry, 离开 closes it and Shift-Cmd-T reopens it |
