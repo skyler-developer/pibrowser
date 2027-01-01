@@ -138,6 +138,7 @@ export class StatusBubble {
   }
 
   private sendUrl(): void {
+    if (this.options.win.isDestroyed()) return;
     const { width } = this.options.contentBounds();
     this.limits = { standard: Math.floor(width / 3), max: Math.max(0, width - STATUS_BUBBLE_CHROME) };
     this.view?.webContents?.send(IPC.STATUS_BUBBLE_URL, this.url, this.limits);
@@ -230,7 +231,7 @@ export class StatusBubble {
 
   private applyBounds(): void {
     const view = this.view;
-    if (!view || this.size.height === 0) return;
+    if (!view || this.size.height === 0 || this.options.win.isDestroyed()) return;
     // Fully sunk means out of the page area: the view covers nothing then.
     const visible = this.showing && this.offset < this.size.height - 2;
     if (!visible) {

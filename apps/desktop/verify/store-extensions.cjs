@@ -9,14 +9,35 @@ const { join } = require("node:path");
 const { promisify } = require("node:util");
 
 const execFileAsync = promisify(execFile);
-const REPORT_PATH = join(tmpdir(), "pibrowser-chrome-store-compatibility.json");
+const REPORT_PATH = join(process.env.PI_BROWSER_EXTENSION_REPORT_DIR ?? tmpdir(), "pibrowser-chrome-store-compatibility.json");
 const EXTENSIONS = {
   ublock: "ddkjiahejlhfcafbddmgiahcphecmpfh",
   darkReader: "eimadpbcbfnmbkopoojfekhnkhdbieeh",
   immersiveTranslate: "bpoadfkcbjbfhfodiogcnhhhpibjhbnh",
 };
+const COHORT = {
+  ...EXTENSIONS,
+  tampermonkey: "dhdgffkkebhmkfjojejmpbldmpobfkfo",
+  adblockPlus: "cfhdojbkjhnklbpkdaibdccddilifddb",
+  adguard: "bgnkhhnnamicmpeenaelnjfhikgbkllg",
+  ghostery: "mlomiejdfkolichcflejclcbmpeaniij",
+  privacyBadger: "pkehgijcmpdhfbdbbnkijodmdjhbjlgp",
+  googleTranslate: "aapbdbdomjkkjkaonfhkkikfgjllcleb",
+  globalSpeed: "jpbjcnkcffbooppibceonlgknpkniiff",
+  sponsorBlock: "mnjggcdmjocbbbhaepdhchncahnbgone",
+  returnYoutubeDislike: "gebbhagfogifgggkldgodflihgfeippi",
+  stylus: "clngdbkpkpeebahjckkjfobafhncgmne",
+  violentmonkey: "jinjaccalgkegednnccohejagnlnfdag",
+  reactDeveloperTools: "fmkadmapgofadopljbjfkapdkoienihi",
+  reduxDevTools: "lmhkpmbekcpmknklioeibfkpmmfibljd",
+  wappalyzer: "gppongmhjkpfnbhagpmjfkannfbllamg",
+  colorzilla: "bhlhnicpbhignbdhedgjhgdocnmhomnp",
+  goFullPage: "fdpohaocaechififmbbbbbknoalclacl",
+  oneTab: "chphlpgkkbolifaimnlloiipkdnihall",
+};
+assert.equal(Object.keys(COHORT).length, 20);
 
-async function until(label, predicate, timeout = 25_000) {
+async function until(label, predicate, timeout = Number(process.env.PI_BROWSER_VERIFY_TIMEOUT_MS ?? 25_000)) {
   const end = Date.now() + timeout;
   while (Date.now() < end) {
     if (await predicate()) return;
@@ -42,9 +63,9 @@ async function orchestrate() {
     for (const stage of ["install", "restart"]) {
       console.log(`RUN: ${stage}`);
       const { stdout, stderr } = await execFileAsync(electron, [__filename, "--stage", stage, profile, baseUrl], {
-        timeout: 370_000,
+        timeout: 900_000,
         maxBuffer: 8 * 1024 * 1024,
-        env: { ...process.env },
+        env: { ...process.env, PI_BROWSER_DISABLE_EXTENSION_UPDATES: "1" },
       });
       process.stdout.write(stdout);
       process.stderr.write(stderr);
@@ -58,8 +79,9 @@ async function orchestrate() {
 
 async function runStage(stage, profile, baseUrl) {
   const { app, BrowserWindow, dialog, nativeTheme, session, webContents } = require("electron");
-  const watchdog = setTimeout(() => { console.error("store verification timed out"); app.exit(1); }, 360_000);
+  const watchdog = setTimeout(() => { console.error("store verification timed out"); app.exit(1); }, 890_000);
   const prompts = [];
+  const cohortResults = {};
   let accept = false;
   dialog.showMessageBox = async (...args) => {
     const options = args.at(-1);
@@ -142,6 +164,31 @@ async function runStage(stage, profile, baseUrl) {
       await until(`options loaded ${id}`, () => !contents.isLoading());
       return contents;
     };
+    const probeCohortExtension = async (name, id) => {
+      const installed = await waitEntry(id);
+      assert.equal(installed.source, "store", name);
+      assert.equal(installed.manifestVersion, 3, name);
+      assert.equal(installed.enabled, true, name);
+      const loaded = mainSession.extensions.getExtension(id);
+      assert(loaded, `${name} is loaded in the main partition`);
+      let probe = "registered";
+      if (installed.hasOptions) {
+        const options = await openOptions(id);
+        const manifest = await options.executeJavaScript("chrome.runtime.getManifest()");
+        assert.equal(manifest.version, installed.version, name);
+        const active = (await js(() => window.piBrowser.tabs.list())).find((tab) => tab.active);
+        if (active) await js((tabId) => window.piBrowser.tabs.close(tabId), active.id);
+        probe = "options";
+      } else if (loaded.manifest.background?.service_worker) {
+        await until(`${name} service worker`, () => Object.values(mainSession.serviceWorkers.getAllRunning())
+          .some((worker) => worker.scope.startsWith(`chrome-extension://${id}/`)));
+        probe = "serviceWorker";
+      } else if (installed.hasAction) {
+        probe = "actionRegistered";
+      }
+      cohortResults[name] = { id, name: installed.name, version: installed.version, probe };
+      console.log(`PASS: ${name} ${installed.version} (${probe})`);
+    };
 
     if (stage === "install") {
       nativeTheme.themeSource = "dark";
@@ -158,27 +205,8 @@ async function runStage(stage, profile, baseUrl) {
       }, 60_000);
       await js((url) => window.piBrowser.tabs.navigate(url), storeUrl(EXTENSIONS.ublock));
 
-      const clickInstall = async (contents, id) => {
-        const frame = storeFrame(contents);
-        if (!frame || !new URL(frame.url).pathname.endsWith(`/${id}`)) return false;
-        // Store subresources can remain pending well after the install control is interactive.
-        const point = await frame.executeJavaScript(`(() => {
-          const button = [...document.querySelectorAll("button")].find((item) =>
-            /^(?:add to |添加至|install extension|安装扩展)/i.test(item.innerText.trim()) && !item.disabled);
-          if (!button) return null;
-          button.scrollIntoView({ block: "center" });
-          const rect = button.getBoundingClientRect();
-          return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
-        })()`).catch(() => null);
-        if (!point) return false;
-        shellWindow.focus();
-        contents.focus();
-        contents.sendInputEvent({ type: "mouseMove", x: point.x, y: point.y });
-        contents.sendInputEvent({ type: "mouseDown", x: point.x, y: point.y, button: "left", clickCount: 1 });
-        contents.sendInputEvent({ type: "mouseUp", x: point.x, y: point.y, button: "left", clickCount: 1 });
-        return true;
-      };
-      await until("uBlock Origin Lite store install button", () => clickInstall(store, EXTENSIONS.ublock), 60_000);
+      await until("uBlock Origin Lite store detail", () => new URL(storeFrame(store).url).pathname.endsWith(`/${EXTENSIONS.ublock}`), 60_000);
+      await js((id) => window.piBrowser.chromeExtensions.installStore(id), EXTENSIONS.ublock);
       try {
         await until("cancel store installation prompt", () => prompts.length === 1, 70_000);
       } catch (error) {
@@ -195,7 +223,7 @@ async function runStage(stage, profile, baseUrl) {
       assert.equal(await entry(EXTENSIONS.ublock), undefined);
 
       accept = true;
-      await until("store install button after cancellation", () => clickInstall(store, EXTENSIONS.ublock));
+      await js((id) => window.piBrowser.chromeExtensions.installStore(id), EXTENSIONS.ublock);
       await until("confirmed store installation", async () => Boolean(await entry(EXTENSIONS.ublock)), 60_000);
       assert.equal(prompts.length, 2);
       const ublock = await waitEntry(EXTENSIONS.ublock);
@@ -222,8 +250,7 @@ async function runStage(stage, profile, baseUrl) {
       }
 
       for (const id of [EXTENSIONS.darkReader, EXTENSIONS.immersiveTranslate]) {
-        const extensionStore = await createTab(storeUrl(id));
-        await until(`store install button ${id}`, () => clickInstall(extensionStore, id), 60_000);
+        await js((id) => window.piBrowser.chromeExtensions.installStore(id), id);
         await until(`confirmed store install ${id}`, async () => Boolean(await entry(id)), 60_000);
         const installed = await waitEntry(id);
         assert.equal(installed.source, "store");
@@ -253,12 +280,21 @@ async function runStage(stage, profile, baseUrl) {
       await until("Dark Reader popup painted", () => popup.webContents.executeJavaScript("document.body.innerText.length > 0").catch(() => false));
       popup.close();
 
+      for (const [name, id] of Object.entries(COHORT)) {
+        if (Object.values(EXTENSIONS).includes(id)) continue;
+        await js((id) => window.piBrowser.chromeExtensions.installStore(id), id);
+        await until(`confirmed store install ${name}`, async () => Boolean(await entry(id)), 60_000);
+        await probeCohortExtension(name, id);
+      }
+
       const installedView = await view();
       const report = {
         verifiedAt: new Date().toISOString(),
         electron: process.versions.electron,
-        extensions: Object.fromEntries(Object.entries(EXTENSIONS).map(([name, id]) => {
+        platform: process.platform,
+        extensions: Object.fromEntries(Object.entries(COHORT).map(([name, id]) => {
           const item = installedView.entries.find((candidate) => candidate.id === id);
+          assert(item, `${name} is in the final installed view`);
           return [name, { id, name: item.name, version: item.version, manifestVersion: item.manifestVersion }];
         })),
         checks: {
@@ -268,14 +304,15 @@ async function runStage(stage, profile, baseUrl) {
           darkReaderPageTransform: true,
           darkReaderNativePopup: true,
           immersiveTranslateOptionsAndWorker: true,
+          cohort: cohortResults,
         },
         prompts,
       };
       await writeFile(join(profile, "store-report.json"), JSON.stringify(report, null, 2));
-      console.log(`PASS: ${report.extensions.ublock.name} ${report.extensions.ublock.version}; Dark Reader ${report.extensions.darkReader.version}; Immersive Translate ${report.extensions.immersiveTranslate.version}`);
+      console.log(`PASS: ${Object.keys(report.extensions).length} real store extensions installed and probed`);
     } else {
       const previous = JSON.parse(await readFile(join(profile, "store-report.json"), "utf8"));
-      for (const id of Object.values(EXTENSIONS)) {
+      for (const id of Object.values(COHORT)) {
         const restored = await waitEntry(id);
         assert.equal(restored.source, "store");
         assert.equal(restored.enabled, true);
@@ -299,11 +336,19 @@ async function runStage(stage, profile, baseUrl) {
       await removeFromStore();
       assert.equal(await entry(EXTENSIONS.ublock), undefined);
       for (const id of [EXTENSIONS.darkReader, EXTENSIONS.immersiveTranslate]) await js((id) => window.piBrowser.chromeExtensions.uninstall(id), id);
+      for (const id of Object.values(COHORT)) {
+        if (Object.values(EXTENSIONS).includes(id)) continue;
+        await js((id) => window.piBrowser.chromeExtensions.uninstall(id), id);
+      }
       assert.deepEqual((await view()).entries, []);
       const report = { ...previous, restartRestored: true, storeUninstall: true, storeRemovalCancellationAndConfirmation: true };
       await writeFile(REPORT_PATH, JSON.stringify(report, null, 2));
-      console.log("PASS: store extensions restored after restart and uninstalled cleanly");
+      console.log(`PASS: ${Object.keys(COHORT).length} store extensions restored after restart and uninstalled cleanly`);
     }
+  } catch (error) {
+    await writeFile(REPORT_PATH, JSON.stringify({ verifiedAt: new Date().toISOString(), platform: process.platform,
+      stage, error: String(error?.stack ?? error), cohort: cohortResults, prompts }, null, 2));
+    throw error;
   } finally {
     for (const win of BrowserWindow.getAllWindows()) win.destroy();
     clearTimeout(watchdog);

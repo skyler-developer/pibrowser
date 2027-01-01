@@ -139,6 +139,9 @@ export function ExtensionsPage({ tabId, visible }: { tabId: string; visible: boo
         </h1>
         {manage ? (
           <div className="settings-plugin-actions chrome-extension-install-actions">
+            <button className="settings-button" type="button" disabled={Boolean(busy) || view.checkingUpdates} onClick={() => void apply(t("检查更新", "Check for updates"), window.piBrowser.chromeExtensions.checkForUpdates)}>
+              {view.checkingUpdates ? t("正在检查更新…", "Checking for updates…") : t("检查更新", "Check for updates")}
+            </button>
             <button className="settings-button primary" type="button" disabled={Boolean(busy)} onClick={() => void apply(t("打开应用商店", "Open web store"), async () => {
               await window.piBrowser.chromeExtensions.openStore();
               return null;
@@ -158,6 +161,7 @@ export function ExtensionsPage({ tabId, visible }: { tabId: string; visible: boo
           <>
             <p className="extensions-note">{t("优先支持 Manifest V3。扩展可访问其权限范围内的网站数据，请只安装信任的扩展。", "Manifest V3 is preferred. Extensions can access site data within their permissions; install only extensions you trust.")}</p>
             {error ? <p className="settings-notice error" role="alert">{error}</p> : null}
+            {view.updateError ? <p className="settings-notice error" role="alert">{t("扩展更新失败：", "Extension update failed: ")}{view.updateError}</p> : null}
             {view.entries.length === 0 ? (
               <div className="chrome-extension-empty">
                 <strong>{t("尚未安装 Chrome 扩展", "No Chrome extensions installed")}</strong>
@@ -189,7 +193,15 @@ export function ExtensionsPage({ tabId, visible }: { tabId: string; visible: boo
                         ) : <span>{t("无特殊权限", "No special permissions")}</span>}
                       </div>
                       {extension.error ? <p className="chrome-extension-error" role="alert">{t("扩展错误：", "Extension error: ")}{extension.error}</p> : null}
+                      {extension.update ? <p className="chrome-extension-update" role="status">
+                        {t(`可更新到 ${extension.update.version}`, `Version ${extension.update.version} is available`)}
+                        {extension.update.addedPermissions.length ? t(`；新增 ${extension.update.addedPermissions.length} 项权限，更新前需复核`, `; ${extension.update.addedPermissions.length} added permissions require review`) : ""}
+                      </p> : null}
                       <div className="chrome-extension-entry-actions">
+                        {extension.update ? <button className="settings-button" type="button" disabled={Boolean(busy)}
+                          onClick={() => void apply(t("更新扩展", "Update extension"), () => window.piBrowser.chromeExtensions.update(extension.id))}>
+                          {extension.update.addedPermissions.length ? t("复核并更新", "Review and update") : t("更新", "Update")}
+                        </button> : null}
                         <button className="settings-button" type="button" disabled={Boolean(busy) || !extension.enabled || !extension.hasOptions}
                           onClick={() => void apply(t("打开扩展选项", "Open extension options"), async () => { await window.piBrowser.chromeExtensions.openOptions(extension.id); return null; })}>{t("选项", "Options")}</button>
                         <button className="settings-button danger" type="button" disabled={Boolean(busy)}

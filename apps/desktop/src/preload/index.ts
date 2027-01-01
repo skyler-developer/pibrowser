@@ -280,10 +280,13 @@ const chromeExtensions: ChromeExtensionsApi = {
   openTab: () => ipcRenderer.invoke(IPC.CHROME_EXTENSIONS_OPEN_TAB),
   view: () => ipcRenderer.invoke(IPC.CHROME_EXTENSIONS_VIEW),
   installUnpacked: () => ipcRenderer.invoke(IPC.CHROME_EXTENSIONS_INSTALL),
+  installStore: (id) => ipcRenderer.invoke(IPC.CHROME_EXTENSIONS_INSTALL_STORE, id),
   setEnabled: (id, enabled) => ipcRenderer.invoke(IPC.CHROME_EXTENSIONS_ENABLE, id, enabled),
   uninstall: (id) => ipcRenderer.invoke(IPC.CHROME_EXTENSIONS_UNINSTALL, id),
   openOptions: (id) => ipcRenderer.invoke(IPC.CHROME_EXTENSIONS_OPTIONS, id),
   openStore: () => ipcRenderer.invoke(IPC.CHROME_EXTENSIONS_OPEN_STORE),
+  checkForUpdates: () => ipcRenderer.invoke(IPC.CHROME_EXTENSIONS_CHECK_UPDATES),
+  update: (id) => ipcRenderer.invoke(IPC.CHROME_EXTENSIONS_UPDATE, id),
   onChanged: (listener) => on(IPC.CHROME_EXTENSIONS_CHANGED, listener),
   onReload: (listener) => on(IPC.CHROME_EXTENSIONS_RELOAD, listener),
 };

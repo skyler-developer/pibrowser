@@ -126,11 +126,28 @@ async function runStage(stage, profile, knownId, baseUrl) {
     // The menu's view is built with the window and stays hidden between opens, so "on screen" is its visibility.
     const menuView = (window = shellWindow) => window.contentView.children.find((view) => view.webContents?.getURL().includes("view=browser-menu") && view.getVisible());
     const openMenu = async (window = shellWindow) => {
-      window.focus();
+      window.show();
       app.focus({ steal: true });
-      await until("browser menu closed", () => window.webContents.executeJavaScript('document.querySelector(".browser-menu-trigger")?.ariaExpanded === "false"'));
-      await window.webContents.executeJavaScript('document.querySelector(".browser-menu-trigger").click()');
-      await until("browser menu visible", () => Boolean(menuView(window)));
+      window.focus();
+      let opening = false;
+      await until("browser menu visible", async () => {
+        if (menuView(window)) return true;
+        const closed = await window.webContents.executeJavaScript('document.querySelector(".browser-menu-trigger")?.ariaExpanded === "false"');
+        if (!window.isFocused() || !closed) return false;
+        // A page loading in parallel can take focus between the click and the native popup opening.
+        // Confirm a closed state on two polls before retrying instead of issuing a close-click.
+        if (opening) {
+          opening = false;
+          return false;
+        }
+        opening = true;
+        await window.webContents.executeJavaScript(`(() => {
+          const trigger = document.querySelector(".browser-menu-trigger");
+          trigger.focus();
+          trigger.click();
+        })()`);
+        return false;
+      });
       return menuView(window).webContents;
     };
     const openExtensionsMenu = async () => {

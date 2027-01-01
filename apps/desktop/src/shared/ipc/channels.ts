@@ -95,10 +95,13 @@ export const IPC = {
   CHROME_EXTENSIONS_OPEN_TAB: "chrome-extensions:open-tab",
   CHROME_EXTENSIONS_RELOAD: "chrome-extensions:reload",
   CHROME_EXTENSIONS_INSTALL: "chrome-extensions:install",
+  CHROME_EXTENSIONS_INSTALL_STORE: "chrome-extensions:install-store",
   CHROME_EXTENSIONS_ENABLE: "chrome-extensions:enable",
   CHROME_EXTENSIONS_UNINSTALL: "chrome-extensions:uninstall",
   CHROME_EXTENSIONS_OPTIONS: "chrome-extensions:options",
   CHROME_EXTENSIONS_OPEN_STORE: "chrome-extensions:open-store",
+  CHROME_EXTENSIONS_CHECK_UPDATES: "chrome-extensions:check-updates",
+  CHROME_EXTENSIONS_UPDATE: "chrome-extensions:update",
   CHROME_EXTENSIONS_CHANGED: "chrome-extensions:changed",
 
   CHROME_IMPORT_SCAN: "chrome-import:scan",

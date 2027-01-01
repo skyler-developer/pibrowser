@@ -9,6 +9,8 @@ import { cp, lstat, mkdir, readFile, realpath, rename, rm, stat, writeFile } fro
 import { basename, join } from "node:path";
 import type { ChromeExtensionEntry, ChromeExtensionsView } from "../shared/ipc";
 import { SerializedQueue } from "./serialized-queue";
+import { compareExtensionVersions, extensionPermissionDiff, fetchStoreExtensionUpdates, runStoreExtensionUpdateTransaction, type StoreExtensionUpdate } from "./chrome-extension-updates";
+import { t } from "./ui-text";
 
 const STORE_URL = "https://chromewebstore.google.com/";
 const STORE_ORIGIN = new URL(STORE_URL).origin;
@@ -54,6 +56,10 @@ export interface ChromeExtensionHostOptions {
   createWindow(details: chrome.windows.CreateData): Promise<BrowserWindow>;
   removeWindow(window: BrowserWindow): void;
   assignTabDetails(details: chrome.tabs.Tab, tab: WebContents): void;
+  compatibilityPreload?: string;
+  /** Seams for the deterministic Electron update suite; production always uses the official clients. */
+  fetchUpdates?: typeof fetchStoreExtensionUpdates;
+  downloadStoreExtension?: typeof downloadExtension;
 }
 
 export class ChromeExtensionHost {
@@ -67,12 +73,22 @@ export class ChromeExtensionHost {
   private api: ElectronChromeExtensions | null = null;
   private started = false;
   private startError: string | null = null;
+  private readonly availableUpdates = new Map<string, StoreExtensionUpdate>();
+  private readonly deferredAutomaticUpdates = new Set<string>();
+  private readonly fetchUpdates: typeof fetchStoreExtensionUpdates;
+  private readonly downloadStoreExtension: typeof downloadExtension;
+  private updateCheck: Promise<void> | null = null;
+  private updateTimer: NodeJS.Timeout | null = null;
+  private checkingUpdates = false;
+  private updatesError: string | null = null;
 
   constructor(private readonly options: ChromeExtensionHostOptions) {
     this.browserSession = session.fromPartition(options.partition);
     this.extensionsPath = join(options.userData, "Extensions");
     this.localPath = join(this.extensionsPath, "unpacked");
     this.recordsFile = join(options.userData, "chrome-extensions.json");
+    this.fetchUpdates = options.fetchUpdates ?? fetchStoreExtensionUpdates;
+    this.downloadStoreExtension = options.downloadStoreExtension ?? downloadExtension;
   }
 
   async start(): Promise<void> {
@@ -107,7 +123,7 @@ export class ChromeExtensionHost {
           return response === 1;
         },
       });
-      const compatibilityPreload = join(import.meta.dirname, "../preload/extension-compat.js");
+      const compatibilityPreload = this.options.compatibilityPreload ?? join(import.meta.dirname, "../preload/extension-compat.js");
       this.browserSession.registerPreloadScript({ id: "pibrowser-crx-browser-alias", type: "frame", filePath: compatibilityPreload });
       this.browserSession.registerPreloadScript({ id: "pibrowser-crx-browser-alias-worker", type: "service-worker", filePath: compatibilityPreload });
       // The shell renderer lives in the default session but requests icons for the main partition.
@@ -152,6 +168,11 @@ export class ChromeExtensionHost {
         }
       });
       await this.serializeMutation(() => this.restore());
+      if (process.env.PI_BROWSER_DISABLE_EXTENSION_UPDATES !== "1") {
+        this.updateTimer = setInterval(() => void this.checkForUpdates().catch((error) => console.error("[extensions] scheduled update check failed:", error)), 5 * 60 * 60 * 1000);
+        this.updateTimer.unref();
+        void this.checkForUpdates().catch((error) => console.error("[extensions] startup update check failed:", error));
+      }
     } catch (error) {
       // Extension startup must never keep the browser from launching: a bad extensions directory
       // degrades to a session without extensions (every entry point guards on `api`), while the
@@ -193,12 +214,13 @@ export class ChromeExtensionHost {
 
   async view(managementAvailable: boolean): Promise<ChromeExtensionsView> {
     const revision = this.revision;
-    if (!managementAvailable) return { managementAvailable, revision, storeUrl: STORE_URL, entries: [] };
+    if (!managementAvailable) return { managementAvailable, revision, storeUrl: STORE_URL, checkingUpdates: false, entries: [] };
     const loaded = new Map(this.browserSession.extensions.getAllExtensions().map((extension) => [extension.id, extension]));
     const entries = await Promise.all([...this.records.values()].map(async (record): Promise<ChromeExtensionEntry> => {
       const extension = loaded.get(record.id);
       const manifest = (extension?.manifest ?? await this.manifestForRecord(record)) as ExtensionManifest | null;
       const optionsPage = manifest?.options_ui?.page ?? manifest?.options_page;
+      const update = this.availableUpdates.get(record.id);
       return {
         id: record.id,
         name: extension?.name ?? manifest?.name ?? record.id,
@@ -210,11 +232,12 @@ export class ChromeExtensionHost {
         permissions: manifest ? manifestPermissions(manifest) : [],
         hasOptions: Boolean(optionsPage),
         hasAction: Boolean(manifest?.action || manifest?.browser_action),
+        ...(update ? { update: { version: update.version, addedPermissions: [...update.addedPermissions], removedPermissions: [...update.removedPermissions] } } : {}),
         error: record.error,
       };
     }));
     entries.sort((a, b) => a.name.localeCompare(b.name));
-    return { managementAvailable, revision, storeUrl: STORE_URL, entries };
+    return { managementAvailable, revision, storeUrl: STORE_URL, checkingUpdates: this.checkingUpdates, ...(this.updatesError ? { updateError: this.updatesError } : {}), entries };
   }
 
   installUnpacked(owner: BrowserWindow, sourcePath: string): Promise<boolean> {
@@ -226,6 +249,153 @@ export class ChromeExtensionHost {
   installFromStore(owner: BrowserWindow, idValue: unknown): Promise<boolean> {
     const id = validId(idValue);
     return this.serializeMutation(() => this.installStore(id, owner, () => !owner.isDestroyed()));
+  }
+
+  /** Checks official updates and safely applies every update whose downloaded manifest adds no
+   * permissions. An expanded-permission update stays visible until the user reviews it. */
+  checkForUpdates(): Promise<void> {
+    if (this.updateCheck) return this.updateCheck;
+    this.checkingUpdates = true;
+    this.publishChange();
+    const check = this.performUpdateCheck().catch((error) => {
+      this.updatesError = friendlyError(error);
+      throw error;
+    }).finally(() => {
+      this.checkingUpdates = false;
+      this.updateCheck = null;
+      this.publishChange();
+    });
+    this.updateCheck = check;
+    return check;
+  }
+
+  updateFromStore(owner: BrowserWindow, idValue: unknown): Promise<boolean> {
+    const id = validId(idValue);
+    return this.serializeMutation(async () => {
+      const updated = await this.updateStoreExclusive(id, owner);
+      if (updated) {
+        this.updatesError = null;
+        this.publishChange();
+      }
+      return updated;
+    });
+  }
+
+  private async performUpdateCheck(): Promise<void> {
+    const installed = [];
+    for (const record of this.records.values()) {
+      if (record.source !== "store") continue;
+      const manifest = await this.manifestForRecord(record);
+      if (manifest?.version) installed.push({ id: record.id, version: manifest.version, permissions: manifestPermissions(manifest) });
+    }
+    const updates = await this.fetchUpdates(installed, { chromeVersion: process.versions.chrome });
+    const reviewedUpdates = new Map<string, StoreExtensionUpdate>(updates.map((update): [string, StoreExtensionUpdate] => {
+      const previous = this.availableUpdates.get(update.id);
+      const key = `${update.id}@${update.version}`;
+      // Discovery has no permission manifest. Keep the verified diff across later checks, especially
+      // when automatic retry is deferred, so the button never loses its review-required wording.
+      return [update.id, previous?.version === update.version && this.deferredAutomaticUpdates.has(key) ? previous : update];
+    }));
+    this.availableUpdates.clear();
+    for (const [id, update] of reviewedUpdates) this.availableUpdates.set(id, update);
+    this.updatesError = null;
+    this.publishChange();
+    for (const update of updates) {
+      if (this.deferredAutomaticUpdates.has(`${update.id}@${update.version}`)) continue;
+      try {
+        await this.serializeMutation(() => this.updateStoreExclusive(update.id));
+      } catch (error) {
+        // One broken update must not prevent other extensions from updating. The old version stays
+        // active and the management page carries the reason beside the still-available update.
+        this.updatesError = friendlyError(error);
+        this.publishChange();
+      }
+    }
+  }
+
+  /** Runs inside the mutation queue. The owner is present only for a user-initiated update, where
+   * newly requested permissions get a confirmation; an automatic update never opens a prompt. */
+  private async updateStoreExclusive(id: string, owner?: BrowserWindow): Promise<boolean> {
+    const record = this.records.get(id);
+    const update = this.availableUpdates.get(id);
+    if (!record || record.source !== "store" || !update) return false;
+    const currentManifest = await this.manifestForRecord(record);
+    if (!currentManifest?.version) throw new Error("无法读取当前扩展版本，请重新安装");
+    if (compareExtensionVersions(currentManifest.version, update.version) >= 0) {
+      this.availableUpdates.delete(id);
+      this.publishChange();
+      return false;
+    }
+    await this.pathForRecord(record);
+    const staging = join(this.extensionsPath, `.updating-${randomUUID()}`);
+    const root = join(this.extensionsPath, id);
+    let nextPath: string | undefined;
+    try {
+      const staged = await this.downloadStoreExtension(id, staging);
+      const name = basename(staged);
+      if (!STORE_VERSION_DIRECTORY.test(name) || staged !== join(staging, id, name)) throw new Error("商店扩展更新路径无效");
+      const manifest = await localizeManifest(await readManifest(staged), staged);
+      validateManifest(manifest);
+      if (manifest.manifest_version !== 3 || !manifest.version) throw new Error("商店扩展更新必须使用 Manifest V3");
+      if (compareExtensionVersions(currentManifest.version, manifest.version) >= 0) return false;
+      const currentPermissions = manifestPermissions(currentManifest);
+      const nextPermissions = manifestPermissions(manifest);
+      const actual = { ...update, version: manifest.version, permissions: nextPermissions, ...extensionPermissionDiff(currentPermissions, nextPermissions) };
+      this.availableUpdates.set(id, actual);
+      if (actual.addedPermissions.length && !owner) {
+        this.deferredAutomaticUpdates.add(`${id}@${actual.version}`);
+        this.publishChange();
+        return false;
+      }
+      if (actual.addedPermissions.length && owner && !await this.confirmUpdate(owner, currentManifest.name ?? id, actual)) return false;
+      await this.checkManagedDirectory(this.extensionsPath);
+      await mkdir(root, { recursive: true });
+      await this.checkManagedDirectory(root);
+      nextPath = join(root, name);
+      if (await this.checkManagedDirectory(nextPath, { allowMissing: true })) await rm(nextPath, { recursive: true, force: true });
+      await rename(staged, nextPath);
+      const nextRecord: ExtensionRecord = { ...record, path: nextPath, enabled: record.enabled, error: undefined };
+      await runStoreExtensionUpdateTransaction({
+        enabled: record.enabled,
+        currentPath: record.path,
+        nextPath,
+        unload: (which) => {
+          const target = which === "current" ? record.path : nextPath;
+          const loaded = this.browserSession.extensions.getAllExtensions().find((extension) => extension.id === id && extension.path === target);
+          if (loaded) this.browserSession.extensions.removeExtension(id);
+        },
+        load: (path) => this.loadRecord({ ...record, path }),
+        commit: () => this.commitRecord(id, nextRecord),
+        start: (extension) => this.startWorker(extension),
+        cleanupCurrent: async () => {
+          await rm(record.path, { recursive: true, force: true }).catch((error) => console.error(`[extensions] failed to clean old version ${id}:`, error));
+        },
+      });
+      this.availableUpdates.delete(id);
+      this.deferredAutomaticUpdates.delete(`${id}@${actual.version}`);
+      this.publishChange();
+      return true;
+    } catch (error) {
+      if (nextPath) await rm(nextPath, { recursive: true, force: true }).catch(() => undefined);
+      this.updatesError = friendlyError(error);
+      this.publishChange();
+      throw error;
+    } finally {
+      await this.cleanStaging(staging);
+    }
+  }
+
+  private async confirmUpdate(owner: BrowserWindow, name: string, update: StoreExtensionUpdate): Promise<boolean> {
+    if (owner.isDestroyed()) return false;
+    const { response } = await dialog.showMessageBox(owner, {
+      type: "warning",
+      buttons: [t("取消", "Cancel"), t("复核并更新", "Review and update")],
+      defaultId: 0,
+      cancelId: 0,
+      message: t(`更新“${name}”到 ${update.version}？`, `Update ${name} to ${update.version}?`),
+      detail: `${t("新版本请求额外权限：", "The new version requests additional permissions:")}\n\n${update.addedPermissions.map((permission) => `• ${permissionLabel(permission)}`).join("\n")}\n\n${t("取消会继续使用当前已批准的版本。", "Cancel keeps using the currently approved version.")}`,
+    });
+    return response === 1 && !owner.isDestroyed();
   }
 
   private async installUnpackedExclusive(owner: BrowserWindow, sourcePath: string): Promise<boolean> {
@@ -394,7 +564,7 @@ export class ChromeExtensionHost {
     let destination: string | undefined;
     let loaded: Electron.Extension | undefined;
     try {
-      const staged = await downloadExtension(id, staging);
+      const staged = await this.downloadStoreExtension(id, staging);
       const name = basename(staged);
       if (!STORE_VERSION_DIRECTORY.test(name) || staged !== join(staging, id, name)) throw new Error("商店扩展安装路径无效");
       const manifest = await localizeManifest(await readManifest(staged), staged);

@@ -457,6 +457,7 @@
 .chrome-extension-meta summary { cursor: pointer; color: var(--fg); }
 .chrome-extension-meta ul { max-height: 160px; margin: 8px 0 0; padding-left: 18px; overflow: auto; overflow-wrap: anywhere; }
 .chrome-extension-copy > p.chrome-extension-error { color: var(--danger); }
+.chrome-extension-copy > p.chrome-extension-update { color: var(--accent); }
 .chrome-extension-entry-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .chrome-extension-entry > .settings-switch { margin-top: 7px; }
 

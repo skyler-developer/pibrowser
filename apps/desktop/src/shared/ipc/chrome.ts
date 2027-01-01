@@ -12,6 +12,8 @@ export interface ChromeExtensionEntry {
   permissions: string[];
   hasOptions: boolean;
   hasAction: boolean;
+  /** Latest official update found this run. Added permissions always require user review. */
+  update?: { version: string; addedPermissions: string[]; removedPermissions: string[] };
   error?: string;
 }
 
@@ -21,6 +23,8 @@ export interface ChromeExtensionsView {
   /** Monotonic snapshot revision; async reads and notifications can arrive out of order. */
   revision: number;
   storeUrl: string;
+  checkingUpdates: boolean;
+  updateError?: string;
   entries: ChromeExtensionEntry[];
 }
 
@@ -29,10 +33,15 @@ export interface ChromeExtensionsApi {
   openTab(): Promise<string>;
   view(): Promise<ChromeExtensionsView>;
   installUnpacked(): Promise<ChromeExtensionsView | null>;
+  /** Installs one store id through the same official download and permission-confirmation path as Chrome import. */
+  installStore(id: string): Promise<ChromeExtensionsView>;
   setEnabled(id: string, enabled: boolean): Promise<ChromeExtensionsView>;
   uninstall(id: string): Promise<ChromeExtensionsView>;
   openOptions(id: string): Promise<void>;
   openStore(): Promise<void>;
+  checkForUpdates(): Promise<ChromeExtensionsView>;
+  /** Updates a store extension, asking first when the downloaded manifest adds permissions. */
+  update(id: string): Promise<ChromeExtensionsView>;
   onChanged(listener: (view: ChromeExtensionsView) => void): () => void;
   /** ⌘R on the extensions tab with the given id: the view is read again. */
   onReload(listener: (tabId: string) => void): () => void;

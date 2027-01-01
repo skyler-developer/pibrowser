@@ -6,13 +6,16 @@
 // Loaded via module.register() from the tools tests; not part of app code.
 
 import { readFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 
 const WORKSPACE_PREFIX = "@pibrowser/agent-core/src/";
 const ELECTRON_STUB = "pibrowser-test:electron";
 const RAW_SUFFIX = "?raw";
+const typescript = process.env.PI_BROWSER_TEST_REAL_ELECTRON === "1"
+  ? createRequire(new URL("../package.json", import.meta.url))("typescript") : null;
 
 export async function resolve(specifier, context, next) {
-  if (specifier === "electron") return { url: ELECTRON_STUB, shortCircuit: true };
+  if (specifier === "electron") return process.env.PI_BROWSER_TEST_REAL_ELECTRON === "1" ? next(specifier, context) : { url: ELECTRON_STUB, shortCircuit: true };
   if (specifier.startsWith(".") && specifier.endsWith(RAW_SUFFIX)) {
     const file = new URL(specifier.slice(0, -RAW_SUFFIX.length), context.parentURL);
     return { url: file.href + RAW_SUFFIX, shortCircuit: true };
@@ -57,6 +60,10 @@ export async function load(url, context, next) {
   if (url.endsWith(RAW_SUFFIX)) {
     const text = await readFile(new URL(url.slice(0, -RAW_SUFFIX.length)), "utf8");
     return { format: "module", source: `export default ${JSON.stringify(text)};`, shortCircuit: true };
+  }
+  if (typescript && url.endsWith(".ts")) {
+    const source = await readFile(new URL(url), "utf8");
+    return { format: "module", source: typescript.transpileModule(source, { compilerOptions: { target: typescript.ScriptTarget.ES2023, module: typescript.ModuleKind.ESNext } }).outputText, shortCircuit: true };
   }
   return next(url, context);
 }

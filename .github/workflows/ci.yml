@@ -53,3 +53,41 @@ jobs:
           # 15000 still timed out occasionally on runner slowness (e.g. "the tab takes the
           # conversation's title"), so double it again.
           PI_BROWSER_VERIFY_TIMEOUT_MS: "30000"
+
+  verify-extensions:
+    name: ${{ matrix.name }} extension compatibility
+    # Real-store Top 20 is network-heavy and changes upstream; run the same gate on demand on both desktops.
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: macOS, runner: macos-latest }
+          - { name: Windows, runner: windows-latest }
+    env:
+      PI_BROWSER_EXTENSION_REPORT_DIR: ${{ github.workspace }}/extension-reports
+      PI_BROWSER_VERIFY_TIMEOUT_MS: "30000"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+      - run: corepack enable
+      - run: pnpm install --frozen-lockfile
+      - name: Prepare report directory
+        shell: bash
+        run: mkdir -p "$PI_BROWSER_EXTENSION_REPORT_DIR"
+      - run: node --test tools/chrome-extension-updates.test.mjs
+      - run: pnpm verify:extension-updates
+      - run: pnpm verify:extensions
+      - name: Verify the real-store Top 20
+        run: pnpm verify:extensions:store
+      - name: Publish compatibility reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: extension-reports-${{ matrix.name }}
+          path: extension-reports/*.json
+          if-no-files-found: warn

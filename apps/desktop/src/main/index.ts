@@ -1446,7 +1446,7 @@ export class ShellApp {
       onPageKey: onBrowserKey,
       beforeCloseLastTab: () => this.confirmLastWindowClose(),
       onEmpty: () => {
-        if (!isClosing()) win.close();
+        if (!isClosing() && !win.isDestroyed()) win.close();
       },
       onExtensionTabCreated: (contents) => this.chromeExtensions?.addTab(contents, win),
       onExtensionTabActivated: (contents) => this.chromeExtensions?.selectTab(contents),

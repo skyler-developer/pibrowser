@@ -45,6 +45,12 @@ export function registerChromeExtensionsIpc(shellApp: ChromeExtensionsIpcHost): 
     await host.setEnabled(id, enabled);
     return host.view(true);
   });
+  ipcMain.handle(IPC.CHROME_EXTENSIONS_INSTALL_STORE, async (event, id: unknown) => {
+    const owner = extensionWindow(event);
+    const host = await shellApp.readyExtensionHost();
+    await host.installFromStore(owner.win, id);
+    return host.view(true);
+  });
   ipcMain.handle(IPC.CHROME_EXTENSIONS_UNINSTALL, async (event, id: unknown) => {
     const owner = extensionWindow(event);
     const host = await shellApp.readyExtensionHost();
@@ -60,5 +66,17 @@ export function registerChromeExtensionsIpc(shellApp: ChromeExtensionsIpcHost): 
     const owner = extensionWindow(event);
     const view = await (await shellApp.readyExtensionHost()).view(true);
     if (!owner.win.isDestroyed()) await owner.tabs.create(view.storeUrl);
+  });
+  ipcMain.handle(IPC.CHROME_EXTENSIONS_CHECK_UPDATES, async (event) => {
+    extensionWindow(event);
+    const host = await shellApp.readyExtensionHost();
+    await host.checkForUpdates();
+    return host.view(true);
+  });
+  ipcMain.handle(IPC.CHROME_EXTENSIONS_UPDATE, async (event, id: unknown) => {
+    const owner = extensionWindow(event);
+    const host = await shellApp.readyExtensionHost();
+    await host.updateFromStore(owner.win, id);
+    return host.view(true);
   });
 }
