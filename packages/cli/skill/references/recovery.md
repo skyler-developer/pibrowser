@@ -41,7 +41,8 @@ The script threw. `message` carries what happened and how to continue:
   failed. When it says no input reached a page, nothing was clicked or typed up to that point;
   navigation, `page.evaluate`, `fetchPage`, request calls, `selectOption`, `setInputFiles` and a
   promise the script left running (a click it did not await) are not covered. When it says input
-  was sent, inspect the page before retrying.
+  was sent, the steps that already ran may have taken effect: read the page's current state with
+  a read-only script in the same task (see below) before retrying.
 
 ## status: "uncertain"
 

@@ -236,9 +236,9 @@ function failedMutationWarning(inputEvents: number | undefined): string {
     return "No pointer, keyboard, touch or text input reached any page before this script failed, so nothing was clicked or typed up to that point. This does not cover navigation, page.evaluate, fetchPage, request calls, selectOption or setInputFiles, nor a promise the script left running (such as a click it did not await).";
   }
   if (inputEvents !== undefined) {
-    return "Pointer, keyboard or text input was sent to a page during this script before it failed; inspect the page before retrying.";
+    return "Pointer, keyboard or text input was sent to a page during this script before it failed; the steps that already ran may have taken effect. Read the page's current state with a read-only script in the same task before retrying.";
   }
-  return "A failed script may have applied some changes; inspect the page before retrying.";
+  return "A failed script may have applied some changes; read the page's current state with a read-only script in the same task before retrying.";
 }
 
 /** Owns one browser task's serial execution thread and on-disk idempotency journal. Waiting,

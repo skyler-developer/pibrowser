@@ -512,9 +512,9 @@ test("a failed mutation says whether the script sent any input, and the count st
     assert.match(none.message, /Timeout 10000ms exceeded\.\nNo pointer, keyboard, touch or text input reached any page before this script failed, so nothing was clicked or typed up to that point\. This does not cover navigation, page\.evaluate, fetchPage, request calls, selectOption or setInputFiles, nor a promise the script left running \(such as a click it did not await\)\.$/);
     assert.equal("inputEvents" in none, false);
     const some = await repl.run({ code: "some", effect: "mutate", request_id: "some", wait_ms: 200 });
-    assert.equal(some.message, "locator.click: Timeout 10000ms exceeded.\nPointer, keyboard or text input was sent to a page during this script before it failed; inspect the page before retrying.");
+    assert.equal(some.message, "locator.click: Timeout 10000ms exceeded.\nPointer, keyboard or text input was sent to a page during this script before it failed; the steps that already ran may have taken effect. Read the page's current state with a read-only script in the same task before retrying.");
     const unknown = await repl.run({ code: "unknown", effect: "mutate", request_id: "unknown", wait_ms: 200 });
-    assert.match(unknown.message, /A failed script may have applied some changes; inspect the page before retrying\.$/);
+    assert.match(unknown.message, /A failed script may have applied some changes; read the page's current state with a read-only script in the same task before retrying\.$/);
     const read = await repl.run({ code: "none", effect: "read", wait_ms: 200 });
     assert.equal(read.message, "locator.click: Timeout 10000ms exceeded.", "a failed read carries no mutation warning");
     const stored = readFileSync(file, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line));

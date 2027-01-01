@@ -86,7 +86,8 @@ running, so query its receipt or `diagnose` before repeating any mutation.
 user's tabs for this task. On a task that is not open yet the claims are taken before the task's
 implicit page exists, so starting a task in tabs the user already has open leaves no blank tab
 behind and the first claimed tab is `page`; if every claim fails when the worker connects, the
-blank page is opened after all. On an open task the same flag claims the tabs now. A tab the
+blank page is opened after all. On an open task the same flag claims the tabs now and `page`
+stays where it was. A tab the
 task may not take (in use by another task, a browser page, a blocked site, an unknown id) refuses
 the command with exit 1 and nothing runs — run `diagnose` and claim what it lists instead.
 Claims made inside a script with `claimTab(tabId)` work exactly as before.

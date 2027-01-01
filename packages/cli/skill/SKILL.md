@@ -1,7 +1,7 @@
 ---
 name: pibrowser
 description: Drive PI 浏览器 (a real Chromium browser with the user's logins) from any agent that can run shell commands. Use it when the user asks to browse, read, fill, scrape or automate web pages with their existing sessions — the CLI takes whole Playwright JavaScript programs on stdin and returns JSON receipts.
-version: 0.1.19
+version: 0.1.20
 ---
 
 # PI 浏览器 CLI
@@ -34,9 +34,12 @@ like Tabbit's implicit page, and it is a real tab in the user's window. Pass `--
 (the number `diagnose` prints as `tab-17`) to start the task in tabs the user already has open
 instead: the task claims them before it opens anything, so no blank page appears, the first
 claimed tab is `page`, and a tab it may not take fails the command instead of running your
-script on a blank page. Later scripts keep the same `page`, `context` and every global. You do
-not need to run `diagnose` before starting a task. Use it when you need the window's tabs or
-are picking up after a browser restart; it only
+script on a blank page. Later scripts keep the same `page`, `context` and every global. A
+`--claim` makes the claimed tab `page` only on a task that is not open yet (its first call, or
+the first call back after it went idle or was finished). On an open task the claimed tab only
+joins `pages()` and `page` stays where it was, so switch to it with `usePage(...)` before
+working on it. You do not need to run `diagnose` before starting a task. Use it when you need
+the window's tabs or are picking up after a browser restart; it only
 reads the registry and creates no task, worker or blank tab.
 
 ## Commands
@@ -85,7 +88,9 @@ reads the registry and creates no task, worker or blank tab.
    there.
    Finish it (`finish`) when done to release its thread; its pages and receipts stay (reopening
    the same name keeps its receipt journal, so old request IDs still replay their old receipts,
-   and its pages show up as claimable tabs for other tasks afterwards). Before `finish`, close
+   and its pages show up as claimable tabs for other tasks afterwards). Reopening the name
+   behaves like the idle case above: without `--claim tab:<id>` on the first call back, the task
+   opens a new blank page, so claim the page you were on to continue there. Before `finish`, close
    every page the task opened with `page.close()`, except a page the user asked to keep;
    a tab the user asked you to close is closed the same way — claim it (`claimTab(tabId)` or
    `--claim tab:<id>`) and call `page.close()` on it — and never close a tab the user is working in.
