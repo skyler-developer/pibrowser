@@ -452,8 +452,7 @@ export class TaskBrowser {
         return { protocolVersion: "1.3", product: `Chrome/${process.versions.chrome}`, revision: "", userAgent: `Chrome/${process.versions.chrome}`, jsVersion: process.versions.v8 };
       case "Target.setAutoAttach": {
         if (params.autoAttach !== true || params.flatten !== true || params.waitForDebuggerOnStart !== true) throw new Error("Task browser auto-attachment is managed by the host");
-        if (active.ready) return {};
-        await (active.initializing ??= this.initialize(active, id));
+        await this.ready(active, id);
         return {};
       }
       case "Target.getTargetInfo":
@@ -509,11 +508,11 @@ export class TaskBrowser {
         return {};
       case "PI_BROWSER.claimableTabs":
         if (active.scope !== "task") throw new Error("Tabs are claimed in the task scope");
-        await (active.initializing ??= this.initialize(active));
+        await this.ready(active);
         return { tabs: this.claimableTabs(), claimedUrls: [...this.claimed.keys()].map((target) => target.contents.getURL()), claimedTargets: [...this.claimed.keys()].map((target) => target.id) };
       case "PI_BROWSER.claim":
         if (active.scope !== "task") throw new Error("Tabs are claimed in the task scope");
-        await (active.initializing ??= this.initialize(active));
+        await this.ready(active);
         return this.claim(params.tabId, active);
       case "Target.activateTarget": this.target(active, params.targetId); return {};
       case "PI_BROWSER.results":
@@ -539,6 +538,18 @@ export class TaskBrowser {
     }
   }
 
+  /** Runs the connection's one-time setup, shared by concurrent commands. A failed attempt is not
+   * kept: an original tab still loading refuses its first command, and the next command of the same
+   * run must try again once the page has loaded instead of replaying the old refusal. */
+  private ready(active: Connection, commandId?: number): Promise<void> {
+    if (active.ready) return Promise.resolve();
+    const attempt = (active.initializing ??= this.initialize(active, commandId));
+    return attempt.catch((error: unknown) => {
+      if (active.initializing === attempt) active.initializing = undefined;
+      throw error;
+    });
+  }
+
   private async initialize(active: Connection, commandId?: number): Promise<void> {
     if (active.scope === "source") await this.openSource(active, commandId);
     else {
@@ -557,8 +568,8 @@ export class TaskBrowser {
       // script expects as `page` is opened here rather than never; without it the first script
       // would run with no page at all.
       if (this.implicitPageDeferred && this.targets.size === 0 && !this.released && this.connection === active) {
-        this.implicitPageDeferred = false;
         await this.create();
+        this.implicitPageDeferred = false;
       }
     }
     if (this.connection !== active) throw new Error("Task browser disconnected");
@@ -978,7 +989,7 @@ export class TaskBrowser {
       const active = this.connection?.scope === "task" ? this.connection : undefined;
       try {
         if (active) {
-          await (active.initializing ??= this.initialize(active));
+          await this.ready(active);
           const { url } = await this.claim(tabId, active);
           claimed.push({ claim, tabId, url });
         } else {

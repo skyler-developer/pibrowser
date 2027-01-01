@@ -364,3 +364,108 @@ test("a live iframe whose Service Worker bypass fails still gives the task page 
     browser.closeConnection();
   }
 });
+
+test("a source connection refused while the original tab loads is not poisoned", async () => {
+  // The worker keeps one connection for the whole run, so a setup refusal must not be replayed
+  // to every later command: the first browser_js may arrive while the user's page is still loading.
+  let loading = true;
+  const contents = {
+    isDestroyed: () => false,
+    isCrashed: () => false,
+    isLoadingMainFrame: () => loading,
+    getURL: () => "https://example.com/page",
+    getTitle: () => "Example",
+    mainFrame: { framesInSubtree: [] },
+    on: () => {},
+    once: () => {},
+    removeListener: () => {},
+    debugger: { isAttached: () => true, sendCommand: async () => ({}), on: () => {}, removeListener: () => {} },
+  };
+  const tab = { id: "tab-3", targetId: "T3", navigationVersion: 2, pendingUrl: "https://example.com/page", taskRole: undefined, view: { webContents: contents } };
+  const tabs = {
+    tab: (id) => (id === tab.id ? tab : undefined),
+    setPopupHooks: () => {},
+    clearPopupHooks: () => {},
+    borrowTaskTab: () => () => {},
+    syncTaskViewport: () => {},
+  };
+  const browser = new TaskBrowser(tabs, { tabId: tab.id, url: "https://example.com/page", title: "Example", navigationVersion: 2 }, () => [], () => () => {});
+  const sent = [];
+  const call = async (message) => {
+    await browser.receive(1, "source", message, (reply) => sent.push(reply));
+    return sent.find((entry) => entry.id === message.id);
+  };
+  const attach = { method: "Target.setAutoAttach", params: { autoAttach: true, waitForDebuggerOnStart: true, flatten: true } };
+  try {
+    const first = await call({ ...attach, id: 1 });
+    assert.match(first.error.message, /original tab is navigating/, "the loading page refuses the first command");
+    loading = false;
+    tab.pendingUrl = undefined;
+    const second = await call({ ...attach, id: 2 });
+    assert.notEqual(second, undefined, "the retried command is answered");
+    assert.equal(second.error, undefined, "the next command retries once the page has loaded");
+    assert.equal(browser.connection.ready, true);
+  } finally {
+    browser.closeConnection();
+  }
+});
+
+test("a source setup that fails after borrowing the page gives it back and retries cleanly", async () => {
+  let bypassFails = true;
+  const contents = {
+    isDestroyed: () => false,
+    isCrashed: () => false,
+    isLoadingMainFrame: () => false,
+    getURL: () => "https://example.com/page",
+    getTitle: () => "Example",
+    mainFrame: { framesInSubtree: [] },
+    on: () => {},
+    once: () => {},
+    removeListener: () => {},
+    debugger: {
+      isAttached: () => true,
+      sendCommand: async (method) => {
+        if (method === "Network.setBypassServiceWorker" && bypassFails) {
+          bypassFails = false;
+          throw new Error("not attached");
+        }
+        return {};
+      },
+      on: () => {},
+      removeListener: () => {},
+    },
+  };
+  let borrows = 0;
+  let releases = 0;
+  let clearedHooks = 0;
+  const tab = { id: "tab-4", targetId: "T4", navigationVersion: 1, taskRole: undefined, view: { webContents: contents } };
+  const tabs = {
+    tab: (id) => (id === tab.id ? tab : undefined),
+    setPopupHooks: () => {},
+    clearPopupHooks: () => { clearedHooks++; },
+    borrowTaskTab: () => {
+      borrows++;
+      return () => { releases++; };
+    },
+    syncTaskViewport: () => {},
+  };
+  const browser = new TaskBrowser(tabs, { tabId: tab.id, url: "https://example.com/page", title: "Example", navigationVersion: 1 }, () => [], () => () => {});
+  const sent = [];
+  const call = async (message) => {
+    await browser.receive(1, "source", message, (reply) => sent.push(reply));
+    return sent.find((entry) => entry.id === message.id);
+  };
+  const attach = { method: "Target.setAutoAttach", params: { autoAttach: true, waitForDebuggerOnStart: true, flatten: true } };
+  try {
+    const first = await call({ ...attach, id: 1 });
+    assert.match(first.error.message, /not attached/, "the policy failure refuses the first command");
+    assert.deepEqual({ borrows, releases, clearedHooks }, { borrows: 1, releases: 1, clearedHooks: 1 }, "the failed attempt gives the borrow and the hooks back");
+    const second = await call({ ...attach, id: 2 });
+    assert.notEqual(second, undefined, "the retried command is answered");
+    assert.equal(second.error, undefined, "the retry lends the page again and succeeds");
+    assert.deepEqual({ borrows, releases }, { borrows: 2, releases: 1 }, "the page is borrowed once per attempt and released once for the failed one");
+    assert.equal(sent.filter((message) => message.method === "Target.attachedToTarget").length, 1, "only the successful attempt attaches the page");
+  } finally {
+    browser.closeConnection();
+  }
+});
