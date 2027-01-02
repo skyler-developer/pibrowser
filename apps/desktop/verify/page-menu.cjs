@@ -9,6 +9,37 @@ const { tmpdir } = require("node:os");
 const { basename, join } = require("node:path");
 const { app, BrowserWindow, clipboard, dialog, Menu, webContents } = require("electron");
 const { removeProfile } = require("./cleanup-profile.cjs");
+const ts = require("typescript");
+
+function loadLocales(path) {
+  const source = readFileSync(path, "utf8");
+  const code = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2023, module: ts.ModuleKind.CommonJS } }).outputText;
+  const loaded = { exports: {} };
+  new Function("exports", "module", "require", code)(loaded.exports, loaded, require);
+  return loaded.exports.UI_LOCALES;
+}
+
+const desktopLocales = loadLocales(join(__dirname, "../src/shared/ui-locales.ts"));
+const pluginLocales = loadLocales(join(__dirname, "../../../packages/plugin-sdk/src/ui-locales.ts"));
+
+function languageForLocale(locale) {
+  try {
+    const { language, script, region } = new Intl.Locale(locale.replaceAll("_", "-"));
+    if (language === "zh" || language === "yue") {
+      if (script === "Hans") return "zh";
+      return script === "Hant" || ["TW", "HK", "MO"].includes(region) ? "zh-TW" : "zh";
+    }
+    return ["en", "es", "hi", "ar", "pt", "ru", "ja", "de", "fr", "ko", "it", "id"].includes(language) ? language : "en";
+  } catch {
+    return "en";
+  }
+}
+
+function localized(catalogs, language, zh, en) {
+  if (language === "zh") return zh;
+  if (language === "en") return en;
+  return catalogs[language].messages[`${zh.length}:${zh}${en}`];
+}
 
 const watchdog = setTimeout(() => { console.error("page menu verification timed out"); app.exit(1); }, 60_000);
 
@@ -62,10 +93,20 @@ async function main() {
     await until("browser shell", () => BrowserWindow.getAllWindows().length > 0);
     const window = BrowserWindow.getAllWindows()[0];
     const js = (fn, ...args) => window.webContents.executeJavaScript(`(${fn})(...${JSON.stringify(args)})`);
-    const launchZh = app.getLocale().toLowerCase().startsWith("zh");
-    const expected = launchZh
-      ? { tab: "新标签页", newTab: "新建标签页", tabs: "标签页", history: "历史记录", permission: "权限模式", modes: ["本地", "对话"], goal: "目标模式", send: "发送", suggestionLabels: ["总结", "解释", "润色"], suggestions: ["阅读当前网页，提炼核心主旨、3–5 个关键要点与结论或建议。", "用通俗语言解释当前选区或页面，拆解术语、举例并补充背景。", "纠正错别字、标点和语法，优化结构与表达，同时保持原意。"] }
-      : { tab: "New Tab", newTab: "New Tab", tabs: "Tabs", history: "History", permission: "Permission mode", modes: ["Local", "Chat"], goal: "Goal mode", send: "Send", suggestionLabels: ["Summarize", "Explain", "Polish"], suggestions: ["Read the current page and summarize its main idea, 3–5 key points, and any conclusions or recommendations.", "Explain the current selection or page in plain language, clarify its terms, give examples, and add useful background.", "Correct typos, punctuation, and grammar, improve structure and readability, and preserve the original meaning."] };
+    const launchLanguage = languageForLocale(app.getLocale());
+    const desktopText = (zh, en) => localized(desktopLocales, launchLanguage, zh, en);
+    const pluginText = (zh, en) => localized(pluginLocales, launchLanguage, zh, en);
+    const expected = {
+      tab: pluginText("新标签页", "New Tab"), newTab: pluginText("新建标签页", "New Tab"), tabs: pluginText("标签页", "Tabs"),
+      history: desktopText("历史记录", "History"), permission: desktopText("权限模式", "Permission mode"),
+      modes: [desktopText("本地", "Local"), desktopText("对话", "Chat")], goal: desktopText("目标模式", "Goal mode"), send: desktopText("发送", "Send"),
+      suggestionLabels: [desktopText("总结", "Summarize"), desktopText("解释", "Explain"), desktopText("润色", "Polish")],
+      suggestions: [
+        desktopText("阅读当前网页，提炼核心主旨、3–5 个关键要点与结论或建议。", "Read the current page and summarize its main idea, 3–5 key points, and any conclusions or recommendations."),
+        desktopText("用通俗语言解释当前选区或页面，拆解术语、举例并补充背景。", "Explain the current selection or page in plain language, clarify its terms, give examples, and add useful background."),
+        desktopText("纠正错别字、标点和语法，优化结构与表达，同时保持原意。", "Correct typos, punctuation, and grammar, improve structure and readability, and preserve the original meaning."),
+      ],
+    };
     await until("localized tab strip and new-tab title", async () => {
       const view = await js(() => ({
         title: document.querySelector('[role="tab"]')?.getAttribute("aria-label"),
@@ -75,7 +116,10 @@ async function main() {
         modes: [...document.querySelectorAll(".mode-pills button")].map((button) => button.getAttribute("aria-label")),
         goal: document.querySelector(".goal-pill")?.getAttribute("aria-label"),
         send: document.querySelector(".send")?.getAttribute("aria-label"),
+        language: document.documentElement.lang,
+        direction: document.documentElement.dir,
       }));
+      if (view.language !== launchLanguage || view.direction !== (launchLanguage === "ar" ? "rtl" : "ltr")) return false;
       return view.title === expected.tab && view.newTab === expected.newTab && view.tabs === expected.tabs
         && view.permission === expected.permission && JSON.stringify(view.modes) === JSON.stringify(expected.modes)
         && view.goal === expected.goal && view.send === expected.send;
@@ -135,7 +179,7 @@ async function main() {
     // The items in both UI languages: the browser's locale decides which one is shown.
         // The application menu is built once, at launch, in the locale the browser runs in.
     const launchLabels = Menu.getApplicationMenu().items.map((item) => item.label);
-    for (const name of launchZh ? ["文件", "编辑", "查看", "历史记录", "书签", "窗口"] : ["File", "Edit", "View", "History", "Bookmarks", "Window"]) {
+    for (const name of [["文件", "File"], ["编辑", "Edit"], ["查看", "View"], ["历史记录", "History"], ["书签", "Bookmarks"], ["窗口", "Window"]].map(([zh, en]) => desktopText(zh, en))) {
       assert(launchLabels.includes(name), `the application menu follows the browser locale`);
     }
     for (const language of [
@@ -197,7 +241,7 @@ async function main() {
     click((await rightClick(500, 400, "")).menu, "Inspect");
     await until("Inspect opens the page's devtools", () => contents.isDevToolsOpened());
     contents.closeDevTools();
-    console.log(`page menu verification passed (${launchZh ? "zh-CN" : "en-US"} startup)`);
+    console.log(`page menu verification passed (${requestedLocale || "system"} startup)`);
   } finally {
     app.getLocale = originalGetLocale;
     Menu.prototype.popup = originalPopup;

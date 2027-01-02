@@ -16,7 +16,7 @@ import type { ConsoleLog, TabConsoleLog } from "./console-log";
 import { taskPageCommand } from "./task-page-cdp";
 import { blockedTaskHost } from "../shared/blocked-host";
 import { isTaskPageUrl } from "./task-page-url";
-import { t } from "./ui-text";
+import { t, internalPageTitle } from "./ui-text";
 import { translationSectionForUrl, translationSectionUrl, type TranslationSection } from "../shared/translation";
 
 interface Tab {
@@ -1481,8 +1481,8 @@ export class TabManager {
     // fail-soft: an undecodable id simply leaves the group name to fall back below.
     const taskGroupId = page === "task-group" ? safeDecodeURIComponent(url.split("/").pop() ?? "") ?? undefined : undefined;
     const internalTitle = page === "task-group" && taskGroupId
-      ? this.options.taskGroupName?.(taskGroupId) ?? t(INTERNAL_PAGES["task-group"].title, INTERNAL_PAGES["task-group"].titleEn)
-      : internal ? t(internal.title, internal.titleEn) : undefined;
+      ? this.options.taskGroupName?.(taskGroupId) ?? internalPageTitle("task-group")
+      : page ? internalPageTitle(page) : undefined;
     // The in-shell new-tab surface uses the same URL as the renderer, even before commit.
     const newTab = !tab.fromPage && isNewTabPage(url);
     const newTabTitle = newTab ? tab.titleOverride ?? t("新标签页", "New Tab") : undefined;

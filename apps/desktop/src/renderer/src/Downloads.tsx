@@ -1,4 +1,4 @@
-import { t } from "./ui-text";
+import { currentUiLanguage, t } from "./ui-text";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { isActiveDownload, type DownloadAction, type DownloadEntry, type DownloadFeedback } from "../../shared/ipc";
 import { PanelIcon, type PanelIconName } from "./PanelIcon";
@@ -93,7 +93,7 @@ export function useActiveDownloadCount() {
   return rows.filter((row) => isActiveDownload(row.state)).length;
 }
 
-const dateFormatter = new Intl.DateTimeFormat("zh-CN", { dateStyle: "long" });
+const dateFormatter = new Intl.DateTimeFormat(currentUiLanguage(), { dateStyle: "long" });
 
 function groupByDay(rows: DownloadEntry[]) {
   const now = new Date();

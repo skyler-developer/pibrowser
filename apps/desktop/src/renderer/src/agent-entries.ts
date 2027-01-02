@@ -1,4 +1,4 @@
-import { t } from "./ui-text";
+import { currentUiLanguage, t } from "./ui-text";
 import type { AgentEvent, AgentMode, ConversationDetail, TaskMeta, TaskOutcome } from "../../shared/ipc";
 import type { BrowserSource, ContextUsage } from "@pibrowser/agent-core";
 
@@ -325,7 +325,10 @@ export function formatClock(at: number): string {
   if (sameDay) return t(`今天 ${clock}`, `Today ${clock}`);
   const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
   if (date.toDateString() === yesterday.toDateString()) return t(`昨天 ${clock}`, `Yesterday ${clock}`);
-  return t(`${date.getMonth() + 1}月${date.getDate()}日 ${clock}`, `${date.toLocaleDateString("en-US", { month: "short", day: "numeric" })} ${clock}`);
+  const language = currentUiLanguage();
+  if (language === "zh") return t(`${date.getMonth() + 1}月${date.getDate()}日 ${clock}`, `${date.getMonth() + 1}/${date.getDate()} ${clock}`);
+  const day = date.toLocaleDateString(language, { month: "short", day: "numeric" });
+  return `${day} ${clock}`;
 }
 
 /** How much of a return a node shows before the reader asks for more: its last lines, capped by

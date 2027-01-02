@@ -54,6 +54,7 @@ exec-plan/
 
 待验收（`completed/`，页首有剩余验收条件）：
 
+- [主流界面语言](completed/2027-01-02-major-ui-languages.md)：14 种离线界面语言、变量模板、插件与翻译错误、阿拉伯语 RTL 已完成；全量测试、完整 UI / 翻译回归、macOS 14 语言真实窗口与两轮独立 CR 通过，剩 Windows 实机语言矩阵与 RTL 验收。
 - [界面语言跟随浏览器运行语言](completed/2026-12-14-ui-language.md)：四个阶段均完成，静态门已覆盖渲染进程与内置产品插件且无面板豁免；全量单测、typecheck、lint、build、双语真实启动、翻译与完整 UI 回归通过，剩 Windows 实机验收。
 - [本地文件路径链接与图片预览（对齐 Tabbit 2.2.29）](completed/2026-12-30-local-file-preview.md)：解析器、面板内模态预览、主进程只读图片、单元测试、真机验收脚本与文档回写全部完成（`verify:local-file-preview` PASS）；发版前两轮独立 CR 的阻塞项与重要项已修完并复验，随 v0.14.0 提交，Windows 端 `verify:local-file-preview` 脚本已通过（2027-01-01），手动走查仍待。
 - [Agent 能力沉淀：提示词引导 + 内置 skill-creator / extension-creator](completed/2026-12-18-agent-capability-promotion.md)：实现与测试已提交（`239cc9a`，2026-12-18；内置技能、安装器、`LOCAL_PROMPT` 引导与文档回写）；剩真实模型与安装包验收。

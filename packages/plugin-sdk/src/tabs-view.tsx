@@ -231,7 +231,7 @@ export function TabTaskRow({ group, memberCount, operating, collapsed, current, 
   language?: ProductUiLanguage;
   onToggle: (id: string) => void;
 }) {
-  const action = t(language, `${collapsed ? "展开" : "折叠"} ${group.name}（${memberCount} 个标签页）`, `${collapsed ? "Expand" : "Collapse"} ${group.name} (${memberCount} tabs)`);
+  const action = t(language, `${collapsed ? t(language, "展开", "Expand") : t(language, "折叠", "Collapse")} ${group.name}（${memberCount} 个标签页）`, `${collapsed ? t(language, "展开", "Expand") : t(language, "折叠", "Collapse")} ${group.name} (${memberCount} tabs)`);
   const operatingMark = agentOperatingMark(language);
   return <div
     className={`${variant}-task`}

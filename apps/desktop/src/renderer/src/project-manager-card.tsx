@@ -37,7 +37,7 @@ export function ProjectCard({ project, busy, menuOpen, menuUp, menuRef, onOpen, 
         <span className="project-card-path" data-tooltip-label>{project.path}</span>
       </button>
       <div className="project-card-foot">
-        <span className="project-card-count">{t(`${project.localTaskCount} 个本地任务`, `${project.localTaskCount} local task${project.localTaskCount === 1 ? "" : "s"}`)}</span>
+        <span className="project-card-count">{project.localTaskCount === 1 ? t(`${project.localTaskCount} 个本地任务`, `${project.localTaskCount} local task`) : t(`${project.localTaskCount} 个本地任务`, `${project.localTaskCount} local tasks`)}</span>
         <button
           type="button"
           className="project-card-action"

@@ -59,7 +59,7 @@ export function useInternalPages({ tabs, activePage, closeOverlay, setFindOpen, 
         document.querySelector<HTMLElement>('[data-workbench-tab="' + CSS.escape(tabId) + '"] .sidebar-toggle')?.focus({ preventScroll: true });
       });
     } catch {
-      setPluginError(t("无法打开「" + destination.label + "」，请重试", "Could not open " + destination.label + ". Try again."));
+      setPluginError(t(`无法打开「${destination.label}」，请重试`, `Could not open ${destination.label}. Try again.`));
     }
   };
 

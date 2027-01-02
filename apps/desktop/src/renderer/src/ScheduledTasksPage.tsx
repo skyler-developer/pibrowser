@@ -143,7 +143,7 @@ function ScheduleTaskRow({ api, task, busy, anyRunning, onDialog, onAction }: {
       </div>
       <div className="schedule-task-actions">
         <span className="schedule-task-status" data-active={task.status === "active" || activeRun}>{statusLabel(task)}</span>
-        <ScheduleMenu label={t("任务操作：" + task.name, "Task actions: " + task.name)} icon="more" items={items} />
+        <ScheduleMenu label={t(`任务操作：${task.name}`, `Task actions: ${task.name}`)} icon="more" items={items} />
       </div>
     </li>
   );

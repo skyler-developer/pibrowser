@@ -13,7 +13,6 @@ import {
   IPC,
   LAYOUT,
   clampPanelWidth,
-  INTERNAL_PAGES,
   internalPageForUrl,
   maxPanelWidth,
   type AgentState,
@@ -83,7 +82,7 @@ import { ENGINE_SEARCH_NAMES, fetchSuggestions } from "./search";
 import { ZoomStore } from "./zoom-store";
 import { PluginHost } from "./plugin-host";
 import { ProjectStore } from "./project-store";
-import { uiLanguage, t } from "./ui-text";
+import { uiLanguage, t, internalPageTitle } from "./ui-text";
 import type { PluginAction, PluginResult, PluginToolbarItem, PluginView } from "../shared/plugins";
 import type { ScheduleDraft } from "../shared/scheduled-tasks";
 import { MAIN_PARTITION, type BrowserMenuResult, type BrowserMenuView, type Shell } from "./shell";
@@ -540,7 +539,7 @@ export class ShellApp {
     target.protocol.handle("pibrowser", ({ url }) => {
       const page = internalPageForUrl(url);
       if (!page) return new Response(null, { status: 404 });
-      return new Response(`<!doctype html><meta charset=utf-8><title>${t(INTERNAL_PAGES[page].title, INTERNAL_PAGES[page].titleEn)}</title>`, {
+      return new Response(`<!doctype html><meta charset=utf-8><title>${internalPageTitle(page)}</title>`, {
         headers: { "Content-Type": "text/html; charset=utf-8", "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'" },
       });
     });

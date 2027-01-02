@@ -85,7 +85,7 @@ export function HistoryRow({ conversation, nested = false, now, opening, forking
         type="button"
         className="history-item-main"
         data-tooltip-overflow={conversation.title || undefined}
-        aria-label={t(`${conversation.title}${conversation.projectName ? `，项目 ${conversation.projectName}` : ""}${model ? `，${model}` : ""}，模式 ${mode}，${outcome}，${conversation.turnCount} 轮，${time}`, `${conversation.title}${conversation.projectName ? `, project ${conversation.projectName}` : ""}${model ? `, ${model}` : ""}, mode ${mode}, ${outcome}, ${conversation.turnCount} turns, ${time}`)}
+        aria-label={t(`${conversation.title}${conversation.projectName ? t(`，项目 ${conversation.projectName}`, `, project ${conversation.projectName}`) : ""}${model ? `，${model}` : ""}，模式 ${mode}，${outcome}，${conversation.turnCount} 轮，${time}`, `${conversation.title}${conversation.projectName ? t(`，项目 ${conversation.projectName}`, `, project ${conversation.projectName}`) : ""}${model ? `, ${model}` : ""}, mode ${mode}, ${outcome}, ${conversation.turnCount} turns, ${time}`)}
         aria-disabled={mainDisabled}
         aria-busy={opening}
         onClick={onOpen}
@@ -121,7 +121,7 @@ export function LiveRow({ item, onSwitch }: {
       type="button"
       className={`history-item live ${item.active ? "opening" : ""}`}
       data-tooltip-overflow={liveTitle}
-      aria-label={t(`${liveTitle}，回复中${item.active ? "，当前显示" : ""}`, `${liveTitle}, replying${item.active ? ", shown" : ""}`)}
+      aria-label={t(`${liveTitle}，回复中${item.active ? t("，当前显示", ", shown") : ""}`, `${liveTitle}, replying${item.active ? t("，当前显示", ", shown") : ""}`)}
       aria-current={item.active ? "true" : undefined}
       onClick={() => onSwitch(item.id)}
     >

@@ -783,32 +783,32 @@ function permissionDetails(permissions: string[]): string {
   return `${t("此扩展请求以下权限：", "This extension requests the following permissions:")}\n\n${details}\n\n${t("仅安装你信任的扩展。", "Install only extensions you trust.")}`;
 }
 
-const PERMISSION_LABELS: Record<string, [string, string]> = {
-  activeTab: ["临时访问当前标签页", "Temporarily access the active tab"],
-  tabs: ["读取所有标签页的网址和标题", "Read the URLs and titles of all tabs"],
-  cookies: ["读取和修改网站 Cookie", "Read and modify site cookies"],
-  storage: ["在本地保存扩展数据", "Store extension data locally"],
-  unlimitedStorage: ["不受限制地使用本地存储", "Use unlimited local storage"],
-  contextMenus: ["添加快捷菜单", "Add context menu items"],
-  scripting: ["向网站注入脚本", "Inject scripts into websites"],
-  webNavigation: ["观察网页导航", "Observe web navigation"],
-  webRequest: ["观察和分析网络请求", "Observe and analyze network requests"],
-  declarativeNetRequest: ["拦截或修改网络请求", "Block or modify network requests"],
-  declarativeNetRequestWithHostAccess: ["在授权网站上拦截或修改网络请求", "Block or modify network requests on permitted sites"],
-  downloads: ["管理下载", "Manage downloads"],
-  history: ["读取和修改浏览历史", "Read and modify browsing history"],
-  bookmarks: ["读取和修改书签", "Read and modify bookmarks"],
-  notifications: ["显示系统通知", "Show system notifications"],
-  clipboardRead: ["读取剪贴板", "Read the clipboard"],
-  clipboardWrite: ["写入剪贴板", "Write to the clipboard"],
-  nativeMessaging: ["与本地应用通信", "Communicate with native applications"],
-  debugger: ["使用浏览器调试接口", "Use browser debugging interfaces"],
-  "<all_urls>": ["访问所有网站的数据", "Access data on all websites"],
+const PERMISSION_LABELS: Record<string, () => string> = {
+  activeTab: () => t("临时访问当前标签页", "Temporarily access the active tab"),
+  tabs: () => t("读取所有标签页的网址和标题", "Read the URLs and titles of all tabs"),
+  cookies: () => t("读取和修改网站 Cookie", "Read and modify site cookies"),
+  storage: () => t("在本地保存扩展数据", "Store extension data locally"),
+  unlimitedStorage: () => t("不受限制地使用本地存储", "Use unlimited local storage"),
+  contextMenus: () => t("添加快捷菜单", "Add context menu items"),
+  scripting: () => t("向网站注入脚本", "Inject scripts into websites"),
+  webNavigation: () => t("观察网页导航", "Observe web navigation"),
+  webRequest: () => t("观察和分析网络请求", "Observe and analyze network requests"),
+  declarativeNetRequest: () => t("拦截或修改网络请求", "Block or modify network requests"),
+  declarativeNetRequestWithHostAccess: () => t("在授权网站上拦截或修改网络请求", "Block or modify network requests on permitted sites"),
+  downloads: () => t("管理下载", "Manage downloads"),
+  history: () => t("读取和修改浏览历史", "Read and modify browsing history"),
+  bookmarks: () => t("读取和修改书签", "Read and modify bookmarks"),
+  notifications: () => t("显示系统通知", "Show system notifications"),
+  clipboardRead: () => t("读取剪贴板", "Read the clipboard"),
+  clipboardWrite: () => t("写入剪贴板", "Write to the clipboard"),
+  nativeMessaging: () => t("与本地应用通信", "Communicate with native applications"),
+  debugger: () => t("使用浏览器调试接口", "Use browser debugging interfaces"),
+  "<all_urls>": () => t("访问所有网站的数据", "Access data on all websites"),
 };
 
 function permissionLabel(permission: string): string {
   const label = PERMISSION_LABELS[permission];
-  if (label) return `${t(label[0], label[1])} (${permission})`;
+  if (label) return `${label()} (${permission})`;
   if (permission.includes("://")) return t(`访问网站：${permission}`, `Access site: ${permission}`);
   return permission;
 }

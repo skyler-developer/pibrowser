@@ -4,6 +4,7 @@
 import type { TabInfo } from "@pibrowser/browser-adapter";
 import type { BrowserEvidence, BrowserSource, BrowserTargetSnapshot } from "./browser-evidence.js";
 import type { GoalEvent, GoalOutcome } from "./goal.js";
+import type { UiLanguage } from "./ui-text.js";
 
 /** chat: read-only (read pages, follow links, answer). local: everything (ADR 0005 / 0030). */
 export type AgentMode = "chat" | "local";
@@ -396,7 +397,7 @@ export interface AgentTranslateBatch {
   type: "translate.batch";
   requestId: string;
   /** Language of the shell surface that displays a failure; omitting it keeps the original Chinese copy. */
-  uiLanguage?: "zh" | "en";
+  uiLanguage?: UiLanguage;
   providerId?: string;
   modelId?: string;
   sourceLanguage?: string;

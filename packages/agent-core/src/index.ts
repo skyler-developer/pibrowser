@@ -25,6 +25,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { withPlatformGuidance, withRuntimeInfo } from "./prompt.js";
 import type { CustomProviderRuntime, ModelProviderSettings } from "./protocol.js";
+import { t, type UiLanguage } from "./ui-text.js";
 
 export { createChatBrowserTool, CHAT_BROWSER_TOOL, COMPUTER_TOOL_NAMES, type BrowserToolsHost } from "./browser-tools.js";
 export { createSiteBlocklist } from "./site-blocklist.js";
@@ -200,7 +201,7 @@ export interface ResolvedModelRuntime {
 
 /** Resolves provider settings and key into a callable model. Strict on the model id: pi otherwise
  * substitutes the provider's default model for an unknown id, and the user picked this one explicitly. */
-export async function resolveModelRuntime(provider: ModelProviderSettings, apiKey: string, uiLanguage: "zh" | "en" = "zh"): Promise<ResolvedModelRuntime> {
+export async function resolveModelRuntime(provider: ModelProviderSettings, apiKey: string, uiLanguage: UiLanguage = "zh"): Promise<ResolvedModelRuntime> {
   const key = apiKey || (provider.custom ? KEYLESS_PLACEHOLDER : "");
   const modelRuntime = await ModelRuntime.create({
     credentials: memoryCredentials(provider.id, key),
@@ -210,7 +211,7 @@ export async function resolveModelRuntime(provider: ModelProviderSettings, apiKe
   });
   if (provider.custom) registerCustomProvider(modelRuntime, provider.id, provider.name, provider.custom, apiKey);
   const model = modelRuntime.getModel(provider.id, provider.model);
-  if (!model) throw new Error(uiLanguage === "en" ? `Model ${provider.model} is not in provider ${provider.id}'s model list` : `模型 ${provider.model} 不在提供商 ${provider.id} 的模型列表中`);
+  if (!model) throw new Error(t(uiLanguage, `模型 ${provider.model} 不在提供商 ${provider.id} 的模型列表中`, `Model ${provider.model} is not in provider ${provider.id}'s model list`));
   return { modelRuntime, model };
 }
 

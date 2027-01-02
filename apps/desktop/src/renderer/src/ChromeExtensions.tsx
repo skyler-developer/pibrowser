@@ -211,7 +211,7 @@ export function ExtensionsPage({ tabId, visible }: { tabId: string; visible: boo
                       </div>
                     </div>
                     <input className="settings-switch" type="checkbox" role="switch" checked={extension.enabled} disabled={Boolean(busy)}
-                      aria-label={t(`${extension.enabled ? "停用" : "启用"} ${extension.name}`, `${extension.enabled ? "Disable" : "Enable"} ${extension.name}`)}
+                      aria-label={t(`${extension.enabled ? t("停用", "Disable") : t("启用", "Enable")} ${extension.name}`, `${extension.enabled ? t("停用", "Disable") : t("启用", "Enable")} ${extension.name}`)}
                       onChange={(event) => void apply(extension.enabled ? t("停用扩展", "Disable extension") : t("启用扩展", "Enable extension"), () => window.piBrowser.chromeExtensions.setEnabled(extension.id, event.target.checked))} />
                   </article>
                 ))}

@@ -239,6 +239,13 @@ test("translation setup and model failures follow the requested UI language", as
     const malformed = await translateBatch({ ...BATCH, uiLanguage: "en", items: "not an array" }, { settings: config });
     assert.deepEqual(malformed, { type: "translate.batch.result", requestId: "r1", ok: false, error: "Invalid translation request" });
 
+    const malformedJapanese = await translateBatch({ ...BATCH, uiLanguage: "ja", items: "not an array" }, { settings: config });
+    assert.equal(malformedJapanese.ok, false);
+    if (!malformedJapanese.ok) {
+      assert.notEqual(malformedJapanese.error, "Invalid translation request");
+      assert.notEqual(malformedJapanese.error, "翻译请求格式无效");
+    }
+
     const noProvider = await translateBatch({ ...BATCH, uiLanguage: "en" }, { settings: { ...config, provider: { id: "", name: "", model: "" } } });
     assert.match(noProvider.error, /^No model is configured/u);
 

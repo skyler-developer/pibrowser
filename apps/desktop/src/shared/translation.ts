@@ -71,8 +71,7 @@ export function translationLanguageForLocale(value: string): TranslationLanguage
   }
 }
 
-const englishLanguageNames = new Intl.DisplayNames(["en"], { type: "language", languageDisplay: "standard" });
-const chineseLanguageNames = new Intl.DisplayNames(["zh"], { type: "language", languageDisplay: "standard" });
+const languageDisplayNames = new Map<UiLanguage, Intl.DisplayNames>();
 // Use the reference UI's names where they differ from the Intl display names.
 const translationLanguageNames: Partial<Record<TranslationLanguage, readonly [english: string, native: string]>> = {
   "zh-CN": ["Simplified Chinese", "简体中文"], "zh-TW": ["Traditional Chinese", "繁體中文"],
@@ -92,7 +91,11 @@ const translationLanguageNames: Partial<Record<TranslationLanguage, readonly [en
 };
 
 export function translationLanguageName(language: TranslationLanguage, locale: UiLanguage = "en"): string {
-  const display = locale === "zh" ? chineseLanguageNames : englishLanguageNames;
+  let display = languageDisplayNames.get(locale);
+  if (!display) {
+    display = new Intl.DisplayNames([locale], { type: "language", languageDisplay: "standard" });
+    languageDisplayNames.set(locale, display);
+  }
   const code = language === "zh-CN" ? "zh-Hans" : language === "zh-TW" ? "zh-Hant" : language;
   const english = translationLanguageNames[language]?.[0];
   const name = display.of(code) ?? language;

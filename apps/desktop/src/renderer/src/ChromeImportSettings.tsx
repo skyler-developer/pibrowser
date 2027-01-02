@@ -143,7 +143,7 @@ export function ChromeImportSettings({ lastImport }: { lastImport: { profileName
       {previewError ? <p className="settings-notice error" role="alert">{t("读取 Chrome 数据失败：", "Failed to read Chrome data: ")}{previewError}</p> : null}
       {preview ? (
         <>
-          <SettingRow id="settings-chrome-import-bookmarks" title={t("书签", "Bookmarks")} description={preview.bookmarks || preview.folders ? t(`${preview.bookmarks} 个书签${preview.folders ? `，${preview.folders} 个文件夹` : ""}。书签栏的内容进入书签栏，其他文件夹保留结构。`, `${preview.bookmarks} bookmarks${preview.folders ? `, ${preview.folders} folders` : ""}. The bookmarks bar goes to the bookmarks bar; other folders keep their structure.`) : t("这个配置文件没有书签。", "This profile has no bookmarks.")}>
+          <SettingRow id="settings-chrome-import-bookmarks" title={t("书签", "Bookmarks")} description={preview.bookmarks || preview.folders ? t(`${preview.bookmarks} 个书签${preview.folders ? t(`，${preview.folders} 个文件夹`, `, ${preview.folders} folders`) : ""}。书签栏的内容进入书签栏，其他文件夹保留结构。`, `${preview.bookmarks} bookmarks${preview.folders ? t(`，${preview.folders} 个文件夹`, `, ${preview.folders} folders`) : ""}. The bookmarks bar goes to the bookmarks bar; other folders keep their structure.`) : t("这个配置文件没有书签。", "This profile has no bookmarks.")}>
             <input id="settings-chrome-import-bookmarks" className="settings-switch" type="checkbox" role="switch" aria-labelledby="settings-chrome-import-bookmarks-label"
               checked={options.bookmarks} disabled={!preview.bookmarks && !preview.folders} onChange={(event) => setOptions({ ...options, bookmarks: event.target.checked })} />
           </SettingRow>
@@ -196,11 +196,11 @@ export function ChromeImportSettings({ lastImport }: { lastImport: { profileName
 function ImportReportView({ report }: { report: ChromeImportReport }) {
   const lines: string[] = [];
   if (report.bookmarks.error) lines.push(t(`书签读取失败：${report.bookmarks.error}`, `Bookmarks could not be read: ${report.bookmarks.error}`));
-  else lines.push(t(`书签：新增 ${report.bookmarks.added} 个${report.bookmarks.folders ? `，新建 ${report.bookmarks.folders} 个文件夹` : ""}${report.bookmarks.skipped ? `，${report.bookmarks.skipped} 个已存在未重复添加` : ""}。`, `Bookmarks: ${report.bookmarks.added} added${report.bookmarks.folders ? `, ${report.bookmarks.folders} folders created` : ""}${report.bookmarks.skipped ? `, ${report.bookmarks.skipped} already existed and were skipped` : ""}.`));
+  else lines.push(t(`书签：新增 ${report.bookmarks.added} 个${report.bookmarks.folders ? t(`，新建 ${report.bookmarks.folders} 个文件夹`, `, ${report.bookmarks.folders} folders created`) : ""}${report.bookmarks.skipped ? t(`，${report.bookmarks.skipped} 个已存在未重复添加`, `, ${report.bookmarks.skipped} already existed and were skipped`) : ""}。`, `Bookmarks: ${report.bookmarks.added} added${report.bookmarks.folders ? t(`，新建 ${report.bookmarks.folders} 个文件夹`, `, ${report.bookmarks.folders} folders created`) : ""}${report.bookmarks.skipped ? t(`，${report.bookmarks.skipped} 个已存在未重复添加`, `, ${report.bookmarks.skipped} already existed and were skipped`) : ""}.`));
   if (report.history.error) lines.push(t(`历史记录读取失败：${report.history.error}`, `History could not be read: ${report.history.error}`));
   else lines.push(t(`历史记录：新增 ${report.history.added} 条。`, `History: ${report.history.added} added.`));
   if (report.cookies.error) lines.push(t(`登录状态读取失败：${report.cookies.error}`, `Logins could not be read: ${report.cookies.error}`));
-  else lines.push(t(`登录状态：新增 ${report.cookies.added} 个 Cookie${report.cookies.expired ? `，${report.cookies.expired} 个已过期未导入` : ""}${report.cookies.failed ? `，${report.cookies.failed} 个无法导入` : ""}${report.cookies.appBound ? `，${report.cookies.appBound} 个为 Chrome 应用绑定加密（v20）未导入` : ""}。`, `Logins: ${report.cookies.added} cookies added${report.cookies.expired ? `, ${report.cookies.expired} expired and skipped` : ""}${report.cookies.failed ? `, ${report.cookies.failed} could not be imported` : ""}${report.cookies.appBound ? `, ${report.cookies.appBound} under Chrome App-Bound Encryption (v20) were skipped` : ""}.`));
+  else lines.push(t(`登录状态：新增 ${report.cookies.added} 个 Cookie${report.cookies.expired ? t(`，${report.cookies.expired} 个已过期未导入`, `, ${report.cookies.expired} expired and skipped`) : ""}${report.cookies.failed ? t(`，${report.cookies.failed} 个无法导入`, `, ${report.cookies.failed} could not be imported`) : ""}${report.cookies.appBound ? t(`，${report.cookies.appBound} 个为 Chrome 应用绑定加密（v20）未导入`, `, ${report.cookies.appBound} under Chrome App-Bound Encryption (v20) were skipped`) : ""}。`, `Logins: ${report.cookies.added} cookies added${report.cookies.expired ? t(`，${report.cookies.expired} 个已过期未导入`, `, ${report.cookies.expired} expired and skipped`) : ""}${report.cookies.failed ? t(`，${report.cookies.failed} 个无法导入`, `, ${report.cookies.failed} could not be imported`) : ""}${report.cookies.appBound ? t(`，${report.cookies.appBound} 个为 Chrome 应用绑定加密（v20）未导入`, `, ${report.cookies.appBound} under Chrome App-Bound Encryption (v20) were skipped`) : ""}.`));
   const failed = report.extensions.filter((extension): extension is AttemptedExtension => extension.status === "failed");
   const cancelled = report.extensions.filter((extension) => extension.status === "cancelled");
   const installed = report.extensions.filter((extension) => extension.status === "installed");
@@ -225,7 +225,7 @@ function ImportReportView({ report }: { report: ChromeImportReport }) {
       <ul>
         {lines.map((line) => <li key={line}>{line}</li>)}
         {skipped.map((extension) => <li key={extension.id}>{t(`“${extension.name}”未导入：${SKIP_REASON[extension.reason]}。`, `“${extension.name}” was not imported: ${SKIP_REASON[extension.reason]}.`)}</li>)}
-        {failed.map((extension) => <li key={extension.id} className="skipped">{t(`“${extension.name}”安装失败：${extension.error ?? "未知原因"}。`, `“${extension.name}” failed to install: ${extension.error ?? "Unknown reason"}.`)}</li>)}
+        {failed.map((extension) => <li key={extension.id} className="skipped">{t(`“${extension.name}”安装失败：${extension.error ?? t("未知原因", "Unknown reason")}。`, `“${extension.name}” failed to install: ${extension.error ?? t("未知原因", "Unknown reason")}.`)}</li>)}
       </ul>
     </div>
   );

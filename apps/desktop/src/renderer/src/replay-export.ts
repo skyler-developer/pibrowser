@@ -3,9 +3,10 @@
 // blocks the panel renders (markdown-parse.ts), so the file reads like the conversation; everything from
 // the user or the model is HTML-escaped, only http(s)/mailto addresses become links, images ride as
 // data URLs, and the document carries no script. The shell only saves what this returns.
-import { t } from "./ui-text";
+import { currentUiLanguage, t } from "./ui-text";
+import { uiDirection } from "../../shared/ui-language";
 import type { AgentMode, ConversationDetail, PromptReference, TaskDetail, TaskOutcome } from "../../shared/ipc";
-import { conversationRows, RECEIPT_STATUS_LABEL, replayEntries, toolCommand, type BrowserReceiptStatus, type Entry } from "./agent-entries";
+import { conversationRows, replayEntries, toolCommand, type BrowserReceiptStatus, type Entry } from "./agent-entries";
 import { parseBlocks, parseInlineTokens, type Block } from "./markdown-parse";
 
 export interface ReplayExport {
@@ -132,12 +133,12 @@ const truncatedLabel = t("输出已截断", "output truncated");
 const thinkingLabel = t("思考过程", "Thinking");
 const chatLabel = t("会话", "chat");
 const replayLabel = t("回放", "replay");
-const receiptStateEnglish: Record<BrowserReceiptStatus, string> = {
-  queued: "Queued",
-  running: "Running",
-  ok: "Done",
-  error: "Failed",
-  uncertain: "Result unverified",
+const receiptState: Record<BrowserReceiptStatus, () => string> = {
+  queued: () => t("等待执行", "Queued"),
+  running: () => t("运行中", "Running"),
+  ok: () => t("完成", "Done"),
+  error: () => t("失败", "Failed"),
+  uncertain: () => t("结果待核对", "Result unverified"),
 };
 
 /** A step's state word, in the export's language (the panel's own label is Chinese-only for now). */
@@ -145,7 +146,7 @@ function statusLabel(entry: Pick<Entry, "running" | "incomplete" | "error" | "re
   if (entry.incomplete) return t("未收到完成结果", "No completion result");
   if (entry.receiptAttention === "handoff") return OUTCOME["needs-handoff"];
   if (entry.receiptAttention === "review") return t("结果待核对", "Result unverified");
-  if (entry.receiptStatus) return t(RECEIPT_STATUS_LABEL[entry.receiptStatus], receiptStateEnglish[entry.receiptStatus]);
+  if (entry.receiptStatus) return receiptState[entry.receiptStatus]();
   if (entry.running) return t("执行中", "Running");
   if (entry.error) return t("失败", "Failed");
   return t("已完成", "Done");
@@ -307,7 +308,7 @@ export function renderReplayHtml(conversation: ConversationDetail): ReplayExport
   const meta = [
     conversation.turns.at(-1) ? MODE[conversation.turns.at(-1)!.mode] : "",
     conversation.project?.name,
-    t(`${turns} 轮`, `${turns} ${turns === 1 ? "turn" : "turns"}`),
+    turns === 1 ? t(`${turns} 轮`, `${turns} turn`) : t(`${turns} 轮`, `${turns} turns`),
     first ? `${clock(first)}${last && last !== first ? ` – ${clock(last)}` : ""}` : "",
     models.join(", "),
     usage.input || usage.output ? t(`累计输入 ${formatTokens(usage.input)} / 输出 ${formatTokens(usage.output)} token`, `${formatTokens(usage.input)} in / ${formatTokens(usage.output)} out tokens in total`) : "",
@@ -316,7 +317,7 @@ export function renderReplayHtml(conversation: ConversationDetail): ReplayExport
   ].filter((text): text is string => Boolean(text)).map(escapeHtml).join(" · ");
   const title = conversation.title.trim() || t("未命名会话", "Untitled chat");
   const html = `<!doctype html>
-<html lang="${t("zh", "en")}">
+<html lang="${currentUiLanguage()}" dir="${uiDirection(currentUiLanguage())}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">

@@ -149,7 +149,9 @@ test("in Chinese the items are Chrome's own Simplified Chinese labels, in the sa
   assert.equal(outline(pageMenuItems(context({ isEditable: true }), t)), "撤销 / 重做 / | / 剪切 / 复制 / 粘贴 / 全选");
 });
 
-test("every Chinese locale shows Chinese and any other locale shows English", () => {
-  for (const locale of ["zh-CN", "zh_TW", "zh-Hans-CN", "ZH", "yue-Hant-HK"]) assert.equal(uiLanguageOf(locale), "zh", locale);
-  for (const locale of ["en-US", "en_GB", "ja", "fr", ""]) assert.equal(uiLanguageOf(locale), "en", locale);
+test("system locales map to a complete major UI language or English fallback", () => {
+  for (const locale of ["zh-CN", "zh-Hans-CN", "ZH", "yue"]) assert.equal(uiLanguageOf(locale), "zh", locale);
+  for (const locale of ["zh_TW", "zh-HK", "zh-Hant", "yue-Hant-HK"]) assert.equal(uiLanguageOf(locale), "zh-TW", locale);
+  for (const locale of ["en-US", "en_GB", "nl", ""]) assert.equal(uiLanguageOf(locale), "en", locale);
+  for (const [locale, language] of Object.entries({ ja: "ja", fr: "fr", de: "de", es: "es", ko: "ko", it: "it", pt: "pt", ru: "ru", ar: "ar", hi: "hi", id: "id" })) assert.equal(uiLanguageOf(locale), language, locale);
 });

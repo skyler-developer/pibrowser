@@ -14,8 +14,9 @@ const monthDays = [...Array.from({ length: 31 }, (_, index) => index + 1), "last
 const hours = Array.from({ length: 24 }, (_, index) => index);
 const minutes = Array.from({ length: 12 }, (_, index) => index * 5);
 const digits = (value: number) => String(value).padStart(2, "0");
-const dayName = (day: number) => t("周" + "一二三四五六日"[day - 1], ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"][day - 1]!);
-const monthDayName = (day: number | "last") => day === "last" ? t("最后一天", "Last day") : t(day + " 日", String(day));
+const weekdayNames = [t("周一", "Mon"), t("周二", "Tue"), t("周三", "Wed"), t("周四", "Thu"), t("周五", "Fri"), t("周六", "Sat"), t("周日", "Sun")];
+const dayName = (day: number) => weekdayNames[day - 1]!;
+const monthDayName = (day: number | "last") => day === "last" ? t("最后一天", "Last day") : t(`${day} 日`, `${day}`);
 const frequencyOptions = [
   { value: "daily", label: t("每天", "Daily") },
   { value: "weekly", label: t("每周", "Weekly") },
@@ -163,7 +164,7 @@ function ScheduleTimePicker({ value, onChange }: { value: ScheduleWindow; onChan
         </div>
       </div>
       <p className="schedule-help" data-invalid={Number.isFinite(length) && (length < 5 || length > SCHEDULE_WINDOW_MINUTES)}>
-        {Number.isFinite(length) ? t("时长 " + length + " 分钟（最长 60 分钟）", length + " minutes (60-minute maximum)") : t("请选择开始和结束时间", "Select a start and end time")}
+        {Number.isFinite(length) ? t(`时长 ${length} 分钟（最长 60 分钟）`, `${length} minutes (60-minute maximum)`) : t("请选择开始和结束时间", "Select a start and end time")}
       </p>
     </SchedulePicker>
   );
@@ -239,7 +240,7 @@ export function ScheduledTaskForm({ task, onClose, onSave }: {
               {windows.map(({ key, value }, index) => {
                 return <div key={key} className="schedule-slot">
                   <ScheduleTimePicker value={value} onChange={(next) => setWindows((current) => current.map((slot) => slot.key === key ? { key, value: next } : slot))} />
-                  {windows.length > 1 ? <button type="button" className="project-icon-button" aria-label={t("移除时间段 " + (index + 1), "Remove time window " + (index + 1))}
+                  {windows.length > 1 ? <button type="button" className="project-icon-button" aria-label={t(`移除时间段 ${index + 1}`, `Remove time window ${index + 1}`)}
                     onClick={() => setWindows((current) => current.filter((slot) => slot.key !== key))}><PanelIcon name="close" /></button> : null}
                 </div>;
               })}

@@ -19,7 +19,7 @@ function sources(dir = join(root, "apps/desktop/src/renderer/src")) {
   for (const entry of readdirSync(dir)) {
     const path = join(dir, entry);
     if (statSync(path).isDirectory()) out.push(...sources(path));
-    else if (/\.tsx?$/.test(entry) && !/\.d\.ts$/.test(entry) && !/ui-text\.ts$/.test(entry)) out.push(path);
+    else if (/\.tsx?$/.test(entry) && !/\.d\.ts$/.test(entry) && !/ui-text\.ts$/.test(entry) && !/ui-locales\.ts$/.test(entry)) out.push(path);
   }
   return out;
 }
@@ -85,7 +85,7 @@ export function untranslated(pending = [], directories = [join(root, "apps/deskt
   return failures;
 }
 
-/** Bundled product plugins use the same bilingual-call contract through the SDK's t(language, zh, en). */
+/** Bundled product plugins use the same source-pair contract through the SDK's t(language, zh, en). */
 export function untranslatedProductText() {
   return untranslated([], ["plugin-sdk", "plugin-top-tabs", "plugin-vertical-tabs", "plugin-tab-groups"].map((name) => join(root, "packages", name, "src")));
 }

@@ -37,6 +37,7 @@ import type { GoalMode } from "./goal.js";
 import { forkSessionFile, sessionBoundary, sessionDirFor } from "./fork-session.js";
 import { renderLocalReferences, renderReferences, resolveReferences, referenceSources, type ResolvedReference } from "./references.js";
 import { translateBatch } from "./translate.js";
+import { t } from "./ui-text.js";
 import { createExternalSessionRunner } from "./external-session.js";
 import type { AgentEvent, AgentFork, AgentMode, AgentPrompt, AgentSettings, AgentSteer, AgentToHost, AgentTranslateBatch, BrowserInventoryResult, DiscoverModelsRequest, HostToAgent, ModelProviderSettings, TaskBrowserScope } from "./protocol.js";
 
@@ -734,7 +735,7 @@ function answerDiscover(ctx: WorkerContext, requestId: number, request: Discover
  *  that arrives afterwards finds nothing to abort. */
 function answerTranslate(ctx: WorkerContext, request: AgentTranslateBatch): void {
   if (ctx.pendingTranslations.has(request.requestId)) {
-    send(ctx, { type: "translate.batch.result", requestId: request.requestId, ok: false, error: request.uiLanguage === "en" ? "This translation request is already running" : "该翻译请求正在处理中" });
+    send(ctx, { type: "translate.batch.result", requestId: request.requestId, ok: false, error: t(request.uiLanguage ?? "zh", "该翻译请求正在处理中", "This translation request is already running") });
     return;
   }
   const controller = new AbortController();

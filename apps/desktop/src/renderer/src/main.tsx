@@ -13,9 +13,12 @@ import { StatusBubble } from "./StatusBubble";
 import { TranslateBubble } from "./TranslateBubble";
 import { FloatingAgentPanel } from "./FloatingAgentPanel";
 import { pageContextActions, productPlugins, workbenchPages } from "./product-plugins";
+import { uiDirection } from "../../shared/ui-language";
 
 const root = document.getElementById("root");
 if (!root) throw new Error("missing #root");
+document.documentElement.lang = window.piBrowserUiLanguage;
+document.documentElement.dir = uiDirection(window.piBrowserUiLanguage);
 const areaCapture = window.piBrowserAreaCapture;
 const siteInfo = window.piBrowserSiteInfo;
 const browserMenu = window.piBrowserBrowserMenu;

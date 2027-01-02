@@ -348,7 +348,7 @@ export function GroupedTabs(props: Props) {
         type="button"
         className="grouped-heading"
         title={t(tabs.language, `${groupName}：点击编辑名称和颜色，右键管理分组`, `${groupName}: click to edit its name and color; right-click to manage the group`)}
-        aria-label={t(tabs.language, `${groupName}，${group.members.length} 个标签页，${group.collapsed ? "已折叠" : "已展开"}`, `${groupName}, ${group.members.length} tabs, ${group.collapsed ? "collapsed" : "expanded"}`)}
+        aria-label={t(tabs.language, `${groupName}，${group.members.length} 个标签页，${group.collapsed ? t(tabs.language, "已折叠", "collapsed") : t(tabs.language, "已展开", "expanded")}`, `${groupName}, ${group.members.length} tabs, ${group.collapsed ? t(tabs.language, "已折叠", "collapsed") : t(tabs.language, "已展开", "expanded")}`)}
         aria-expanded={!group.collapsed}
         aria-current={group.collapsed && group.members.includes(active?.id ?? "") || undefined}
         data-active={group.members.includes(active?.id ?? "") || undefined}

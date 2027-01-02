@@ -415,7 +415,7 @@ export function renderConversationEntry(entry: Entry, view: EntryView, groupKey?
         <div key={entry.key} className={`entry browser ${entry.error ? "error" : ""}`} data-receipt-status={entry.receiptStatus}>
           <span className="browser-head">
             <span className={`dot ${entry.running ? "spin" : entry.error ? "fail" : entry.receiptStatus === "ok" && !entry.incomplete ? "ok" : entry.receiptStatus === "uncertain" || entry.incomplete ? "review" : ""}`} aria-hidden />
-            <span className="browser-text">{t(`浏览器任务 · ${entry.incomplete ? "已结束" : entry.text}`, `Browser task · ${entry.incomplete ? "Ended" : entry.text}`)}</span>
+            <span className="browser-text">{t(`浏览器任务 · ${entry.incomplete ? t("已结束", "Ended") : entry.text}`, `Browser task · ${entry.incomplete ? t("已结束", "Ended") : entry.text}`)}</span>
           </span>
         </div>
       );
@@ -441,7 +441,7 @@ export function renderToolStep(entry: Entry, view: StepView, autoOpen: boolean) 
       <div key={entry.key} className={`entry tool browser-step ${entry.error ? "error" : ""} ${entry.running ? "running" : ""}`} data-receipt-status={entry.receiptStatus}>
         <div className="tool-block browser-step-head">
           <span className={`dot ${entry.running ? "spin" : entry.error ? "fail" : entry.receiptAttention || entry.receiptStatus === "uncertain" || entry.incomplete ? "review" : "ok"}`} aria-hidden />
-          <span className="tool-text">{t(`浏览器任务 · ${entry.incomplete ? "已结束" : entry.text}`, `Browser task · ${entry.incomplete ? "Ended" : entry.text}`)}</span>
+          <span className="tool-text">{t(`浏览器任务 · ${entry.incomplete ? t("已结束", "Ended") : entry.text}`, `Browser task · ${entry.incomplete ? t("已结束", "Ended") : entry.text}`)}</span>
         </div>
       </div>
     );
