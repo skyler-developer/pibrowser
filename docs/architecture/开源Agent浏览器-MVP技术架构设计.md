@@ -1,7 +1,7 @@
 # PI 浏览器 MVP 技术架构设计
 
 - 项目名：**PI 浏览器**（仓库与代码标识 `pibrowser`，ADR 0023；文档文件名保留旧代号供既有链接使用）
-- 版本：v0.30（2026-12-22：§2.1 壳 UI 几何约束改写为内部页标签机制，删除 `shell.setPageHidden` 覆盖层表述；v0.29：§7.1 命令面同步 ADR 0028 的 2026-12-20 修订，`nodejs` 必填 `--effect`、删 `finish --discard`；v0.28：安全默认值改为本机默认（ADR 0034）；§2.3 工具层按 ADR 0024 与现行交付物工具更正；§4.3 更正 Chrome 数据导入已实现；§10 会话分区引用改为 PRD §10 第 21 项；v0.27：§7.1 CLI 更新为已落地的 pibrowser-cli 接口（ADR 0028）；§10 同步 ADR 0030 的本机拦截取消；v0.26：§6.3 同步 ADR 0030，本机模式 bash 命令不再有类别门；v0.25：项目名与代码标识统一为 PI 浏览器 / `pibrowser`，ADR 0023；v0.24：文档瘦身，§11 排期下沉、§12.1 验证记录下沉、§12.2 改为指向源码地图）
+- 版本：v0.31（2027-01-02：§2.3、§7 更新 MCP Server 为已落地（ADR 0044），§7.2 工具清单替换为现行六工具）；v0.30（2026-12-22：§2.1 壳 UI 几何约束改写为内部页标签机制，删除 `shell.setPageHidden` 覆盖层表述；v0.29：§7.1 命令面同步 ADR 0028 的 2026-12-20 修订，`nodejs` 必填 `--effect`、删 `finish --discard`；v0.28：安全默认值改为本机默认（ADR 0034）；§2.3 工具层按 ADR 0024 与现行交付物工具更正；§4.3 更正 Chrome 数据导入已实现；§10 会话分区引用改为 PRD §10 第 21 项；v0.27：§7.1 CLI 更新为已落地的 pibrowser-cli 接口（ADR 0028）；§10 同步 ADR 0030 的本机拦截取消；v0.26：§6.3 同步 ADR 0030，本机模式 bash 命令不再有类别门；v0.25：项目名与代码标识统一为 PI 浏览器 / `pibrowser`，ADR 0023；v0.24：文档瘦身，§11 排期下沉、§12.1 验证记录下沉、§12.2 改为指向源码地图）
 - 对应 PRD：见 [PRD](../product/开源Agent浏览器-需求文档-v0.1.md) 文首版本（本文不逐次同步修订号）
 - 目标：维护系统设计与演进方向。当前源码、运行时契约与验证命令见 [源码地图](../../ARCHITECTURE.md)；产品范围见 [PRD](../product/开源Agent浏览器-需求文档-v0.1.md)，取舍见 [ADR 索引](../adr/README.md)。图示和接口中的未落地方案不视为现行能力。
 
@@ -114,7 +114,7 @@ flowchart TB
 - **文件工具**：读取 PDF/Word/Excel/Markdown/图片；授权目录白名单。
 - **交付物工具**：`create_docx`、`create_xlsx`，以及 pi 内建 `write` 写 Markdown 与自包含 HTML 等文件；写入所选项目目录，未选项目时写交付目录（见源码地图 Deliverables）。
 - **Skill 运行时**：加载 `SKILL.md` 与妙招脚本；支持 Prompt 型与脚本型；脚本按 URL glob 注入。
-- **外部接口**：本地 CLI、MCP Server（P1）。
+- **外部接口**：本地 CLI（ADR 0028）、MCP Server（ADR 0044，`pibrowser-cli mcp`）。
 
 ### 2.4 模型路由
 
@@ -322,7 +322,7 @@ sequenceDiagram
 
 本地浏览器执行是任务专属 REPL，不是 QuickJS 沙箱。宿主限制浏览器目标和通道，这不构成本地文件、bash 或系统网络的沙箱。pi codemode 保留用于非浏览器编排。本地模式的 bash 命令不做执行层拦截；登录、密码、验证码和支付等浏览器终点由模型按行为契约交接，不保证硬拦截。见 [ADR 0018](../adr/0018-local-mode-repl.md)、[ADR 0030](../adr/0030-remove-bash-destructive-gate.md) 与 [现行权限边界](../../ARCHITECTURE.md#permission-modes)。
 
-## 7. 外部接口设计（CLI 已落地，MCP 为 P1 预留）
+## 7. 外部接口设计（CLI 与 MCP 均已落地）
 
 ### 7.1 CLI（已落地，ADR 0028）
 
@@ -339,16 +339,18 @@ pibrowser-cli finish --task NAME
 
 每个 `request_id` 动作返回回执，支持超时后的状态对账；外部 Agent 经 Skill 包接入（`packages/cli/skill/`）。
 
-### 7.2 MCP Server
+### 7.2 MCP Server（已落地，ADR 0044）
 
-暴露工具：
-- `browser.tabs.list`
-- `browser.task.create`
-- `browser.task.status`
-- `browser.task.cancel`
-- `browser.page.screenshot`
+`pibrowser-cli mcp` 以 stdio 暴露六个工具，复用 CLI 的 token 门控连接与任务运行时：
 
-外部 Agent（Claude Code / Codex）通过 MCP 接管，复用本地登录态。
+- `browser_diagnose`：列出外部任务与标签页
+- `browser_run`：在任务 REPL 中执行 Playwright JavaScript，声明 `read` / `mutate`
+- `browser_claim`：先认领标签页再执行任务
+- `browser_resume`：恢复已有任务，不运行脚本
+- `browser_receipt`：按 requestId 查询回执，不重新执行
+- `browser_finish`：释放任务；MCP 客户端断开不隐式结束任务
+
+工具参数、回执与错误码见 [外部 Agent CLI 契约](../reference/external-agent-cli.md)。外部 Agent（Claude Code / Codex）通过 MCP 接管，复用本地登录态。
 
 ## 8. 技术选型清单
 
@@ -486,3 +488,4 @@ M0 / 能力深化时期的 8 项验证记录已下沉到 [日常可用 ExecPlan 
 | 2026-12-20 | v0.28 | §1 安全默认值改为未保存配置默认本机（ADR 0034）；§2.3 对话浏览器工具按 ADR 0024 改为单一 `browser` 工具加 pi `read`，交付物工具改为 `create_docx`/`create_xlsx` 与 pi `write`；§4.3 更正 Chrome 数据导入已实现；§10 会话分区引用由 PRD §10 第 22 项改为第 21 项。 |
 | 2026-12-20 | v0.29 | §7.1 命令面同步 ADR 0028 的 2026-12-20 修订：`nodejs` 帧必须显式声明 `--effect`（省略即拒），`finish --discard` 已删除。 |
 | 2026-12-22 | v0.30 | §2.1 渲染进程职责与壳 UI 几何约束改写：历史记录与 Chrome 扩展管理改为内部页标签（与设置 / 下载同机制），删除 `shell.setPageHidden` 覆盖层表述；见 PRD §10 第 73 项。 |
+| 2027-01-02 | v0.31 | §2.3、§7 把 MCP Server 从「P1 预留」更正为已落地（ADR 0044）；§7.2 工具清单由占位名（`browser.tabs.list` 等）替换为现行六工具 `browser_diagnose` / `browser_run` / `browser_claim` / `browser_resume` / `browser_receipt` / `browser_finish`。 |

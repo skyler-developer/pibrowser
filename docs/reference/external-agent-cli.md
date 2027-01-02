@@ -112,15 +112,15 @@ Windows 上 `address` 为 `\\.\pipe\pibrowser-<hex32>`、`transport` 为 `"named
 
 | CLI 错误码 | 含义 |
 |---|---|
-| `CLI_ENDPOINT_MISSING` | endpoint.json 不存在且无法判定为开关关闭：浏览器未运行（含 `control-plane.json` 记录的 browserPid 已退出），或浏览器已开启开关但尚未发布 endpoint。提示用 `ensure-running` 启动或等待/重启浏览器；若设置了 `PI_BROWSER_USER_DATA`，提示确认与运行中浏览器的数据目录一致 |
-| `CLI_APP_NOT_INSTALLED` | `ensure-running` 找不到或无法启动 PI 浏览器应用（启动器未记录应用目标、可执行文件不存在、启动失败或等待超时前未能启动）；提示重装应用或刷新启动器 |
+| `CLI_ENDPOINT_MISSING` | endpoint.json 不存在且无法判定为开关关闭：浏览器未运行（含 `control-plane.json` 记录的 browserPid 已退出），或浏览器已开启开关但尚未发布 endpoint；`ensure-running` 启动应用后在超时内未等到端点发布也报此码。提示用 `ensure-running` 启动或等待/重启浏览器；若设置了 `PI_BROWSER_USER_DATA`，提示确认与运行中浏览器的数据目录一致 |
+| `CLI_APP_NOT_INSTALLED` | `ensure-running` 找不到或无法启动 PI 浏览器应用（启动器未记录应用目标、可执行文件不存在、启动失败）；提示重装应用或刷新启动器 |
 | `CLI_CONTROL_PLANE_OFF` | endpoint.json 不存在且 `control-plane.json` 记录的 browserPid 存活、`enabled: false`：浏览器正在运行但「外部 Agent 命令行」开关关闭；提示在设置页开启后重试 |
 | `CLI_ENDPOINT_STALE` | endpoint.json 存在但不可用：读不出或 JSON 解析失败，或缺少 `address`/`token`、`version` 与当前协议版本不一致（例如升级后的旧格式）；提示重启 PI 浏览器。不校验 browserPid 存活——进程已死时表现为后续连接失败，报 `CLI_TRANSPORT_ERROR` |
 | `CLI_UNAUTHORIZED` | 控制面拒绝鉴权：hello 携带的 token 与当前运行实例不匹配（含浏览器重启后旧 token 失效，CLI 提示重新启动浏览器换取新 token），或未 hello 就发送请求 |
 | `CLI_INVALID_ARGUMENT` | 参数缺失/非法、任务名不存在、request_id 未知、帧超限 |
 | `CLI_TRANSPORT_ERROR` | socket 连接中断、响应不可解析或客户端等待超时（执行结果未知，禁自动重放；先查 receipt / `diagnose`，`diagnose` 也超时再重启浏览器） |
 
-退出码：`0` 成功（含业务 error 回执）；`1` 业务拒绝（INVALID_ARGUMENT 等）；`2` 传输/凭据失败。退出码 0 只表示 CLI 拿到了回执；`attention`/`issues` 与脚本 `value` 共同表示任务是否成功。回执不单设 `nextAction` 字段，下一步提示写在 `message` 里。`value` 直接携带脚本 return 值的 JSON 结构（`return {a: 1}` 得到对象 `value.a`），二进制数据只回报大小（单独 return 的 Buffer 必须是 PNG/JPEG 截图，否则该次运行失败）；只有超过 100000 字符的结果回退为保留首尾的截断文本。
+退出码：`0` 成功（含业务 error 回执）；`1` 业务拒绝（`CLI_INVALID_ARGUMENT`）；`2` 传输与连接前置失败（`CLI_ENDPOINT_MISSING`、`CLI_ENDPOINT_STALE`、`CLI_CONTROL_PLANE_OFF`、`CLI_APP_NOT_INSTALLED`、`CLI_UNAUTHORIZED`、`CLI_TRANSPORT_ERROR`，映射见 `packages/agent-core/src/cli-protocol.ts` 的 `exitCodeForError`）。退出码 0 只表示 CLI 拿到了回执；`attention`/`issues` 与脚本 `value` 共同表示任务是否成功。回执不单设 `nextAction` 字段，下一步提示写在 `message` 里。`value` 直接携带脚本 return 值的 JSON 结构（`return {a: 1}` 得到对象 `value.a`），二进制数据只回报大小（单独 return 的 Buffer 必须是 PNG/JPEG 截图，否则该次运行失败）；只有超过 100000 字符的结果回退为保留首尾的截断文本。
 
 ## 行为契约
 
