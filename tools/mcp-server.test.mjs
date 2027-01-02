@@ -99,11 +99,14 @@ test("executor failures stay distinct from argument errors and request receipt r
 
 test("the CLI adapter captures stdout and stderr instead of leaking frames into MCP stdout", async () => {
   let script = "";
+  let hints;
   const result = await executeCli(async (_argv, options) => {
+    hints = options.hints;
     for await (const chunk of options.stdin) script += chunk.toString();
     options.stdout.write(JSON.stringify({ status: "ok", attention: "error", issues: [{ severity: "error" }] }) + "\n");
     return 0;
   }, ["nodejs"], "return 42;", { userData: "/unused" });
+  assert.equal(hints, "mcp");
   assert.equal(script, "return 42;");
   assert.equal(result.structured.attention, "error");
   assert.equal(result.isError, true);

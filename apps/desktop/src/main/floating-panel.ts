@@ -152,6 +152,8 @@ export function createFloatingPanel({ transfer, bounds, onBounds, onClosed }: {
     win.webContents.send(IPC.SHELL_FLOATING_PANEL_CLOSE_REQUEST);
   });
   win.webContents.on("render-process-gone", () => {
+    // The renderer that answers CLOSE_REQUEST is gone, so the close handoff can never settle.
+    record.settling = true;
     if (!win.isDestroyed()) win.close();
   });
   record.ready = loadOverlayView(win.webContents, { view: "agent-floating" }).then(() => {

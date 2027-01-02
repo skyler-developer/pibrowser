@@ -276,7 +276,15 @@ async function main() {
   assert.equal(BrowserWindow.getAllWindows().filter((candidate) => candidate !== mainWindow && candidate.webContents.getURL().includes("view=agent-floating")).length, 1, "concurrent close and opens leave exactly one floating window per shell");
   await floatJs(() => document.querySelector('.agent-panel.floating button[aria-label="关闭"]').click());
   await waitFor("the concurrency fixture closes", async () => !floatingWindow());
-  console.log("PASS: floating panel — transfer merge/dedup, concurrent open/close, native bounds, resize/move, attach and independent close");
+
+  await js(() => window.piBrowser.shell.togglePanel(false));
+  await waitFor("the dock before the crash fixture", () => js(() => !document.getElementById("agent-sidebar").hidden));
+  await js(() => document.querySelector('.agent-panel:not(.new-tab) button[aria-label="切换到浮窗模式"]').click());
+  const crashWindow = await waitFor("the crash fixture float", floatingWindow);
+  await waitFor("the crash fixture renderer", () => floatJs(() => Boolean(document.querySelector(".agent-panel.floating"))));
+  crashWindow.webContents.forcefullyCrashRenderer();
+  await waitFor("a crashed floating renderer still closes its window", async () => !floatingWindow());
+  console.log("PASS: floating panel — transfer merge/dedup, concurrent open/close, native bounds, resize/move, attach, independent close and crashed-renderer close");
 }
 
 main().then(() => 0, (error) => { console.error(error); return 1; }).then(async (code) => {

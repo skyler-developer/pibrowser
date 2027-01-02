@@ -51,6 +51,8 @@ export interface CliOptions {
   skillRoot?: string;
   /** Client wait override (tests); otherwise derived from the command's wait budget plus grace. */
   responseTimeoutMs?: number;
+  /** Who reads failure hints: the shell CLI (`pibrowser-cli ...` commands) by default, or the MCP server (`browser_*` tools). */
+  hints?: "cli" | "mcp";
 }
 
 export interface ParsedCommand {
@@ -154,8 +156,24 @@ function clientTimeoutFor(parsed: ParsedCommand): number {
   return COMMAND_RESPONSE_TIMEOUT_MS;
 }
 
-function timeoutMessage(frame: CliFrame & { type: "request"; id: number }, timeoutMs: number): string {
+function timeoutMessage(frame: CliFrame & { type: "request"; id: number }, timeoutMs: number, hints: "cli" | "mcp" = "cli"): string {
   const seconds = Math.max(1, Math.round(timeoutMs / 1000));
+  // MCP clients have no shell: name the MCP tools instead of pibrowser-cli commands they cannot run.
+  if (hints === "mcp") {
+    if (frame.command === "nodejs") {
+      const next = frame.requestId !== undefined
+        ? `call browser_receipt with task "${frame.task}" and requestId "${frame.requestId}"`
+        : "call browser_diagnose and inspect the page";
+      return `PI 浏览器 did not answer within ${seconds}s. The script may still be running; ${next} before retrying. If browser_diagnose also times out, ask the user to restart PI 浏览器.`;
+    }
+    if (frame.command === "receipt") {
+      return `PI 浏览器 did not answer within ${seconds}s. The request may still be running; call browser_receipt again later, and ask the user to restart PI 浏览器 if browser_diagnose also times out.`;
+    }
+    if (frame.command === "finish") {
+      return `PI 浏览器 did not answer within ${seconds}s. The task may still be stopping a running script; retry browser_finish shortly, and ask the user to restart PI 浏览器 if browser_diagnose also times out.`;
+    }
+    return `PI 浏览器 did not answer within ${seconds}s. It may be busy or frozen; call browser_diagnose again and ask the user to restart PI 浏览器 if it also times out.`;
+  }
   if (frame.command === "nodejs") {
     const next = frame.requestId !== undefined
       ? `query its receipt with "pibrowser-cli receipt --task ${frame.task} --request-id ${frame.requestId}"`
@@ -188,7 +206,7 @@ function withReceiptAttention(command: string, result: unknown): unknown {
 export function runCommand(
   endpoint: CliEndpoint,
   frame: CliFrame & { type: "request"; id: number },
-  options: Pick<CliOptions, "stdout" | "stderr"> & { timeoutMs?: number },
+  options: Pick<CliOptions, "stdout" | "stderr" | "hints"> & { timeoutMs?: number },
 ): Promise<number> {
   return new Promise((resolve) => {
     const socket = connect(endpoint.address);
@@ -208,7 +226,7 @@ export function runCommand(
       options.stderr.write(JSON.stringify({ error, message }) + "\n");
       resolve(exitCodeForError(error));
     };
-    timer = setTimeout(() => fail("CLI_TRANSPORT_ERROR", timeoutMessage(frame, timeoutMs)), timeoutMs);
+    timer = setTimeout(() => fail("CLI_TRANSPORT_ERROR", timeoutMessage(frame, timeoutMs, options.hints)), timeoutMs);
     timer.unref();
     socket.on("error", () => fail("CLI_TRANSPORT_ERROR", "Cannot reach PI 浏览器. Is the browser running?"));
     // A clean close before the response (browser quit, or the control-plane switch turned off)
@@ -250,7 +268,7 @@ export function runCommand(
 }
 
 /** Loads the endpoint from userData, mapping missing/stale files to the friendly CLI errors. */
-export function loadEndpoint(userData: string, overrides: Pick<CliOptions, "address" | "token">): CliEndpoint {
+export function loadEndpoint(userData: string, overrides: Pick<CliOptions, "address" | "token" | "hints">): CliEndpoint {
   // Test seams with a full endpoint bypass discovery entirely.
   if (overrides.address && overrides.token) {
     return { address: overrides.address, token: overrides.token, browserPid: 0, generation: "", transport: defaultTransport(), version: ENDPOINT_VERSION };
@@ -267,6 +285,9 @@ export function loadEndpoint(userData: string, overrides: Pick<CliOptions, "addr
       }
       if (running && state.enabled === true) {
         throw new EndpointError("CLI_ENDPOINT_MISSING", "PI 浏览器 is running but has not published its CLI endpoint yet. Wait a moment or restart PI 浏览器, then retry.");
+      }
+      if (overrides.hints === "mcp") {
+        throw new EndpointError("CLI_ENDPOINT_MISSING", "PI 浏览器 is not running. Ask the user to start it with the external Agent CLI switch on in Settings → AI and Agent → External agent CLI, then retry.");
       }
       throw new EndpointError("CLI_ENDPOINT_MISSING", "PI 浏览器 is not running. Start it (pibrowser-cli ensure-running starts it and waits), then retry. If PI_BROWSER_USER_DATA is set, confirm it matches the running browser's data folder.");
     }
@@ -359,6 +380,7 @@ export async function cliMain(argv: string[], options: CliOptions): Promise<numb
   return await runCommand(endpoint, frame, {
     stdout: options.stdout,
     stderr: options.stderr,
+    ...(options.hints ? { hints: options.hints } : {}),
     timeoutMs: options.responseTimeoutMs ?? clientTimeoutFor(parsed),
   });
 }

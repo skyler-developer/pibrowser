@@ -13,7 +13,7 @@ import { Readable, Writable } from "node:stream";
 
 register("./ts-resolve.mjs", import.meta.url);
 
-const { cliMain, defaultUserData, parseArgs } = await import("../packages/cli/src/index.ts");
+const { cliMain, defaultUserData, loadEndpoint, parseArgs } = await import("../packages/cli/src/index.ts");
 const { ENDPOINT_VERSION } = await import("../packages/agent-core/src/cli-protocol.ts");
 const { CliService } = await import("../apps/desktop/src/main/cli-service.ts");
 
@@ -441,6 +441,24 @@ test("a timed-out nodejs command names the receipt command for the same request 
   assert.equal(error.error, "CLI_TRANSPORT_ERROR");
   assert.match(error.message, /pibrowser-cli receipt --task Research --request-id r-9/);
   assert.match(error.message, /script may still be running/);
+});
+
+test("the MCP hint style names MCP tools instead of pibrowser-cli commands", async (t) => {
+  const fakePath = await silentServer(t);
+  const s = streams();
+  const code = await cliMain(["nodejs", "--task", "Research", "--effect", "mutate", "--request-id", "r-9"], { ...s, stdin: Readable.from([Buffer.from("return 1;")]), userData: "/tmp/unused", address: fakePath, token: "whatever", responseTimeoutMs: 80, hints: "mcp" });
+  assert.equal(code, 2);
+  const error = JSON.parse(s.stderr.chunks.join(""));
+  assert.equal(error.error, "CLI_TRANSPORT_ERROR");
+  assert.match(error.message, /call browser_receipt with task "Research" and requestId "r-9"/);
+  assert.doesNotMatch(error.message, /pibrowser-cli/);
+});
+
+test("the MCP hint style asks the user to start the browser instead of naming pibrowser-cli", () => {
+  assert.throws(
+    () => loadEndpoint(join(tmpdir(), "pib-endpoint-missing-mcp"), { hints: "mcp" }),
+    (error) => error.code === "CLI_ENDPOINT_MISSING" && /Ask the user to start it/.test(error.message) && !/pibrowser-cli/.test(error.message),
+  );
 });
 
 test("a clean close before the response fails as CLI_TRANSPORT_ERROR, never a quiet exit 0", async (t) => {

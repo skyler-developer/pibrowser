@@ -193,6 +193,7 @@ export async function executeCli(main: typeof cliMain, argv: string[], code: str
   let stderr = "";
   const exitCode = await main(argv, {
     ...options,
+    hints: "mcp",
     stdin: Readable.from([Buffer.from(code, "utf8")]),
     stdout: capture((text) => { stdout += text; }),
     stderr: capture((text) => { stderr += text; }),
