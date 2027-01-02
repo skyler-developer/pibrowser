@@ -33,7 +33,7 @@ In our evaluations, PI Browser outperformed other browser-use products on severa
 2. 🧩 **Extend the agent with Pi.** In Local mode, use Pi extensions and skills to add tools and capabilities. [Pi SDK](https://github.com/earendil-works/pi)
 3. ⚡ **Coding-first browser automation.** The agent writes and runs code to navigate pages, interact with them, and verify results in a single script.
 4. 🔑 **Local data and bring-your-own-key (BYOK) models.** Browser data stays on your device. Add your own API key to connect directly to your chosen model provider.
-5. 🔌 **Use PI Browser from your existing agent.** On macOS and Windows, Codex and Claude Code can use the included skill and the `pibrowser-cli` command-line tool to read pages and work with tabs. [External agent setup](docs/reference/external-agent-cli.md)
+5. 🔌 **Use PI Browser from your existing agent.** On macOS and Windows, Codex and Claude Code can use the included skill, the `pibrowser-cli` command-line tool, or the standard stdio MCP server (`pibrowser-cli mcp`) to read pages and work with tabs. [External agent setup](docs/reference/external-agent-cli.md)
 
 ## 🎬 Local mode demos
 

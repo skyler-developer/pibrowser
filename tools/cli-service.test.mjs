@@ -192,7 +192,7 @@ test("the bridge extends the execution deadline only for a receipt wait beyond t
   assert.deepEqual(runs.map((input) => input.deadlineMs), [200_000, undefined, undefined]);
 });
 
-test("delegate errors surface as CLI_INVALID_ARGUMENT with the message", async (t) => {
+test("delegate errors surface as CLI_INTERNAL_ERROR with the message", async (t) => {
   const { service } = await startedService(t);
   const { address, token } = JSON.parse(readFileSync(service.endpointFile, "utf8"));
   const c = client(address);
@@ -202,7 +202,7 @@ test("delegate errors surface as CLI_INVALID_ARGUMENT with the message", async (
   c.send({ type: "request", command: "nodejs", id: 9, task: "work", effect: "read", code: "boom" });
   const response = await c.next();
   assert.equal(response.ok, false);
-  assert.equal(response.error, "CLI_INVALID_ARGUMENT");
+  assert.equal(response.error, "CLI_INTERNAL_ERROR");
   assert.match(response.message, /script refused by policy/);
   c.end();
 });

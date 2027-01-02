@@ -10,6 +10,7 @@ import {
   type BrowserIssue,
   type BrowserTargetSnapshot,
 } from "./browser-evidence.js";
+import { MAX_WAIT_MS } from "./cli-protocol.js";
 
 /** JSON value of a script's return, as carried in receipts. */
 export type ReplValue = null | boolean | number | string | ReplValue[] | { [key: string]: ReplValue };
@@ -87,7 +88,6 @@ interface ActiveCall {
 }
 
 const DEFAULT_WAIT_MS = 20_000;
-const MAX_WAIT_MS = 200_000;
 const DEFAULT_DEADLINE_MS = 120_000;
 const MAX_DEADLINE_MS = 600_000;
 const IDLE_TIMEOUT_MS = 90_000;

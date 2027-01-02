@@ -14,6 +14,8 @@ export const ENDPOINT_DIR = "LocalAgent";
 export const ENDPOINT_FILE = "endpoint.json";
 /** File name inside ENDPOINT_DIR telling the CLI whether the control-plane switch is on. */
 export const CONTROL_STATE_FILE = "control-plane.json";
+/** Upper bound for wait_ms / --wait-ms / --timeout-ms / MCP timeoutMs / waitMs, shared by the task REPL and the CLI. */
+export const MAX_WAIT_MS = 200_000;
 
 export interface CliControlState {
   enabled: boolean;
@@ -55,6 +57,7 @@ export type CliErrorName =
   | "CLI_APP_NOT_INSTALLED"
   | "CLI_UNAUTHORIZED"
   | "CLI_INVALID_ARGUMENT"
+  | "CLI_INTERNAL_ERROR"
   | "CLI_TRANSPORT_ERROR";
 
 /** CLI exit codes: 0 business success (including error receipts), 1 business refusal, 2 transport. */

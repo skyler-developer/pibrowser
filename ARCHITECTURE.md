@@ -13,9 +13,10 @@ apps/desktop/            Electron shell
     shell.ts             Shell record, the main partition constant and the browser-menu view contract shared by the IPC modules
     shell-input.ts       validated input parsing for the shell's IPC (points, product-menu payloads)
     ipc/                 domain IPC registration split out of index.ts: one module per area (window, tabs, agent,
-                         conversations, history, settings, projects, plugins, downloads, permissions, translation,
-                         scheduled tasks, companion, chrome extensions/import, omnibox, browser data, shell); each
-                         declares `registerXxxIpc(shellApp)` and the narrow `Pick<ShellApp, ...>` host it needs
+                         conversations, settings, projects, plugins, downloads, permissions, translation,
+                         scheduled tasks, companion, chrome extensions/import, omnibox, browser data (history and
+                         bookmarks), shell); each declares `registerXxxIpc(shellApp)` and the narrow
+                         `Pick<ShellApp, ...>` host it needs; there is no separate history module
     overlay-view.ts      loads one overlay view's renderer bundle with its view= query (status bubble, translate
                          bubble, shell tooltip, browser menu, site info, omnibox popup, area capture, permission prompt)
     floating-panel.ts    native Agent float: independent frameless window, default/minimum 320×480 bounds,
@@ -37,6 +38,8 @@ apps/desktop/            Electron shell
     plugin-host.ts       installed plugin catalog, namespaced commands and opaque per-window state
     plugin-contract.ts  validates manifests, inputs and outputs; plugin-worker.ts embeds QuickJS/WASM
     chrome-extensions.ts Chrome Web Store/unpacked install, restore, permissions and tab/window bridge
+    chrome-extension-updates.ts  Electron-free store update discovery (official update endpoint, version and
+                         permission comparison) and the load/commit/rollback transaction the runtime applies
     address.ts           re-exports the shared URL-vs-search resolver (src/shared/address.ts) for the
                          omnibox; the same rules also drive the new-tab composer's URL detection
     history-store.ts     browser history (500 entries) behind omnibox suggestions and the Cmd-Y page
@@ -163,7 +166,7 @@ apps/desktop/            Electron shell
                          the 项目 section)
     ModelSwitcher.tsx    icon-only composer model quick switcher (A12); the regenerate-with-another-model entry lives in AgentPanel
     AreaCaptureView.tsx  full-display selector and annotations in an isolated renderer; returns only the accepted crop
-    Composer.tsx         the composer: Lexical plain-text editor; pasted images become inline atomic chips in the text flow (ImageChipNode, the same mechanism as the reference/quote chips); selected-text quote chips cap the Lexical wrapper and chip at 160px, keep the full quote in the DOM/tooltip and reveal Remove on hover/focus; reports the draft
+    Composer.tsx         the composer: Lexical plain-text editor; pasted images become inline atomic chips in the text flow (ImageChipNode, the same mechanism as the reference/quote chips); selected-text quote chips cap the Lexical wrapper and chip at 160px, keep the full quote in the DOM/tooltip and reveal Remove on hover/focus; reports the draft; its chip nodes, editor-state conversion and draft/prop types live in composer-nodes.tsx, composer-serialize.ts and composer-types.ts
     TaskGroupPage.tsx    internal task-group home (`pibrowser://task-group/<id>`): member cards with close and activate, bookmark-all and a new-tab entry
     PanelIcon.tsx        the panel's stroke icons
     ProjectPicker.tsx    the input card's top-row project picker: a 24px pill (选择项目 or the project name),
@@ -231,8 +234,10 @@ apps/desktop/            Electron shell
     platform.ts          host-platform facts for the renderer (shortcut hints and OS-specific labels) over
                          navigator.platform
     assets/              renderer assets: model-icons.svg, product-logo.png
-  src/shared/            IPC channel names (ipc.ts), payload shapes, platform shortcut definitions (shortcuts.ts), the LAYOUT constants shared with the
-                       main process, the pure URL-vs-search resolver shared by the address bar
+  src/shared/            IPC channel names, payload shapes and the shared LAYOUT constants (`ipc.ts` re-exports the
+                       domain modules under `ipc/`: agent, channels, chrome, conversations, history, omnibox,
+                       permissions, projects, settings, shell (LAYOUT), tabs, translation); platform shortcut
+                       definitions (shortcuts.ts), the pure URL-vs-search resolver shared by the address bar
     ui-locales.ts        generated offline catalogs for the twelve non-source UI languages; literal and variable-template messages
                        and the new-tab composer (address.ts), the plugin registry list (plugins.ts),
                        the history column layout (history-column.ts), the UI-language helpers
@@ -244,9 +249,12 @@ apps/desktop/            Electron shell
                        including during its initial blank navigation)
   verify/                Electron checks; shell-ui.cjs is the broad shell/panel surface check, extensions.cjs the
                          deterministic local MV3 lifecycle check and store-extensions.cjs the opt-in real-store
-                         network check kept separate from it; chrome-import.cjs, external-cli.cjs,
-                         external-agent.cjs, local-file-preview.cjs, agent-error.cjs, scheduled-tasks.cjs,
-                         task-browser.cjs, page-menu.cjs, translate.cjs,
+                         network check kept separate from it (extension-updates.cjs runs under plain node and
+                         covers the deterministic store update lifecycle); chrome-import.cjs, external-cli.cjs,
+                         external-mcp.cjs (real shell plus the official MCP Client over pibrowser-cli mcp
+                         stdio), external-agent.cjs, local-file-preview.cjs, agent-error.cjs, floating-panel.cjs
+                         (docked <-> floating transfer, bounds, close and crashed-renderer close),
+                         scheduled-tasks.cjs, task-browser.cjs, page-menu.cjs, translate.cjs,
                          plugins.cjs, tab-visual.cjs, companion.cjs cover their named surfaces; permission-prompt.cjs covers the E4 chip and
                          bubble (no default button, Escape keeps the request, a decision turns the chip into a
                          confirmation, a stored block applies without a prompt) and external-url.cjs a URL handed
@@ -258,7 +266,8 @@ apps/desktop/            Electron shell
                          model instead of the fixture server);
                          composer.cjs drives the Lexical composer for the scripts and
                          composer-images.cjs drives pasted images through the real agent to a local fake model;
-                         main.cjs is the `verify:cdp` entry, vendor.mjs vendors the files the verify pages load
+                         main.cjs is the `verify:cdp` entry, pin-debug-port.cjs pins the CDP port synchronously
+                         before the app module loads for every in-process harness, vendor.mjs vendors the files the verify pages load
                          over file:// (`pnpm --filter @pibrowser/desktop vendor`), cleanup-profile.cjs removes a
                          verify profile, and pages/, plugins/ and extension-fixture/ hold the fixtures
 apps/mobile/            Expo and React Native companion for iOS and Android, packaged as standalone installers per platform, with a local Expo Web preview (ADR 0041)
@@ -351,6 +360,8 @@ packages/cli/           pibrowser-cli: the external Agent entry point (ADR 0028)
   skill/                 The skill package: SKILL.md + references/{cli,recovery}.md + agents/openai.yaml
 packages/external-agent/  External Agent backends (ADR 0040): provider contract, browser tool declarations and
                          one adapter per protocol. No Electron, no Playwright, no pi, no agent-core.
+  src/index.ts           the package entry: public exports plus registerDefaultProviders(), the only place a
+                         new provider is added
   src/contract.ts        ProviderAdapter / BackendSession / BackendHost / ToolDeclaration and the narrow event
                          vocabulary agent-core maps onto the panel's AgentEvent in exactly one file
   src/tools.ts           the six browser tools and their per-mode set (chat: browser_tabs, browser_read_page)
@@ -942,6 +953,6 @@ The build downloads the Electron distribution from GitHub, so a machine without 
 
 The Windows target is `nsis` plus `zip` for x64 and is built on Windows only; cross-building it from macOS needs wine and is not supported. Without a code-signing certificate the installer is unsigned, so SmartScreen shows "Windows protected your PC" and the recipient clicks More info → Run anyway. The shell also branches on `process.platform` where the platforms differ: macOS keeps `hiddenInset` plus vibrancy; Windows hides the native frame with `titleBarStyle: "hidden"` and keeps the system caption buttons as a Window Controls Overlay inside the tab strip (`titleBarOverlay`, colours synced to the strip on theme changes), so the top row carries the tabs and window controls once; Linux keeps its native frame with `autoHideMenuBar`; the app-name menu with its services/hide roles is macOS-only, visible shortcut labels and the primary shortcut modifier follow the platform (`⌘`/Command on macOS, `Ctrl` elsewhere, with the Settings accelerator also registered in the File menu on Windows/Linux). History/downloads are ⌘Y / ⇧⌘J on macOS and Ctrl+H / Ctrl+J on Windows/Linux; navigation and screenshot keys likewise avoid Windows' text-editing and AltGr conflicts. Windows sets the installer's AppUserModelID for taskbar grouping and notifications, and downloads use `app.getPath("downloads")` so redirected or localised Downloads folders resolve correctly.
 
-GitHub Actions runs the same commands on GitHub-hosted runners (free for this public repository; see `.github/workflows/`). `CI` runs `pnpm typecheck`, `pnpm --filter @pibrowser/mobile typecheck`, `lint` and `test` on Ubuntu for every push to `main` and every pull request, and `pnpm verify:ui` on a macOS runner for pushes to `main` (with `PI_BROWSER_VERIFY_TIMEOUT_MS=30000`, because the shared runner is slower than a laptop and each verify step waits 5s by default); `Release` runs `pnpm dist:mac` on macOS and `pnpm dist:win` on Windows in parallel, and publishes the dmg, exe and both zips: pushing a `v*` tag creates a GitHub Release with generated notes, while a scheduled (daily, 20:17 UTC) or manual (`workflow_dispatch`) run on `main` rolls the same four assets into the fixed `nightly` prerelease with `--clobber` and moves the `nightly` tag to the built commit (a manual run from another branch only uploads workflow artifacts), so testers get a build without a tag and without a GitHub account (workflow artifacts expire in 14 days and need a login). Runners download pnpm through corepack from the `packageManager` pin and Electron from GitHub, so the official-registry rule holds there too.
+GitHub Actions runs the same commands on GitHub-hosted runners (free for this public repository; see `.github/workflows/`). `CI` runs `pnpm typecheck`, `pnpm --filter @pibrowser/mobile typecheck`, `lint` and `test` on Ubuntu for every push to `main` and every pull request, and `pnpm verify:ui` on a macOS runner for pushes to `main` (with `PI_BROWSER_VERIFY_TIMEOUT_MS=30000`, because the shared runner is slower than a laptop and each verify step waits 5s by default); manual `workflow_dispatch` runs add two desktop matrices that are not per-PR gates: real-store extension compatibility on macOS and Windows (`tools/chrome-extension-updates.test.mjs`, `verify:extension-updates`, `verify:extensions`, `verify:extensions:store`, with reports uploaded as artifacts) and the external MCP gate on macOS and Windows (`tools/mcp-server.test.mjs`, `verify:external-mcp`); the UI gate also runs on demand; `Release` runs `pnpm dist:mac` on macOS and `pnpm dist:win` on Windows in parallel, and publishes the dmg, exe and both zips: pushing a `v*` tag creates a GitHub Release with generated notes, while a scheduled (daily, 20:17 UTC) or manual (`workflow_dispatch`) run on `main` rolls the same four assets into the fixed `nightly` prerelease with `--clobber` and moves the `nightly` tag to the built commit (a manual run from another branch only uploads workflow artifacts), so testers get a build without a tag and without a GitHub account (workflow artifacts expire in 14 days and need a login). Runners download pnpm through corepack from the `packageManager` pin and Electron from GitHub, so the official-registry rule holds there too.
 
 Local mode activates pi's `powershell` tool instead of `bash` on Windows, including when a saved session restores its previous tool list, and substitutes PowerShell-specific timeout/background-process guidance. POSIX platforms retain bash. Windows path containment, CLI task directories, download names and Chrome discovery handle case-insensitivity, device names and `LOCALAPPDATA` redirection. Real Windows agent/UI verification remains a separate platform check; the repository's pure tests also exercise the Windows branches through platform injection.

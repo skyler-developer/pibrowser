@@ -43,16 +43,19 @@ function comparisonKey(path: string): string {
 
 /** Resolves a path through the symlinks of its existing prefix: a link inside the log directory
  * cannot point the read tool at a file outside it, and a file that does not exist yet is judged
- * where its directory really is. */
-function canonicalPath(path: string): string {
+ * where its directory really is. Returns null when a failure other than a missing name leaves
+ * the location undecidable, so callers withhold the read. */
+function canonicalPath(path: string): string | null {
   let current = resolve(path);
   const tail: string[] = [];
   for (;;) {
     try {
       const real = realpathSync(current);
       return tail.length > 0 ? join(real, ...tail.reverse()) : real;
-    } catch {
-      // Nothing exists past the parent, so the names below it decide where the path lands.
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      // Only a missing name (or a file where a directory would be) says nothing exists yet.
+      if (code !== "ENOENT" && code !== "ENOTDIR") return null;
       const parent = dirname(current);
       if (parent === current) return resolve(path);
       tail.push(basename(current));
@@ -85,8 +88,13 @@ export function createChatReadGuard(options: ChatReadGuardOptions): ExtensionFac
       if (typeof raw !== "string") return WITHHELD;
       const target = resolveReadTarget(raw, options.cwd());
       // Compare where the paths really lead, not only their names: pi's read follows a symlink
-      // placed inside a log directory to whatever file it names.
-      if (options.allowedDirs().some((dir) => isInsideDirectory(canonicalPath(dir), canonicalPath(target)))) return undefined;
+      // placed inside a log directory to whatever file it names. A path whose location cannot be
+      // resolved is withheld.
+      const targetReal = canonicalPath(target);
+      if (targetReal !== null && options.allowedDirs().some((dir) => {
+        const dirReal = canonicalPath(dir);
+        return dirReal !== null && isInsideDirectory(dirReal, targetReal);
+      })) return undefined;
       return WITHHELD;
     });
   };
