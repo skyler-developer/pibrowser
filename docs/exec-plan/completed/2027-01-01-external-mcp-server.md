@@ -46,5 +46,6 @@
 - 官方 Client 覆盖工具发现、参数映射、业务错误、request-id 重放、认领、恢复与结束。真实 Electron 全流程在 macOS 与 Windows 均通过（CI run 53182197579）。
 - 适配器单测覆盖 `error` / `uncertain` 回执标记，以及流 `close` / `destroy(error)` 的 Promise 结算与监听清理。
 - 真实进程退出断言覆盖初始化后关闭、控制面关闭及直接 EOF，退出码均为 0；Windows 直接 `.cmd` 由官方 cross-spawn 处理，无额外手工转义。
+- 2027-01-02 真实宿主复验：Codex 0.179.0 在真实模型回合中调用 `browser_run` 执行 `return 40 + 2`，工具事件完成且返回 `value: 42`；Claude Code 2.1.335 经真实 CLI 控制通道发现六工具并调用 `browser_run` 返回 `value: 42`（未运行模型回合、未消耗模型额度）。CatPaw 桌面端已成功注册 MCP 配置，但真实发送被 `EVALUATION_REQUIRED` 拒绝，不计为工具调用通过。
 - 初审与复审发现的 EOF 挂起、退出码空断言、错误标记、Windows 包装和异常提示问题均已修复并复审通过。
 - 全量 804 项测试（801 通过、3 平台跳过）、typecheck、lint 通过。长期事实已回写源码地图、外部 CLI 参考、PRD §5.7 / §10 第 105 项与 ADR 0044。

@@ -36,3 +36,4 @@
 - 使用官方 MCP Client 经内存传输完成 initialize、tools/list、tools/call。
 - 真实 Electron + 官方 MCP Client 完成 diagnose、read、request-id 重放、claim、resume、receipt 与 finish，并验证关闭控制面后的友好错误。
 - 结果：2027-01-01 macOS 与 Windows 均通过上述真实 stdio 全流程及正常 EOF 退出断言（CI run 53182197579）。
+- 真实宿主结果：2027-01-02 Codex 0.179.0 与 Claude Code 2.1.335 均实际调用 `browser_run` 并返回 `value: 42`；CatPaw 桌面端仅完成 MCP 注册，发送被 `EVALUATION_REQUIRED` 拒绝，未计为通过。
