@@ -17,7 +17,7 @@ selects the browser data folder and must match the running browser.
 | Code | Meaning |
 |---|---|
 | 0 | Business success — including a receipt with `status: "error"` |
-| 1 | Business refusal: bad arguments, unknown task, unknown request id |
+| 1 | Business refusal (`CLI_INVALID_ARGUMENT`: bad arguments, unknown task, unknown request id) or an internal failure (`CLI_INTERNAL_ERROR`: the browser refused or failed the command; the message says why) |
 | 2 | Transport or credentials: browser down, token rejected, socket dropped |
 
 stdout carries the receipt JSON (exit 0) or nothing (exit 1/2); stderr carries a one-line JSON

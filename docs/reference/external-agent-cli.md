@@ -81,7 +81,7 @@ Windows 上 `address` 为 `\\.\pipe\pibrowser-<hex32>`、`transport` 为 `"named
 | `browser_receipt` | `task`、`requestId`，可选 `waitMs` | `receipt`：查询回执，不重新执行 |
 | `browser_finish` | `task` | `finish`：释放任务；客户端退出不隐式结束任务 |
 
-每次调用返回 `content` 文本和 `structuredContent` JSON。参数错误与 CLI 业务失败使用 `isError: true`；`attention: "error"` 的回执也按失败呈现，但保留完整回执供客户端核对。传输超时、连接中断或客户端退出不代表浏览器没有执行，必须先用 `browser_receipt` 核对，不自动重放变更。MCP 进程退出不结束任务，仍由 `browser_finish` 或既有 90 秒空闲策略释放。
+每次调用返回 `content` 文本和 `structuredContent` JSON。参数错误与 CLI 业务失败使用 `isError: true`；`status: "error"` / `status: "uncertain"` 与 `attention: "error"` 的回执也按失败呈现（即使 CLI 退出码为 0），但保留完整回执供客户端核对。工具层错误在 `structuredContent.error` 报 `MCP_TOOL_ARGUMENT_ERROR`（参数或未知工具，未调用 CLI）或 `MCP_TOOL_EXECUTION_ERROR`（执行器抛出，结果不确定，附查回执与诊断的指引）；其余沿用 CLI 错误码。传输超时、连接中断、客户端取消或退出不代表浏览器没有执行：取消会立即停止等待并关闭 CLI 连接，已发出的脚本仍可能继续运行，必须先用 `browser_receipt` 核对，不自动重放变更。失败提示按 MCP 工具名给出下一步（不写 `pibrowser-cli` 命令）。MCP 进程退出不结束任务，仍由 `browser_finish` 或既有 90 秒空闲策略释放。
 
 ## 回执 schema（stdout JSON）
 
@@ -118,9 +118,10 @@ Windows 上 `address` 为 `\\.\pipe\pibrowser-<hex32>`、`transport` 为 `"named
 | `CLI_ENDPOINT_STALE` | endpoint.json 存在但不可用：读不出或 JSON 解析失败，或缺少 `address`/`token`、`version` 与当前协议版本不一致（例如升级后的旧格式）；提示重启 PI 浏览器。不校验 browserPid 存活——进程已死时表现为后续连接失败，报 `CLI_TRANSPORT_ERROR` |
 | `CLI_UNAUTHORIZED` | 控制面拒绝鉴权：hello 携带的 token 与当前运行实例不匹配（含浏览器重启后旧 token 失效，CLI 提示重新启动浏览器换取新 token），或未 hello 就发送请求 |
 | `CLI_INVALID_ARGUMENT` | 参数缺失/非法、任务名不存在、request_id 未知、帧超限 |
+| `CLI_INTERNAL_ERROR` | 控制面或任务运行时内部失败（委托给浏览器的命令被拒绝、没有打开的窗口、密钥解密暂时失败等）；消息保留原因 |
 | `CLI_TRANSPORT_ERROR` | socket 连接中断、响应不可解析或客户端等待超时（执行结果未知，禁自动重放；先查 receipt / `diagnose`，`diagnose` 也超时再重启浏览器） |
 
-退出码：`0` 成功（含业务 error 回执）；`1` 业务拒绝（`CLI_INVALID_ARGUMENT`）；`2` 传输与连接前置失败（`CLI_ENDPOINT_MISSING`、`CLI_ENDPOINT_STALE`、`CLI_CONTROL_PLANE_OFF`、`CLI_APP_NOT_INSTALLED`、`CLI_UNAUTHORIZED`、`CLI_TRANSPORT_ERROR`，映射见 `packages/agent-core/src/cli-protocol.ts` 的 `exitCodeForError`）。退出码 0 只表示 CLI 拿到了回执；`attention`/`issues` 与脚本 `value` 共同表示任务是否成功。回执不单设 `nextAction` 字段，下一步提示写在 `message` 里。`value` 直接携带脚本 return 值的 JSON 结构（`return {a: 1}` 得到对象 `value.a`），二进制数据只回报大小（单独 return 的 Buffer 必须是 PNG/JPEG 截图，否则该次运行失败）；只有超过 100000 字符的结果回退为保留首尾的截断文本。
+退出码：`0` 成功（含业务 error 回执）；`1` 业务拒绝或内部失败（`CLI_INVALID_ARGUMENT`、`CLI_INTERNAL_ERROR`）；`2` 传输与连接前置失败（`CLI_ENDPOINT_MISSING`、`CLI_ENDPOINT_STALE`、`CLI_CONTROL_PLANE_OFF`、`CLI_APP_NOT_INSTALLED`、`CLI_UNAUTHORIZED`、`CLI_TRANSPORT_ERROR`，映射见 `packages/agent-core/src/cli-protocol.ts` 的 `exitCodeForError`）。退出码 0 只表示 CLI 拿到了回执；`attention`/`issues` 与脚本 `value` 共同表示任务是否成功。回执不单设 `nextAction` 字段，下一步提示写在 `message` 里。`value` 直接携带脚本 return 值的 JSON 结构（`return {a: 1}` 得到对象 `value.a`），二进制数据只回报大小（单独 return 的 Buffer 必须是 PNG/JPEG 截图，否则该次运行失败）；只有超过 100000 字符的结果回退为保留首尾的截断文本。
 
 ## 行为契约
 
@@ -132,7 +133,7 @@ Windows 上 `address` 为 `\\.\pipe\pibrowser-<hex32>`、`transport` 为 `"named
 - `nodejs` / `claim` 首次开新任务时预开一个隐式任务首页（对齐 Tabbit 的 implicitPage），首个脚本可以直接使用 `page`；`diagnose` 不开页（见 ExecPlan 12 节真机验收）。
 - `--claim tab:<id>`（`<id>` 是 `diagnose` 里 `tab-17` 的数字，可重复）先认领再建页：任务未开时先校验并预约这些标签页，认领成功就不再开隐式首页，首个被认领的标签页即 `page`；worker 连接时若全部认领失败（例如用户已关掉该标签），再补开隐式首页。任一标签页不可认领（被别的任务占用、浏览器内部页、站点名单、未知 id）则整条命令以退出码 1 拒绝，任务与页面都不创建，脚本不会跑在调用方没要的空白页上。任务已开时同样的 `--claim` 立即认领；此时若部分认领在执行期失败（竞态或超出 16 页上限），先前成功的认领保留而整条命令仍报错——已开任务的认领不是全有全无。
 - 任务结束时，任务自己打开且从未离开空白文档的页面（隐式首页、首次导航未提交的页面、脚本 `context.newPage()` 后未导航的页面）由宿主关闭，不再作为空标签留在标签栏——空标签既不可被后续任务认领，脚本也关不掉。提交过非空白文档的页面、认领页、用户页的弹窗与回执赋予角色的页面一律留给用户。
-- 任务 REPL 注入 `writeArtifact(name, data, encoding?)`，在任务 artifact 目录创建并写入文本或二进制交付物；`name` 可带相对子目录（如 `data/books.csv`，不接受绝对路径与 `..`），`artifactPath(name)` 仅返回该路径。另注入 `fetchPage(url, {as, savePath, maxBytes, page?})`：在所选页面的上下文发 GET（继承 cookie、CORS/CSP、按页面解析相对地址），返回 `{ok, status, url, contentType, bytes, headers, text|json|path}`；HTTP 错误返回 `ok:false`，网络、解析与大小失败抛错；`as:"file"` 需 `savePath: artifactPath(name)` 且不覆盖已有文件。该连接不产生 Playwright download 事件或页面响应，点击下载链接只会由浏览器保存一份到用户下载目录；下载链接应直接读 `href` 或网络日志后用 `fetchPage` 取值。另注入 `agentLabel(text)`：为本脚本里紧接着的一个指针或键盘动作（含 locator 动作）写一句 3–6 词的说明，浏览器会在网页内的 Agent 光标旁显示它（ADR 0038）；`page.mouse` 的 `click / move / down / up` 也接受 `{ label }` 选项（`wheel` 为第三个参数）。不写标签时浏览器按动作类型显示动词。
+- 任务 REPL 注入 `writeArtifact(name, data, encoding?)`，在任务 artifact 目录创建并写入文本或二进制交付物；`name` 可带相对子目录（如 `data/books.csv`，不接受绝对路径与 `..`），`artifactPath(name)` 仅返回该路径。另注入 `fetchPage(url, {as, savePath, maxBytes, page?})`：在所选页面的上下文发 GET（继承 cookie、CORS/CSP、按页面解析相对地址），返回 `{ok, status, url, contentType, bytes, headers, text|json|path}`；HTTP 错误返回 `ok:false`，网络、解析与大小失败抛错；`as:"file"` 需 `savePath: artifactPath(name)` 且不覆盖已有文件。该连接不产生 Playwright download 事件或页面响应，点击下载链接只会由浏览器保存一份到用户下载目录；下载链接应直接读 `href` 或网络日志后用 `fetchPage` 取值。另注入 `agentLabel(text)`：为本脚本里紧接着的一个指针或键盘动作（含 locator 动作）写一句 3–6 词的说明，浏览器会在网页内的 Agent 光标旁显示它（ADR 0038）；`page.mouse` 的 `click / move / down / up` 也接受 `{ label }` 选项（`wheel` 为第三个参数）。不写标签时浏览器按动作类型显示动词。另注入 `setPageRole("scratch" | "result", optionalPage)` 为任务页声明角色（`scratch` 可由脚本在结束时关闭，`result` 留给用户；认领页、用户页与 `source` 作用域不适用），`settleToOriginal(optionalPage)` 关闭只展示原标签地址的任务副本并重载原标签（唯一的结果页关闭方式）。
 - 任务 REPL 另注入 `tabList()`：返回 `{ tabs: [{ url, title, role, original, tabId?, claimable?, reason? }] }`——任务自己的页面没有 `tabId`；任务外的标签页带 `tabId` 与能否被 `claimTab(tabId)` 认领，不可认领时给 `reason`。脚本先 `await tabList()` 再认领；认领到的页面用 `page.close()` 关闭的是标签页本身（见下一条）。
 - 一个标签页同一时间只归一个任务（与面板任务共认领池）；认领即转移所有权：认领期间任务可以关闭认领页（`page.close()` 与 `Target.closeTarget` 都真正关闭标签页，不触发 beforeunload；经 `page.close()` 关掉的认领页记入回执 `outcome.closedPages`，裸 CDP 直接关闭（`Page.close` / `Target.closeTarget`）的不进回执，由脚本自行核对），关闭时机由提示词约束——仅在用户明确要求关闭该标签页时；用户导航即归还。任务结束（含 90 秒空闲自动结束）时认领页照旧留给用户，不自动关闭。
 - 从任务打开或脚本队列清空开始计时，连续 90 秒没有排队或运行的脚本时，任务自动结束并释放标签页占用，保留标签页与回执。查询回执和任务状态不延长空闲时间。
@@ -173,4 +174,6 @@ pnpm verify:external-cli
 
 - 单测：`pnpm test`（cli-service / cli-protocol / pibrowser-cli / cli-task / cli-skill / cli-install / browser-error-hints / browser-element-facts / browser-receipts 等组）。
 - 端到端：`pnpm verify:external-cli`（真实 Electron 壳 + 本地控制通道（unix socket / Windows named pipe）+ 命令全链路，覆盖启动器安装与运行、ensure-running、隐藏任务页点击、popup、artifact 写入、动态 import、orphan rejection、同任务并发帧与跨调用变量生命周期、Playwright 错误 Hint、禁用控件点击的 `Element:` 行与「未派发输入」提示、点击后失败保留检查提示、页面 404 后台请求不抬高 `attention`，以及轻量 diagnose，无需模型与 Key）。
+- MCP 单测：`node --test tools/mcp-server.test.mjs`（六工具、参数映射、错误分类与 stdio 协议隔离；已包含在 `pnpm test` 的 tools 测试内，也可单独指定该文件运行）。
+- MCP 端到端：`pnpm verify:external-mcp`（真实 Electron + 官方 MCP Client，覆盖 diagnose、read、request-id 重放、claim、resume、receipt、finish、参数错误与关闭控制面后的回执）。
 - CLI 任务回执目录：用户数据目录 `cli-tasks/<任务名>/browser-receipts.jsonl`（CLI 任务无任务记录，journal 按名存档）；任务名先清洗为单个路径段，需要改写时再附原名 8 位摘要，使 `a b` 与 `a/b` 这类清洗后同形的名字各有独立目录；Windows 与 macOS 默认（大小写不敏感）文件系统对含大写字母的任务名也附摘要，避免 `Task` 与 `task` 混写同一回执目录，Windows 另将保留设备名（`CON` 等）替换为安全前缀，普通小写任务保持原路径。journal 不写入截图 base64（回执字段保留）。

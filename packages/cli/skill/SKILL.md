@@ -1,7 +1,7 @@
 ---
 name: pibrowser
-description: Drive PI 浏览器 (a real Chromium browser with the user's logins) from any agent that can run shell commands. Use it when the user asks to browse, read, fill, scrape or automate web pages with their existing sessions — the CLI takes whole Playwright JavaScript programs on stdin and returns JSON receipts.
-version: 0.1.20
+description: Drive PI 浏览器 (a real Chromium browser with the user's logins) from any agent that can run shell commands or connect to a stdio MCP server. Use it when the user asks to browse, read, fill, scrape or automate web pages with their existing sessions — the CLI (and its `pibrowser-cli mcp` entry) runs whole Playwright JavaScript programs and returns JSON receipts.
+version: 0.1.21
 ---
 
 # PI 浏览器 CLI
@@ -19,6 +19,11 @@ On Windows the launcher is `%USERPROFILE%\.local\bin\pibrowser-cli.cmd`. In Powe
 it with `& "$env:USERPROFILE\.local\bin\pibrowser-cli.cmd"` and pipe the script on stdin (for
 example with `@' ... '@ | & "$env:USERPROFILE\.local\bin\pibrowser-cli.cmd" nodejs ...`); in
 cmd.exe use `"%USERPROFILE%\.local\bin\pibrowser-cli.cmd"`.
+
+Standard MCP clients (Claude Code, Codex, Cursor) can connect with `pibrowser-cli mcp` (stdio)
+instead of shell commands: the same tasks, permissions, receipts and rules below apply, exposed as
+`browser_diagnose`, `browser_run`, `browser_claim`, `browser_resume`, `browser_receipt` and
+`browser_finish`.
 
 ```bash
 pibrowser_cli="$HOME/.local/bin/pibrowser-cli"
@@ -137,10 +142,14 @@ reads the registry and creates no task, worker or blank tab.
    pages render their content only after scrolling — when the container you read stays empty,
    scroll inside `page.evaluate`, then wait for it again.
 
-Injected in every script: `page` (the task's implicit page — the first one is open when the
-first script runs, or the first tab `--claim` took), `context`, `pages()`, `usePage(page)`,
+Injected in every script: `browser`, `context`, `page` (the task's implicit page — the first one is
+open when the first script runs, or the first tab `--claim` took), `pages()`, `usePage(page)`,
 `claimTab(tabId)`, `tabList()` (returns `{ tabs: [...] }`), `artifactPath(name)`, `writeArtifact(name, data, encoding?)`,
-`fetchPage(url, options?)`, `assert`, `expect`, `reportIssue(code)`. `artifactPath(name)` only
+`fetchPage(url, options?)`, `assert`, `expect`, `reportIssue(code)`, `agentLabel(text)`,
+`setPageRole(role, optionalPage)`, `settleToOriginal(optionalPage)`. `agentLabel` names the next
+pointer or keyboard action for the user. `setPageRole("result" | "scratch", optionalPage)` keeps a
+task page for the user or marks it disposable; `settleToOriginal(optionalPage)` closes a task page
+that only repeats the original tab's address and reloads the original tab instead. `artifactPath(name)` only
 returns a path inside the task's artifact directory; the name may add relative subdirectories
 (for example `"data/books.csv"`, no absolute paths or `..`). `writeArtifact` creates the
 directories and writes the text or binary data there:
