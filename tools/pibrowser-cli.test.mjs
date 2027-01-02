@@ -82,7 +82,7 @@ test("help prints usage and exits 0", async () => {
     assert.match(out, /nodejs --task "Read example" --effect read <<'JS'/, "a minimal working example");
     assert.match(out, /await page\.goto\("https:\/\/example\.com\/"/);
     assert.match(out, /^JS$/m, "the heredoc terminator sits at the start of its line so the example runs as copied");
-    assert.match(out, /Injected in every script: page, context, pages\(\), usePage\(page\), tabList\(\), claimTab\(tabId\)/);
+    assert.match(out, /Injected in every script: browser, context, page, pages\(\), usePage\(page\), tabList\(\), claimTab\(tabId\)/);
     assert.match(out, /starts with one blank task page as `page`/);
     assert.match(out, /run `pibrowser-cli skill\s+install`/);
     assert.match(out, /debugging port is not an automation entry/);
@@ -459,6 +459,40 @@ test("the MCP hint style asks the user to start the browser instead of naming pi
     () => loadEndpoint(join(tmpdir(), "pib-endpoint-missing-mcp"), { hints: "mcp" }),
     (error) => error.code === "CLI_ENDPOINT_MISSING" && /Ask the user to start it/.test(error.message) && !/pibrowser-cli/.test(error.message),
   );
+});
+
+test("the MCP hint style asks the user for control-plane and endpoint recovery steps", (t) => {
+  const userData = mkdtempSync(join(tmpdir(), "pib-endpoint-hints-mcp-"));
+  mkdirSync(join(userData, "LocalAgent"), { recursive: true });
+  t.after(() => rmSync(userData, { recursive: true, force: true }));
+  writeFileSync(join(userData, "LocalAgent", "control-plane.json"), JSON.stringify({ enabled: false, browserPid: process.pid }) + "\n");
+  assert.throws(
+    () => loadEndpoint(userData, { hints: "mcp" }),
+    (error) => error.code === "CLI_CONTROL_PLANE_OFF" && /Ask the user to turn it on/.test(error.message),
+  );
+  writeFileSync(join(userData, "LocalAgent", "endpoint.json"), "not json\n");
+  assert.throws(
+    () => loadEndpoint(userData, { hints: "mcp" }),
+    (error) => error.code === "CLI_ENDPOINT_STALE" && /Ask the user to restart/.test(error.message),
+  );
+});
+
+test("an aborted signal stops waiting for the browser and reports an unknown outcome", async (t) => {
+  const fakePath = await silentServer(t);
+  const s = streams();
+  const controller = new AbortController();
+  const pending = cliMain(["diagnose"], { userData: "/tmp/unused", ...s, address: fakePath, token: "whatever", responseTimeoutMs: 30_000, signal: controller.signal, hints: "mcp" });
+  setTimeout(() => controller.abort(), 30);
+  assert.equal(await pending, 2);
+  const error = JSON.parse(s.stderr.chunks.join(""));
+  assert.equal(error.error, "CLI_TRANSPORT_ERROR");
+  assert.match(error.message, /MCP client cancelled the call/);
+  assert.match(error.message, /browser_receipt/);
+  const already = new AbortController();
+  already.abort();
+  const s2 = streams();
+  assert.equal(await cliMain(["diagnose"], { userData: "/tmp/unused", ...s2, address: fakePath, token: "whatever", responseTimeoutMs: 30_000, signal: already.signal }), 2);
+  assert.match(JSON.parse(s2.stderr.chunks.join("")).message, /cancelled before PI 浏览器 answered/);
 });
 
 test("a clean close before the response fails as CLI_TRANSPORT_ERROR, never a quiet exit 0", async (t) => {

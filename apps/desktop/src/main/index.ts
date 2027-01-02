@@ -937,7 +937,10 @@ export class ShellApp {
    * process. The floating renderer asks for its transfer once it mounts. */
   openFloatingPanel(owner: Shell, input: unknown): Promise<void> {
     const previous = this.floatingPanelOpens.get(owner) ?? Promise.resolve();
-    const next = previous.catch(() => {}).then(() => this.openFloatingPanelNow(owner, input));
+    const next = previous.catch((error: unknown) => {
+      // A failed earlier open must not block the next queued open for the same shell.
+      void error;
+    }).then(() => this.openFloatingPanelNow(owner, input));
     this.floatingPanelOpens.set(owner, next);
     const settled = () => {
       if (this.floatingPanelOpens.get(owner) === next) this.floatingPanelOpens.delete(owner);

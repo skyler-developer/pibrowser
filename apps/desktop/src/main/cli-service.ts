@@ -20,7 +20,8 @@ const MAX_FRAME_CHARS = 1024 * 1024;
  * from the socket, the token and the open connections. */
 export interface CliServiceDelegate {
   /** A framed, authenticated command; resolves with the JSON result or rejects with a plain
-   * Error whose message becomes the CLI-facing error text. `CLI_INVALID_ARGUMENT` semantics. */
+   * Error whose message becomes the CLI-facing error text. A rejection is an internal failure
+   * (`CLI_INTERNAL_ERROR`), not an argument error. */
   handle(command: CliFrame & { type: "request" }): Promise<unknown>;
 }
 
@@ -205,7 +206,7 @@ export class CliService {
       .then((result) => this.write(state, { type: "response", id: frame.id, ok: true, result }))
       .catch((error: unknown) => {
         const message = error instanceof Error ? error.message : String(error);
-        this.write(state, { type: "response", id: frame.id, ok: false, error: "CLI_INVALID_ARGUMENT", message });
+        this.write(state, { type: "response", id: frame.id, ok: false, error: "CLI_INTERNAL_ERROR", message });
       });
   }
 

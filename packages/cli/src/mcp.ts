@@ -5,10 +5,13 @@ import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { Readable, Writable } from "node:stream";
-import { validateEffect, validateTaskName } from "@pibrowser/agent-core/cli";
+import { MAX_WAIT_MS, validateEffect, validateTaskName } from "@pibrowser/agent-core/cli";
 import type { cliMain, CliOptions } from "./index.js";
 
-const SERVER_INFO = { name: "pibrowser", version: "0.1.0" };
+/** App version injected by the CLI bundle build (apps/desktop/scripts/build-cli.mjs); source runs report 0.0.0. */
+declare const __PI_BROWSER_VERSION__: string | undefined;
+
+const SERVER_INFO = { name: "pibrowser", version: typeof __PI_BROWSER_VERSION__ === "string" ? __PI_BROWSER_VERSION__ : "0.0.0" };
 const TASK = { type: "string", description: "Task name (1-200 characters)." };
 const REQUEST_ID = { type: "string", description: "1-128 letters, digits, dots, underscores or hyphens. Required for mutate." };
 const CLAIMS = { type: "array", items: { type: "string", pattern: "^tab:\\d+$" }, description: "Tabs to claim, for example [\"tab:17\"]." };
@@ -30,7 +33,7 @@ const TOOLS = [
         effect: { type: "string", enum: ["read", "mutate"] },
         requestId: REQUEST_ID,
         claims: CLAIMS,
-        timeoutMs: { type: "integer", minimum: 1, maximum: 200000, description: "Receipt wait in milliseconds; execution may continue after a timeout." },
+        timeoutMs: { type: "integer", minimum: 1, maximum: MAX_WAIT_MS, description: "Receipt wait in milliseconds; execution may continue after a timeout." },
       },
       required: ["task", "code", "effect"],
       additionalProperties: false,
@@ -57,7 +60,7 @@ const TOOLS = [
       properties: {
         task: TASK,
         requestId: REQUEST_ID,
-        waitMs: { type: "integer", minimum: 0, maximum: 200000, description: "How long to wait for a settled receipt (default 20000)." },
+        waitMs: { type: "integer", minimum: 0, maximum: MAX_WAIT_MS, description: "How long to wait for a settled receipt (default 20000)." },
       },
       required: ["task", "requestId"],
       additionalProperties: false,
@@ -79,7 +82,7 @@ export interface McpToolOutput {
 }
 
 export interface McpServerOptions extends Pick<CliOptions, "userData" | "address" | "token"> {
-  execute?(argv: string[], code: string, options: Pick<CliOptions, "userData" | "address" | "token">): Promise<McpToolOutput>;
+  execute?(argv: string[], code: string, options: Pick<CliOptions, "userData" | "address" | "token" | "signal">): Promise<McpToolOutput>;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -110,8 +113,8 @@ function requestIdArg(args: Record<string, unknown>): string | undefined {
 
 function millisecondsArg(value: unknown, name: string, allowZero: boolean): number | undefined {
   if (value === undefined) return undefined;
-  if (!Number.isInteger(value) || (allowZero ? Number(value) < 0 : Number(value) <= 0) || Number(value) > 200_000) {
-    throw new Error(`${name} expects ${allowZero ? "a non-negative" : "a positive"} integer from ${allowZero ? 0 : 1} to 200000.`);
+  if (!Number.isInteger(value) || (allowZero ? Number(value) < 0 : Number(value) <= 0) || Number(value) > MAX_WAIT_MS) {
+    throw new Error(`${name} expects ${allowZero ? "a non-negative" : "a positive"} integer from ${allowZero ? 0 : 1} to ${MAX_WAIT_MS}.`);
   }
   return Number(value);
 }
@@ -188,7 +191,7 @@ function capture(write: (text: string) => void): NodeJS.WritableStream {
   });
 }
 
-export async function executeCli(main: typeof cliMain, argv: string[], code: string, options: Pick<CliOptions, "userData" | "address" | "token">): Promise<McpToolOutput> {
+export async function executeCli(main: typeof cliMain, argv: string[], code: string, options: Pick<CliOptions, "userData" | "address" | "token" | "signal">): Promise<McpToolOutput> {
   let stdout = "";
   let stderr = "";
   const exitCode = await main(argv, {
@@ -200,7 +203,13 @@ export async function executeCli(main: typeof cliMain, argv: string[], code: str
   });
   const text = (stdout || stderr).trim() || JSON.stringify({ status: exitCode === 0 ? "ok" : "error" });
   let parsed: unknown;
-  try { parsed = JSON.parse(text); } catch { parsed = undefined; }
+  try {
+    parsed = JSON.parse(text);
+  } catch (error) {
+    // Non-JSON output stays plain text in structuredContent.message.
+    void error;
+    parsed = undefined;
+  }
   const structured = isRecord(parsed) ? parsed : { message: text };
   return { text, structured, isError: exitCode !== 0 || structured.attention === "error" || structured.status === "error" || structured.status === "uncertain" };
 }
@@ -213,7 +222,7 @@ export function createMcpServer(options: McpServerOptions): Server {
     instructions: "Operate PI 浏览器 through the existing external task runtime. browser_run uses Playwright JavaScript in a persistent task REPL. Declare effect=read or mutate; mutations require requestId. A transport failure or timeout leaves the outcome uncertain, so query browser_receipt instead of blindly repeating a mutation. Finish tasks explicitly with browser_finish.",
   });
   server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: [...TOOLS] }));
-  server.setRequestHandler(CallToolRequestSchema, async (request) => {
+  server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
     let command: { argv: string[]; code: string };
     try {
       command = commandFor(request.params.name, request.params.arguments ?? {});
@@ -226,7 +235,12 @@ export function createMcpServer(options: McpServerOptions): Server {
         userData: options.userData,
         ...(options.address ? { address: options.address } : {}),
         ...(options.token ? { token: options.token } : {}),
+        signal: extra.signal,
       });
+      if (extra.signal.aborted) {
+        // The SDK drops the response of a cancelled call; leave a trace so a still-running task is visible.
+        console.error(`pibrowser mcp: ${request.params.name} was cancelled by the client; the CLI call settled and its result is discarded.`);
+      }
       return {
         content: [{ type: "text", text: result.text }],
         structuredContent: result.structured,

@@ -407,7 +407,7 @@ async function main() {
   const afterClick = await viaCli(["nodejs", "--task", "Facts", "--effect", "mutate", "--request-id", "click-then-fail"],
     `await page.click("#ok", { timeout: 5000 }); throw new Error("after click");`);
   assert.equal(afterClick.status, "error", JSON.stringify(afterClick).slice(0, 400));
-  assert.match(afterClick.message, /^after click\nPointer, keyboard or text input was sent to a page during this script before it failed; inspect the page before retrying\.$/);
+  assert.match(afterClick.message, /^after click\nPointer, keyboard or text input was sent to a page during this script before it failed; the steps that already ran may have taken effect\. Read the page's current state with a read-only script in the same task before retrying\.$/);
   const preloading = await viaCli(["nodejs", "--task", "Facts", "--effect", "read"],
     `const fetched = page.waitForResponse((response) => response.url().endsWith("/missing-partial"), { timeout: 5000 });
      await page.goto(${JSON.stringify(base + "/disabled.html")}, { waitUntil: "domcontentloaded" });

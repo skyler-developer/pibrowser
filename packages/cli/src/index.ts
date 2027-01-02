@@ -15,6 +15,7 @@ import {
   CLI_EXIT_OK,
   ENDPOINT_VERSION,
   exitCodeForError,
+  MAX_WAIT_MS,
   readControlState,
   readEndpoint,
   validateEffect,
@@ -53,6 +54,8 @@ export interface CliOptions {
   responseTimeoutMs?: number;
   /** Who reads failure hints: the shell CLI (`pibrowser-cli ...` commands) by default, or the MCP server (`browser_*` tools). */
   hints?: "cli" | "mcp";
+  /** Aborts the wait for an answer (MCP client cancellation); the browser task may keep running. */
+  signal?: AbortSignal;
 }
 
 export interface ParsedCommand {
@@ -95,14 +98,14 @@ export function parseArgs(argv: string[]): ParsedCommand {
       case "--timeout-ms": {
         if (next === undefined) throw new Error("--timeout-ms expects a value.");
         parsed.timeoutMs = Number(next);
-        if (!Number.isInteger(parsed.timeoutMs) || parsed.timeoutMs <= 0 || parsed.timeoutMs > 200_000) throw new Error("--timeout-ms expects a positive number (integer from 1 to 200000).");
+        if (!Number.isInteger(parsed.timeoutMs) || parsed.timeoutMs <= 0 || parsed.timeoutMs > MAX_WAIT_MS) throw new Error(`--timeout-ms expects a positive number (integer from 1 to ${MAX_WAIT_MS}).`);
         index += 1;
         break;
       }
       case "--wait-ms": {
         if (next === undefined) throw new Error("--wait-ms expects a value.");
         parsed.waitMs = Number(next);
-        if (!Number.isInteger(parsed.waitMs) || parsed.waitMs < 0 || parsed.waitMs > 200_000) throw new Error("--wait-ms expects a non-negative integer from 0 to 200000.");
+        if (!Number.isInteger(parsed.waitMs) || parsed.waitMs < 0 || parsed.waitMs > MAX_WAIT_MS) throw new Error(`--wait-ms expects a non-negative integer from 0 to ${MAX_WAIT_MS}.`);
         index += 1;
         break;
       }
@@ -206,7 +209,7 @@ function withReceiptAttention(command: string, result: unknown): unknown {
 export function runCommand(
   endpoint: CliEndpoint,
   frame: CliFrame & { type: "request"; id: number },
-  options: Pick<CliOptions, "stdout" | "stderr" | "hints"> & { timeoutMs?: number },
+  options: Pick<CliOptions, "stdout" | "stderr" | "hints" | "signal"> & { timeoutMs?: number },
 ): Promise<number> {
   return new Promise((resolve) => {
     const socket = connect(endpoint.address);
@@ -222,10 +225,19 @@ export function runCommand(
       if (settled) return;
       settled = true;
       clearTimer();
+      options.signal?.removeEventListener("abort", onAbort);
       socket.destroy();
       options.stderr.write(JSON.stringify({ error, message }) + "\n");
       resolve(exitCodeForError(error));
     };
+    const onAbort = () => fail("CLI_TRANSPORT_ERROR", options.hints === "mcp"
+      ? "The MCP client cancelled the call before PI 浏览器 answered; the script may still run. Do not repeat mutations; call browser_receipt or browser_diagnose to check the outcome."
+      : "The call was cancelled before PI 浏览器 answered; the outcome is unknown — check the receipt or diagnose before retrying.");
+    if (options.signal?.aborted) {
+      onAbort();
+      return;
+    }
+    options.signal?.addEventListener("abort", onAbort, { once: true });
     timer = setTimeout(() => fail("CLI_TRANSPORT_ERROR", timeoutMessage(frame, timeoutMs, options.hints)), timeoutMs);
     timer.unref();
     socket.on("error", () => fail("CLI_TRANSPORT_ERROR", "Cannot reach PI 浏览器. Is the browser running?"));
@@ -244,11 +256,15 @@ export function runCommand(
         let parsed: CliFrame;
         try {
           parsed = JSON.parse(line) as CliFrame;
-        } catch {
+        } catch (error) {
+          // A malformed frame is a transport failure, not a silent skip.
+          void error;
           return fail("CLI_TRANSPORT_ERROR", "PI 浏览器 sent an unreadable response; the outcome is unknown — do not blindly repeat mutations.");
         }
         if (parsed.type === "hello.result") {
-          if (!parsed.ok) return fail("CLI_UNAUTHORIZED", "Authentication rejected: start PI 浏览器 once so it can re-issue the endpoint token.");
+          if (!parsed.ok) return fail("CLI_UNAUTHORIZED", options.hints === "mcp"
+            ? "Authentication rejected: ask the user to restart PI 浏览器 so it can re-issue the endpoint token, then retry."
+            : "Authentication rejected: start PI 浏览器 once so it can re-issue the endpoint token.");
           socket.write(JSON.stringify(frame) + "\n");
           return;
         }
@@ -257,6 +273,7 @@ export function runCommand(
           // The close event that follows this deliberate end() is not a transport failure.
           settled = true;
           clearTimer();
+          options.signal?.removeEventListener("abort", onAbort);
           socket.end();
           options.stdout.write(JSON.stringify(parsed.ok ? withReceiptAttention(frame.command, parsed.result) : { error: parsed.error, message: parsed.message }) + "\n");
           resolve(parsed.ok ? CLI_EXIT_OK : exitCodeForError(parsed.error));
@@ -281,17 +298,23 @@ export function loadEndpoint(userData: string, overrides: Pick<CliOptions, "addr
       const state = readControlState(userData);
       const running = state !== null && processAlive(state.browserPid);
       if (running && state.enabled === false) {
-        throw new EndpointError("CLI_CONTROL_PLANE_OFF", "PI 浏览器 is running, but the external Agent CLI switch is off. Turn it on in Settings → AI and Agent → External agent CLI, then retry.");
+        throw new EndpointError("CLI_CONTROL_PLANE_OFF", overrides.hints === "mcp"
+          ? "PI 浏览器 is running, but the external Agent CLI switch is off. Ask the user to turn it on in Settings → AI and Agent → External agent CLI, then retry."
+          : "PI 浏览器 is running, but the external Agent CLI switch is off. Turn it on in Settings → AI and Agent → External agent CLI, then retry.");
       }
       if (running && state.enabled === true) {
-        throw new EndpointError("CLI_ENDPOINT_MISSING", "PI 浏览器 is running but has not published its CLI endpoint yet. Wait a moment or restart PI 浏览器, then retry.");
+        throw new EndpointError("CLI_ENDPOINT_MISSING", overrides.hints === "mcp"
+          ? "PI 浏览器 is running but has not published its CLI endpoint yet. Ask the user to wait a moment or restart PI 浏览器, then retry."
+          : "PI 浏览器 is running but has not published its CLI endpoint yet. Wait a moment or restart PI 浏览器, then retry.");
       }
       if (overrides.hints === "mcp") {
         throw new EndpointError("CLI_ENDPOINT_MISSING", "PI 浏览器 is not running. Ask the user to start it with the external Agent CLI switch on in Settings → AI and Agent → External agent CLI, then retry.");
       }
       throw new EndpointError("CLI_ENDPOINT_MISSING", "PI 浏览器 is not running. Start it (pibrowser-cli ensure-running starts it and waits), then retry. If PI_BROWSER_USER_DATA is set, confirm it matches the running browser's data folder.");
     }
-    throw new EndpointError("CLI_ENDPOINT_STALE", "Endpoint metadata is unreadable. Restart PI 浏览器, then retry.");
+    throw new EndpointError("CLI_ENDPOINT_STALE", overrides.hints === "mcp"
+      ? "Endpoint metadata is unreadable. Ask the user to restart PI 浏览器, then retry."
+      : "Endpoint metadata is unreadable. Restart PI 浏览器, then retry.");
   }
   if (overrides.address) return { ...endpoint, address: overrides.address };
   if (overrides.token) return { ...endpoint, token: overrides.token };
@@ -381,6 +404,7 @@ export async function cliMain(argv: string[], options: CliOptions): Promise<numb
     stdout: options.stdout,
     stderr: options.stderr,
     ...(options.hints ? { hints: options.hints } : {}),
+    ...(options.signal ? { signal: options.signal } : {}),
     timeoutMs: options.responseTimeoutMs ?? clientTimeoutFor(parsed),
   });
 }
@@ -525,9 +549,10 @@ The first script of a task starts with one blank task page as \`page\`; pass --c
 number diagnose prints as tab-17) to start it in a tab the user already has open instead, which
 claims that tab first and opens no blank page. \`page\`, the other injected values and properties
 set on \`globalThis\` survive between the task's calls; plain variables do not.
-Injected in every script: page, context, pages(), usePage(page), tabList(), claimTab(tabId),
+Injected in every script: browser, context, page, pages(), usePage(page), tabList(), claimTab(tabId),
 artifactPath(name), writeArtifact(name, data), fetchPage(url, options), assert, expect,
-reportIssue(code). \`await tabList()\` returns \`{ tabs: [{ url, title, role, original, tabId?, claimable?, reason? }] }\`;
+reportIssue(code), agentLabel(text), setPageRole(role, optionalPage), settleToOriginal(optionalPage).
+\`await tabList()\` returns \`{ tabs: [{ url, title, role, original, tabId?, claimable?, reason? }] }\`;
 tabs outside the task carry tabId and whether claimTab may lend them. A claimed tab is the task's
 while the claim holds: \`page.close()\` on it closes the tab, so close one only when the user asked
 for that tab to be closed.

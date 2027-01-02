@@ -2,7 +2,7 @@
 // outside them (home expansion, relative to cwd, file URL, sibling prefix) is withheld. Run: pnpm test
 
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
@@ -88,6 +88,31 @@ test("chat read follows symlinks before deciding: a link inside a log directory 
     assert.equal(onToolCall({ toolName: "read", input: { path: join(logs, "escape", "secret.txt") } })?.block, true, "a directory link out of the logs is withheld");
     assert.equal(onToolCall({ toolName: "read", input: { path: join(logs, "tab-1", "missing.jsonl") } }), undefined, "a log file not written yet stays reachable under the logs");
   } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("chat read withholds a log path whose location cannot be resolved", (t) => {
+  if (process.platform === "win32") {
+    t.skip("directory permission bits deny traversal only on POSIX");
+    return;
+  }
+  const root = mkdtempSync(join(tmpdir(), "pibrowser-chat-read-denied-"));
+  const logs = join(root, "network", "w-1");
+  const locked = join(logs, "locked");
+  mkdirSync(locked, { recursive: true });
+  writeFileSync(join(locked, "index.jsonl"), "{}\n");
+  chmodSync(locked, 0o000);
+  try {
+    let onToolCall;
+    createChatReadGuard({ allowedDirs: () => [logs], cwd: () => root })({
+      on: (event, handler) => {
+        if (event === "tool_call") onToolCall = handler;
+      },
+    });
+    assert.equal(onToolCall({ toolName: "read", input: { path: join(locked, "index.jsonl") } })?.block, true, "a realpath failure other than a missing name fails closed");
+  } finally {
+    chmodSync(locked, 0o700);
     rmSync(root, { recursive: true, force: true });
   }
 });

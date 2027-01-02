@@ -1,12 +1,16 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { register } from "node:module";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { PassThrough } from "node:stream";
 
 register("./ts-resolve.mjs", import.meta.url);
 const { createMcpServer, executeCli, runMcpServer } = await import("../packages/cli/src/mcp.ts");
+const { cliMain } = await import("../packages/cli/src/index.ts");
 
 async function withClient(execute, run) {
   const server = createMcpServer({ userData: "/unused", execute });
@@ -51,11 +55,12 @@ test("tool calls preserve CLI arguments, code, structured JSON and endpoint sele
     await client.callTool({ name: "browser_receipt", arguments: { task: "Read fixture", requestId: "read-1", waitMs: 0 } });
     await client.callTool({ name: "browser_finish", arguments: { task: "Read fixture" } });
   });
-  assert.deepEqual(calls[0], {
+  assert.deepEqual({ ...calls[0], options: { ...calls[0].options, signal: undefined } }, {
     argv: ["nodejs", "--task", "Read fixture", "--effect", "mutate", "--request-id", "read-1", "--claim", "tab:17", "--claim", "tab:42", "--timeout-ms", "30000"],
     code: "return { title: await page.title() };",
-    options: { userData: "/unused" },
+    options: { userData: "/unused", signal: undefined },
   });
+  assert.ok(calls.every((call) => call.options.signal instanceof AbortSignal), "every tool call passes the request's abort signal");
   assert.deepEqual(calls.slice(1).map((call) => call.argv), [
     ["diagnose"],
     ["claim", "--task", "Read fixture", "--claim", "tab:9"],
@@ -156,5 +161,94 @@ test("error and uncertain receipts keep isError even when the CLI received them 
     }, ["receipt"], "", { userData: "/unused" });
     assert.equal(result.structured.status, status);
     assert.equal(result.isError, true);
+  }
+});
+
+test("browser_diagnose forwards an optional task as the CLI --task flag", async () => {
+  const calls = [];
+  await withClient(async (argv) => {
+    calls.push(argv);
+    return { text: "{}", structured: { status: "ok" }, isError: false };
+  }, async (client) => {
+    await client.callTool({ name: "browser_diagnose", arguments: {} });
+    await client.callTool({ name: "browser_diagnose", arguments: { task: "Research" } });
+  });
+  assert.deepEqual(calls, [["diagnose"], ["diagnose", "--task", "Research"]]);
+});
+
+test("out-of-range milliseconds are rejected as argument errors before any CLI call", async () => {
+  let calls = 0;
+  await withClient(async () => {
+    calls++;
+    return { text: "{}", structured: { status: "ok" }, isError: false };
+  }, async (client) => {
+    for (const args of [
+      { task: "T", code: "return 1;", effect: "read", timeoutMs: 0 },
+      { task: "T", code: "return 1;", effect: "read", timeoutMs: 200001 },
+      { task: "T", code: "return 1;", effect: "read", timeoutMs: 1.5 },
+    ]) {
+      const result = await client.callTool({ name: "browser_run", arguments: args });
+      assert.equal(result.isError, true);
+      assert.equal(result.structuredContent.error, "MCP_TOOL_ARGUMENT_ERROR");
+    }
+    const negativeWait = await client.callTool({ name: "browser_receipt", arguments: { task: "T", requestId: "r", waitMs: -1 } });
+    assert.equal(negativeWait.structuredContent.error, "MCP_TOOL_ARGUMENT_ERROR");
+    assert.equal(calls, 0);
+  });
+});
+
+test("a cancelled call aborts the CLI wait through the signal passed to execute", async (t) => {
+  const logged = t.mock.method(console, "error", () => {});
+  let executeSignal;
+  let releaseExecute;
+  const executeSettled = new Promise((resolve) => { releaseExecute = resolve; });
+  let observeAbort;
+  const aborted = new Promise((resolve) => { observeAbort = resolve; });
+  const server = createMcpServer({ userData: "/unused", execute: async (_argv, _code, options) => {
+    executeSignal = options.signal;
+    options.signal.addEventListener("abort", observeAbort, { once: true });
+    await executeSettled;
+    return { text: "{}", structured: { status: "ok" }, isError: false };
+  } });
+  const client = new Client({ name: "mcp-cancel-client", version: "1.0.0" });
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+  try {
+    const controller = new AbortController();
+    const call = client.callTool({ name: "browser_diagnose", arguments: {} }, undefined, { signal: controller.signal }).catch((error) => error);
+    const started = Date.now() + 500;
+    while (!executeSignal) {
+      if (Date.now() > started) assert.fail("execute was never called");
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    controller.abort();
+    await Promise.race([
+      aborted,
+      new Promise((_, reject) => setTimeout(() => reject(new Error("the execute signal was not aborted")), 500)),
+    ]);
+    assert.equal(executeSignal.aborted, true);
+    releaseExecute();
+    await call;
+    const loggedDeadline = Date.now() + 500;
+    while (logged.mock.callCount() === 0) {
+      if (Date.now() > loggedDeadline) assert.fail("the cancelled call left no log line");
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    assert.equal(logged.mock.callCount(), 1, "a cancelled call leaves one visible log line");
+  } finally {
+    await Promise.all([client.close(), server.close()]);
+  }
+});
+
+test("executeCli runs the real CLI and reports a missing endpoint with MCP wording", async () => {
+  const userData = mkdtempSync(join(tmpdir(), "pib-mcp-missing-"));
+  try {
+    const result = await executeCli(cliMain, ["diagnose"], "", { userData });
+    assert.equal(result.isError, true);
+    assert.equal(result.structured.error, "CLI_ENDPOINT_MISSING");
+    assert.match(result.text, /Ask the user to start it/);
+    assert.doesNotMatch(result.text, /pibrowser-cli/);
+  } finally {
+    rmSync(userData, { recursive: true, force: true });
   }
 });

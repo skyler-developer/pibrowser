@@ -1,6 +1,8 @@
 // Chrome Web Store update discovery and the load/commit/rollback transaction. Electron-free so the
 // version, permission and failure semantics can be tested without a browser window.
 
+import { randomUUID } from "node:crypto";
+
 export interface StoreExtensionSnapshot {
   id: string;
   version: string;
@@ -57,8 +59,8 @@ export async function fetchStoreExtensionUpdates(installed: readonly StoreExtens
         os: { platform: updatePlatform(options.platform ?? process.platform), arch: updateArch(options.arch ?? process.arch) },
         prodversion: chromeVersion,
         protocol: "3.1",
-        requestid: crypto.randomUUID(),
-        sessionid: crypto.randomUUID(),
+        requestid: randomUUID(),
+        sessionid: randomUUID(),
       },
     }),
     signal: AbortSignal.timeout(20_000),
@@ -83,7 +85,9 @@ export async function fetchStoreExtensionUpdates(installed: readonly StoreExtens
     if (typeof version !== "string") throw new Error("Extension update is missing its version");
     extensionVersionParts(version);
     if (compareExtensionVersions(extension.version, version) >= 0) continue;
-    updates.push({ id: extension.id, version, permissions: extension.permissions, ...extensionPermissionDiff(extension.permissions, extension.permissions) });
+    // Discovery carries no remote manifest: the permission diff is unknown until the CRX is
+    // downloaded, which is where the runtime computes it before deciding on automatic approval.
+    updates.push({ id: extension.id, version, permissions: extension.permissions, addedPermissions: [], removedPermissions: [] });
   }
   return updates;
 }
